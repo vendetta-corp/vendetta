@@ -567,7 +567,11 @@ impl Transitions {
                             turn_started_ms,
                             turn: turn.filter(|_| activity == Activity::Error),
                             noted: false,
-                            quiet: agent["quiet"] == true,
+                            quiet: agent["quiet"] == true
+                                && !relay::marked_after(
+                                    key,
+                                    agent["updated_ms"].as_i64().unwrap_or(0),
+                                ),
                             background: if state == BACKGROUND {
                                 jobs.unwrap_or(1).max(1) as usize
                             } else {

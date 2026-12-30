@@ -1,7 +1,7 @@
 //! Tests for worker notification formatting and activity tracking.
 
 use super::*;
-use vendetta_agents::agents::discovery::State;
+use vendetta_agents::agents::{discovery::State, relay};
 
 fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
     Entry {
@@ -1942,6 +1942,78 @@ fn a_turn_after_a_quiet_ones_told_end_alerts_though_it_ends_within_the_repeat_wi
     // A quiet end that left background work running notes nothing.
     assert!(!router.route(told(9_000, 1), &mut awaiting));
     assert!(awaiting.quiet_ended.is_empty());
+}
+
+/// A team update that waited for a manager's turn to end is sent right after:
+/// the turn it starts is quiet, never the one before, nor when that one is
+/// told only once the next runs.
+#[test]
+fn an_update_sent_as_a_managers_turn_ends_leaves_that_turn_no_quiet_one() {
+    vendetta_layers_testing::serve();
+    let settings = Settings::default();
+    let router = Router {
+        settings: &settings,
+        master: None,
+        control: None,
+        relay: None,
+        feed: None,
+    };
+    let base = chrono::Utc::now().timestamp_millis() - 10_000;
+    let start = Instant::now();
+    let mut transitions = Transitions::default();
+    let mut observe = |agents: Vec<serde_json::Value>, at_ms: i64, now: Instant| {
+        let mut agents = agents;
+        relay::observe_quiet(&mut agents, base + at_ms);
+        transitions.observe(&agents, now);
+        let due = transitions.due(now + HOLD);
+        let due = due.into_iter();
+        due.map(|turn| (turn.updated_ms - base, turn.managers_only))
+            .collect::<Vec<_>>()
+    };
+    let alerts = |ended: i64| {
+        let mut awaiting = Awaiting::default();
+        let happened = Happened {
+            process: "a".into(),
+            key: "conversation-a".into(),
+            provider: "fixture",
+            activity: Activity::Completed,
+            title: "Manager",
+            project: "demo",
+            master: false,
+            pane: "",
+            session: "",
+            session_file: None,
+            detail: "",
+            updated_ms: base + ended,
+            expiry: EXPIRY,
+            turn_started_ms: None,
+            background: 0,
+            muted: false,
+            quiet: false,
+            noted: false,
+            managers_only: false,
+            next_started_ms: None,
+        };
+        router.route(happened, &mut awaiting);
+        awaiting.held.len()
+    };
+    observe(turn_at(Some(base + 1_000), 0), 1_100, start);
+    // The turn's end is listed only after the update's mark, which says quiet.
+    relay::begin_quiet("conversation-a", base + 3_400);
+    let ended = observe(turn_at(None, base + 3_000), 3_450, start);
+    assert_eq!(ended, [(3_000, false)]);
+    assert_eq!(alerts(3_000), 1);
+    // The update's own turn runs: the one before is still no quiet one.
+    let now = start + HOLD;
+    assert_eq!(observe(turn_at(Some(base + 3_500), 0), 3_600, now), []);
+    assert_eq!(alerts(3_000), 1);
+    // The next update waited for that one's end: both are quiet.
+    relay::begin_quiet("conversation-a", base + 5_100);
+    assert_eq!(observe(turn_at(None, base + 5_000), 5_200, now), []);
+    assert_eq!(alerts(5_000), 0);
+    observe(turn_at(Some(base + 5_300), 0), 5_400, now);
+    assert_eq!(alerts(5_000), 0);
+    assert_eq!(alerts(3_000), 1);
 }
 
 /// Agent `a`, whose turn ended at `ended`, running for `jobs` if any.

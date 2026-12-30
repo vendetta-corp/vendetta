@@ -573,10 +573,8 @@ impl Router<'_> {
         // A manager's reply to a team update alerts nobody unless it flagged it.
         let quiet = happened.activity == Activity::Completed
             && (happened.quiet
-                || vendetta_agents::agents::relay::quiet(
-                    &happened.key,
-                    chrono::Utc::now().timestamp_millis(),
-                ));
+                || relay::quiet(&happened.key, chrono::Utc::now().timestamp_millis())
+                    && !relay::marked_after(&happened.key, happened.updated_ms));
         // A manager that exits with members left, in no team itself, tells
         // the owner: nobody else hears of them now.
         if exited && manager.is_none() && !muted && !master {

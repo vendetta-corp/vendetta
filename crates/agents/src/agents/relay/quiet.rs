@@ -19,6 +19,9 @@ enum Mark {
 struct Quiet {
     /// When the update was sent, in Unix milliseconds.
     sent_ms: i64,
+    /// When the first of the quiet turns it follows on, or itself, was marked:
+    /// a turn that ended before is none of them.
+    since_ms: i64,
     /// A listing showed the turn running.
     ran: bool,
     /// A listing showed the turn over.
@@ -42,6 +45,7 @@ impl Quiet {
     fn new(sent_ms: i64) -> Self {
         Self {
             sent_ms,
+            since_ms: sent_ms,
             ran: false,
             ended: false,
             ended_ms: 0,
@@ -145,7 +149,11 @@ fn begin(manager: &str, now_ms: i64, mark: Mark) {
                 next.last = turn.last;
                 if now_ms - turn.sent_ms <= QUIET_START_MS {
                     next.marks = turn.marks;
+                    next.since_ms = turn.since_ms;
                 }
+            }
+            if let Some(last) = &next.last {
+                next.since_ms = last.since_ms;
             }
         }
         next.marks.push(mark);
@@ -224,6 +232,16 @@ pub fn quiet(agent: &str, now_ms: i64) -> bool {
             false
         }
         turn => turn.is_some_and(|turn| !turn.flagged),
+    })
+}
+
+/// Whether `agent`'s quiet mark is for a later turn than the one that ended at
+/// `ended_ms`: an update that waited for a turn's end is sent right after it.
+pub fn marked_after(agent: &str, ended_ms: i64) -> bool {
+    quiet_turns(|quiet| {
+        quiet
+            .get(agent)
+            .is_some_and(|turn| ended_ms > 0 && ended_ms < turn.since_ms)
     })
 }
 
