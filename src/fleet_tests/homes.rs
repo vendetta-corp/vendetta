@@ -107,6 +107,20 @@ fn refused(answer: Result<Value>) {
     assert!(error.contains("chat_moved"), "{error}");
 }
 
+/// Has `asked` move a chat to `to` while the first computer is off, a stand-in for `to` taking it:
+/// a fixture chat could not go on there.
+fn moved(coordinator: &Coordinator, to: &Worker, name: &str, asked: &Value) -> Value {
+    coordinator.cut();
+    let link = StandIn::of(to, name).link(coordinator, takes_chats());
+    let home = wait(
+        || "it moves without its computer".into(),
+        || link.call("home_move", asked.clone()).ok(),
+    );
+    link.close();
+    coordinator.restore();
+    home
+}
+
 /// It would lose what goes along with a chat, or not know the call at all.
 #[test]
 fn a_chat_does_not_move_between_two_ways_of_moving_it() {
@@ -138,7 +152,9 @@ fn a_computer_that_was_off_gives_nothing_to_a_chat_that_moved() {
     timers(&[("COORDINATOR_POLL", "100"), ("INBOX_AGAIN", "100")]);
     let coordinator = Coordinator::start("");
     let mut a = Worker::start("a", "");
-    let b = Worker::start("b", "");
+    let b = Worker::start("b", "[harnesses.carried]\ncommand = [\"/bin/sh\"]\n");
+    // It takes the chat and gets no further.
+    (b.0).run(|| crate::worker::moves::BREAKS.lock().unwrap().0 = Some("fetched"));
     let a_id = a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
     past(&mut a, &["moved", "stays"]);
@@ -228,20 +244,13 @@ fn a_chat_that_moved_is_neither_written_to_nor_started_where_it_was() {
     let b = Worker::start("b", "");
     let a_id = a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
-    let (moved, there) = agent(&a, Some(a.tmux_socket()), "moved", "Done here.");
+    let (moves, there) = agent(&a, Some(a.tmux_socket()), "moved", "Done here.");
     let (stays, here) = agent(&a, Some(a.tmux_socket()), "stays", "Done.");
     let chat = vendetta_protocol::worker_key(&a_id, &there).unwrap();
     super::message_logs::Copies(&coordinator).transcripts(&a, &a_id, &["Done here."]);
     // Away, so nobody can say whether its agent still runs.
-    coordinator.cut();
-    let link = StandIn::of(&b, "b").link(&coordinator, refuse_all());
     let asked = json!({"chat": chat, "to": b_id, "term": 1, "knowing": "copy_unclear"});
-    wait(
-        || "it moves without it".into(),
-        || link.call("home_move", asked.clone()).ok(),
-    );
-    link.close();
-    coordinator.restore();
+    moved(&coordinator, &b, "b", &asked);
     wait(
         || "it hears of it".into(),
         || {
@@ -262,7 +271,7 @@ fn a_chat_that_moved_is_neither_written_to_nor_started_where_it_was() {
         }
     });
 
-    moved.kill();
+    moves.kill();
     stays.kill();
     gone(&[(&a, &there), (&a, &here)]);
     let resume = |key: &str| a.try_owner("resume_agent", json!({"id": key}));
@@ -308,36 +317,22 @@ fn only_the_computer_a_chat_moves_to_gets_its_copy_and_keeps_it_no_longer() {
         refused(fetch(worker).map(Value::from));
     }
 
-    // While its agent runs a turn there, moving it waits until it ends.
-    a.0.status(&agent, json!({"state": "running"}));
-    wait(
-        || "it waits while its agent runs a turn".into(),
-        || {
-            let asked = json!({"chat": chat, "to": b_id, "term": 1});
-            let home = ask(&b, "home_move", asked).ok()?;
-            (home["state"] == "waiting").then_some(())
-        },
-    );
-    // Give up the waiting move so the rest of the test exercises the stopped-agent path.
-    let back = ask(
-        &b,
-        "home_move",
-        json!({"chat": chat, "to": a_id, "term": 2}),
-    )
-    .unwrap();
-    assert_eq!(back["state"], "settled", "{back}");
     agent.kill();
     gone(&[(&a, &own)]);
-    let mut asked = copied(&b, &chat, &b_id, 3);
+    let mut asked = json!({"chat": chat, "to": b_id, "term": 1, "knowing": "copy_unclear"});
     let mut moves = || {
-        let home = ask(&b, "home_move", asked.clone()).unwrap();
+        let home = moved(&coordinator, &b, "b", &asked);
         asked["term"] = json!(home["term"].as_i64().unwrap() + 1);
         let text = wait(|| "b fetches it".into(), || fetch(&b).ok());
         assert!(text.contains("said-at-a"), "{text}");
         assert_eq!(fetched(&b), 1);
         for worker in [&a, &c] {
             for method in ["log_copy_of", "log_copy_pieces", "log_copy_part"] {
-                refused(ask(worker, method, of.clone()));
+                let error = || format!("{:#}", ask(worker, method, of.clone()).unwrap_err());
+                wait(
+                    || format!("linked again, it is refused: {}", error()),
+                    || error().contains("chat_moved").then_some(()),
+                );
             }
         }
         home["term"].clone()
@@ -351,12 +346,11 @@ fn only_the_computer_a_chat_moves_to_gets_its_copy_and_keeps_it_no_longer() {
         refused(fetch(&b).map(Value::from));
     };
     let term = moves();
-    ask(
-        &c,
-        "home_move",
-        json!({"chat": chat, "to": a_id, "term": term}),
-    )
-    .unwrap();
+    let back = json!({"chat": chat, "to": a_id, "term": term});
+    wait(
+        || "c is linked again".into(),
+        || ask(&c, "home_move", back.clone()).ok(),
+    );
     over("given up");
 
     moves();

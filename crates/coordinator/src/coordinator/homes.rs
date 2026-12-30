@@ -916,20 +916,16 @@ fn stood(coordinator: &Coordinator, home: &str, conversation: &str) -> Result<Op
     ask(coordinator, home, &asked, "how the chat stands").map(Some)
 }
 
-/// Has the computer the chat is to go to refuse one that its harness can't go on with. One that goes
-/// on from its transcript is refused there, if at all.
+/// Has the computer the chat is to go to refuse one that it can't go on with, before anything stops.
 fn takes(
     coordinator: &Coordinator,
     to: &str,
     conversation: &str,
     state: Option<ChatState>,
 ) -> Result<()> {
-    let Some(state) = state else {
-        return Ok(());
-    };
     let name = || coordinator.registry.name(to).unwrap_or_default();
     ensure!(
-        !state.too_large,
+        !state.as_ref().is_some_and(|state| state.too_large),
         "unsupported: What the chat goes on from is too large to be copied, so it stays where it is"
     );
     ensure!(

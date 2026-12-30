@@ -199,6 +199,16 @@ pub fn leaving() -> Vec<ChatHome> {
         .collect()
 }
 
+/// The conversations that left here and do not live anywhere else yet.
+pub fn left() -> Vec<ChatHome> {
+    let Some(own) = worker_id() else {
+        return Vec::new();
+    };
+    let homes = known().unwrap_or_default();
+    let left = |home: &&ChatHome| home.state == HomeState::Moving && home.place() == own;
+    homes.iter().filter(left).cloned().collect()
+}
+
 /// Wakes the moving-chats loop when an agent's state changed here and at least one chat is
 /// waiting to leave.
 pub fn agent_changed() {

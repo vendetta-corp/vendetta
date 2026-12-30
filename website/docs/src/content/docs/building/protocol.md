@@ -1,7 +1,7 @@
 ---
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
-lastUpdated: 2026-12-30
+lastUpdated: 2026-12-31
 lead: false
 ---
 
@@ -2978,9 +2978,9 @@ knows which worker asks.
 Before a move is noted the coordinator asks a linked worker how its chat stands right then (`chat_stands {agent}`, for the
 coordinator's link alone, answered `{runs, waiting?, kept, declared, master, launch, files: [{name, size, modified}], state?}`; `launch` is `{choice,
 others}`: its model and effort as its harness's arguments, and whether it was started with others too; `state` is
-`{name, format, version, too_large?}` where the harness goes on from another file than the transcript: which of `files`, in what form, written by which version). Such a chat's
-`state` is shown to the worker it is to go to (`chat_takes {agent, state}`, for that link alone, answered `{takes}`), whose harness refuses one it can't go on from,
-as its own version is older. An agent of the chat that stayed there is ended when Vendetta started it and it rests, else `chat_takes` is refused
+`{name, format, version, too_large?}` where the harness goes on from another file than the transcript: which of `files`, in what form, written by which version). The
+worker it is to go to is then asked (`chat_takes {agent, state?}`, for that link alone, answered `{takes}`). It refuses a chat whose harness it lacks,
+whose first message it can't save, or whose `state` its harness can't go on from, as its own version is older. An agent of the chat that stayed there is ended when Vendetta started it and it rests, else `chat_takes` is refused
 `chat_runs`, saying how to close it; this is asked again before the files are put there. All of that comes before anything waits or is stopped; that worker must be linked then, and one whose file is `too_large` stays. When `runs` is true,
 the move begins as `waiting` and is told to the source worker first, which from then on holds incoming messages and refuses
 resumes; the source worker stops the agent when it may (at once if safely idle or `stop` is `now`, else once its turn and
@@ -3000,7 +3000,7 @@ had there before, else the project's checkout, cloned where there is none, else 
 the harness put the files where it looks for them (`place_session`), lists the chat as one that ended, with its marks and
 its model and effort but no other argument, and saves the first
 message, which waits until `home_settle` answered. Each step does nothing a second time. `home_trouble {conversation, term, why}`
-says why it can't go on for now; it tries again every 30 s and at each word of the coordinator's. `home_stands {chat}` answers `{home, name, waiting?, trouble}`: the record, the name of the worker it is at or moves to, what a `waiting` move waits on (`turn` or `background`), and that reason.
+says why it can't go on for now; it tries again every 30 s and at each word of the coordinator's. When it keeps failing the worker alerts the owner, once for each move, and so does the worker it left when nobody took the chat for 15 minutes. `home_stands {chat}` answers `{home, name, waiting?, trouble}`: the record, the name of the worker it is at or moves to, what a `waiting` move waits on (`turn` or `background`), and that reason.
 
 A worker is told the records of the chats it has or had, before anything else on a link and at each change, as `shared` with
 `store: "homes"`. What waits there for a chat that lives elsewhere is given to nobody; to write to it, or to resume it, is
