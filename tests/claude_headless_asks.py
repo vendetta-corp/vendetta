@@ -14,8 +14,8 @@ A program in the owner's terminal stands in for the chooser.
   sub-agent reads them.
 - With `--dangerously-skip-permissions` a removal Claude can't work out asks; restarted with
   CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1 it runs, for a sub-agent too. A question still
-  asks, and so does the removal where the project has an ask rule for Bash. The removal names a
-  file that never existed, behind a command that fails.
+  asks, and so does the removal where the project has an ask rule for Bash. The removal names
+  files that never existed, behind a command that fails.
 
 Run after the itest build: python3 tests/claude_headless_asks.py"""
 import contextlib
@@ -31,7 +31,6 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-import tmux_control  # noqa: E402
 from claude_headless import KEY, alive  # noqa: E402
 from fixtures import anthropic_model, build, git_env, tmux_end  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
@@ -45,7 +44,7 @@ VARIABLE = 'CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'
 
 
 def removal(name):
-    command = f'false && rm -rf "$OWNED_UNSET"/owned-never-made; echo {name} >> owned-removals.txt'
+    command = f'false && rm -rf "$OWNED_UNSET"/*owned-never-made; echo {name} >> owned-removals.txt'
     return 'Bash', {'command': command, 'description': 'Owned fixture'}
 
 
@@ -301,12 +300,10 @@ def main():
             assert model_read('owned refusal') and not (project / 'owned-runs.txt').exists(), SEEN[-1]
             print("PASS a sub-agent's prompt names its task, and its refusal's words are read", flush=True)
 
-            # The owned worker runs its own copy of the config.
-            served = Path(tmux_control.TMUX_TERMINALS[tmux_control.state_of(env)][1]) / 'worker.toml'
-            text = served.read_text()
+            text = worker_config.read_text()
 
             def restarts(table):
-                served.write_text(f'{text}\n[harnesses.claude]\n{table}')
+                worker_config.write_text(f'{text}\n[harnesses.claude]\n{table}')
                 rpc.call('config_reload', {})
                 was = wait(lambda: agent('idle'), now)
                 got = rpc.call('restart_agent', {'id': was['id'], 'force': True}, timeout=90)
