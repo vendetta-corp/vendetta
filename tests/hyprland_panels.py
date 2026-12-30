@@ -145,6 +145,15 @@ def layers(namespace):
             for layer in level if layer['namespace'] == namespace and layer['pid'] > 0}
 
 
+def fullscreen(monitor):
+    """Whether a window is fullscreen on what `monitor` shows now, its open special
+    workspace included, by name: newer Hyprlands give only numbered workspaces an id.
+    A maximized window (mode 1) leaves the HUD's layer drawn."""
+    shown = {monitor[key]['name'] for key in ('activeWorkspace', 'specialWorkspace')} - {''}
+    return any(client['workspace']['name'] in shown and client['fullscreen'] >= 2
+               for client in hyprctl('clients'))
+
+
 NAMES = ('agents', 'todo', 'builds')
 
 
@@ -496,8 +505,16 @@ def main():
     assert binary.with_name('vendetta-hud').exists(), 'Build vendetta-hud first'
     # Without a lit monitor Hyprland sends no frame callbacks, so GTK shows its
     # first frame and never another: an unattended run cannot check the HUD.
-    if not any(monitor['dpmsStatus'] for monitor in hyprctl('monitors')):
+    monitors = hyprctl('monitors')
+    if not any(monitor['dpmsStatus'] for monitor in monitors):
         print('SKIP every monitor is asleep, so the HUD cannot redraw; it runs with a monitor on')
+        return 77
+    # Nor does Hyprland draw the HUD's layer under a fullscreen window. The HUD
+    # goes to the focused monitor.
+    focused = next(monitor for monitor in monitors if monitor['focused'])
+    if fullscreen(focused):
+        print(f'SKIP a window is fullscreen on {focused["name"]}, the HUD\'s monitor, so the HUD cannot redraw; '
+              'it runs without one')
         return 77
     with tempfile.TemporaryDirectory(prefix='vendetta-panels-') as directory, \
             tempfile.TemporaryDirectory(prefix='mxp-', dir='/tmp') as runtime:
