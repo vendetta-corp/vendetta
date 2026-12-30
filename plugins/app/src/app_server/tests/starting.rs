@@ -2229,7 +2229,10 @@ fn a_restart_goes_on_with_a_start_whose_first_message_is_saved() {
 #[test]
 fn a_second_restart_while_the_message_is_asked_for_fails_no_start() {
     // SAFETY: nextest runs each test in a process of its own, and nothing else runs yet.
-    unsafe { std::env::set_var("VENDETTA_TEST_START_LOOK_MS", "20") };
+    unsafe {
+        std::env::set_var("VENDETTA_TEST_START_LOOK_MS", "20");
+        std::env::set_var("VENDETTA_TEST_AGENT_WAITS_MS", "60000");
+    }
     for saved in [true, false] {
         let directory = tempfile::tempdir().unwrap();
         let socket_path = directory.path().join("control.sock");
@@ -2289,6 +2292,9 @@ fn a_second_restart_while_the_message_is_asked_for_fails_no_start() {
                 start(&fixture, &topic).unwrap()["phase"] == "failed"
             });
         }
+        let calls = calls.lock().unwrap();
+        assert_eq!(of(&calls, "create_agent").len(), 2, "no second agent");
+        assert_eq!(of(&calls, "deliver_first").len(), usize::from(saved));
     }
 }
 
