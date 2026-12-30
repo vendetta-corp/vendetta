@@ -1412,9 +1412,15 @@ fn join_answer(url: &str, join: &Join) -> Result<Own> {
 }
 
 /// Removes what the coordinator told this worker, kept in `directory`: its Master, its app's
-/// address, its workers, and its proxies.
+/// address, its workers, its proxies, and the logins it lacks.
 fn forget_coordinator(directory: &Path) {
-    for file in [MASTER_FILE, APP_FILE, WORKERS_FILE, "proxies.json"] {
+    for file in [
+        MASTER_FILE,
+        APP_FILE,
+        WORKERS_FILE,
+        vendetta_base::proxies::FILE,
+        vendetta_people::claude_proxy::LACKS_FILE,
+    ] {
         let _ = std::fs::remove_file(directory.join(file));
     }
     crate::plugins::install::auto::forget();
@@ -1701,13 +1707,16 @@ mod tests {
         assert!(remember_app(directory, &app).unwrap());
         assert!(remember_workers(directory, &ListWorkersReply::default()).unwrap());
         std::fs::write(directory.join(MASTER_FILE), "{}").unwrap();
+        let lacked = directory.join(vendetta_people::claude_proxy::LACKS_FILE);
         std::fs::write(directory.join("proxies.json"), "{}").unwrap();
+        std::fs::write(&lacked, "[]").unwrap();
         std::fs::write(directory.join("enrollment.json"), "{}").unwrap();
         forget_coordinator(directory);
         assert_eq!(told_app(directory), ToldApp::default());
         assert_eq!(told_workers(directory), None);
         assert!(!directory.join(MASTER_FILE).exists());
         assert!(!directory.join("proxies.json").exists());
+        assert!(!lacked.exists());
         assert!(
             directory.join("enrollment.json").exists(),
             "leave removes it itself, last"
