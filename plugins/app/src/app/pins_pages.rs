@@ -160,14 +160,6 @@ impl State {
         })
     }
 
-    /// Whether a reply in `topic` may show the page kept here as `name` ([`Home::shows`]).
-    pub(super) fn shows_page(&self, topic: Option<&str>, name: &str) -> bool {
-        match topic.and_then(|topic| self.pages_home(topic)) {
-            Some(home) => home.shows(name),
-            None => topic.is_none_or(|topic| !self.sandboxes.contains_key(topic)),
-        }
-    }
-
     /// A final reply as its agent wrote it, with its page links pointed at the
     /// pages kept here, and those pages; none where it links none.
     pub(super) fn linked_pages(

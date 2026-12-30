@@ -1,5 +1,6 @@
 //! Reply media, marks, and history's copies of them.
 use super::*;
+use vendetta_chat_router::router::Home;
 
 #[test]
 fn reply_media_is_kept_and_its_history_copy_matches_the_live_messages() {
@@ -28,7 +29,7 @@ fn reply_media_is_kept_and_its_history_copy_matches_the_live_messages() {
         video.display()
     );
     let anchor = vendetta_protocol::reference::reply_anchor(&text);
-    for part in app.render_final(&text, &anchor).unwrap() {
+    for part in app.render_final(&text, &anchor, &Home::default()).unwrap() {
         app.send(&destination, &part).unwrap();
     }
     app.send_image(
@@ -927,7 +928,10 @@ fn a_reply_from_another_computer_has_its_pictures_after_a_restart() {
     let (directory, hub, mut app) = hub();
     let destination = topic(&mut app);
     let anchor = vendetta_protocol::reference::reply_anchor("Two plots");
-    for part in app.render_final("Two plots", &anchor).unwrap() {
+    for part in app
+        .render_final("Two plots", &anchor, &Home::default())
+        .unwrap()
+    {
         app.send(&destination, &part).unwrap();
     }
     for width in [2, 3] {

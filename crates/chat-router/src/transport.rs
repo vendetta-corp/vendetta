@@ -1228,8 +1228,14 @@ pub trait Transport: Send {
     /// unread. The router sets it, with `set_quiet`, around each agent note.
     fn set_note(&mut self, _note: bool) {}
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>>;
-    /// An agent's final reply, with the anchor its references name it by.
-    fn render_final(&self, text: &str, _anchor: &str) -> Result<Vec<Rendered>> {
+    /// An agent's final reply, with the anchor its references name it by and whose pages it may
+    /// show ([`router::Home::shows`]).
+    fn render_final(
+        &self,
+        text: &str,
+        _anchor: &str,
+        _home: &router::Home,
+    ) -> Result<Vec<Rendered>> {
         self.render(text, Format::Markdown)
     }
     fn render_progress(&self, text: &str) -> Result<Rendered>;

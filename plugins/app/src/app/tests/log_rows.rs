@@ -2,6 +2,7 @@
 //! question asks.
 
 use super::*;
+use vendetta_chat_router::router::Home;
 use vendetta_protocol::rpc::{chat_log::LogRow, conversation::GivenRow};
 
 fn row(kind: &str, text: &str, data: Value) -> LogRow {
@@ -363,8 +364,8 @@ impl Linking {
     }
 
     /// The pages the live message of the same words carries.
-    fn deliver(&mut self, text: &str) -> Vec<String> {
-        let parts = self.app.render(text, Format::Markdown).unwrap();
+    fn deliver(&mut self, text: &str, home: &Home) -> Vec<String> {
+        let parts = self.app.render_final(text, "", home).unwrap();
         self.app.send(&self.destination, &parts[0]).unwrap();
         let state = self.hub.lock();
         let sent = state.messages[&self.topic].back().unwrap();
@@ -467,6 +468,13 @@ fn a_sandboxes_reply_shows_its_own_page_and_none_of_its_computers() {
         );
     }
     // However it is written, in the log's row and in the live message.
+    let home = Home {
+        away: true,
+        worker: Some("mac".into()),
+        sandbox: Some("lab".into()),
+        key: on_the_mac(Some("lab")),
+        ..Home::default()
+    };
     let there = format!("{LINKS_AT}mac~secret");
     for text in [
         format!("[it][r]\n\n[r]: {there}"),
@@ -476,8 +484,8 @@ fn a_sandboxes_reply_shows_its_own_page_and_none_of_its_computers() {
         format!("[{there}](https://example.com)"),
     ] {
         assert_eq!(chat.draw(&text).1, Vec::<String>::new(), "{text}");
-        assert_eq!(chat.deliver(&text), Vec::<String>::new(), "{text}");
+        assert_eq!(chat.deliver(&text, &home), Vec::<String>::new(), "{text}");
     }
     let own = format!("[plan]({})", chat.file("mac~lab--plan"));
-    assert_eq!(chat.deliver(&own), ["mac~lab--plan"]);
+    assert_eq!(chat.deliver(&own, &home), ["mac~lab--plan"]);
 }

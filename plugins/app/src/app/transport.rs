@@ -1,7 +1,7 @@
 //! The router's `Transport` on the app: connecting to the hub, rendering,
 //! delivering, and editing messages, and polling owner input.
 use super::*;
-use vendetta_chat_router::Capabilities;
+use vendetta_chat_router::{Capabilities, router::Home};
 use vendetta_protocol::rpc::conversation::GivenRow;
 
 impl App {
@@ -188,13 +188,11 @@ impl App {
             .into_iter()
             .flatten()
             .filter_map(|page| Some(page.as_str()?.to_owned()))
-            .filter(|page| state.shows_page(topic.as_deref(), page))
             .collect();
         for path in message.payload["pages"].as_array().into_iter().flatten() {
             let Some(page) = path
                 .as_str()
                 .and_then(|path| read_page(Path::new(path), &self.pages))
-                .filter(|page| state.shows_page(topic.as_deref(), &page.name))
             else {
                 continue;
             };
@@ -875,9 +873,22 @@ impl Transport for App {
         Some(self.web.as_ref()?.page(page))
     }
 
-    /// The anchor goes on the reply's first part.
-    fn render_final(&self, text: &str, anchor: &str) -> Result<Vec<Rendered>> {
+    /// The anchor goes on the reply's first part, its pages on the last: those its agent may show.
+    fn render_final(&self, text: &str, anchor: &str, home: &Home) -> Result<Vec<Rendered>> {
         let mut parts = self.render(text, Format::Markdown)?;
+        for pages in ["pages", "pages_elsewhere"] {
+            let pages = parts
+                .last_mut()
+                .and_then(|part| part.payload.get_mut(pages));
+            if let Some(pages) = pages.and_then(Value::as_array_mut) {
+                pages.retain(|page| {
+                    let page = page.as_str().unwrap_or_default();
+                    let file = Path::new(page).is_absolute();
+                    let name = page.rsplit('/').next().unwrap_or_default();
+                    home.shows(name.strip_suffix(".html").filter(|_| file).unwrap_or(page))
+                });
+            }
+        }
         if let Some(first) = parts.first_mut() {
             first.payload["anchor"] = json!(anchor);
         }

@@ -398,6 +398,8 @@ pub struct Harness {
     pub app_url: Option<String>,
     /// Linked pages attach, as in the app.
     pub shows_pages: bool,
+    /// Whose pages each final reply may show.
+    pub page_homes: Vec<super::pages::Home>,
     /// Optional document byte limit for `linked_files` (defaults to 1024).
     pub linked_file_limit: Option<u64>,
     /// The router runs away from its worker, as the coordinator's app does.

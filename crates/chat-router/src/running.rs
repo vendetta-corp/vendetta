@@ -622,9 +622,9 @@ impl Router {
                     let text = self.reply_pages(agent, &text);
                     self.outbound_finals.insert(key.clone(), text);
                 }
-                let mut parts = self
-                    .transport
-                    .render_final(&self.outbound_finals[&key], &anchor)?;
+                let home = self.page_home(agent);
+                let text = &self.outbound_finals[&key];
+                let mut parts = self.transport.render_final(text, &anchor, &home)?;
                 let text_parts = parts.len();
                 let mut footer = Vec::new();
                 if self.lists_tasks(&destination) {

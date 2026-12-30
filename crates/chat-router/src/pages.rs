@@ -283,7 +283,7 @@ impl Home {
     }
 
     /// Whether the agent's replies may show the page kept here as `name`: any, but for one in a
-    /// sandbox or shared by someone, which has its sandbox's and those of the apps its chat uses.
+    /// sandbox, which has its sandbox's and, unless someone shares it, those of its chat's apps.
     pub fn shows(&self, name: &str) -> bool {
         let Some(sandbox) = &self.sandbox else {
             return self.person.is_none();
@@ -422,6 +422,14 @@ impl Router {
         deadline::by(Instant::now() + PAGES_TIME, || {
             self.link_pages(agent, text, links)
         })
+    }
+
+    /// Whose pages a reply of `agent` may show ([`Home::shows`]).
+    pub(super) fn page_home(&mut self, agent: &Agent) -> Home {
+        match agent.sandbox.is_some() || agent.shared.is_some() {
+            true => self.home(agent, false),
+            false => Home::default(),
+        }
     }
 
     fn link_pages(&mut self, agent: &Agent, text: &str, links: Vec<PageLink>) -> String {
