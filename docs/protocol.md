@@ -1042,7 +1042,8 @@ A sandbox's clone is the sandbox's own project, `local:SANDBOX:DIGEST`, whatever
 On a worker joined to a coordinator, the records are the coordinator's, the same on every
 worker. A checkout on another worker carries `worker` (its id), and its `place` is that
 worker's name, `WORKER/SANDBOX` for one of its sandboxes; a `default_place` is named the
-same way. While the coordinator is down, a worker keeps its copy and files new projects and
+same way. `create_agent` and `project_set` also take a worker's own name for `host`, and
+`NAME/SANDBOX` for its sandbox. While the coordinator is down, a worker keeps its copy and files new projects and
 checkouts there; they reach the coordinator, and every other worker, once it is back.
 
 Agent and history entries carry `project_id`, `project_name` (the record's name, which

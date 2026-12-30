@@ -12,10 +12,11 @@ use vendetta_protocol::rpc::{
     coordinator::{
         COORDINATOR_UNREACHABLE, ProjectsSet, ProjectsSync, ProjectsSyncReply, WorkerPlace,
     },
-    projects::{Checkout, CheckoutState, HOST, ProjectRecord},
+    projects::{AUTO, Checkout, CheckoutState, HOST, ProjectRecord},
 };
 
-/// Checks a place `project_set` may name: this worker, or one of its sandboxes.
+/// Checks a place `project_set` may name on a worker alone: itself, or one of
+/// its sandboxes.
 fn check_own_place(place: &str) -> Result<()> {
     if place == HOST {
         return Ok(());
@@ -40,10 +41,9 @@ pub fn coordinated() -> bool {
 /// they differ in who may change a record and who runs a project's declared
 /// agents.
 pub trait Projects {
-    /// Sets a record's name or default place: the record as it is now.
+    /// Sets a record's name or default place, refused `place_unknown` where
+    /// the records' holder knows none of that name: the record as it is now.
     fn set(&self, id: &str, change: &Change) -> Result<ProjectRecord>;
-    /// Checks a place `project_set` may name.
-    fn check_place(&self, place: &str) -> Result<()>;
     /// Refuses, while the records' holder cannot be reached, a change only
     /// it may make (`project_set`, trusting a project file).
     fn writable(&self) -> Result<()>;
@@ -66,14 +66,13 @@ pub fn store() -> &'static dyn Projects {
 
 impl Projects for Local {
     fn set(&self, id: &str, change: &Change) -> Result<ProjectRecord> {
+        if let Some(place) = change.default_place.filter(|place| *place != AUTO) {
+            check_own_place(place)?;
+        }
         let record = set_in(&vendetta_protocol_rt::state_directory(), id, change)?;
         forget_cached();
         publish();
         Ok(record)
-    }
-
-    fn check_place(&self, place: &str) -> Result<()> {
-        check_own_place(place)
     }
 
     fn writable(&self) -> Result<()> {
@@ -113,29 +112,6 @@ impl Projects for Coordinated {
         forget_cached();
         announce();
         Ok(record)
-    }
-
-    fn check_place(&self, place: &str) -> Result<()> {
-        if check_own_place(place).is_ok() {
-            return Ok(());
-        }
-        // Another worker's, `WORKER` or `WORKER/SANDBOX`: the coordinator checks it.
-        let worker = place.split('/').next().unwrap_or_default();
-        let known = read(&vendetta_protocol_rt::state_directory())
-            .map(|saved| {
-                saved
-                    .places
-                    .iter()
-                    .any(|known| known.place.split('/').next() == Some(worker))
-            })
-            .unwrap_or(false);
-        if !known {
-            bail!(
-                "{}: no place is named {place}",
-                vendetta_protocol::rpc::projects::refusals::PLACE_UNKNOWN
-            );
-        }
-        Ok(())
     }
 
     fn writable(&self) -> Result<()> {

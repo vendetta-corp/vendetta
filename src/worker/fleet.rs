@@ -1925,20 +1925,17 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             .iter()
             .map(|place| place.place.as_str()),
     );
-    // This worker's own name, or `NAME/SANDBOX`: its host or that sandbox,
-    // as it names them itself.
     let me = vendetta_projects::projects::registry::me();
-    if let (head, there) = vendetta_projects::places::split(&place)
-        && !me.is_empty()
-        && head == me
-    {
-        let mut own = args.clone();
-        own["place"] = json!(there);
-        return control.call_inner("create_agent", own).map(Some);
-    }
     let (worker, rest) = match vendetta_projects::places::parse(&place, |name| {
-        workers.contains(name)
+        workers.contains(name) || (!me.is_empty() && name == me)
     }) {
+        // This worker's own name, or `NAME/SANDBOX`: its host or that sandbox,
+        // as it names them itself.
+        vendetta_projects::places::Place::Worker { worker, place } if worker == me => {
+            let mut own = args.clone();
+            own["place"] = json!(place);
+            return control.call_inner("create_agent", own).map(Some);
+        }
         vendetta_projects::places::Place::Worker { worker, place } => (worker, place),
         vendetta_projects::places::Place::Own(own)
             if own == vendetta_protocol::rpc::projects::HOST
