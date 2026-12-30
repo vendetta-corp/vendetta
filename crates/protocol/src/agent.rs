@@ -566,6 +566,11 @@ pub const CHANGE_TITLE: &str = "change_title";
 pub const CHANGE_PR: &str = "change_pr";
 
 impl AgentInfo {
+    /// Whether `key` names its conversation now, or did before it had a session.
+    pub fn was_listed_as(&self, key: &str) -> bool {
+        self.conversation_key == key || self.early_keys.iter().any(|early| early == key)
+    }
+
     /// It reloads for new tools once idle: some plugin annotates it
     /// [`RELOAD_PENDING`].
     pub fn reload_pending(&self) -> bool {

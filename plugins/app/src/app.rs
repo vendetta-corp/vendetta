@@ -108,6 +108,10 @@ pub(crate) struct TopicMeta {
     /// names it: a router whose state was reset binds that conversation here again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fleet_key: Option<String>,
+    /// The conversation the router had it made for, until it bound it here: one
+    /// killed in between finds it by this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_for: Option<String>,
     /// The worker it last named, kept so a chat whose worker the listings
     /// lack, or a restart while the coordinator is down, still names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

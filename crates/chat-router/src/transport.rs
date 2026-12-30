@@ -876,7 +876,9 @@ pub struct Capabilities {
     /// Whether a voice note that could not be heard offers a retry.
     pub retries_voice: bool,
     /// Whether the platform opens chats itself (`opened_for`), in groups of its own: a
-    /// chat bound there keeps its group though the router's project list lacks it.
+    /// chat bound there keeps its group though the router's project list lacks it. It finds
+    /// a chat or group it made already, so a creation nobody confirmed is made good; a chat
+    /// service can't tell, and a second try there could make a second one.
     pub opens_chats: bool,
     /// Whether renaming a topic leaves its place in the owner's list alone.
     /// Where a rename bumps the topic, an exited agent keeps a stale idle title.
@@ -1566,8 +1568,9 @@ pub enum Opened {
     /// Perhaps that of a chat whose launch has not named its process yet: the router gives it
     /// none until it is asked again.
     Unsure,
-    /// The chat the platform still holds for this conversation from before the
-    /// router's state named it (that state was reset): the router binds the
+    /// The chat the platform still holds for this conversation that the router's
+    /// state does not name (it was reset, or killed before it noted the chat
+    /// it had made): the router binds the
     /// agent there rather than making a second, its replies from now on.
     Adopt(Destination),
 }

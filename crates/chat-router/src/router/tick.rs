@@ -563,6 +563,7 @@ impl Router {
             .state
             .topics
             .iter()
+            .filter(|topic| !self.remakes(topic))
             .filter_map(|topic| {
                 let pending = topic.pending.as_ref()?;
                 Some((topic.conversation_key.clone(), fence_expiry::label(pending)))

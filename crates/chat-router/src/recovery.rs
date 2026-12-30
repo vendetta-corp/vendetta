@@ -32,6 +32,13 @@ pub(super) struct RetiredOperation {
     disposition: Disposition,
 }
 
+impl RetiredOperation {
+    /// Whether it is a creation of the chat.
+    pub(super) fn creates(&self) -> bool {
+        matches!(self.pending, Pending::Create)
+    }
+}
+
 #[derive(Serialize)]
 pub struct Inspection {
     pub(crate) checkpoint: String,

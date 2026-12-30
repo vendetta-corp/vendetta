@@ -156,29 +156,35 @@ impl Router {
             bounded(project, 8192) && name.len() <= 8192,
             "Invalid agent project identity"
         );
-        if let Some(index) = self
-            .state
-            .projects
-            .iter()
-            .position(|group| group.project == project)
-        {
-            return self.state.projects[index].id.clone().map(Some).context(
-                "Project category creation outcome is uncertain; it will not be replayed",
-            );
-        }
-        ensure!(
-            self.state.projects.len() < MAX_PROJECTS,
-            "Messaging project limit reached"
-        );
-        let group = ProjectGroup {
-            project: project.into(),
-            name: name.into(),
-            id: None,
-            named: true,
+        let mut groups = self.state.projects.iter();
+        let index = match groups.position(|group| group.project == project) {
+            Some(index) => {
+                let id = self.state.projects[index].id.clone();
+                ensure!(
+                    id.is_some() || self.transport.capabilities().opens_chats,
+                    "Project category creation outcome is uncertain; it will not be replayed"
+                );
+                if id.is_some() {
+                    return Ok(id);
+                }
+                index
+            }
+            None => {
+                ensure!(
+                    self.state.projects.len() < MAX_PROJECTS,
+                    "Messaging project limit reached"
+                );
+                self.state.projects.push(ProjectGroup {
+                    project: project.into(),
+                    name: name.into(),
+                    id: None,
+                    named: true,
+                });
+                self.save()?;
+                self.state.projects.len() - 1
+            }
         };
-        let shown = crate::project_label(group.shown()).into_owned();
-        self.state.projects.push(group);
-        self.save()?;
+        let shown = crate::project_label(self.state.projects[index].shown()).into_owned();
         self.active()?;
         let id = self.effect()?.create_group(project, &shown).map_err(|_| {
             anyhow::anyhow!(
@@ -194,7 +200,7 @@ impl Router {
                     .any(|group| group.id.as_ref() == Some(&id)),
             "Invalid or duplicate project category receipt; creation will not be replayed"
         );
-        self.state.projects.last_mut().expect("claimed project").id = Some(id.clone());
+        self.state.projects[index].id = Some(id.clone());
         self.save()?;
         Ok(Some(id))
     }
@@ -337,12 +343,38 @@ impl Router {
         Ok(())
     }
 
+    /// Whether `topic`'s chat was never confirmed made, on a platform that
+    /// finds the one it made: it is made good once its agent is adopted again.
+    pub(super) fn remakes(&self, topic: &Topic) -> bool {
+        self.transport.capabilities().opens_chats
+            && (matches!(topic.pending, Some(Pending::Create))
+                || recovery::quarantined_create(topic))
+    }
+
+    /// The topic of `agent` that [`Self::remakes`] its chat, unless another
+    /// has its conversation.
+    fn unmade(&self, agent: &Agent) -> Option<usize> {
+        let topics = &self.state.topics;
+        let index = topics
+            .iter()
+            .position(|topic| topic.conversation_key == agent.conversation_key)
+            .or_else(|| {
+                topics.iter().position(|topic| {
+                    self.remakes(topic) && agent.was_listed_as(&topic.conversation_key)
+                })
+            })?;
+        self.remakes(&topics[index]).then_some(index)
+    }
+
     pub(crate) fn adopt(&mut self, agent: &Agent, master: bool) -> Result<()> {
-        if self.state.topics.iter().any(|topic| {
-            recovery::quarantined_create(topic)
-                && (topic.conversation_key == agent.conversation_key
-                    || (!topic.session_known && topic.process_key == agent.process_key))
-        }) {
+        let unmade = self.unmade(agent);
+        if !self.transport.capabilities().opens_chats
+            && self.state.topics.iter().any(|topic| {
+                recovery::quarantined_create(topic)
+                    && (topic.conversation_key == agent.conversation_key
+                        || (!topic.session_known && topic.process_key == agent.process_key))
+            })
+        {
             return Ok(());
         }
         if self.pending_session_launch(agent) {
@@ -397,6 +429,8 @@ impl Router {
                 return Ok(());
             }
         }
+        // The new topic takes the place of one whose chat was never confirmed.
+        let revived = revived.or(unmade);
         if revived.is_none() && self.follow_moved(&agent.conversation_key, &agent.early_keys)? {
             // What it said since it came is not in the chat yet.
             let cursor = self
@@ -447,7 +481,8 @@ impl Router {
                         && topic.conversation_key != agent.conversation_key
                 })
             })
-            .flatten();
+            .flatten()
+            .filter(|index| unmade != Some(*index));
         if let Some(index) = provisional {
             ensure!(
                 self.state.topics[index].pending.is_none(),
@@ -695,6 +730,9 @@ impl Router {
             // The deleted topic's no-replay watermarks stay with the conversation.
             topic.retired_operations =
                 std::mem::take(&mut self.state.topics[index].retired_operations);
+            topic
+                .retired_operations
+                .retain(|retired| !retired.creates());
             // An inactivity stop belonged to the deleted process and names the deleted
             // topic's place: kept, it would no longer match a topic and the state would be
             // refused on the next start.

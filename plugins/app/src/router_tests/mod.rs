@@ -5,6 +5,7 @@ use vendetta_chat_router::testing::{prelude::*, *};
 mod app_chats;
 mod app_progress;
 mod app_transport;
+mod unmade_chats;
 
 /// The app router's state, by a name the app finds it by.
 const ROUTER_STATE: &str = "messaging-app-test.json";
