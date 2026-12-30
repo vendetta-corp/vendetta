@@ -23,8 +23,10 @@ use vendetta_protocol::{
 
 impl Secrets {
     pub(crate) fn policy_view(&self) -> Result<PolicyView> {
-        // An unreadable config grants nothing of its own.
-        let current = self.current().unwrap_or_default();
+        // An unreadable config grants nothing of its own, and nothing of it waits.
+        let read = self.current().ok();
+        let readable = read.is_some();
+        let current = read.unwrap_or_default();
         self.with_store(|store| {
             Ok(PolicyView {
                 config: policy::tightened(&current.policy, &store.confirmed.policy),
@@ -33,7 +35,9 @@ impl Secrets {
                     &policy::tightened(&current.policy, &store.confirmed.policy),
                     &store.app,
                 ),
-                config_pending: policy::pending(&current, &store.confirmed, &self.claims(&current)),
+                config_pending: readable
+                    .then(|| policy::pending(&current, &store.confirmed, &self.claims(&current)))
+                    .flatten(),
             })
         })
     }
@@ -109,16 +113,36 @@ impl Secrets {
     }
 
     /// Whether messaging plugin `platform` shows and decides approval cards:
-    /// off in config's `[secrets]`, the apps' part, or its own table's
-    /// `secret_approvals` wins. A coordinator's is the platform it is for. An
-    /// error, not off, while the stored policy can't be read.
+    /// off in config, as confirmed (`FromConfig::policy`), or the apps' part
+    /// wins. A coordinator's is the platform it is for. An error, not off,
+    /// while the stored policy can't be read.
     pub(crate) fn approvals_on(&self, platform: &str) -> Result<bool> {
-        let current = self.current().unwrap_or_default();
         let platform = platform
             .strip_prefix(crate::COORDINATOR_PLUGIN)
             .unwrap_or(platform);
-        Ok(!current.approvals_off.iter().any(|off| off == platform)
-            && policy::approvals_on(&self.effective()?, platform))
+        Ok(policy::approvals_on(&self.effective()?, platform))
+    }
+
+    /// Keeps each platform config turns off as confirmed off: off applies with
+    /// no question, and on again then waits for the owner. One that can't be
+    /// saved holds in memory, and each check tries again.
+    fn keep_approvals_off(&self) -> Result<()> {
+        let current = self.current()?;
+        self.with_store(|store| {
+            let before = store.confirmed.policy.approvals.clone();
+            let off = (current.policy.approvals.into_iter()).filter(|(_, on)| !on);
+            store.confirmed.policy.approvals.extend(off);
+            let failed = store.confirmed_unsaved;
+            if store.confirmed.policy.approvals == before && !failed {
+                return Ok(());
+            }
+            if let Err(error) = store.save_confirmed()
+                && !failed
+            {
+                eprintln!("Secrets: a platform's cards are off, but not saved yet: {error:#}");
+            }
+            Ok(())
+        })
     }
 
     pub(crate) fn effective(&self) -> Result<Policy> {
@@ -137,6 +161,7 @@ impl Secrets {
         let Ok(_deciding) = self.deciding.try_lock() else {
             return;
         };
+        let _ = self.keep_approvals_off();
         let Ok(waiting) = self.confirm_waiting(ConfirmSubject::Secrets) else {
             return;
         };
@@ -214,7 +239,8 @@ impl Secrets {
             }
         }
         if !was_alerted {
-            let in_an_app = self.owner_agents().is_ok_and(|agents| agents.in_an_app());
+            let in_an_app = self.owner_agents().is_ok_and(|agents| agents.in_an_app())
+                && self.approvals_on("app").unwrap_or(false);
             if !in_an_app {
                 let tell = self.tell.lock().unwrap().clone();
                 let delivered = if let Some(tell) = tell {

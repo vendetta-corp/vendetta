@@ -65,6 +65,8 @@ pub(crate) struct Store {
     claimed: Vec<String>,
     pub app: Policy,
     pub confirmed: Confirmed,
+    /// Whether `confirmed` holds what the last save of it couldn't write.
+    pub confirmed_unsaved: bool,
     pub pending: PendingState,
     /// The next audit entry's `seq`.
     next_seq: u64,
@@ -103,6 +105,7 @@ impl Store {
             claimed: Vec::new(),
             app,
             confirmed,
+            confirmed_unsaved: false,
             pending,
             next_seq: entries.last().map_or(1, |entry| entry.seq + 1),
             audit_lines: entries.len(),
@@ -163,8 +166,10 @@ impl Store {
         write(&self.dir.join(POLICY), &self.app)
     }
 
-    pub(crate) fn save_confirmed(&self) -> Result<()> {
-        write(&self.dir.join(CONFIRMED), &self.confirmed)
+    pub(crate) fn save_confirmed(&mut self) -> Result<()> {
+        let saved = write(&self.dir.join(CONFIRMED), &self.confirmed);
+        self.confirmed_unsaved = saved.is_err();
+        saved
     }
 
     pub(crate) fn save_pending(&self) -> Result<()> {

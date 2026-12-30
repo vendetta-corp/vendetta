@@ -2355,7 +2355,7 @@ projects = ["vendetta"]                       # every project when absent
 Config's `[secrets]` and its `{ secret }` references apply once the owner confirms them.
 Until then config's part in force is, field by field, what both the confirmed and the
 current config allow, so tightening applies at once and loosening (YOLO on, a vault, `*`, an
-allow entry for more projects or every field, a platform's `approvals` back on, a filler) waits in `config_pending` and alerts the
+allow entry for more projects or every field, a platform's cards back on, a filler) waits in `config_pending` and alerts the
 owner, as does a new or changed reference or a changed `command` of a table holding one.
 Allow entries name items by name or by the provider's id, and never widen what agents see. The owner confirms in a terminal (`vendetta secret confirm`), or on the card an agent's `vendetta secret confirm` (`secret_confirm`) puts in its chat.
 Both list every change, none cut. On the card a detail over 200 characters goes on in rows titled
@@ -2371,7 +2371,7 @@ counts as the owner. `approves_secrets` is a role in the manifest of Vendetta's 
 `telegram`, and `discord`, held only while the shipped binary runs (a table's `command`
 drops it); Telegram and Discord call `secret_requests`, `secret_decide`, `secret_grants`,
 and `secret_revoke` while their approvals are on (`approvals` in the policy, or the
-table's `secret_approvals = false`, off in either wins). Changing or confirming the policy is
+table's `secret_approvals = false`, off in either wins; once off, on again when the owner confirms it). Changing or confirming the policy is
 the owner's terminal's or the app plugin's.
 
 Providers: `secrets-pass` and `secrets-local` are trusted from Vendetta's own `proton-pass` and `local-secrets` plugins run as
