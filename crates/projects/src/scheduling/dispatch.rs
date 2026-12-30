@@ -76,7 +76,38 @@ fn receipt(schedule: &Schedule, agent: &Value, action: &str) -> Result<Value> {
 
 fn agents(control: &mut dyn Handle) -> Result<Vec<Value>> {
     let mut value = control.schedule_agents().map_err(not_yet)?;
-    serde_json::from_value(value["agents"].take()).context("Invalid scheduling agent discovery")
+    let mut agents: Vec<Value> = serde_json::from_value(value["agents"].take())
+        .context("Invalid scheduling agent discovery")?;
+    name_by_worker(&mut agents);
+    Ok(agents)
+}
+
+/// Gives each of `agents` with no conversation the one the worker lists it with: only the worker
+/// asks a server that terminals share, as Codex's, what each of them shows. One it does not name
+/// either, or while it is away, stays without.
+fn name_by_worker(agents: &mut [Value]) {
+    let nameless = |agent: &Value| agent["session_id"].as_str().unwrap_or_default().is_empty();
+    if !agents.iter().any(nameless) {
+        return;
+    }
+    let Ok(listed) = worker_client().and_then(|client| {
+        client.call_timeout("list_agents", json!({"local": true}), WORKER_LISTS)
+    }) else {
+        return;
+    };
+    let listed = listed["agents"].as_array().map_or(&[][..], Vec::as_slice);
+    for agent in agents.iter_mut().filter(|agent| nameless(agent)) {
+        let same = |other: &&Value| {
+            ["process_key", "pane", "server_key"]
+                .iter()
+                .all(|key| other[*key] == agent[*key])
+        };
+        if let Some(named) = listed.iter().find(same).filter(|named| !nameless(named)) {
+            for key in ["session_id", "conversation_key"] {
+                agent[key] = named[key].clone();
+            }
+        }
+    }
 }
 
 /// The one live agent that runs `session`, alone in its pane, or none. Two, as while one is
@@ -2100,6 +2131,34 @@ mod tests {
         // One this run launched is that very process.
         let agent = listed("before", true);
         assert!(!is_same(&agent, &listed("after", true), false));
+    }
+
+    #[test]
+    fn an_agent_only_the_worker_can_name_is_found_by_its_conversation() {
+        let row = |session: &str, process: &str| {
+            json!({"provider": "fixture", "session_id": session, "process_key": process,
+                "conversation_key": format!("key-{session}"), "pane": "%1", "server_key": "s",
+                "cwd": "/"})
+        };
+        let listed = json!([row("chat", "shown"), row("", "new"), row("other", "named")]);
+        let answer = move |method: &str, params: &Value| {
+            assert_eq!((method, params), ("list_agents", &json!({"local": true})));
+            Some(json!({"agents": listed}))
+        };
+        let scanned = [row("", "shown"), row("", "new"), row("own", "named")];
+        beside("20000", answer, || {
+            let mut agents = scanned.clone();
+            name_by_worker(&mut agents);
+            assert_eq!(agents, scanned, "the worker is away");
+            while worker_client().is_err() {
+                thread::sleep(WORKER_AGAIN);
+            }
+            name_by_worker(&mut agents);
+            assert_eq!(
+                agents,
+                [row("chat", "shown"), row("", "new"), row("own", "named")]
+            );
+        });
     }
 
     #[test]

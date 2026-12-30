@@ -15,6 +15,7 @@ composer in (fixtures/codex_screen.py).
 - A tool the server runs for the second is that agent, though the server
   descends from the first and has its environment, and whichever conversation
   what the tool runs names, as a Codex of its own does.
+- A schedule's run to a conversation that one of the terminals shows reaches it there.
 - After `/new` a terminal shows the new conversation, and after `/resume` of the
   other's that one: a message for the one it left is refused, and one sent
   just as it leaves goes to its conversation. A command, which the terminal
@@ -458,6 +459,9 @@ with tempfile.TemporaryDirectory(prefix='vt-cs-', dir='/tmp') as temporary:
                         return json.loads(peer.makefile().readline())
                 return once(view=once(named=named)['id'], **request)
 
+            def got(name, text):
+                return text in Path(ask(name)['path']).read_text()
+
             def start(name, home=home):
                 codex_screen.start(tmux, SERVER, name, str(project), [str(codex)], ENV,
                                    more=('-e', f'CODEX_HOME={home}'))
@@ -533,6 +537,35 @@ with tempfile.TemporaryDirectory(prefix='vt-cs-', dir='/tmp') as temporary:
                 assert said == beta['conversation_key'], f'{tool}: {said}: {shown()}'
             print("PASS a tool the server runs is its conversation's agent, whatever one below it names")
 
+            cli = [str(BINARY), '--socket', tmux_socket, '--config', str(config), 'schedule']
+
+            def schedule(*args):
+                done = subprocess.run([*cli, *args], env=ENV, capture_output=True, text=True, timeout=60)
+                assert done.returncode == 0, (args, done.stdout, done.stderr)
+                return json.loads(done.stdout)
+
+            with (temp / 'scheduler.log').open('wb') as log:
+                scheduler = subprocess.Popen([*cli, 'run'], env=owned_worker.guarded(ENV), stdout=log, stderr=log)
+            try:
+                wait_for(lambda: schedule('status', '--json')['running'], 'the scheduler did not start')
+                schedule('add', '--id', 'running', '--provider', 'codex', '--session-id', alpha['session_id'],
+                         '--cwd', str(project), '--tmux-session', 'first', '--prompt', 'SCHEDULED', '--on-demand')
+                schedule('run-now', '--id', 'running')
+
+                def ended():
+                    runs = owned_worker.kept_runs(ENV, 'running')
+                    return runs and runs[0]['finished_ms'] and runs[0]
+                run = wait_for(ended, lambda: f'the run did not end: {shown()}', timeout=90)
+                assert run['status'] == 'succeeded' and run['receipt']['action'] == 'live', run
+            finally:
+                scheduler.terminate()
+                scheduler.wait(timeout=30)
+            wait_for(lambda: got('ALPHA', 'SCHEDULED'), lambda: f'the prompt never arrived: {shown()}')
+            assert not got('BETA', 'SCHEDULED') and len(listed()) == 2, shown()
+            ask('ALPHA', finish=True)
+            reads('first', 'input', 'ALPHA')
+            print('PASS a scheduled run reaches the conversation a terminal shows')
+
             say('first', '/new')
             say('first', 'GAMMA')
             left = reads('first', 'running', 'GAMMA')
@@ -543,9 +576,6 @@ with tempfile.TemporaryDirectory(prefix='vt-cs-', dir='/tmp') as temporary:
                     return control.call('send_message', {'id': to['id'], 'text': text})
                 except AssertionError as refused:
                     return {'submitted': False, 'message': str(refused)}
-
-            def got(name, text):
-                return text in Path(ask(name)['path']).read_text()
 
             (home / 'lag').write_text('held')
             say('first', '/resume BETA')
