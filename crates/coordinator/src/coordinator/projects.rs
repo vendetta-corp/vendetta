@@ -435,12 +435,21 @@ fn file_sync(file: &mut File, view: &View, sync: ProjectsSync) {
                 continue;
             }
             let name = free_name_in(&file.projects, &record.id, &record.name);
+            // Its own sandbox that has the project, though a worker, itself
+            // too, shares that name.
+            let place = &record.default_place;
+            let sandbox = view.sandboxes.contains(place)
+                && (vendetta_base::project_identity::sandbox_own(&record.id, place)
+                    || own.iter().any(|checkout| checkout.place == *place));
+            let default_place = if sandbox {
+                Some(vendetta_projects::places::join(caller, place))
+            } else {
+                view.stored(place)
+            };
             file.projects.push(ProjectRecord {
                 id: record.id.clone(),
                 name,
-                default_place: view
-                    .stored(&record.default_place)
-                    .unwrap_or_else(|| caller.to_owned()),
+                default_place: default_place.unwrap_or_else(|| caller.to_owned()),
                 created_ms: record.created_ms,
                 ..ProjectRecord::default()
             });
@@ -727,6 +736,30 @@ mod tests {
         assert_eq!(view.shown("bbbb/gpu").as_deref(), Some("beta/gpu"));
         assert_eq!(view.shown("aaaa/lab").as_deref(), Some("lab"));
         assert_eq!(view.shown("aaaa").as_deref(), Some("host"));
+    }
+
+    #[test]
+    fn a_new_record_on_a_sandbox_named_as_a_worker_stays_in_that_sandbox() {
+        let temp = tempfile::tempdir().unwrap();
+        let projects = Projects::open(temp.path().join("projects.json")).unwrap();
+        let workers = [worker("aaaa", "alpha"), worker("bbbb", "beta")];
+        let record = |id: &str, place: &str| {
+            json!({"id": id, "name": id, "default_place": place,
+                   "checkouts": [{"place": place, "path": "/work", "seen_ms": 1}]})
+        };
+        let sync = json!({
+            "records": [record("local:alpha:1", "alpha"), record("local:beta:1", "beta"),
+                        record("git:git.example.dev/o/api", "alpha")],
+            "places": [{"place": "host"}, {"place": "alpha"}, {"place": "beta"}]});
+        let nobody = BTreeSet::new();
+        (projects.serve(&workers, &nobody, "aaaa", &[], "projects_sync", sync)).unwrap();
+        for (id, stored) in [
+            ("local:alpha:1", "aaaa/alpha"),
+            ("local:beta:1", "aaaa/beta"),
+            ("git:git.example.dev/o/api", "aaaa/alpha"),
+        ] {
+            assert_eq!(projects.record(id).unwrap().default_place, stored);
+        }
     }
 
     /// A sandbox's clone never moves the host's project into it (owner,
