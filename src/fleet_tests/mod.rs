@@ -1001,6 +1001,14 @@ pub(crate) fn refuse_all() -> Answer {
     Arc::new(|method, _| bail!("The stand-in serves no {method}"))
 }
 
+/// A stand-in that takes every chat that is to go there.
+pub(crate) fn takes_chats() -> Answer {
+    Arc::new(|method, _| match method {
+        "chat_takes" => Ok(json!({"takes": true})),
+        _ => bail!("The stand-in serves no {method}"),
+    })
+}
+
 /// Whether `pid` runs.
 pub(crate) fn alive(pid: i32) -> bool {
     // SAFETY: signal 0 checks only.

@@ -23,6 +23,7 @@ use vendetta_harness::wire::SessionPlaced;
 use vendetta_message_log::{Standing, Whole};
 use vendetta_people::people::admin::jobs;
 use vendetta_projects::projects::placing::{Placed, place_launch};
+use vendetta_projects::projects::reconcile::Alerter;
 use vendetta_protocol::{
     conversation_identity,
     prompt_lines::Own,
@@ -46,6 +47,116 @@ const COPY_AGAIN_SECOND: Duration = Duration::from_secs(5);
 /// How long one answer of the coordinator's may take: a piece of a file is up to 512 KB.
 const ANSWER: Duration = Duration::from_secs(60);
 
+/// After how many tries that failed the owner is told, with two rests between them at least, and
+/// after how long of a chat that left and that nobody took: a computer that is off says nothing.
+const TELL_AFTER: u32 = 3;
+const TELL_LEFT_AFTER: Duration = Duration::from_secs(15 * 60);
+/// The most of a reason an alert tells.
+const WHY: usize = 120;
+
+/// What keeps moves from going on, told to the owner once for each move: such a chat may run
+/// nowhere, and in no list is it seen that it does not go on by itself.
+struct Troubles {
+    alert: Option<Alerter>,
+    of: Mutex<HashMap<String, Trouble>>,
+    /// When a move that waits for a whole copy is tried again.
+    copies: Mutex<HashMap<String, CopyRetry>>,
+}
+
+struct Trouble {
+    term: i64,
+    since: Instant,
+    tries: u32,
+    told: bool,
+}
+
+impl Troubles {
+    fn new(alert: Option<Alerter>) -> Arc<Self> {
+        let (of, copies) = Default::default();
+        Arc::new(Self { alert, of, copies })
+    }
+
+    /// Forgets the moves that are over.
+    fn keep(&self, homes: &[&[ChatHome]]) {
+        let goes_on = |key: &str| homes.concat().iter().any(|home| home.conversation == key);
+        self.of.lock().unwrap().retain(|key, _| goes_on(key));
+    }
+
+    /// One more try of `home` failed. The coordinator keeps `why`; the owner is told when it is
+    /// `for_good`, or fails again and again.
+    fn failed(&self, home: &ChatHome, why: &str, for_good: bool) {
+        let trouble = json!({"conversation": home.conversation, "term": home.term, "why": why});
+        // Where the coordinator can't be told, its link is what is missing.
+        if ask("home_trouble", trouble).is_ok() {
+            // A word of any agent may have it tried again at once.
+            let limit = vendetta_protocol::timer("CHAT_MOVES_AGAIN", AGAIN) * 2;
+            self.tell(home, why, |trouble| {
+                trouble.tries += 1;
+                for_good || trouble.tries >= TELL_AFTER && trouble.since.elapsed() >= limit
+            });
+        }
+    }
+
+    /// A try of `home` went well: what failed before it is over.
+    fn went(&self, home: &ChatHome) {
+        let mut all = self.of.lock().unwrap();
+        all.retain(|key, trouble| *key != home.conversation || trouble.told);
+    }
+
+    /// Tells the owner of a chat that left and that nobody took for long.
+    fn left(&self, home: &ChatHome) {
+        let limit = vendetta_protocol::timer("CHAT_MOVES_TELL_LEFT", TELL_LEFT_AFTER);
+        let why = "The computer it goes to has not taken it yet";
+        self.tell(home, why, |trouble| trouble.since.elapsed() >= limit);
+    }
+
+    fn tell(&self, home: &ChatHome, why: &str, is_time: impl FnOnce(&mut Trouble) -> bool) {
+        let mut all = self.of.lock().unwrap();
+        let new = || Trouble {
+            term: home.term,
+            since: Instant::now(),
+            tries: 0,
+            told: false,
+        };
+        let trouble = all.entry(home.conversation.clone()).or_insert_with(new);
+        if trouble.term != home.term {
+            *trouble = new();
+        }
+        if trouble.told || !is_time(trouble) {
+            return;
+        }
+        trouble.told = true;
+        drop(all);
+        if let Some(alert) = &self.alert {
+            alert("A chat's move is stuck", &stuck(home, why));
+        }
+    }
+}
+
+/// One line that names the chat, says what is wrong and where to look.
+fn stuck(home: &ChatHome, why: &str) -> String {
+    let key = &home.conversation;
+    let named = crate::control::methods::last_run(key).map(|run| run.title);
+    let line = |text: &str, most: usize| {
+        let words = text.split(|c: char| c.is_whitespace() || c.is_control());
+        let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+        let text = words.join(" ");
+        match text.char_indices().nth(most) {
+            Some((end, _)) => format!("{}…", &text[..end]),
+            None => text,
+        }
+    };
+    let name = line(&named.unwrap_or_default(), 40);
+    let name = match name.is_empty() {
+        true => "A chat".to_owned(),
+        false => format!("“{name}”"),
+    };
+    format!(
+        "{name} is stuck moving: {}. See: vendetta agent move {key}",
+        line(why, WHY).trim_end_matches('.')
+    )
+}
+
 #[derive(Clone, Copy)]
 struct CopyRetry {
     term: i64,
@@ -57,6 +168,7 @@ struct CopyRetry {
 pub fn start(
     tmux_socket: PathBuf,
     scans: Option<vendetta_agents::agents::handle::SharedScan>,
+    alert: Option<Alerter>,
 ) -> std::io::Result<()> {
     vendetta_instance::Builder::new()
         .name("moving chats".into())
@@ -65,7 +177,7 @@ pub fn start(
             let mut seen = 0;
             let under_way: Arc<Mutex<BTreeSet<String>>> = Arc::default();
             let stalled: Arc<Mutex<HashMap<String, (i64, u64)>>> = Arc::default();
-            let copy_tries: Arc<Mutex<HashMap<String, CopyRetry>>> = Arc::default();
+            let troubles = Troubles::new(alert);
             loop {
                 heartbeat.beat();
                 if let Err(error) = crate::control::methods::forget_moved() {
@@ -80,13 +192,18 @@ pub fn start(
                 if let Err(error) = drop_marks() {
                     eprintln!("Moving chats: marks of one that left stay: {error:#}");
                 }
-                let leaving = homes::leaving();
+                let (leaving, left, coming) = (homes::leaving(), homes::left(), homes::coming());
+                troubles.keep(&[&leaving, &left, &coming]);
+                for home in &left {
+                    troubles.left(home);
+                }
                 let cur_seen = homes::seen();
                 stalled
                     .lock()
                     .unwrap()
                     .retain(|key, _| leaving.iter().any(|h| h.conversation == *key));
-                copy_tries
+                troubles
+                    .copies
                     .lock()
                     .unwrap()
                     .retain(|key, _| leaving.iter().any(|h| h.conversation == *key));
@@ -98,7 +215,7 @@ pub fn start(
                     {
                         continue;
                     }
-                    if let Some(retry) = copy_tries.lock().unwrap().get(&home.conversation)
+                    if let Some(retry) = troubles.copies.lock().unwrap().get(&home.conversation)
                         && retry.term == home.term
                         && retry.seen == cur_seen
                         && now < retry.until
@@ -112,13 +229,14 @@ pub fn start(
                         cur_seen,
                         &under_way,
                         &stalled,
-                        &copy_tries,
+                        &troubles,
                         &tmux_socket,
                         scans.clone(),
                     );
                 }
-                for home in homes::coming() {
-                    go_on(home, cur_seen, &under_way, &tmux_socket, scans.clone());
+                for home in coming {
+                    let (socket, scans) = (&tmux_socket, scans.clone());
+                    go_on(home, cur_seen, &under_way, &troubles, socket, scans);
                 }
                 let rests = vendetta_protocol::timer("CHAT_MOVES_AGAIN", AGAIN);
                 let rests = earliest_retry
@@ -179,7 +297,7 @@ fn leave(
     start_seen: u64,
     under_way: &Arc<Mutex<BTreeSet<String>>>,
     stalled: &Arc<Mutex<HashMap<String, (i64, u64)>>>,
-    copy_tries: &Arc<Mutex<HashMap<String, CopyRetry>>>,
+    troubles: &Arc<Troubles>,
     tmux_socket: &Path,
     scans: Option<vendetta_agents::agents::handle::SharedScan>,
 ) {
@@ -189,7 +307,7 @@ fn leave(
     }
     let done = Done(key, start_seen, under_way.clone());
     let stalled = stalled.clone();
-    let copy_tries = copy_tries.clone();
+    let troubles = troubles.clone();
     let tmux_socket = tmux_socket.to_path_buf();
     let spawned = vendetta_instance::Builder::new()
         .name("leaving chat".into())
@@ -198,14 +316,15 @@ fn leave(
             let heartbeat = Heartbeat::new("Leaving a chat", Duration::from_secs(180));
             match try_leave(&home, &heartbeat, &tmux_socket, scans) {
                 Ok(()) => {
-                    copy_tries.lock().unwrap().remove(&home.conversation);
+                    troubles.went(&home);
+                    troubles.copies.lock().unwrap().remove(&home.conversation);
                 }
                 Err(error) => {
                     let why = format!("{error:#}");
                     eprintln!("Moving chats: waiting chat does not advance for now");
                     if copy_not_ready(&why) {
                         let count = {
-                            let mut map = copy_tries.lock().unwrap();
+                            let mut map = troubles.copies.lock().unwrap();
                             let entry = map.entry(home.conversation.clone()).or_insert(CopyRetry {
                                 term: home.term,
                                 tries: 0,
@@ -222,26 +341,22 @@ fn leave(
                             entry.tries
                         };
                         if count >= COPY_TROUBLE_AFTER {
-                            let _ = ask(
-                                "home_trouble",
-                                json!({"conversation": home.conversation, "term": home.term, "why": why}),
-                            );
+                            // An upload may go on well all this time.
+                            troubles.failed(&home, &why, false);
                         }
                         drop(done);
                         homes::wake();
                         return;
                     }
-                    copy_tries.lock().unwrap().remove(&home.conversation);
-                    if permanent_refusal(&why) {
+                    troubles.copies.lock().unwrap().remove(&home.conversation);
+                    let for_good = permanent_refusal(&why);
+                    if for_good {
                         stalled
                             .lock()
                             .unwrap()
                             .insert(home.conversation.clone(), (home.term, start_seen));
                     }
-                    let _ = ask(
-                        "home_trouble",
-                        json!({"conversation": home.conversation, "term": home.term, "why": why}),
-                    );
+                    troubles.failed(&home, &why, for_good);
                 }
             }
         });
@@ -327,6 +442,7 @@ fn go_on(
     mut home: ChatHome,
     start_seen: u64,
     under_way: &Arc<Mutex<BTreeSet<String>>>,
+    troubles: &Arc<Troubles>,
     tmux_socket: &Path,
     scans: Option<vendetta_agents::agents::handle::SharedScan>,
 ) {
@@ -335,7 +451,7 @@ fn go_on(
         return;
     }
     let done = Done(key, start_seen, under_way.clone());
-    let tmux_socket = tmux_socket.to_path_buf();
+    let (troubles, tmux_socket) = (troubles.clone(), tmux_socket.to_path_buf());
     let spawned = vendetta_instance::Builder::new()
         .name("moving chat".into())
         .spawn(move || {
@@ -350,12 +466,7 @@ fn go_on(
                     continue;
                 }
                 eprintln!("Moving chats: one does not go on for now");
-                // Where the coordinator can't be told, its link is what is missing.
-                let _ = ask(
-                    "home_trouble",
-                    json!({"conversation": home.conversation, "term": home.term,
-                        "why": format!("{error:#}")}),
-                );
+                troubles.failed(&home, &format!("{error:#}"), false);
                 break;
             }
         });

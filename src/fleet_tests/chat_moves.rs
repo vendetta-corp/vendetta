@@ -266,6 +266,69 @@ fn broken(desk: &Desk, step: &'static str) {
     assert!(!desk.starts.exists(), "{step}: nothing starts it yet");
 }
 
+/// The alerts of `worker` that say a move is stuck.
+fn stuck(worker: &Worker) -> Vec<String> {
+    let listed = worker.call("alerts", json!({}));
+    let alerts = listed["alerts"].as_array().unwrap().iter();
+    let texts = alerts.filter_map(|alert| alert["text"].as_str());
+    let stuck = texts.filter(|text| text.contains("is stuck moving: "));
+    stuck.map(str::to_owned).collect()
+}
+
+/// A chat that left runs nowhere: where it is to go, the owner is told once what keeps it from going
+/// on, and where it was, once, that nobody took it.
+#[test]
+fn a_move_that_gets_stuck_tells_the_owner_once() {
+    let desk = desk();
+    timers(&[("CHAT_MOVES_TELL_LEFT", "500")]);
+    broken(&desk, "noted");
+    let see = format!("See: vendetta agent move {}", key());
+    let sides = [(&desk.b, "noted"), (&desk.a, "has not taken it yet")];
+    let told = |worker: &Worker, why: &str| {
+        let mut told = stuck(worker);
+        told.retain(|text| text.contains(why));
+        told
+    };
+    for (worker, why) in sides {
+        let said = wait(
+            || format!("the owner is told {why}: {:?}", stuck(worker)),
+            || told(worker, why).into_iter().next(),
+        );
+        assert!(said.ends_with(&see), "{said}");
+    }
+    desk.b.0.run(|| BREAKS.lock().unwrap().0 = None);
+    desk.settled_at_b();
+    for (worker, why) in sides {
+        let said = told(worker, why);
+        assert_eq!(said.len(), 1, "once, however often it was tried: {said:?}");
+    }
+}
+
+/// Of a chat that goes on from its transcript alone too, the other computer is asked before its agent
+/// is stopped.
+#[test]
+fn a_computer_that_lacks_the_harness_refuses_before_anything_is_stopped() {
+    let desk = desk_with(None, &[SESSION], false);
+    let agent = LiveCarried::start(&desk, "idle", json!([]));
+    let [program, away] = ["carried", "away"].map(|name| desk._programs.path().join(name));
+    std::fs::rename(&program, &away).unwrap();
+    let moves = json!({"agent": key(), "to": "b", "knowing": "copy_unclear"});
+    let refused = wait(
+        || "it is refused".into(),
+        || {
+            let error = desk.a.try_owner("move_agent", moves.clone());
+            let error = format!("{:#}", error.expect_err("it moves to where it can't run"));
+            error.contains("unsupported: ").then_some(error)
+        },
+    );
+    assert!(refused.contains("carried"), "{refused}");
+    assert_eq!(desk.stands().home, None);
+    assert!(!agent.exited(&desk) && Desk::writes(&desk.a), "it runs on");
+    std::fs::rename(&away, &program).unwrap();
+    desk.move_to("b");
+    desk.settled_at_b();
+}
+
 const STEPS: [&str; 5] = ["fetched", "folder", "placed", "noted", "said"];
 
 /// `b` is killed after `step` and starts again.
@@ -455,16 +518,16 @@ fn only_its_owner_and_its_manager_move_a_chat() {
     desk.settled_at_b();
 }
 
-/// Given up and begun again while b was off, which had saved a first message by then: its agent is
-/// told once where it is.
+/// Given up while b was off, which had saved a first message by then, and begun again as soon as it is
+/// back: its agent is told once where it is.
 #[test]
 fn a_first_message_of_a_move_given_up_is_taken_back_by_the_next() {
     let mut desk = desk();
     broken(&desk, "said");
     let next = desk.b.0.leave(&[]).unwrap();
     desk.move_to("a");
-    desk.move_to("b");
     desk.b.0.come_back(next).unwrap();
+    desk.move_to("b");
     desk.settled_at_b();
     assert_eq!(desk.firsts()[0].0, inbox::State::Cancelled);
 }
@@ -492,10 +555,12 @@ fn its_own_computer_says_whether_it_runs_and_who_may_move_it() {
     desk.a.0.status(&fresh_agent, json!({"state": "running"}));
     let fresh = vendetta_protocol::conversation_key("", "fixture", 0, "", "fresh");
     let fresh = vendetta_protocol::worker_key(a_id, &fresh).unwrap();
+    let taker = StandIn::join(&desk.coordinator, "taker");
+    let _link = taker.link(&desk.coordinator, takes_chats());
     let fresh_moved = ask(
         &desk.b,
         "home_move",
-        json!({"chat": fresh, "to": desk.b_id, "term": 1, "project": "chats", "knowing": "copy_unclear"}),
+        json!({"chat": fresh, "to": taker.id, "term": 1, "project": "chats", "knowing": "copy_unclear"}),
     )
     .unwrap();
     assert_eq!(fresh_moved["state"], "waiting", "{fresh_moved}");
@@ -945,7 +1010,8 @@ fn the_queue_of_a_chat_goes_along() {
 fn a_chat_that_moves_on_stays_whole_where_it_is() {
     let desk = desk();
     let c = Worker::with_tmux("c", None, |_| {
-        format!("[harnesses.carried]\ncommand = [{:?}]\n", desk.starts)
+        let program = desk._programs.path().join("carried");
+        format!("[harnesses.carried]\ncommand = [{program:?}]\n")
     });
     c.0.launcher(false);
     c.join(&desk.coordinator, "c");
@@ -1316,19 +1382,29 @@ fn a_chat_does_not_come_back_under_an_agent_that_stayed() {
     assert!(agent.exited(&desk), "the outdated agent is ended");
 }
 
-/// Its computer is asked again as the files are put there: the move waits, says why, and goes on.
+/// Its computer is asked again as the files are put there, for one opened since: the move waits, says
+/// why, and goes on.
 #[test]
 fn a_chat_waits_to_come_back_until_an_agent_by_hand_is_closed() {
     let desk = desk_with(None, &[SESSION], false);
     desk.move_to("b");
     desk.settled_at_b();
-    let mut agent = LiveCarried::start(&desk, "idle", json!([]));
+    desk.a.0.run(|| BREAKS.lock().unwrap().0 = Some("fetched"));
     desk.move_to("a");
-    let trouble = wait(
-        || format!("it says why: {:?}", desk.stands()),
-        || desk.stands().trouble,
-    );
-    assert!(trouble.contains("is open in a terminal on a"), "{trouble}");
+    let says = |why: &str| {
+        wait(
+            || format!("it says why, {why}: {:?}", desk.stands()),
+            || {
+                desk.stands()
+                    .trouble
+                    .filter(|trouble| trouble.contains(why))
+            },
+        )
+    };
+    says("fetched");
+    let mut agent = LiveCarried::start(&desk, "idle", json!([]));
+    desk.a.0.run(|| BREAKS.lock().unwrap().0 = None);
+    says("is open in a terminal on a");
     assert!(!agent.exited(&desk) && !Desk::writes(&desk.a));
     agent.stop();
     settled_at_a(&desk);
@@ -1610,8 +1686,8 @@ fn a_queued_message_on_a_working_chat_survives_move_now() {
 fn a_message_sent_between_stop_and_settle_arrives_once_on_the_new_computer() {
     let mut desk = desk();
     let agent = LiveCarried::start(&desk, "idle", json!([]));
-    // Take b offline so the move stops the agent on a and pauses in `moving` before b settles.
-    let next_b = desk.b.0.leave(&[]).unwrap();
+    // The move stops the agent on a and stays `moving`: b breaks off, and goes off then.
+    desk.b.0.run(|| BREAKS.lock().unwrap().0 = Some("fetched"));
     desk.move_to("b");
     wait(
         || format!("a stopped agent and entered moving: {:?}", desk.stands()),
@@ -1622,6 +1698,7 @@ fn a_message_sent_between_stop_and_settle_arrives_once_on_the_new_computer() {
         },
     );
 
+    let next_b = desk.b.0.leave(&[]).unwrap();
     // Send a message while stopped and moving: must wait on a, never resume on a.
     let entries = desk.a.call("list_history", json!({}))["entries"].clone();
     let its = entries
@@ -2144,10 +2221,15 @@ fn two_chats_refused_for_good_at_once_stop_retrying() {
             {"folder": "/tmp/p", "id": "two", "provider": CARRIED, "cwd": "/tmp/p", "conversation_key": key2, "spec": {}}
         ]
     });
-    let bindings_path = desk.a.state().join("project-agents.json");
-    std::fs::write(&bindings_path, serde_json::to_string(&declared).unwrap()).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&bindings_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    // Put there whole, and held: no such project is trusted, so `a` would soon take them for undeclared.
+    let _held = desk.a.0.run(|| {
+        let folder = vendetta_agents::agents::bindings::directory();
+        let lock = vendetta_protocol_rt::open_state_file(&folder, "project-agents.lock", true);
+        let lock = lock.unwrap();
+        lock.lock().unwrap();
+        vendetta_agents::agents::bindings::save(&folder, "project-agents.json", &declared).unwrap();
+        lock
+    });
 
     a1.set("idle", json!([]));
     a2.set("idle", json!([]));
@@ -2178,6 +2260,10 @@ fn two_chats_refused_for_good_at_once_stop_retrying() {
                     .is_some_and(|t| t.contains("declared:")))
             .then_some(())
         },
+    );
+    wait(
+        || format!("the owner is told of both: {:?}", stuck(&desk.a)),
+        || (stuck(&desk.a).len() == 2).then_some(()),
     );
     // Wait until `a`'s scan has already seen both agents idle, then confirm neither `Done::drop`
     // nor `wake()` keeps advancing `homes::seen()` in a loop.

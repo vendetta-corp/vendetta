@@ -790,15 +790,36 @@ pub(in crate::control::methods) fn save_first(
     Ok(true)
 }
 
+/// Refuses a chat whose agent, were it to move here, could not be told first where it is: that is
+/// saved until the chat lives here, and what became of it must be known from its harness's word or
+/// from its transcript.
+pub(crate) fn ensure_can_be_told(provider: &str, session: &str) -> Result<()> {
+    let its = harness::of_conversation(provider, session);
+    ensure!(
+        its.saves_messages || its.matches_messages,
+        "unsupported: no message to a {provider} agent is saved"
+    );
+    ensure!(
+        !inbox::never_opens(),
+        "unsupported: the message log of this computer can't be opened, and what a moved chat is \
+         told first is saved there"
+    );
+    Ok(())
+}
+
+/// Whether `message` was typed to an agent whose harness knows it under no id: its transcript alone
+/// tells what became of it, and asked for again it would be typed twice.
+fn is_typed_once(message: &Message) -> bool {
+    let its = harness::of_conversation(&message.harness, &message.session);
+    !message.in_sandbox() && its.matches_messages && !its.saves_messages
+}
+
 /// Saves what the agent of `conversation`, which moves here, is told first, once under `request`: it
 /// starts the agent as soon as the chat lives here ([`homes::holds`]).
 pub(crate) fn save_moved(conversation: &str, request: &str, text: &str) -> Result<()> {
     let (provider, session) = vendetta_protocol::conversation_identity(conversation)
         .context("It names no conversation")?;
-    ensure!(
-        inbox::saves(harness::of_conversation(provider, session)),
-        "unsupported: no message to a {provider} agent is saved"
-    );
+    ensure_can_be_told(provider, session)?;
     // One of a move given up may wait here still, where nothing was heard of that.
     take_back_moved(|message| {
         message.conversation_key() == conversation && message.request != request
@@ -1577,6 +1598,9 @@ pub(super) fn pass(
         let conversation = message.conversation_key();
         if seen.contains(&conversation) || message.state == inbox::State::Given && !unread(&message)
         {
+            continue;
+        }
+        if message.state == inbox::State::Given && !message.is_queued() && is_typed_once(&message) {
             continue;
         }
         if let Some(queued) = &message.kept.after_turn
