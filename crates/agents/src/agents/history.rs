@@ -752,7 +752,8 @@ pub fn delete(entry: &Entry) -> Result<()> {
 }
 
 /// Its process goes from the history whole. One that `/clear` or `/resume` left there before is not
-/// deleted by that: it stays in the message log, a chat of its own.
+/// deleted by that: it stays in the message log, a chat of its own. One its process went on from
+/// goes alone.
 pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
     ensure!(
         entry.exited && entry.process_exited(),
@@ -765,20 +766,9 @@ pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
     lock.lock()?;
     let lock = Lock(lock);
     ensure!(entry.process_exited(), "This agent is still running");
-    let now = chrono::Utc::now().timestamp_millis();
-    let mut removed = deleted(dir)?;
-    removed.retain(|item| item.deleted_ms >= now - MAX_AGE_MS);
-    let mut identities: std::collections::HashSet<_> =
-        removed.iter().map(|item| item.agent.clone()).collect();
-    if identities.insert(entry.agent_key()) {
-        removed.push(Deleted {
-            agent: entry.agent_key(),
-            session_id: entry.session_id.clone(),
-            deleted_ms: now,
-        });
-    }
     let mut journals = Vec::new();
-    let mut left_by = Vec::new();
+    // The last conversation each process named, by all its journals: one of them may lack it.
+    let mut last = std::collections::HashMap::<_, Entry>::new();
     for file in fs::read_dir(dir)?.flatten() {
         let path = file.path();
         if path.extension().is_none_or(|extension| extension != "json")
@@ -786,22 +776,54 @@ pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
         {
             continue;
         }
-        let Some(mut entries) = read_journal(&path) else {
+        let Some(entries) = read_journal(&path) else {
             continue;
         };
+        for saved in entries.iter().filter(|saved| !saved.session_id.is_empty()) {
+            let newest = last
+                .entry(saved.agent_key())
+                .or_insert_with(|| saved.clone());
+            if newest.updated_ms <= saved.updated_ms {
+                newest.clone_from(saved);
+            }
+        }
+        journals.push((path, entries));
+    }
+    let left = |saved: &Entry| {
+        last.get(&saved.agent_key())
+            .is_some_and(|last| !last.same_conversation(entry))
+    };
+    let alone = !entry.session_id.is_empty()
+        && left(entry)
+        && last[&entry.agent_key()].updated_ms >= entry.updated_ms;
+    let deleting = if alone {
+        apart(entry.clone())
+    } else {
+        entry.clone()
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut removed = deleted(dir)?;
+    removed.retain(|item| item.deleted_ms >= now - MAX_AGE_MS);
+    let mut identities: std::collections::HashSet<_> =
+        removed.iter().map(|item| item.agent.clone()).collect();
+    if identities.insert(deleting.agent_key()) {
+        removed.push(Deleted {
+            agent: deleting.agent_key(),
+            session_id: deleting.session_id.clone(),
+            deleted_ms: now,
+        });
+    }
+    let mut left_by = Vec::new();
+    journals.retain_mut(|(_, entries)| {
         let before = entries.len();
-        let last = entries.last().cloned();
         entries.retain(|saved| {
             // A process left it by `/clear` or `/resume`: that record goes too, or it
             // would pass for a later run. The process stays recorded.
-            let left = last
-                .as_ref()
-                .is_some_and(|last| last.same_process(saved) && !last.same_conversation(entry));
-            if left && saved.same_conversation(entry) && !saved.same_process(entry) {
+            if left(saved) && saved.same_conversation(entry) && !saved.same_process(&deleting) {
                 left_by.push(saved.clone());
                 return false;
             }
-            if saved.same_process(entry)
+            if saved.same_process(&deleting)
                 || (saved.same_conversation(entry) && saved.process_exited())
             {
                 if identities.insert(saved.agent_key()) {
@@ -816,10 +838,8 @@ pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
                 true
             }
         });
-        if entries.len() != before {
-            journals.push((path, entries));
-        }
-    }
+        entries.len() != before
+    });
     save(dir, "deleted", &removed)?;
     lock.0.sync_all()?;
     for (path, entries) in journals {

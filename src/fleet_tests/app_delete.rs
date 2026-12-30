@@ -756,6 +756,61 @@ fn two_deletions_of_the_same_chats_at_once_are_one() {
     );
 }
 
+/// A `/clear` left a chat, and its process ended in the next conversation: deleting that
+/// chat leaves the next one in the history, and what is marked by the process.
+#[test]
+fn deleting_a_chat_left_by_a_clear_keeps_the_conversation_after_it() {
+    let chats: Chats = Arc::default();
+    let (worker, service, _scratch) = with_chats();
+    let (agent, left) = idle_with_a_chat(&worker, &chats, "left");
+    let process = chats.lock().unwrap()[0].1.clone();
+    worker.0.status(&agent, json!({"session_id": "next"}));
+    let next = wait(
+        || "its next conversation listed".into(),
+        || {
+            let listed = worker.call("list_agents", json!({}));
+            let mut agents = listed["agents"].as_array()?.iter();
+            let next = agents.find(|agent| agent["session_id"] == "next")?;
+            next["conversation_key"].as_str().map(str::to_owned)
+        },
+    );
+    agent.kill();
+    let entry = || {
+        let listed = worker.call("list_history", json!({"conversation_key": next}));
+        let entry = listed["entries"].as_array()?.first()?.clone();
+        (entry["exited"] == true).then_some(entry)
+    };
+    wait(|| "the next one in the history as exited".into(), entry);
+    let kept = |change: &dyn Fn(&mut std::collections::BTreeSet<String>)| {
+        worker.0.run(|| {
+            vendetta_agents::agents::kept::update(|kept| {
+                change(kept);
+                Ok(kept.clone())
+            })
+            .unwrap()
+        })
+    };
+    kept(&|kept| {
+        kept.insert(process.clone());
+    });
+
+    thread::scope(|scope| {
+        let asked = json!({"agent": left, "exited": true});
+        let deleting = scope.spawn(|| worker.try_owner("delete_agent", asked));
+        while !deleting.is_finished() {
+            answer_calls(&service, "chats", &chats);
+        }
+        let deleted = deleting.join().unwrap().unwrap();
+        assert_eq!(deleted["deleted"], true, "{deleted}");
+        assert_eq!(deleted["topics"], 1, "{deleted}");
+    });
+    assert_eq!(deletions_of(&service, &left).len(), 1);
+    let listed = worker.call("list_history", json!({"conversation_key": left}));
+    assert_eq!(listed["entries"], json!([]), "{listed}");
+    assert!(entry().is_some(), "the next conversation went too");
+    assert!(kept(&|_| {}).contains(&process));
+}
+
 /// Deletes `alone`, then `twice` two times at once: the second waits for the
 /// first, finds nothing left, and says it is gone.
 fn at_once(
