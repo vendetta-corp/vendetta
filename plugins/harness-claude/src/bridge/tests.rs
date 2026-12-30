@@ -1,50 +1,24 @@
 //! Tests for the Claude harness bridge binary and session tracking.
 
+use super::http::readable;
+use super::side::Host;
+use super::wire::*;
 use super::*;
 use std::collections::VecDeque;
-
-fn executable_fixture(path: &Path) -> Executable {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    fs::write(path, b"test executable").unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
-    let metadata = fs::metadata(path).unwrap();
-    Executable {
-        path: path.into(),
-        dev: metadata.dev(),
-        ino: metadata.ino(),
-    }
-}
-
-#[test]
-fn upgrade_ignores_missing_empty_nonexecutable_and_directory_replacements() {
-    use std::os::unix::fs::PermissionsExt;
-    let directory = tempfile::tempdir().unwrap();
-    let executable = executable_fixture(&directory.path().join("vendetta"));
-    assert!(!executable.replaced());
-    let _old = fs::File::open(&executable.path).unwrap();
-    fs::remove_file(&executable.path).unwrap();
-    assert!(!executable.replaced());
-    fs::create_dir(&executable.path).unwrap();
-    assert!(!executable.replaced());
-    fs::remove_dir(&executable.path).unwrap();
-    fs::write(&executable.path, b"").unwrap();
-    fs::set_permissions(&executable.path, fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(!executable.replaced());
-    fs::write(&executable.path, b"not executable").unwrap();
-    fs::set_permissions(&executable.path, fs::Permissions::from_mode(0o600)).unwrap();
-    assert!(!executable.replaced());
-    let replacement = executable.path.with_extension("new");
-    executable_fixture(&replacement);
-    fs::rename(replacement, &executable.path).unwrap();
-    assert!(executable.replaced());
-}
+use std::io::Read;
+use vendetta_harness::status::{Background, BackgroundKind, HookRecord};
+use vendetta_keeper::wire::*;
+use vendetta_keeper::{
+    BEAT, EXTERNAL_LIMIT, MAX_APPROVALS_BYTES, MAX_FATES, Observed, carried, first_session, working,
+};
+use vendetta_protocol::State;
 
 /// The pid of [`host`]'s Claude, one no process has: the helper reads what runs
 /// under it, and under pid 1 on macOS run other sessions' orphaned shells.
 const CLAUDE: u32 = 999_999_999;
 
-fn host() -> Host {
-    Host {
+fn host() -> Mod {
+    let host = Host {
         first_session: "session".into(),
         identity: Identity {
             provider: "claude".to_string(),
@@ -53,13 +27,8 @@ fn host() -> Host {
             session_id: "session".into(),
         },
         headless: false,
-        seq: 0,
         snapshot: Some(Snapshot {
             question_call: None,
-            v: 1,
-            seq: 1,
-            session_id: "session".into(),
-            cwd: "/tmp".into(),
             state: State::Idle,
             can_submit: true,
             goes_on: false,
@@ -68,11 +37,9 @@ fn host() -> Host {
             question: None,
             todos: None,
             todos_supported: false,
-            tools: Vec::new(),
             shown: Vec::new(),
             subagents: Vec::new(),
             usage: None,
-            effort: None,
             approvals: Vec::new(),
             dialog: None,
             unseen: None,
@@ -101,18 +68,17 @@ fn host() -> Host {
         dialog_ends: VecDeque::new(),
         serving: Default::default(),
         shells: Vec::new(),
-        policy_wait: None,
-        held: None,
-        out: Vec::new(),
-        header: None,
-        switching: None,
-        compacted: None,
-        switches: Default::default(),
+        own: Default::default(),
         choice_ms: None,
         limit_resets: None,
-        reads: super::reads::Reads::new("k".into()),
+        reads: vendetta_keeper::reads::Reads::new("k".into()),
         reads_along: false,
+    };
+    Mod {
+        host,
+        seq: 0,
         reads_told: false,
+        out: Vec::new(),
     }
 }
 #[test]
@@ -126,7 +92,7 @@ fn the_mods_command_list_is_read_only_and_follows_the_session() {
         ]})
         .to_string()
     };
-    let read = |host: &Host| {
+    let read = |host: &Mod| {
         let mut response = host.response();
         let request = External {
             v: 1,
@@ -169,7 +135,7 @@ fn heartbeats_keep_the_activity_time_until_the_state_changes() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
-    let read = |host: &Host| -> HookRecord {
+    let read = |host: &Mod| -> HookRecord {
         serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
     };
     host.persist().unwrap();
@@ -204,10 +170,10 @@ fn background_work_keeps_a_finished_turn_running() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
-    let read = |host: &Host| -> HookRecord {
+    let read = |host: &Mod| -> HookRecord {
         serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
     };
-    let snapshot = |host: &mut Host, background: &str| {
+    let snapshot = |host: &mut Mod, background: &str| {
         let seq = host.seq + 1;
         let body = format!(
             r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"background":{background}}}"#
@@ -288,7 +254,7 @@ fn a_background_shell_that_listens_steadily_serves_and_a_plain_one_works() {
             r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"background":{background}}}"#
         )
     };
-    let read = |host: &Host| -> HookRecord {
+    let read = |host: &Mod| -> HookRecord {
         serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
     };
     // A server new to the helper still works until its listener held a while.
@@ -357,14 +323,14 @@ fn a_background_shell_the_mod_no_longer_names_still_keeps_the_turn_running() {
     let mut host = host();
     host.identity.pid = claude.id();
     host.hook = dir.path().join("claude-native.json");
-    let read = |host: &Host| -> HookRecord {
+    let read = |host: &Mod| -> HookRecord {
         serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
     };
     let deadline = Instant::now() + Duration::from_secs(10);
     while background_shells(claude.id()).is_empty() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
-    let snapshot = |host: &mut Host, background: &str| {
+    let snapshot = |host: &mut Mod, background: &str| {
         let seq = host.seq + 1;
         let body = format!(
             r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"background":{background}}}"#
@@ -418,11 +384,11 @@ fn a_turn_ended_on_the_usage_limit_is_recorded_limited_until_another_starts() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
-    let read = |host: &Host| -> HookRecord {
+    let read = |host: &Mod| -> HookRecord {
         serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
     };
     let resets = chrono::Utc::now() + chrono::Duration::hours(2);
-    let snapshot = |host: &mut Host, state: &str, rest: &str| {
+    let snapshot = |host: &mut Mod, state: &str, rest: &str| {
         let seq = host.seq + 1;
         let body = format!(
             r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"{state}","can_submit":true{rest}}}"#
@@ -543,7 +509,7 @@ fn only_a_mod_that_says_so_keeps_the_ids_it_was_given() {
 #[test]
 fn a_message_is_typed_only_into_an_idle_session() {
     let mut host = host();
-    let typed = |host: &Host, text: &str| {
+    let typed = |host: &Mod, text: &str| {
         let request = json!({"v":1,"identity":host.identity,"op":"type","text":text});
         host.operation(
             serde_json::from_value(request).unwrap(),
@@ -625,7 +591,7 @@ fn an_interrupt_outlasts_the_mods_turn_end_wait() {
 #[test]
 fn interrupt_needs_a_running_turn_without_a_question() {
     let mut host = host();
-    let interrupt_as = |host: &Host, held: bool| {
+    let interrupt_as = |host: &Mod, held: bool| {
         let request = External {
             v: 1,
             identity: host.identity.clone(),
@@ -633,7 +599,7 @@ fn interrupt_needs_a_running_turn_without_a_question() {
         };
         host.operation(request, &mut host.response())
     };
-    let interrupt = |host: &Host| interrupt_as(host, false);
+    let interrupt = |host: &Mod| interrupt_as(host, false);
     assert!(interrupt(&host).is_err(), "idle");
     host.snapshot.as_mut().unwrap().state = State::Running;
     assert_eq!(interrupt(&host).unwrap(), Some(json!({"op":"interrupt"})));
@@ -710,7 +676,7 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     let key = vendetta_harness::edits::key_of("toolu_1");
     assert_eq!(inspected["approvals"][0]["call"], key);
     assert!(inspected["approvals"][1].get("call").is_none());
-    let answer = |host: &Host, approval_id: &str, allow: bool, words: Option<&str>| {
+    let answer = |host: &Mod, approval_id: &str, allow: bool, words: Option<&str>| {
         host.operation(
             External {
                 v: 1,
@@ -725,7 +691,7 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
             &mut host.response(),
         )
     };
-    let approve = |host: &Host, approval_id: &str| answer(host, approval_id, true, None);
+    let approve = |host: &Mod, approval_id: &str| answer(host, approval_id, true, None);
     assert!(approve(&host, &"d".repeat(32)).is_err(), "a stale dialog");
     for id in [&id, &subagents] {
         assert_eq!(
@@ -834,7 +800,7 @@ fn working_subagents_are_served_with_their_calls_shown_whatever_the_state() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
-    let subagents = |host: &Host| {
+    let subagents = |host: &Mod| {
         let request = External {
             v: 1,
             identity: host.identity.clone(),
@@ -886,7 +852,7 @@ fn subagent_calls_are_served_as_shown_lines_without_their_input() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
-    let tools = |host: &Host| {
+    let tools = |host: &Mod| {
         let request = External {
             v: 1,
             identity: host.identity.clone(),
@@ -900,10 +866,6 @@ fn subagent_calls_are_served_as_shown_lines_without_their_input() {
     assert_eq!(
         tools(&host),
         json!([{"name":"Bash","detail":"cargo test"},{"name":"Read","detail":"/tmp/notes.md"}])
-    );
-    assert!(
-        host.snapshot.as_ref().unwrap().tools.is_empty(),
-        "inputs are dropped"
     );
     host.control("/state", br#"{"v":1,"seq":3,"session_id":"session","cwd":"/tmp","state":"running","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[{"tool":"Bash","input":{"command":"cargo test"},"done":true}]}"#).unwrap();
     assert_eq!(
@@ -932,7 +894,7 @@ fn usage_is_served_with_the_claude_configuration_it_counts_for() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
-    let usage = |host: &Host| {
+    let usage = |host: &Mod| {
         let request = External {
             v: 1,
             identity: host.identity.clone(),
@@ -995,7 +957,7 @@ fn a_switched_models_effort_is_what_claudes_header_says_or_its_default() {
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
     let mut seq = 1;
-    let mut say = |host: &mut Host, effort: Value| {
+    let mut say = |host: &mut Mod, effort: Value| {
         seq += 1;
         let state = json!({"v":1,"seq":seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"effort":effort});
         host.control("/state", &serde_json::to_vec(&state).unwrap())
@@ -1003,12 +965,8 @@ fn a_switched_models_effort_is_what_claudes_header_says_or_its_default() {
     };
     let mut runs = |header: Value| {
         say(&mut host, header);
-        let running = host
-            .snapshot
-            .as_ref()?
-            .effort
-            .as_ref()?
-            .running(Some(dir.path()));
+        host.snapshot.as_ref()?;
+        let running = host.own.effort.as_ref()?.running(Some(dir.path()));
         Some((running.model, running.effort))
     };
     let on = |model: &str, effort: Option<&str>| Some((model.into(), effort.map(Into::into)));
@@ -1068,7 +1026,7 @@ fn a_switched_models_effort_is_what_claudes_header_says_or_its_default() {
     assert_eq!(runs(json!({"model":""})), None);
 
     say(&mut host, json!({"model":"Fable 5.1","level":"low"}));
-    let running = |host: &Host| {
+    let running = |host: &Mod| {
         let request = External {
             v: 1,
             identity: host.identity.clone(),
@@ -1085,7 +1043,7 @@ fn a_switched_models_effort_is_what_claudes_header_says_or_its_default() {
 /// A helper of the session `session`, and the transcript its switches are read from.
 struct Switched {
     dir: tempfile::TempDir,
-    host: Host,
+    host: Mod,
     seq: u64,
 }
 impl Switched {
@@ -1113,7 +1071,7 @@ impl Switched {
         self.host
             .control("/state", &serde_json::to_vec(&state).unwrap())
             .unwrap();
-        self.host.switches.transcript = Some(self.dir.path().join("session.jsonl"));
+        self.host.own.switches.transcript = Some(self.dir.path().join("session.jsonl"));
     }
     fn told(&self) -> Option<i64> {
         serde_json::from_slice::<HookRecord>(&fs::read(&self.host.hook).unwrap())
@@ -1122,7 +1080,7 @@ impl Switched {
     }
     /// What the record tells after the next look.
     fn look(&mut self) -> Option<i64> {
-        if let Some(switching) = &mut self.host.switching {
+        if let Some(switching) = &mut self.host.own.switching {
             switching.look = Instant::now();
         }
         self.host.settle_switch().unwrap();
@@ -1130,7 +1088,7 @@ impl Switched {
     }
     /// The same once it waits no longer.
     fn wait_out(&mut self) -> Option<i64> {
-        self.host.switching.as_mut().unwrap().until = Instant::now();
+        self.host.own.switching.as_mut().unwrap().until = Instant::now();
         self.look()
     }
 }
@@ -1149,7 +1107,7 @@ fn a_switch_is_told_once_the_transcript_names_it() {
     assert_eq!(s.look(), None, "not in the transcript yet");
     s.output("Set model to `Sonnet 5.6`", 0);
     let first = s.look().unwrap();
-    assert!(s.host.switching.is_none());
+    assert!(s.host.own.switching.is_none());
 
     // An earlier line of the same kind is not this one.
     s.output("Set effort level to high (this session only)", 0);
@@ -1204,14 +1162,14 @@ fn a_line_that_comes_late_is_told_again() {
     s.output("Set model to `Sonnet 5.6`", 0);
     let second = s.look();
     assert!(second > first, "agent_info has it only now");
-    assert!(s.host.switching.is_none());
+    assert!(s.host.own.switching.is_none());
 
     // One that never comes is looked for no longer than that.
     s.header(json!({"model":"Haiku 4.5","unknown":true}));
     let third = s.wait_out();
     assert!(third > second);
     assert_eq!(s.wait_out(), third);
-    assert!(s.host.switching.is_none());
+    assert!(s.host.own.switching.is_none());
 }
 #[test]
 fn a_model_and_effort_switched_together_are_told_at_once() {
@@ -1224,7 +1182,7 @@ fn a_model_and_effort_switched_together_are_told_at_once() {
     s.header(json!({"model":"Sonnet 5.6","level":"max"}));
     let first = s.look();
     assert!(first > before);
-    assert!(s.host.switching.is_none());
+    assert!(s.host.own.switching.is_none());
 
     // The header names each in turn, before either line is there: one change.
     s.header(json!({"model":"Opus 5.6","level":"max"}));
@@ -1251,7 +1209,7 @@ fn a_new_helper_tells_only_of_a_switch_the_last_one_did_not() {
     let replace = |s: &mut Switched| {
         let mut next = host();
         next.hook = s.host.hook.with_extension("next.json");
-        next.observed = carried(&[(s.host.hook.clone(), true)], CLAUDE, "1");
+        next.observed = carried(&[(s.host.hook.clone(), true)], ID, CLAUDE, "1");
         next.choice_ms = next.observed.as_ref().and_then(|was| was.choice_ms);
         s.host = next;
         next_ms();
@@ -1260,7 +1218,7 @@ fn a_new_helper_tells_only_of_a_switch_the_last_one_did_not() {
     s.header(json!({"model":"Sonnet 5.6","level":"low"}));
     assert_eq!(s.look(), told);
     assert_eq!(s.wait_out(), told, "nothing changed");
-    assert!(s.host.switching.is_none());
+    assert!(s.host.own.switching.is_none());
 
     // Switched as no helper ran.
     replace(&mut s);
@@ -1304,7 +1262,7 @@ fn a_compaction_is_told_from_its_start_to_its_end() {
     // A deploy replaces the helper.
     let mut next = host();
     next.hook = s.host.hook.with_extension("next.json");
-    next.observed = carried(&[(s.host.hook.clone(), true)], CLAUDE, "1");
+    next.observed = carried(&[(s.host.hook.clone(), true)], ID, CLAUDE, "1");
     s.host = next;
     assert_eq!(report(&mut s, "session", true), since);
     assert_eq!(report(&mut s, "session", false), None);
@@ -1321,10 +1279,10 @@ fn a_compactions_end_is_told_once_the_transcript_has_it() {
         s.host
             .control("/state", &serde_json::to_vec(&state).unwrap())
             .unwrap();
-        s.host.switches.transcript = Some(s.dir.path().join("session.jsonl"));
+        s.host.own.switches.transcript = Some(s.dir.path().join("session.jsonl"));
     };
     let look = |s: &mut Switched| {
-        s.host.compacted.as_mut().unwrap().look = Instant::now();
+        s.host.own.compacted.as_mut().unwrap().look = Instant::now();
         s.look()
     };
     let boundary = |s: &Switched, ago: i64| {
@@ -1339,23 +1297,23 @@ fn a_compactions_end_is_told_once_the_transcript_has_it() {
     };
     boundary(&s, 60_000);
     say(&mut s, false);
-    assert!(s.host.compacted.is_none());
+    assert!(s.host.own.compacted.is_none());
     say(&mut s, true);
     say(&mut s, false);
     assert_eq!(look(&mut s), None, "only an earlier one's line is there");
     boundary(&s, 0);
     let first = look(&mut s);
     assert!(first.is_some());
-    assert!(s.host.compacted.is_none());
+    assert!(s.host.own.compacted.is_none());
 
     // One that failed writes nothing: told all the same, once.
     next_ms();
     say(&mut s, true);
     say(&mut s, false);
     assert_eq!(look(&mut s), first);
-    s.host.compacted.as_mut().unwrap().until = Instant::now();
+    s.host.own.compacted.as_mut().unwrap().until = Instant::now();
     assert!(look(&mut s) > first);
-    assert!(s.host.compacted.is_none());
+    assert!(s.host.own.compacted.is_none());
 }
 /// Without `CLAUDE_CONFIG_DIR`, Claude keeps its transcripts in the home folder.
 #[test]
@@ -1388,10 +1346,7 @@ fn a_transcript_is_found_in_the_home_folder_and_where_the_config_is_set() {
     let found = |path: Option<PathBuf>| path.map(|path| fs::canonicalize(path).unwrap());
     assert_eq!(found(super::wire::transcript(id)), Some(usual.clone()));
     // So a prompt sent mid-turn is looked for in Claude's queue there too.
-    assert_eq!(
-        found(Queued::new(id).map(|queued| queued.path)),
-        Some(usual)
-    );
+    assert_eq!(found(queued(id).map(|queued| queued.path)), Some(usual));
     // SAFETY: as above.
     unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", home.path().join("set")) };
     assert_eq!(found(super::wire::transcript(id)), Some(set));
@@ -1430,12 +1385,6 @@ fn malformed_state_is_atomic() {
     assert_eq!(host.identity.session_id, "session");
     assert_eq!(host.seq, 0);
     assert!(host.ready());
-}
-#[test]
-fn bounded_lines_reject_truncation_and_overflow() {
-    assert!(read_line(&mut &b"1234\n"[..], 4).is_err());
-    assert!(read_line(&mut &b"123"[..], 4).is_err());
-    assert_eq!(read_line(&mut &b"123\n"[..], 4).unwrap(), b"123");
 }
 #[test]
 fn http_rejects_ambiguous_framing() {
@@ -1508,7 +1457,7 @@ fn a_command_waiting_on_a_terminal_dialog_is_told_and_inspected_as_one() {
     assert_eq!(reply["ok"], false);
     assert_eq!(reply["rejected"], false);
     assert_eq!(reply["error"], "terminal_prompt");
-    let inspect = |host: &Host| {
+    let inspect = |host: &Mod| {
         let mut response = host.response();
         let request = External {
             v: 1,
@@ -1634,7 +1583,7 @@ fn an_accepted_prompt_names_its_fate_which_the_mod_reports_later() {
     use std::io::BufRead;
     let id = "0123456789abcdef0123456789abcdef";
     let mut host = host();
-    let receipt = |host: &mut Host, id: &str, submit: bool| {
+    let receipt = |host: &mut Mod, id: &str, submit: bool| {
         let (stream, client) = UnixStream::pair().unwrap();
         host.pending = Some(Pending {
             id: id.into(),
@@ -1668,7 +1617,7 @@ fn an_accepted_prompt_names_its_fate_which_the_mod_reports_later() {
         (&answered["prompt"], &answered["delivery"]),
         (&Value::Null, &Value::Null)
     );
-    let fates = |host: &Host| {
+    let fates = |host: &Mod| {
         let request = External {
             v: 1,
             identity: host.identity.clone(),
@@ -1744,7 +1693,7 @@ fn the_worker_names_a_prompt_and_reads_which_row_it_is() {
     for refused in [stored("ABC", "row"), stored(id, ""), other] {
         assert!(host.control("/row", refused.as_bytes()).is_err());
     }
-    let rows = |host: &Host| {
+    let rows = |host: &Mod| {
         let request = json!({"v":1,"identity":host.identity,"op":"inspect"});
         let mut response = host.response();
         host.operation(serde_json::from_value(request).unwrap(), &mut response)
@@ -1777,7 +1726,7 @@ fn a_dialog_the_mod_saw_answered_is_told_once_and_the_oldest_go() {
         host.control("/decision", ended("a", "session").as_bytes())
             .unwrap();
     }
-    let told = |host: &Host| {
+    let told = |host: &Mod| {
         let request = json!({"v":1,"identity":host.identity,"op":"inspect"});
         let mut response = host.response();
         host.operation(serde_json::from_value(request).unwrap(), &mut response)
@@ -1839,168 +1788,26 @@ fn stale_identity_and_sequence_do_not_mutate() {
     assert!(host.pending.is_none());
     assert!(host.ready());
 }
-#[test]
-fn deadline_reader_bounds_silent_peer() {
-    let (_client, mut server) = UnixStream::pair().unwrap();
-    let mut reader = DeadlineReader {
-        reader: &mut server,
-        deadline: Instant::now() - Duration::from_millis(1),
-    };
-    assert_eq!(
-        reader.read(&mut [0]).unwrap_err().kind(),
-        std::io::ErrorKind::TimedOut
-    );
-}
+/// A folder of its own, and a socket in it.
 struct SocketFixture {
+    _folder: tempfile::TempDir,
     directory: PathBuf,
-    path: PathBuf,
-    owner: SocketOwner,
     listener: Option<UnixListener>,
 }
 impl SocketFixture {
     fn new() -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("vendetta-bridge-test-{}", nonce().unwrap()));
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&directory)
-            .unwrap();
-        let path = directory.join("test.sock");
-        let listener = UnixListener::bind(&path).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        let meta = fs::symlink_metadata(&path).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let directory = folder.path().to_owned();
+        let listener = UnixListener::bind(directory.join("test.sock")).unwrap();
         Self {
+            _folder: folder,
             directory,
-            path,
-            owner: SocketOwner {
-                root: 42,
-                root_start: "77".into(),
-                helper: u32::MAX,
-                helper_start: "1".into(),
-                uid: uid(),
-                dev: meta.dev(),
-                ino: meta.ino(),
-            },
             listener: Some(listener),
         }
     }
-    fn provenance(&self) {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(self.path.with_extension("owner"))
-            .unwrap();
-        serde_json::to_writer(&mut file, &self.owner).unwrap();
+    fn path(&self) -> PathBuf {
+        self.directory.join("test.sock")
     }
-}
-impl Drop for SocketFixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.directory);
-    }
-}
-#[test]
-fn recovery_requires_dead_lifetime_and_refused_socket() {
-    let mut fixture = SocketFixture::new();
-    fixture.provenance();
-    assert!(reclaim_socket(&fixture.path, 42, "77").is_err());
-    assert!(fixture.path.exists());
-    fixture.listener.take();
-    // A fork elsewhere in the test binary can hold the listener until it execs.
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while reclaim_socket(&fixture.path, 42, "77").is_err() {
-        assert!(
-            Instant::now() < deadline,
-            "The closed socket was never reclaimed"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(!fixture.path.exists());
-    assert!(!fixture.path.with_extension("owner").exists());
-}
-#[test]
-fn recovery_rejects_live_helpers_and_replaced_inodes() {
-    let mut fixture = SocketFixture::new();
-    fixture.owner.helper = std::process::id();
-    fixture.owner.helper_start = vendetta_protocol_rt::process::process_start(std::process::id());
-    fixture.provenance();
-    fixture.listener.take();
-    assert!(reclaim_socket(&fixture.path, 42, "77").is_err());
-    assert!(fixture.path.exists());
-    let mut replacement = SocketFixture::new();
-    replacement.owner.ino = replacement.owner.ino.wrapping_add(1);
-    replacement.provenance();
-    replacement.listener.take();
-    assert!(reclaim_socket(&replacement.path, 42, "77").is_err());
-    assert!(replacement.path.exists());
-}
-#[test]
-fn a_new_helper_retires_the_live_one_a_reloaded_mod_left() {
-    // This test process stands for the Claude root; its child for the helper
-    // the Mod before the reload started, still running.
-    let root = std::process::id();
-    let root_start = vendetta_protocol_rt::process::process_start(root);
-    let mut earlier = std::process::Command::new("sleep")
-        .arg("30")
-        .spawn()
-        .unwrap();
-    let mut fixture = SocketFixture::new();
-    fixture.owner.root = root;
-    fixture.owner.root_start = root_start.clone();
-    fixture.owner.helper = earlier.id();
-    fixture.owner.helper_start = vendetta_protocol_rt::process::process_start(earlier.id());
-    fixture.provenance();
-    fixture.listener.take();
-    let reclaimed = reclaim_socket(&fixture.path, root, &root_start);
-    let status = earlier.wait().unwrap();
-    reclaimed.unwrap();
-    assert_eq!(
-        std::os::unix::process::ExitStatusExt::signal(&status),
-        Some(libc::SIGTERM)
-    );
-    assert!(!fixture.path.exists());
-    assert!(!fixture.path.with_extension("owner").exists());
-}
-#[test]
-fn a_live_owner_that_is_not_the_roots_child_is_left_running() {
-    let mut other = std::process::Command::new("sleep")
-        .arg("30")
-        .spawn()
-        .unwrap();
-    let mut fixture = SocketFixture::new();
-    // Root 42 is not this test's child's parent.
-    fixture.owner.helper = other.id();
-    fixture.owner.helper_start = vendetta_protocol_rt::process::process_start(other.id());
-    fixture.provenance();
-    fixture.listener.take();
-    let reclaimed = reclaim_socket(&fixture.path, 42, "77");
-    let running = other.try_wait().unwrap().is_none();
-    other.kill().unwrap();
-    other.wait().unwrap();
-    assert!(reclaimed.is_err());
-    assert!(running);
-    assert!(fixture.path.exists());
-}
-#[test]
-fn recovery_rejects_wrong_root_unknown_owner_and_symlinks() {
-    let mut fixture = SocketFixture::new();
-    fixture.listener.take();
-    assert!(reclaim_socket(&fixture.path, 42, "77").is_err());
-    fixture.provenance();
-    assert!(reclaim_socket(&fixture.path, 43, "77").is_err());
-    assert!(reclaim_socket(&fixture.path, 42, "78").is_err());
-    fs::remove_file(fixture.path.with_extension("owner")).unwrap();
-    std::os::unix::fs::symlink("/dev/null", fixture.path.with_extension("owner")).unwrap();
-    assert!(reclaim_socket(&fixture.path, 42, "77").is_err());
-    assert!(fixture.path.exists());
-}
-#[test]
-fn helper_lifetime_distinguishes_pid_reuse_without_assuming_death() {
-    let pid = std::process::id();
-    let start = vendetta_protocol_rt::process::process_start(pid);
-    assert!(!lifetime_gone(pid, &start).unwrap());
-    assert!(lifetime_gone(pid, "0").unwrap());
-    assert!(lifetime_gone(pid, "").is_err());
 }
 #[test]
 fn poll_never_dispatches_an_expired_queued_command() {
@@ -2090,14 +1897,14 @@ fn a_held_poll_keeps_the_mod_fresh_and_ends_as_a_command_comes_without_it() {
     assert!(!host.fresh());
     host.hold(Asked::Http(stream), &polls(false, false));
     host.release();
-    assert!(host.fresh() && host.held.is_some());
+    assert!(host.fresh() && host.own.held.is_some());
     assert!(answered(&mut mod_end).is_none());
     host.pending = Some(waiting());
     host.release();
     let reply = answered(&mut mod_end).unwrap();
     assert!(reply["command"].is_null() && reply["again"] == true);
     // A Mod that never asks again took nothing: the command settles rejected.
-    assert!(!host.pending.as_ref().unwrap().dispatched && host.held.is_none());
+    assert!(!host.pending.as_ref().unwrap().dispatched && host.own.held.is_none());
     // It was there until now: its next poll has the usual time to come.
     assert!(host.fresh());
     host.healthy = Some(Instant::now() - FRESH);
@@ -2108,7 +1915,7 @@ fn a_held_poll_ends_with_its_time_its_session_its_connection_or_a_suspended_clau
     let mut host = host();
     let (stream, mut mod_end) = UnixStream::pair().unwrap();
     host.hold(Asked::Http(stream), &polls(false, false));
-    host.held.as_mut().unwrap().since = Instant::now() - HOLD;
+    host.own.held.as_mut().unwrap().since = Instant::now() - HOLD;
     host.release();
     let reply = answered(&mut mod_end).unwrap();
     assert!(reply["command"].is_null() && reply["again"] == true);
@@ -2122,7 +1929,7 @@ fn a_held_poll_ends_with_its_time_its_session_its_connection_or_a_suspended_clau
     let (stream, mut mod_end) = UnixStream::pair().unwrap();
     host.hold(Asked::Http(stream), &polls(false, false));
     host.suspended();
-    assert!(host.held.is_none() && host.fresh());
+    assert!(host.own.held.is_none() && host.fresh());
     assert_eq!(mod_end.read(&mut [0]).unwrap(), 0);
     // One already gone moves nothing: the time since runs on.
     host.healthy = Some(Instant::now() - FRESH);
@@ -2135,16 +1942,16 @@ fn a_held_poll_ends_with_its_time_its_session_its_connection_or_a_suspended_clau
     drop(mod_end);
     host.pending = Some(waiting());
     host.release();
-    assert!(host.held.is_none() && host.fresh());
+    assert!(host.own.held.is_none() && host.fresh());
     assert!(!host.pending.as_ref().unwrap().dispatched);
 }
 #[test]
 fn an_idle_sessions_poll_is_held_longer_if_its_mod_says_it_may_be_and_no_longer_once_it_runs() {
     let mut host = host();
-    let open_after = |host: &mut Host, long, time| {
+    let open_after = |host: &mut Mod, long, time| {
         let (stream, mut mod_end) = UnixStream::pair().unwrap();
         host.hold(Asked::Http(stream), &polls(long, false));
-        host.held.as_mut().unwrap().since = Instant::now() - time;
+        host.own.held.as_mut().unwrap().since = Instant::now() - time;
         host.release();
         answered(&mut mod_end).is_none()
     };
@@ -2175,7 +1982,7 @@ fn a_poll_for_the_turn_alone_ends_with_it_and_is_not_held_before_the_next() {
     host.release();
     let reply = answered(&mut mod_end).unwrap();
     assert!(reply["command"].is_null() && reply["again"].is_null());
-    assert!(host.fresh() && host.held.is_none());
+    assert!(host.fresh() && host.own.held.is_none());
 }
 /// A turn may be over in the Mod while this helper still reads it running: the
 /// command then runs at once there, and outlasts what a prompt is given.
@@ -2267,114 +2074,10 @@ fn expired_busy_submit_is_accepted_only_by_one_new_native_enqueue_row() {
     }
 }
 #[test]
-fn recovery_removes_proven_stale_orphan_and_allows_rebind() {
-    let mut fixture = SocketFixture::new();
-    fixture.provenance();
-    fixture.listener.take();
-    fs::remove_file(&fixture.path).unwrap();
-    let socket = Socket::bind(
-        fixture.path.clone(),
-        42,
-        "77",
-        &vendetta_protocol_rt::process::process_start(std::process::id()),
-    )
-    .unwrap();
-    assert!(socket.path.exists());
-    assert!(socket.path.with_extension("owner").exists());
-    drop(socket);
-    assert!(!fixture.path.exists());
-    assert!(!fixture.path.with_extension("owner").exists());
-}
-#[test]
-fn orphan_recovery_preserves_live_unknown_and_wrong_root_provenance() {
-    let mut live = SocketFixture::new();
-    live.owner.helper = std::process::id();
-    live.owner.helper_start = vendetta_protocol_rt::process::process_start(std::process::id());
-    live.provenance();
-    live.listener.take();
-    fs::remove_file(&live.path).unwrap();
-    assert!(reclaim_socket(&live.path, 42, "77").is_err());
-    assert!(live.path.with_extension("owner").exists());
-    let mut stale = SocketFixture::new();
-    stale.provenance();
-    stale.listener.take();
-    fs::remove_file(&stale.path).unwrap();
-    assert!(reclaim_socket(&stale.path, 43, "77").is_err());
-    assert!(stale.path.with_extension("owner").exists());
-    fs::remove_file(stale.path.with_extension("owner")).unwrap();
-    std::os::unix::fs::symlink(
-        stale.directory.join("missing"),
-        stale.path.with_extension("owner"),
-    )
-    .unwrap();
-    assert!(reclaim_socket(&stale.path, 42, "77").is_err());
-    assert!(
-        fs::symlink_metadata(stale.path.with_extension("owner"))
-            .unwrap()
-            .file_type()
-            .is_symlink()
-    );
-}
-/// Claude kills a helper with the Mod it unloads, at any moment: what it had begun to bind once
-/// kept every later one of that Claude from starting.
-#[test]
-fn what_a_helper_killed_as_it_binds_leaves_stops_no_later_one() {
-    let whole = br#"{"root":42,"root_start":"77","helper":15543,"helper_start":"17985"#;
-    for note in [None, Some(&whole[..0]), Some(&whole[..])] {
-        for socket in [true, false] {
-            if note.is_none() && !socket {
-                continue;
-            }
-            let mut fixture = SocketFixture::new();
-            let owner = fixture.path.with_extension("owner");
-            if let Some(note) = note {
-                fs::write(&owner, note).unwrap();
-                fs::set_permissions(&owner, fs::Permissions::from_mode(0o600)).unwrap();
-            }
-            if !socket {
-                fs::remove_file(&fixture.path).unwrap();
-            }
-            let bind = || Socket::bind(fixture.path.clone(), 42, "77", "9");
-            // Just made, it may be another's that still starts; so may one that takes connections.
-            assert!(bind().is_err());
-            for path in [&owner, &fixture.path] {
-                if path.exists() {
-                    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-                    let old = [libc::timeval {
-                        tv_sec: 1_000_000_000,
-                        tv_usec: 0,
-                    }; 2];
-                    // SAFETY: a path that ends in a zero, and two times.
-                    assert_eq!(unsafe { libc::utimes(path.as_ptr(), old.as_ptr()) }, 0);
-                }
-            }
-            if socket {
-                assert!(bind().is_err() && fixture.path.exists());
-            }
-            drop(fixture.listener.take());
-            // Closed, macOS takes a moment to refuse its connections.
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let bound = loop {
-                match Socket::bind(fixture.path.clone(), 42, "77", "9") {
-                    Ok(bound) => break bound,
-                    Err(error) => assert!(Instant::now() < deadline, "{error}"),
-                }
-                std::thread::yield_now();
-            };
-            let note: SocketOwner = serde_json::from_slice(&fs::read(&owner).unwrap()).unwrap();
-            assert_eq!((note.root, note.ino), (42, bound.ino));
-            // Nothing else stays beside them.
-            assert_eq!(fs::read_dir(&fixture.directory).unwrap().count(), 2);
-            drop(bound);
-            assert_eq!(fs::read_dir(&fixture.directory).unwrap().count(), 0);
-        }
-    }
-}
-#[test]
 fn listener_wait_wakes_for_either_endpoint() {
     let control = SocketFixture::new();
     let external = SocketFixture::new();
-    for path in [&control.path, &external.path] {
+    for path in [&control.path(), &external.path()] {
         let _connection = UnixStream::connect(path).unwrap();
         wait_listeners(
             control.listener.as_ref().unwrap(),
@@ -2384,7 +2087,7 @@ fn listener_wait_wakes_for_either_endpoint() {
             Instant::now() + Duration::from_secs(1),
         )
         .unwrap();
-        if path == &control.path {
+        if path == &control.path() {
             control.listener.as_ref().unwrap().accept().unwrap();
         } else {
             external.listener.as_ref().unwrap().accept().unwrap();
@@ -2420,7 +2123,7 @@ fn listener_deadline_tracks_pending_and_freshness_before_health() {
         &polls(false, false),
     );
     assert_eq!(wake_deadline(&host, health), health);
-    let end = host.held.as_ref().unwrap().since + HOLD;
+    let end = host.own.held.as_ref().unwrap().since + HOLD;
     assert_eq!(wake_deadline(&host, end + FRESH), end);
 }
 #[test]
@@ -2453,23 +2156,6 @@ fn helper_shutdown_preserves_uncertain_effects_and_rejects_queued_work() {
         assert_ne!(receipt["submitted"], true);
     }
 }
-/// Waits until a closed socket refuses connections: a fork elsewhere in
-/// the test binary can hold its listener until it execs.
-fn closed(path: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let refused = std::os::unix::net::UnixStream::connect(path)
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused);
-        if refused {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "The closed socket kept accepting"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
 
 /// Until the millisecond clock the records carry moves on, so two writes
 /// fall in different milliseconds.
@@ -2480,63 +2166,6 @@ fn next_ms() {
     }
 }
 
-fn companion_fixture(helper_matches: bool) -> (SocketFixture, PathBuf) {
-    let mut fixture = SocketFixture::new();
-    let external = fixture.directory.join("claude-42-77.sock");
-    fs::rename(&fixture.path, &external).unwrap();
-    fixture.path = external;
-    fixture.provenance();
-    fixture.listener.take();
-    closed(&fixture.path);
-    let control = fixture.directory.join(format!(
-        "claude-control-{}-{}.sock",
-        fixture.owner.helper, fixture.owner.helper_start
-    ));
-    let listener = UnixListener::bind(&control).unwrap();
-    fs::set_permissions(&control, fs::Permissions::from_mode(0o600)).unwrap();
-    let metadata = fs::symlink_metadata(&control).unwrap();
-    let owner = SocketOwner {
-        root: 42,
-        root_start: "77".into(),
-        helper: if helper_matches {
-            fixture.owner.helper
-        } else {
-            std::process::id()
-        },
-        helper_start: fixture.owner.helper_start.clone(),
-        uid: uid(),
-        dev: metadata.dev(),
-        ino: metadata.ino(),
-    };
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(control.with_extension("owner"))
-        .unwrap();
-    serde_json::to_writer(&mut file, &owner).unwrap();
-    drop(listener);
-    closed(&control);
-    (fixture, control)
-}
-#[test]
-fn external_recovery_reclaims_exact_dead_control_companion() {
-    let (fixture, control) = companion_fixture(true);
-    reclaim_socket(&fixture.path, 42, "77").unwrap();
-    assert!(!fixture.path.exists());
-    assert!(!fixture.path.with_extension("owner").exists());
-    assert!(!control.exists());
-    assert!(!control.with_extension("owner").exists());
-}
-#[test]
-fn companion_replacement_is_preserved_with_external_provenance() {
-    let (fixture, control) = companion_fixture(false);
-    assert!(reclaim_socket(&fixture.path, 42, "77").is_err());
-    assert!(fixture.path.exists());
-    assert!(fixture.path.with_extension("owner").exists());
-    assert!(control.exists());
-    assert!(control.with_extension("owner").exists());
-}
 /// A Claude's one record names its first session after `/clear` too, over a
 /// helper restart: a link made before it had a session is never the second's.
 #[test]
@@ -2551,8 +2180,8 @@ fn a_record_keeps_the_first_session_past_a_clear_and_the_next_helper() {
     assert_eq!(Vec::from_iter(sessions), ["replacement", "session"]);
     assert!(native::sessions_of(dir.path(), ID, CLAUDE, "2").is_empty());
     let next = dir.path().join(format!("{prefix}4000002-1.json"));
-    let prior = earlier(dir.path(), CLAUDE, "1", &next);
-    let first = first_session(&prior, CLAUDE, "1");
+    let prior = earlier(dir.path(), ID, CLAUDE, "1", &next);
+    let first = first_session(&prior, ID, CLAUDE, "1");
     assert_eq!(first.as_deref(), Some("session"));
 }
 #[test]
@@ -2560,7 +2189,7 @@ fn unknown_keeps_the_last_known_time_and_state() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
-    let read = |host: &Host| -> NativeRecord {
+    let read = |host: &Mod| -> NativeRecord {
         serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
     };
     host.persist().unwrap();
@@ -2586,7 +2215,7 @@ fn work_a_silent_mod_last_named_is_kept_for_its_session_and_by_the_next_helper()
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native-999999999-1-4000004-1.json");
-    let read = |host: &Host| -> NativeRecord {
+    let read = |host: &Mod| -> NativeRecord {
         serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
     };
     let named = |record: &NativeRecord| -> Vec<String> {
@@ -2618,7 +2247,7 @@ fn work_a_silent_mod_last_named_is_kept_for_its_session_and_by_the_next_helper()
     let mut next = self::host();
     next.hook = dir.path().join("claude-native-999999999-1-4000005-1.json");
     next.invalidate();
-    next.working = working(&prior, CLAUDE, "1");
+    next.working = working(&prior, ID, CLAUDE, "1");
     next.persist().unwrap();
     assert_eq!(named(&read(&next)), ["sub"]);
 
@@ -2637,7 +2266,7 @@ fn work_a_silent_mod_last_named_is_kept_for_its_session_and_by_the_next_helper()
 }
 
 fn host_snapshot() -> Option<Snapshot> {
-    host().snapshot
+    host().host.snapshot
 }
 
 #[test]
@@ -2668,9 +2297,9 @@ fn a_new_helper_carries_its_roots_last_known_time_and_prunes_gone_helpers() {
 
     let mut host = host();
     host.hook = dir.path().join("claude-native-999999999-1-1-1.json");
-    let records = earlier_records(dir.path(), ID, CLAUDE, "1", &host.hook);
+    let records = vendetta_keeper::earlier(dir.path(), ID, CLAUDE, "1", &host.hook);
     assert_eq!(records.len(), 2);
-    host.observed = carried(&records, CLAUDE, "1");
+    host.observed = carried(&records, ID, CLAUDE, "1");
     next_ms();
     host.persist().unwrap();
     let record: NativeRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
@@ -2682,7 +2311,6 @@ fn a_new_helper_carries_its_roots_last_known_time_and_prunes_gone_helpers() {
     assert!(other.exists());
     // Another session is activity.
     host.identity.session_id = "replacement".into();
-    host.snapshot.as_mut().unwrap().session_id = "replacement".into();
     host.persist().unwrap();
     let record: NativeRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
     assert!(record.hook.updated_ms > at);
@@ -2702,9 +2330,9 @@ fn a_login_written_after_the_process_started_is_renewed() {
 #[test]
 fn a_snapshot_reads_a_refused_login_and_an_older_mod_without_one() {
     let base = r#"{"v":1,"seq":1,"session_id":"s","cwd":"/","state":"idle","can_submit":true}"#;
-    assert!(!Snapshot::read(base.as_bytes()).unwrap().auth_failed);
+    assert!(!Sent::read(base.as_bytes()).unwrap().snapshot.auth_failed);
     let failed = base.replace("\"v\":1", "\"auth_failed\":true,\"v\":1");
-    assert!(Snapshot::read(failed.as_bytes()).unwrap().auth_failed);
+    assert!(Sent::read(failed.as_bytes()).unwrap().snapshot.auth_failed);
 }
 
 #[test]
@@ -2731,7 +2359,7 @@ fn a_dialog_claude_opens_in_place_of_another_is_activity_and_the_same_one_is_not
             id.to_string().repeat(32)
         )
     };
-    let updated = |host: &Host| -> i64 {
+    let updated = |host: &Mod| -> i64 {
         serde_json::from_slice::<NativeRecord>(&fs::read(&host.hook).unwrap())
             .unwrap()
             .hook
@@ -2832,11 +2460,11 @@ fn an_agent_whose_mod_waits_on_the_policy_says_so_until_the_mod_reports() {
     host.identity.pid = parent(std::process::id()).unwrap();
     host.healthy = None;
     host.persist().unwrap();
-    let record = |host: &Host| -> NativeRecord {
+    let record = |host: &Mod| -> NativeRecord {
         serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
     };
     assert!(!record(&host).hook.policy_wait);
-    let note = |host: &mut Host, identity: &Identity| {
+    let note = |host: &mut Mod, identity: &Identity| {
         let (stream, mut client) = UnixStream::pair().unwrap();
         let request = json!({"v": 1, "op": "policy_wait", "identity": identity});
         writeln!(client, "{request}").unwrap();
@@ -2850,7 +2478,7 @@ fn an_agent_whose_mod_waits_on_the_policy_says_so_until_the_mod_reports() {
     let mut other = host.identity.clone();
     other.pid = 1;
     assert!(note(&mut host, &other).is_err());
-    assert!(host.policy_wait.is_none());
+    assert!(host.own.policy_wait.is_none());
 
     let identity = host.identity.clone();
     let reply: Value = serde_json::from_str(&note(&mut host, &identity).unwrap()).unwrap();
@@ -2860,18 +2488,18 @@ fn an_agent_whose_mod_waits_on_the_policy_says_so_until_the_mod_reports() {
     assert_eq!(shown.detail, "claude-native-unknown");
 
     // A wait told long ago is no longer shown.
-    host.policy_wait = Some(Instant::now() - POLICY_WAIT_FOR);
+    host.own.policy_wait = Some(Instant::now() - POLICY_WAIT_FOR);
     host.persist().unwrap();
     assert!(!record(&host).hook.policy_wait);
 
     // The Mod's next state: its posts reach the helper, the wait is over.
-    host.policy_wait = Some(Instant::now());
+    host.own.policy_wait = Some(Instant::now());
     let seq = host.seq + 1;
     let body = format!(
         r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true}}"#
     );
     host.control("/state", body.as_bytes()).unwrap();
-    assert!(host.policy_wait.is_none());
+    assert!(host.own.policy_wait.is_none());
     let shown = record(&host).hook;
     assert_eq!((shown.state, shown.policy_wait), (State::Idle, false));
 }
@@ -2971,7 +2599,7 @@ fn the_permission_mode_and_a_new_turn_reach_the_record() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
-    let read = |host: &Host| -> HookRecord {
+    let read = |host: &Mod| -> HookRecord {
         serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
     };
     {
@@ -3002,7 +2630,7 @@ fn the_permission_mode_and_a_new_turn_reach_the_record() {
     assert_eq!(read(&host).permission_mode.as_deref(), Some("acceptEdits"));
     // A mode that is not a short token is dropped on arrival.
     let wire = br#"{"v":1,"seq":2,"session_id":"s","cwd":"/","state":"idle","can_submit":true,"permission_mode":"not a token"}"#;
-    assert_eq!(Snapshot::read(wire).unwrap().permission_mode, None);
+    assert_eq!(Sent::read(wire).unwrap().snapshot.permission_mode, None);
 }
 /// The two ends of a pipe as [`pipe::Pipe`] has them, and the Mod's: where it writes, what it reads.
 fn piped() -> (pipe::Pipe, fs::File, std::io::BufReader<fs::File>) {
@@ -3068,7 +2696,7 @@ fn a_poll_on_the_pipe_is_left_open_and_asks_for_the_mod_to_take_the_command() {
     };
     host.heard(poll(7).as_bytes()).unwrap();
     host.release();
-    assert!(host.held.is_some() && host.out.is_empty() && host.fresh());
+    assert!(host.own.held.is_some() && host.out.is_empty() && host.fresh());
     // The command itself never goes to a poll left open: a Claude that hangs would run it late.
     host.pending = Some(waiting());
     host.release();
@@ -3092,12 +2720,12 @@ fn a_poll_on_the_pipe_is_left_open_and_asks_for_the_mod_to_take_the_command() {
     // A suspended Claude reads the answer as it goes on, and asks again.
     host.heard(poll(9).as_bytes()).unwrap();
     host.suspended();
-    assert!(host.held.is_none());
+    assert!(host.own.held.is_none());
     assert_eq!(std::mem::take(&mut host.out)[0]["again"], true);
     // Gone with the pipe.
     host.heard(poll(10).as_bytes()).unwrap();
     host.closed();
-    assert!(host.held.is_none() && host.out.is_empty());
+    assert!(host.own.held.is_none() && host.out.is_empty());
 }
 #[test]
 fn a_line_to_a_mod_that_reads_nothing_ends_the_pipe_and_never_waits_long() {
@@ -3113,7 +2741,7 @@ fn a_line_to_a_mod_that_reads_nothing_ends_the_pipe_and_never_waits_long() {
 }
 /// A live read of `host`'s reply: the reader's end.
 fn reads_along(
-    host: &mut Host,
+    host: &mut Mod,
     after: Option<&str>,
     wait_ms: u64,
 ) -> std::io::BufReader<UnixStream> {
@@ -3138,17 +2766,17 @@ fn the_mod_hears_that_someone_reads_along_and_that_nobody_does_and_its_text_answ
     let fixture = SocketFixture::new();
     let mut host = host();
     host.hook = fixture.directory.join("native.json");
-    let turn = |host: &mut Host, now: Instant| {
+    let turn = |host: &mut Mod, now: Instant| {
         host.serve_reads(now);
         host.release();
         std::mem::take(&mut host.out)
     };
-    let poll = |host: &mut Host, n: u64| {
+    let poll = |host: &mut Mod, n: u64| {
         let line =
             json!({"v":1,"n":n,"event":"poll","session_id":"session","wait":true,"long":true});
         host.heard(line.to_string().as_bytes()).unwrap();
     };
-    let text = |host: &mut Host, session: &str, pieces: Value| {
+    let text = |host: &mut Mod, session: &str, pieces: Value| {
         let line = json!({"v":1,"event":"text","session_id":session,"pieces":pieces});
         host.heard(line.to_string().as_bytes()).unwrap();
     };
@@ -3164,7 +2792,7 @@ fn the_mod_hears_that_someone_reads_along_and_that_nobody_does_and_its_text_answ
     assert_eq!(turn(&mut host, now), [with(1, told.clone())]);
     // Told once: the next poll stays open, though a read goes on.
     poll(&mut host, 2);
-    assert!(turn(&mut host, now).is_empty() && host.held.is_some());
+    assert!(turn(&mut host, now).is_empty() && host.own.held.is_some());
     text(
         &mut host,
         "another",
@@ -3226,13 +2854,13 @@ fn who_waits_as_another_conversation_begins_hears_nothing_of_it() {
     let fixture = SocketFixture::new();
     let mut host = host();
     host.hook = fixture.directory.join("native.json");
-    let state = |host: &mut Host, seq: u64, session: &str| {
+    let state = |host: &mut Mod, seq: u64, session: &str| {
         let state = json!({"v":1,"seq":seq,"session_id":session,"cwd":"/tmp","state":"running",
             "can_submit":true,"live":true,"question":null,"todos":null,"todos_supported":false,"tools":[]});
         host.control("/state", state.to_string().as_bytes())
             .unwrap();
     };
-    let text = |host: &mut Host, session: &str, block: u64, text: &str| {
+    let text = |host: &mut Mod, session: &str, block: u64, text: &str| {
         let line = json!({"v":1,"event":"text","session_id":session,
             "pieces":[{"block":block,"whole":true,"text":text}]});
         host.heard(line.to_string().as_bytes()).unwrap();
@@ -3267,7 +2895,7 @@ fn who_waits_as_another_conversation_begins_hears_nothing_of_it() {
 #[test]
 fn a_mod_that_sends_no_text_is_not_waited_on() {
     let mut host = host();
-    let inspected = |host: &Host| {
+    let inspected = |host: &Mod| {
         let request = External {
             v: 1,
             identity: host.identity.clone(),

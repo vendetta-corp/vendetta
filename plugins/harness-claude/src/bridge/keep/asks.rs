@@ -2,15 +2,15 @@
 //! form ([`super::forms`]), each answered once; and `/plan`, the permission mode of a chat. Nothing
 //! here is allowed but by the owner's answer.
 
-use super::super::wire::{Settlement, fitting};
-use super::super::{MAX_APPROVALS_BYTES, MAX_FATES};
 use super::forms::{self, Card};
 use super::turns::{plain, waiting};
-use super::{Desk, answer};
+use super::{Desk, Talk, answer};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use vendetta_harness::edits::key_of;
 use vendetta_harness::native::{Approval, DialogEnd, MAX_APPROVAL_ARGUMENTS, MAX_APPROVAL_BYTES};
+use vendetta_keeper::wire::{Settlement, fitting};
+use vendetta_keeper::{MAX_APPROVALS_BYTES, MAX_FATES};
 use vendetta_protocol::Answer;
 use vendetta_protocol::prompt_lines::{ends_planning, plan_command};
 use vendetta_protocol::relayed::MAX_PLAN_BYTES;

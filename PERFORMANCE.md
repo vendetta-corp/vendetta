@@ -14,7 +14,7 @@ a cheap check.
 - The Claude helper rewrote each agent's status record on every 250 ms poll of the Mod, though
   only `heartbeat_ms` moved. Each rewrite woke the worker's `control-events` thread, which
   reread the status folder. Now an unchanged record is rewritten every 2 s
-  (`plugins/harness-claude/src/bridge.rs`, `BEAT`); a real change still writes at once.
+  (`crates/keeper/src/lib.rs`, `BEAT`); a real change still writes at once.
   Bench at a 5 s beat (`--claude-records 12`): `control-events` 2.11 → 1.57% of a core idle,
   4.06 → 2.29% with 5 agents running; the worker tree 12.6 → 8.3% with 5 running.
 - The Claude Mod polled its helper every 250 ms and posted its state every 500 ms. For each

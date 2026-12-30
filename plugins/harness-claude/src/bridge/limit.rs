@@ -4,18 +4,7 @@
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeZone, Utc};
 use vendetta_harness::native::Usage;
-
-/// The usage limit a turn ended on, as the Mod reports it: Claude's own words.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
-pub(super) struct Hit {
-    pub(super) message: String,
-}
-
-impl Hit {
-    pub(super) fn valid(&self) -> bool {
-        self.message.chars().count() <= 200 && !self.message.chars().any(char::is_control)
-    }
-}
+use vendetta_keeper::wire::Hit;
 
 /// When the limit `hit` names resets, after `now`, where known.
 pub(super) fn resets_ms(hit: &Hit, usage: Option<&Usage>, now: DateTime<Utc>) -> Option<i64> {

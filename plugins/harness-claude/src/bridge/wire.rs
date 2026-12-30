@@ -1,8 +1,8 @@
-//! Wire protocol messages, snapshots, and pending command state for the Claude Mod bridge.
+//! What the Mod sends, and what Claude's header and transcript tell of a switch.
 
-use super::{MAX_APPROVALS_BYTES, SWITCH_LATE, SWITCH_LATE_LOOK, SWITCH_LOOK, SWITCH_WAIT, limit};
+use super::{SWITCH_LATE, SWITCH_LATE_LOOK, SWITCH_LOOK, SWITCH_WAIT};
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 use std::{
     fs,
@@ -13,22 +13,13 @@ use std::{
 };
 use vendetta_harness::Reported;
 use vendetta_harness::edits::key_of;
-use vendetta_harness::native::{self, Approval, Delivery, Naming, Usage};
-use vendetta_harness::status::Background;
+use vendetta_harness::native::{self, Approval, Delivery};
 use vendetta_harness::wire::ToolCall;
 use vendetta_harness_claude::{EFFORTS, Switch, compacted_since, config_root, effort_of, switches};
+use vendetta_keeper::MAX_APPROVALS_BYTES;
+use vendetta_keeper::wire::{Hit, Identity, Queued, Settlement, Snapshot, fitting};
 use vendetta_protocol::State;
-use vendetta_protocol::plan::TodoSnapshot;
-use vendetta_protocol::{Answer, Question};
 
-#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Identity {
-    pub(super) provider: String,
-    pub(super) pid: u32,
-    pub(super) process_start: String,
-    pub(super) session_id: String,
-}
 // What the Mod sends. A Mod outlives the helper that started with it: Claude
 // reloads a changed Mod only between turns, and an upgrade replaces the helper
 // at once, so this build reads a Mod from the release before or after it. A
@@ -356,75 +347,22 @@ pub(super) fn part<T: serde::de::DeserializeOwned>(value: Option<Value>) -> Opti
         .filter(|value| !value.is_null())
         .and_then(|value| serde_json::from_value(value).ok())
 }
-#[derive(Default)]
-pub(super) struct Snapshot {
+/// What the Mod says of its session, read and not yet checked.
+pub(super) struct Sent {
     pub(super) v: u8,
     pub(super) seq: u64,
     pub(super) session_id: String,
     pub(super) cwd: String,
-    pub(super) state: State,
-    pub(super) can_submit: bool,
-    /// Something its session started runs on or wakes it, whatever its state says.
-    pub(super) goes_on: bool,
-    /// The Mod knows a message that comes again by its id.
-    pub(super) keeps_ids: bool,
-    /// It sends the reply's text while someone reads along ([`super::reads`]).
-    pub(super) live: bool,
-    pub(super) question: Option<Question>,
-    /// The key of the call that asks it.
-    pub(super) question_call: Option<String>,
-    pub(super) todos: Option<TodoSnapshot>,
-    pub(super) todos_supported: bool,
-    /// Its subagents' calls in flight, as the Mod sends them.
+    /// Its subagents' calls in flight; their input is dropped as they are shown.
     pub(super) tools: Vec<Call>,
-    /// The same calls as shown; their input is dropped on arrival.
-    pub(super) shown: Vec<ToolCall>,
-    /// The subagents Claude lists as working, whatever the main loop's state;
-    /// display only.
-    pub(super) subagents: Vec<native::Subagent>,
-    /// What Claude's status line reads, once the Mod has a reading.
-    pub(super) usage: Option<Usage>,
     /// The model and effort Claude's header names.
     pub(super) effort: Option<HeaderEffort>,
-    /// The permission dialogs open now, a subagent's too, oldest first: the
-    /// owner can answer each from Vendetta unless it is `terminal`.
-    pub(super) approvals: Vec<Approval>,
-    /// A dialog open in Claude's terminal that the Mod did not raise and
-    /// cannot answer.
-    pub(super) dialog: Option<native::Dialog>,
-    /// A dialog the command it runs may open that the Mod cannot tell from
-    /// that command's progress, for the worker to read off the screen.
-    pub(super) unseen: Option<native::Dialog>,
-    /// The newest model switch Vendetta asked for, and how it went.
-    pub(super) switch: Option<native::ModelSwitch>,
-    /// Work the session's turn left running in the background: sub-agents
-    /// Claude lists as working, and the tasks its last turn's end named.
-    pub(super) background: Vec<Background>,
-    /// The usage limit the main loop's last turn ended on, until another starts.
-    pub(super) limit: Option<limit::Hit>,
-    /// The main loop's last turn ended on Claude's login refused, until another starts.
-    pub(super) auth_failed: bool,
-    /// The main loop's last turn ended on an unrecovered error, until another starts.
-    pub(super) turn_error: bool,
-    /// Claude's permission mode, as its engine reports it.
-    pub(super) permission_mode: Option<String>,
-    /// The main loop's current turn, which changes as each turn starts.
-    pub(super) turn: Option<String>,
-    /// The main conversation is being compacted.
-    pub(super) compacting: bool,
-    /// The conversation's display name as the keeper knows it (from `--name` or
-    /// `session_title_changed`), until the transcript has it: `Some(None)` once it was cleared,
-    /// `None` while nothing was said of it, as the Mod never does.
-    pub(super) title: Option<Option<String>>,
+    pub(super) snapshot: Snapshot,
 }
-impl Snapshot {
+impl Sent {
     pub(super) fn read(bytes: &[u8]) -> Result<Self> {
         let wire: WireSnapshot = serde_json::from_slice(bytes)?;
-        Ok(Self {
-            v: wire.v,
-            seq: wire.seq,
-            session_id: wire.session_id,
-            cwd: wire.cwd,
+        let snapshot = Snapshot {
             goes_on: false,
             state: wire.state,
             can_submit: wire.can_submit,
@@ -434,7 +372,6 @@ impl Snapshot {
             question_call: token(wire.question_call).map(|id| key_of(&id)),
             todos: part(wire.todos),
             todos_supported: wire.todos_supported,
-            tools: part(wire.tools).unwrap_or_default(),
             shown: Vec::new(),
             subagents: part::<Vec<Listed>>(wire.subagents)
                 .unwrap_or_default()
@@ -444,20 +381,28 @@ impl Snapshot {
                 .take(native::MAX_SUBAGENTS)
                 .collect(),
             usage: part(wire.usage),
-            effort: part::<HeaderEffort>(wire.effort).filter(HeaderEffort::valid),
             approvals: approvals(wire.approvals),
             dialog: part::<native::Dialog>(wire.dialog).filter(|dialog| dialog.validate().is_ok()),
             unseen: part::<native::Dialog>(wire.unseen)
                 .filter(|dialog| dialog.validate().is_ok() && dialog.question.is_some()),
             switch: part(wire.switch),
             background: part(wire.background).unwrap_or_default(),
-            limit: part::<limit::Hit>(wire.limit).filter(limit::Hit::valid),
+            limit: part::<Hit>(wire.limit).filter(Hit::valid),
             auth_failed: part::<bool>(wire.auth_failed).unwrap_or(false),
             turn_error: false,
             permission_mode: token(wire.permission_mode),
             turn: token(wire.turn),
             compacting: part::<bool>(wire.compacting).unwrap_or(false),
             title: None,
+        };
+        Ok(Self {
+            v: wire.v,
+            seq: wire.seq,
+            session_id: wire.session_id,
+            cwd: wire.cwd,
+            tools: part(wire.tools).unwrap_or_default(),
+            effort: part::<HeaderEffort>(wire.effort).filter(HeaderEffort::valid),
+            snapshot,
         })
     }
 }
@@ -471,18 +416,6 @@ fn approvals(sent: Vec<Value>) -> Vec<Approval> {
         Some(approval)
     });
     fitting(open, MAX_APPROVALS_BYTES)
-}
-/// As many of `open` as an inspection's answer holds in `left` bytes.
-pub(super) fn fitting(open: impl Iterator<Item = Approval>, mut left: usize) -> Vec<Approval> {
-    open.filter(|approval| {
-        // With the comma or bracket after it.
-        let bytes = serde_json::to_vec(approval).map_or(usize::MAX, |said| said.len() + 1);
-        let rest = left.checked_sub(bytes);
-        left = rest.unwrap_or(left);
-        rest.is_some()
-    })
-    .take(native::MAX_APPROVALS)
-    .collect()
 }
 /// A subagent's call as the Mod sends it: the tool and the first line of each
 /// string field of its input, which the shown line picks from.
@@ -585,30 +518,6 @@ pub(super) struct Held {
     pub(super) long: bool,
     pub(super) turn: bool,
 }
-#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum Settlement {
-    Accepted,
-    Rejected,
-    Uncertain,
-    /// Run, and a dialog it opened waits for an answer in Claude's terminal.
-    Terminal,
-    /// Unsent: Escape in the terminal stopped the session, and Claude takes
-    /// nothing from the Mod until someone types there.
-    Stopped,
-    /// Unsent: the owner types in Claude's prompt just now.
-    Busy,
-    /// Unsent: Claude's question cannot take this answer; another can answer it.
-    Invalid,
-    /// A Send now interrupt left unsent: the prompts it was for already
-    /// joined the running turn, which goes on with them.
-    Taken,
-    /// A Send now interrupt that ended the turn just after it took its prompt.
-    ReadAndStopped,
-    /// A Send now interrupt left unsent: its prompt still waits, but the
-    /// running turn took an earlier one, so it goes when that turn ends.
-    AfterTurn,
-}
 #[derive(Deserialize)]
 pub(super) struct Settle {
     pub(super) v: u8,
@@ -623,8 +532,6 @@ pub(super) struct Settle {
     #[serde(default)]
     pub(super) output: Option<String>,
 }
-/// The most characters of a command's output the helper passes on.
-pub(super) const MAX_OUTPUT_CHARS: usize = 12_000;
 /// What became of a prompt after its settlement, as the Mod saw it.
 #[derive(Deserialize)]
 pub(super) struct Fate {
@@ -678,127 +585,47 @@ pub(super) struct StoredPrompt {
     pub(super) id: String,
     pub(super) part: u32,
 }
-/// Whether `id` is a command's, as the helper or the worker makes one.
-pub(super) fn command_id(id: &str) -> bool {
-    id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
+/// The Mod's posts are refused until Claude loads its organization policy: told on the worker's
+/// socket by a process the Mod starts (`bridge-note`), which is not refused.
 #[derive(Deserialize)]
-pub(super) struct External {
+pub(super) struct PolicyNote {
+    #[serde(rename = "op")]
+    _op: PolicyWait,
     pub(super) v: u8,
     pub(super) identity: Identity,
-    #[serde(flatten)]
-    pub(super) op: Operation,
 }
 #[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-pub(super) enum Operation {
-    Inspect,
-    Todos,
-    Tools,
-    Usage,
-    Commands,
-    Submit {
-        text: String,
-        require_idle: bool,
-        #[serde(default)]
-        naming: Option<Naming>,
-        /// The command's id, when the worker names it itself.
-        #[serde(default)]
-        request: Option<String>,
-    },
-    Answer {
-        question_id: String,
-        #[serde(default)]
-        answers: Vec<Answer>,
-        cancel: bool,
-    },
-    Interrupt {
-        /// Send now: only while a prompt the Mod holds still waits.
-        #[serde(default)]
-        held: bool,
-        /// Send now's prompt, by the command id the Mod accepted it under.
-        #[serde(default)]
-        prompt: Option<String>,
-    },
-    Approve {
-        approval_id: String,
-        allow: bool,
-        #[serde(default)]
-        words: Option<String>,
-        /// Saves the rules it offers too.
-        #[serde(default)]
-        always: bool,
-    },
-    Withdraw {
-        prompt: String,
-    },
-    /// The owner's own message after Escape, put in Claude's prompt for the
-    /// worker to enter there.
-    Type {
-        text: String,
-        #[serde(default)]
-        request: Option<String>,
-    },
-    /// Whether that message, by its command id, stands in the prompt alone.
-    Alone {
-        prompt: String,
-    },
-    /// The reply as it is written, once there is more of it than `after` (`vendetta_harness::live`).
-    Live {
-        #[serde(default)]
-        after: Option<String>,
-        wait_ms: u64,
-    },
-    /// The Mod's posts are refused until Claude loads its organization policy:
-    /// told by a process the Mod starts (`bridge-note`), which is not refused.
+#[serde(rename_all = "snake_case")]
+enum PolicyWait {
     PolicyWait,
-}
-pub(super) struct Pending {
-    pub(super) id: String,
-    pub(super) session_id: String,
-    pub(super) command: Option<Value>,
-    pub(super) stream: UnixStream,
-    pub(super) deadline: Instant,
-    pub(super) dispatched: bool,
-    pub(super) queued: Option<Queued>,
-    /// A text submission or a typed message, whose acceptance names its fate by this command's id.
-    pub(super) submit: bool,
-    /// The approval this answers, gone once it is accepted.
-    pub(super) approval: Option<String>,
 }
 /// A busy native session queues remote prompts; `$.prompt.submit` settles
 /// only at dequeue, and Claude hides a mod's own queue rows from its hooks.
 /// Claude's enqueue rows carry no text, so acceptance requires exactly one
 /// new enqueue row in the exact conversation while this prompt is in flight.
-pub(super) struct Queued {
-    pub(super) path: PathBuf,
-    pub(super) offset: u64,
+pub(super) fn queued(session_id: &str) -> Option<Queued> {
+    let path = transcript(session_id)?;
+    let offset = fs::metadata(&path).ok()?.len();
+    Some(Queued { path, offset })
 }
-impl Queued {
-    pub(super) fn new(session_id: &str) -> Option<Self> {
-        let path = transcript(session_id)?;
-        let offset = fs::metadata(&path).ok()?.len();
-        Some(Self { path, offset })
+pub(super) fn recorded(was: &Queued, session_id: &str) -> bool {
+    use std::io::{BufRead, Seek, SeekFrom};
+    let Ok(mut file) = fs::File::open(&was.path) else {
+        return false;
+    };
+    if file.seek(SeekFrom::Start(was.offset)).is_err() {
+        return false;
     }
-    pub(super) fn recorded(&self, session_id: &str) -> bool {
-        use std::io::{BufRead, Seek, SeekFrom};
-        let Ok(mut file) = fs::File::open(&self.path) else {
-            return false;
-        };
-        if file.seek(SeekFrom::Start(self.offset)).is_err() {
-            return false;
-        }
-        let reader = std::io::BufReader::new(file.take(4 * 1024 * 1024));
-        reader
-            .split(b'\n')
-            .map_while(Result::ok)
-            .filter_map(|line| serde_json::from_slice::<Value>(&line).ok())
-            .filter(|record| {
-                record["type"] == "queue-operation"
-                    && record["operation"] == "enqueue"
-                    && record["sessionId"] == session_id
-            })
-            .count()
-            == 1
-    }
+    let reader = std::io::BufReader::new(file.take(4 * 1024 * 1024));
+    reader
+        .split(b'\n')
+        .map_while(Result::ok)
+        .filter_map(|line| serde_json::from_slice::<Value>(&line).ok())
+        .filter(|record| {
+            record["type"] == "queue-operation"
+                && record["operation"] == "enqueue"
+                && record["sessionId"] == session_id
+        })
+        .count()
+        == 1
 }
