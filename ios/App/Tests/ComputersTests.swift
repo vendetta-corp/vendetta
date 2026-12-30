@@ -96,6 +96,57 @@ final class ComputersTests: XCTestCase {
         XCTAssertEqual(again.model.server?.host(), "desk.mock.invalid")
     }
 
+    /// iOS may start the app before the first unlock since a reboot, when neither the pairing nor any file can be read.
+    func testStartedBeforeTheFirstUnlockItKeepsEverythingAndOpensItOnceUnlocked() async throws {
+        let first = await started()
+        await first.model.session?.stop()
+        first.model.flush()
+        let chats = first.model.state.messages
+        XCTAssertFalse(chats.isEmpty)
+        first.model.setDraft("half written", for: "t-boss")
+        first.model.send(text: "never went", topic: "t-running")
+        first.model.saveTask?.cancel()
+
+        let folder = directory!
+        func files() throws -> [String: Data] {
+            let all = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey])?.allObjects as? [URL] ?? []
+            return Dictionary(uniqueKeysWithValues: try all.filter { try $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true }
+                .map { ($0.path, try Data(contentsOf: $0)) })
+        }
+        let before = try files()
+        XCTAssertTrue(before.keys.contains { $0.contains("state.sends/") }, "\(before.keys)")
+        // Locked, each of them opens as no file does.
+        func lock(_ on: Bool) throws {
+            keychain.locked = on
+            for path in before.keys { try FileManager.default.setAttributes([.posixPermissions: on ? 0 : 0o600], ofItemAtPath: path) }
+        }
+        try lock(true)
+        let again = launch()
+        let standIn = again.model
+        standIn.launchedInBackground()
+        standIn.start()
+        standIn.sceneChanged(.background)
+        again.unlock()
+        XCTAssertTrue(again.model === standIn, "still locked")
+        let answered = await again.answer(topic: "t-running", message: "1", data: "yes")
+        XCTAssertNotNil(answered)
+
+        try lock(false)
+        XCTAssertEqual(try files(), before)
+        again.unlock()
+        XCTAssertFalse(again.model === standIn)
+        XCTAssertFalse(again.model.foreground)
+        XCTAssertTrue(again.model.hasCredentials)
+        XCTAssertEqual(again.workers.count, 2)
+        XCTAssertEqual(again.model.draft("t-boss"), "half written")
+        XCTAssertEqual(again.model.state.messages.keys.sorted(), chats.keys.sorted())
+        XCTAssertNotNil(message(again.model, "never went"))
+        again.model.sceneChanged(.active)
+        await online(again)
+        await until("it went") { self.message(again.model, "never went")?.delivery == .accepted }
+        XCTAssertEqual(sends("never went"), 1)
+    }
+
     func testChatsDraftsAndUnsentFilesAreEachComputersOwn() async throws {
         let computers = await started()
         let home = computers.model

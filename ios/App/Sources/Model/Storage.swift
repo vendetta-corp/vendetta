@@ -10,6 +10,8 @@ struct StoredCredentials: Codable, Equatable {
 }
 
 protocol CredentialStore {
+    /// The iPhone was not unlocked since it started: nothing this app keeps can be read yet, the pairing or any file.
+    var locked: Bool { get }
     func load() -> StoredCredentials?
     func save(_ credentials: StoredCredentials)
     func clear()
@@ -23,15 +25,20 @@ struct KeychainStore: CredentialStore {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "default"]
     }
 
-    func load() -> StoredCredentials? {
+    private func read() -> (status: OSStatus, data: Data?) {
         var query = self.query
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else {
-            return nil
-        }
-        return try? JSONDecoder().decode(StoredCredentials.self, from: data)
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        return (status, item as? Data)
+    }
+
+    /// The item opens at the first unlock, as the app's files do.
+    var locked: Bool { read().status == errSecInteractionNotAllowed }
+
+    func load() -> StoredCredentials? {
+        read().data.flatMap { try? JSONDecoder().decode(StoredCredentials.self, from: $0) }
     }
 
     func save(_ credentials: StoredCredentials) {
@@ -48,8 +55,9 @@ struct KeychainStore: CredentialStore {
 
 final class MemoryCredentialStore: CredentialStore {
     var credentials: StoredCredentials?
+    var locked = false
     init(_ credentials: StoredCredentials? = nil) { self.credentials = credentials }
-    func load() -> StoredCredentials? { credentials }
+    func load() -> StoredCredentials? { locked ? nil : credentials }
     func save(_ credentials: StoredCredentials) { self.credentials = credentials }
     func clear() { credentials = nil }
 }
