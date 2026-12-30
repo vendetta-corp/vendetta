@@ -769,17 +769,7 @@ struct ChatView: View {
                 let text = model.state.spokenText(message, toolCalls: showToolCalls)
                 if !model.speaker.speak(message, text: text, server: model.state.narrationText(message)) { model.toast = .init(text: "Nothing to read aloud") }
             },
-            open: { [model, topic] url, refs in
-                if let link = PageMarks.link(url) {
-                    model.push(.plugin(plugin: link.plugin, page: link.page))
-                    return true
-                }
-                if let target = Reference(url) {
-                    Task { await model.openReference(target, refs: refs, from: topic) }
-                    return true
-                }
-                return false
-            },
+            open: { [model, topic] url, refs in model.openLink(url, refs: refs, from: topic) },
             chat: { [model] topic in
                 Haptics.select()
                 model.push(.topic(topic))

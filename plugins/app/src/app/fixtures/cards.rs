@@ -155,6 +155,7 @@ pub(super) fn progress_catch_up() -> Value {
                 harnesses: Vec::new(),
                 workers: Vec::new(),
                 self_worker: None,
+                web_base: None,
                 coordinator_web: None,
                 list: list_of(std::slice::from_ref(&chat)),
             },

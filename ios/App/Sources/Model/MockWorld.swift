@@ -568,6 +568,7 @@ extension MockSocket {
         var snapshot: [String: JSON] = ["type": "snapshot", "epoch": "mock", "device": "mock-device"]
         snapshot["progress"] = Self.progressSnapshot()
         snapshot["harnesses"] = Self.harnesses
+        snapshot["web_base"] = Self.webBase
         snapshot["features"] = [
             "send_age": true, "live_text": true, "restart_headless": true, "personal_hub": true, "live_activities": .bool(MockSocket.showsLive), "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
             "narration_rewrite": false,

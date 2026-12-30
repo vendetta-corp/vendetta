@@ -29,6 +29,34 @@ extension AppModel {
         closeCovers { self.pageViewAsk = view }
     }
 
+    /// The page among a message's files that a link names; a web link's only when it is to the
+    /// paired server.
+    func carriedPage(_ url: URL, in blobs: [Blob]) -> Blob? {
+        let web = url.scheme?.lowercased().hasPrefix("http") == true
+        return web && !isOwn(url) ? nil : PageLink.page(url, in: blobs)
+    }
+
+    /// Opens the paired server's own link to a page by the page's name; false for any other link.
+    func openOwnPage(_ url: URL, from topic: String?) -> Bool {
+        guard isOwn(url), let page = PageLink.name(url) else { return false }
+        openPageView(PageView(page: page, topic: topic))
+        return true
+    }
+
+    /// Opens a link tapped in a row UIKit draws, which carries no files: a plugin's page, a
+    /// reference, with the refs naming its chat, or the server's page. False leaves it to the system.
+    func openLink(_ url: URL, refs: [WireRef]?, from topic: String?) -> Bool {
+        if let link = PageMarks.link(url) {
+            push(.plugin(plugin: link.plugin, page: link.page))
+            return true
+        }
+        if let target = Reference(url) {
+            Task { await openReference(target, refs: refs, from: topic) }
+            return true
+        }
+        return openOwnPage(url, from: topic)
+    }
+
     /// What `open` answers for a page by name: its current blob, title, and chat.
     func openPage(named page: String) async -> Result<PageView.Opened, PageOpenFailure> {
         switch await pageRequest(.open(page: page), timeout: 20) {

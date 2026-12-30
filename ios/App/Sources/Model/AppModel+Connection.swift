@@ -93,6 +93,12 @@ extension AppModel {
         connect(url: link.url, credentials: .pairing(code: link.code, deviceName: deviceName))
     }
 
+    /// Whether a web link is to the paired server: at the address this device uses, or at the
+    /// one the server says is its own. What a message says of a server never counts.
+    func isOwn(_ url: URL) -> Bool {
+        [server, webBase].contains { $0.map { PageLink.isTo($0, url) } == true }
+    }
+
     static let endpointsKey = "endpoints"
 
     /// What the server says of its workers, as kept from the last run.
@@ -616,7 +622,8 @@ extension AppModel {
             if !away, endpoints?.pairedWorker() == nil { computers?.remember(workers) }
         }
         // The session told the endpoints first: a server naming `self_worker` is a worker's pairing.
-        if events.contains(where: { ["snapshot", "welcome"].contains($0["type"].string ?? "") }) {
+        if let latest = events.last(where: { ["snapshot", "welcome"].contains($0["type"].string ?? "") }) {
+            webBase = latest["web_base"].string.flatMap(URL.init(string:))
             let paired = endpoints?.pairedWorker()
             // A worker that names no `self_worker` any more left its coordinator: its fleet goes.
             if pairedWorker != nil, paired == nil { takeWorkers(.null) }

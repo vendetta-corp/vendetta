@@ -66,7 +66,7 @@ mod live;
 mod writes;
 pub use alerts::{Origin, OriginKind, origin_name, shown_origin};
 pub use live::{Listed as LiveListed, StatusAgent, StatusSource};
-pub use pages::keep_page;
+pub use pages::{Home, keep_page};
 #[path = "../commands.rs"]
 pub mod commands;
 #[path = "../delivery_diagnostics.rs"]

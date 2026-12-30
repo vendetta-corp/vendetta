@@ -26,7 +26,7 @@ extension MockSocket {
                 let now = snapshot()
                 push([
                     "type": "welcome", "epoch": "mock", "seq": .number(Double(seq)), "device": "mock-device",
-                    "features": now["features"], "harnesses": Self.harnesses, "list": now["list"],
+                    "features": now["features"], "harnesses": Self.harnesses, "web_base": Self.webBase, "list": now["list"],
                 ])
                 push(uiFrame())
                 pushLost()

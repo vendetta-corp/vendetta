@@ -204,17 +204,24 @@ fn write_page(directory: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf> {
     result.map(|()| path)
 }
 
-/// What tells whose page a link in an agent's reply names.
-struct Home {
+/// Whose pages the links in an agent's reply name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Home {
     /// The agent's worker is another machine: nothing it names is here.
-    away: bool,
+    pub away: bool,
     /// Its worker's name in the fleet.
-    worker: Option<String>,
+    pub worker: Option<String>,
     /// Its worker's own web client, whose links name that worker's pages.
-    client: Option<String>,
+    pub client: Option<String>,
     /// The coordinator's, whose links name each worker's with that worker
     /// ([`fleet_page`]).
-    fleet: Option<String>,
+    pub fleet: Option<String>,
+    /// The sandbox it runs in.
+    pub sandbox: Option<String>,
+    /// Who shares it.
+    pub person: Option<String>,
+    /// Its conversation's key.
+    pub key: String,
 }
 
 /// A page a link may name, by its name in the pages folder of the agent's
@@ -230,7 +237,7 @@ enum Page {
 impl Home {
     /// The pages a link may name, likeliest first; none for a link to
     /// something else, or to this machine's own file.
-    fn pages(&self, agent: &Agent, named: &Named) -> Vec<Page> {
+    fn pages(&self, named: &Named) -> Vec<Page> {
         let of_worker = self
             .worker
             .as_ref()
@@ -240,41 +247,150 @@ impl Home {
         if in_client(&self.fleet)
             && !in_client(&self.client)
             && of_worker.is_none()
-            && (agent.sandbox.is_none() || named.page.contains('~'))
+            && (self.sandbox.is_none() || named.page.contains('~'))
         {
             return Vec::new();
         }
         // A link of a web client's comes from the worker: an app's page is
         // there, whoever uses it. Another person's worker is none of the fleet's.
-        let workers = agent.shared.is_none()
+        let workers = self.person.is_none()
             && match &named.web {
                 Some(_) => in_client(&self.client) || in_client(&self.fleet),
-                None => agent.sandbox.is_none() && self.away && named.kept,
+                None => self.sandbox.is_none() && self.away && named.kept,
             };
         let own = of_worker.unwrap_or(&named.page);
         // A sandbox's agent names no other page of its host's.
-        let own = (workers && (agent.sandbox.is_none() || app_page(&agent.conversation_key, own)))
+        let own = (workers && (self.sandbox.is_none() || app_page(&self.key, own)))
             .then(|| Page::Own(own.to_owned()));
-        let sandboxed = agent.sandbox.as_ref().map(|sandbox| Page::Sandboxed {
-            name: match &agent.shared {
-                Some(shared) => shared_page(&shared.person, &sandbox.name, &named.page),
-                None => host_page(&sandbox.name, &named.page),
+        let sandboxed = self.sandbox.as_ref().map(|sandbox| Page::Sandboxed {
+            name: match &self.person {
+                Some(person) => shared_page(person, sandbox, &named.page),
+                None => host_page(sandbox, &named.page),
             },
             inside: named.page.clone(),
         });
         own.into_iter().chain(sandboxed).collect()
     }
 
-    /// The name the app opens `page` by, reading it where it is; none for
-    /// another person's, which only their agent's handle reaches.
-    fn opened_as(&self, agent: &Agent, page: &Page) -> Option<String> {
+    /// The name `page` has in this machine's pages folder; none while its
+    /// worker has no name yet.
+    fn kept_as(&self, page: &Page) -> Option<String> {
         let (Page::Own(there) | Page::Sandboxed { name: there, .. }) = page;
-        match (&self.worker, self.away) {
-            _ if agent.shared.is_some() => None,
-            (Some(worker), true) => Some(fleet_page(worker, there)),
-            (_, away) => (!away).then(|| there.clone()),
+        match self.away && self.person.is_none() {
+            true => Some(fleet_page(self.worker.as_ref()?, there)),
+            false => Some(there.clone()),
         }
     }
+
+    /// Whether the agent's replies may show the page kept here as `name`: any, but for one in a
+    /// sandbox, which has its sandbox's and, unless someone shares it, those of its chat's apps.
+    pub fn shows(&self, name: &str) -> bool {
+        let Some(sandbox) = &self.sandbox else {
+            return self.person.is_none();
+        };
+        if let Some(person) = &self.person {
+            return name.starts_with(&shared_page(person, sandbox, ""));
+        }
+        let there = match self.away {
+            true => self
+                .worker
+                .as_ref()
+                .and_then(|worker| page_of(worker, name)),
+            false => Some(name),
+        };
+        there.is_some_and(|there| {
+            there.starts_with(&host_page(sandbox, "")) || app_page(&self.key, there)
+        })
+    }
+
+    /// The name the app opens `page` by, reading it where it is; none for
+    /// another person's, which only their agent's handle reaches.
+    fn opened_as(&self, page: &Page) -> Option<String> {
+        self.person.is_none().then(|| self.kept_as(page)).flatten()
+    }
+
+    /// `text` with `links` pointed at the address `find` gives for the pages
+    /// each may name, asked once for each. Without one a link keeps only its
+    /// label, so none ever names another's file here.
+    fn point(
+        &self,
+        text: &str,
+        links: Vec<PageLink>,
+        mut find: impl FnMut(&[Page]) -> Option<String>,
+    ) -> String {
+        let mut found: Vec<(Vec<Page>, Option<String>)> = Vec::new();
+        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+        for link in links {
+            let pages = self.pages(&link.named);
+            if pages.is_empty() {
+                continue;
+            }
+            let known = found.iter().find(|(known, _)| *known == pages);
+            let address = match known {
+                Some((_, address)) => address.clone(),
+                None => {
+                    let address = (found.len() < MAX_PAGES).then(|| find(&pages)).flatten();
+                    found.push((pages, address.clone()));
+                    address
+                }
+            };
+            match (address, link.link) {
+                (Some(address), _) => {
+                    // A file's address alone is no link: only a web client's is.
+                    let address = match link.bare {
+                        true => format!("[{}]({address})", escape_markdown(&link.named.page)),
+                        false => address,
+                    };
+                    edits.push((link.target, address));
+                }
+                // It still opens in the web client it names.
+                (None, _) if self.sandbox.is_none() && link.named.web.is_some() => {}
+                (None, Some((whole, label))) => edits.push((whole, text[label].to_owned())),
+                (None, None) => edits.push((link.target, format!("page {}", link.named.page))),
+            }
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        for (range, replacement) in edits {
+            if range.start < at {
+                continue;
+            }
+            out.push_str(&text[at..range.start]);
+            out.push_str(&replacement);
+            at = range.end;
+        }
+        out.push_str(&text[at..]);
+        out
+    }
+
+    /// `text`, as its agent wrote it, with the pages it links pointed at what
+    /// is in the pages folder `kept` by now, as [`Router::reply_pages`] left
+    /// them there, else at the page's own web `link`. A web link is read only
+    /// when it is to a server of `ours`: any other's stays as it is.
+    pub fn point_at_kept(
+        &self,
+        text: &str,
+        kept: &Path,
+        ours: impl Fn(&str) -> bool,
+        link: impl Fn(&str) -> Option<String>,
+    ) -> String {
+        let mut links = page_links(text);
+        links.retain(|link| link.named.web.as_deref().is_none_or(&ours));
+        self.point(text, links, |pages| {
+            let mut files = pages.iter().filter_map(|page| self.kept_as(page));
+            match files.find_map(|name| {
+                let path = kept.join(format!("{name}.html"));
+                path.is_file().then_some(path)
+            }) {
+                Some(path) => Some(file_link(&path)),
+                None => link(&self.opened_as(pages.first()?)?),
+            }
+        })
+    }
+}
+
+fn file_link(path: &Path) -> String {
+    format!("file://{}", path.display()).replace(' ', "%20")
 }
 
 /// What became of a page a reply links.
@@ -308,61 +424,24 @@ impl Router {
         })
     }
 
+    /// Whose pages a reply of `agent` may show ([`Home::shows`]).
+    pub(super) fn page_home(&mut self, agent: &Agent) -> Home {
+        match agent.sandbox.is_some() || agent.shared.is_some() {
+            true => self.home(agent, false),
+            false => Home::default(),
+        }
+    }
+
     fn link_pages(&mut self, agent: &Agent, text: &str, links: Vec<PageLink>) -> String {
         let home = self.home(agent, links.iter().any(|link| link.named.web.is_some()));
-        let mut found: Vec<(Vec<Page>, Found)> = Vec::new();
         let mut silent = false;
-        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
-        for link in links {
-            let pages = home.pages(agent, &link.named);
-            if pages.is_empty() {
-                continue;
-            }
-            let known = found.iter().find(|(known, _)| *known == pages);
-            let page = match known {
-                Some((_, page)) => page.clone(),
-                None => {
-                    let page = if found.len() < MAX_PAGES {
-                        self.page_here(agent, &home, &pages, &mut silent)
-                    } else {
-                        Found::Nowhere
-                    };
-                    found.push((pages, page.clone()));
-                    page
-                }
-            };
-            let address = match page {
-                Found::Here(path) => Some(format!("file://{}", path.display()).replace(' ', "%20")),
+        home.point(text, links, |pages| {
+            match self.page_here(agent, &home, pages, &mut silent) {
+                Found::Here(path) => Some(file_link(&path)),
                 Found::Later(name) => self.transport.page_link(&name),
                 Found::Nowhere => None,
-            };
-            match (address, link.link) {
-                (Some(address), _) => {
-                    // A file's address alone is no link: only a web client's is.
-                    let address = match link.bare {
-                        true => format!("[{}]({address})", escape_markdown(&link.named.page)),
-                        false => address,
-                    };
-                    edits.push((link.target, address));
-                }
-                // It still opens in the web client it names.
-                (None, _) if agent.sandbox.is_none() && link.named.web.is_some() => {}
-                (None, Some((whole, label))) => edits.push((whole, text[label].to_owned())),
-                (None, None) => edits.push((link.target, format!("page {}", link.named.page))),
             }
-        }
-        let mut out = String::with_capacity(text.len());
-        let mut at = 0;
-        for (range, replacement) in edits {
-            if range.start < at {
-                continue;
-            }
-            out.push_str(&text[at..range.start]);
-            out.push_str(&replacement);
-            at = range.end;
-        }
-        out.push_str(&text[at..]);
-        out
+        })
     }
 
     /// Where `agent` runs, as its links name it; the web clients only when
@@ -374,6 +453,9 @@ impl Router {
             worker: agent.worker.as_ref().map(|worker| worker.name.clone()),
             client: None,
             fleet: None,
+            sandbox: agent.sandbox.as_ref().map(|sandbox| sandbox.name.clone()),
+            person: agent.shared.as_ref().map(|shared| shared.person.clone()),
+            key: agent.conversation_key.clone(),
         };
         if !away && !web {
             return home;
@@ -437,7 +519,7 @@ impl Router {
                 Err(error) => {
                     if super::delivery_diagnostics::unanswered(&error) {
                         *silent = true;
-                        later = later.or_else(|| home.opened_as(agent, page));
+                        later = later.or_else(|| home.opened_as(page));
                     }
                     missing = Some(error);
                 }
@@ -453,22 +535,19 @@ impl Router {
     /// sandbox of this one or of another person by its agent.
     fn copy_page(&mut self, agent: &Agent, home: &Home, page: &Page) -> Result<PathBuf> {
         let (Page::Own(there) | Page::Sandboxed { name: there, .. }) = page;
-        let (method, args, name) = match page {
-            Page::Sandboxed { inside, .. } if !home.away || agent.shared.is_some() => (
-                "read_agent_page",
-                json!({"id": agent.id, "page": inside}),
-                there.clone(),
-            ),
+        let name = home
+            .kept_as(page)
+            .context("The agent's worker has no name yet")?;
+        let (method, args) = match page {
+            Page::Sandboxed { inside, .. } if !home.away || agent.shared.is_some() => {
+                ("read_agent_page", json!({"id": agent.id, "page": inside}))
+            }
             _ => {
                 let worker = home
                     .worker
                     .as_deref()
                     .context("The agent's worker has no name yet")?;
-                (
-                    "read_page",
-                    json!({"page": there, "at": worker}),
-                    fleet_page(worker, there),
-                )
+                ("read_page", json!({"page": there, "at": worker}))
             }
         };
         let reply = self.call(method, args.clone())?;

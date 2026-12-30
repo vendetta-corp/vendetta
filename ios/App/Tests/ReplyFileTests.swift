@@ -56,4 +56,39 @@ final class ReplyFileTests: XCTestCase {
         XCTAssertEqual(again, opened)
         XCTAssertEqual(server.asked(blob.id), 1)
     }
+
+    /// Paired at one address, a link at the one the server says is its own is its link too; a
+    /// stranger's never is, nor is either before the server has said so.
+    func testALinkAtTheServersOwnAddressIsItsOwn() async throws {
+        func url(_ text: String) throws -> URL { try XCTUnwrap(URL(string: text)) }
+        let said = [
+            try url("https://web.example/#/at/desk.tail1234.ts.net:8743/view/mac~plan"),
+            try url("https://desk.tail1234.ts.net:8743/?page=plan"),
+        ]
+        let strangers = [
+            try url("https://web.example/#/at/other.example/view/mac~plan"),
+            try url("https://desk.tail1234.ts.net:8743/#/at/other.example/view/plan"),
+            try url("https://desk.tail1234.ts.net/?page=plan"),
+        ]
+        let model = await online()
+        XCTAssertTrue(model.isOwn(try url("https://web.example/#/at/mock.invalid/view/plan")))
+        for link in said { XCTAssertTrue(model.isOwn(link), link.absoluteString) }
+        for link in strangers { XCTAssertFalse(model.isOwn(link), link.absoluteString) }
+        // Nor does a stranger's open the page of that name the message carries.
+        let carried = [Blob(id: "b1", mime: "text/html", size: 1, fileName: "mac~plan.html")]
+        XCTAssertEqual(model.carriedPage(said[0], in: carried)?.id, "b1")
+        XCTAssertEqual(model.carriedPage(try url("file:///p/vendetta/pages/mac~plan.html"), in: carried)?.id, "b1")
+        XCTAssertNil(model.carriedPage(strangers[0], in: carried))
+        // Tapped in a chat's bubble, a stranger's is left to the system and its own opens here.
+        for link in strangers { XCTAssertFalse(model.openLink(link, refs: nil, from: "t-running"), link.absoluteString) }
+        XCTAssertNil(model.pageViewAsk)
+        XCTAssertTrue(model.openLink(said[0], refs: nil, from: "t-running"))
+        let opening = Date().addingTimeInterval(5)
+        while model.pageViewAsk == nil && Date() < opening { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(model.pageViewAsk?.page, "mac~plan")
+        XCTAssertEqual(model.pageViewAsk?.topic, "t-running")
+        // Another pairing starts with nothing said.
+        model.server = try url("wss://second.example/v1")
+        for link in said + strangers { XCTAssertFalse(model.isOwn(link), link.absoluteString) }
+    }
 }

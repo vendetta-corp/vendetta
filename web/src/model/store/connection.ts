@@ -55,6 +55,7 @@ export class ConnectionSlice {
     this.session?.stop();
     this.session = undefined;
     this.server = url;
+    this.webBase = undefined;
     this.connect(url, { kind: "pairing", code, deviceName });
     this.changed();
     return true;
@@ -469,6 +470,7 @@ export class ConnectionSlice {
       if (event.type === "snapshot" || event.type === "welcome") {
         this.voiceConversation = (event.features as Wire.Features | undefined)?.voice_conversation === true;
         this.moveUnsupported = false;
+        this.webBase = typeof event.web_base === "string" ? event.web_base : undefined;
       }
       if (event.type === "snapshot" || event.type === "welcome" || event.type === "features") this.workerOutdated = (event.features as Wire.Features | undefined)?.worker_outdated === true;
       if (event.type === "voice_started") {

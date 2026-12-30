@@ -57,7 +57,8 @@ export class ServersSlice {
 
   /** What a web link opens on this page's own server, `#/ROUTE`; none for another server's link, or one that pairs. */
   ownRoute(this: AppStore, link: ServerLink): string | undefined {
-    return !link.code && (link.host === hostOf(this.server ?? "") || placeAt(link.host)?.key === here) ? link.hash : undefined;
+    const own = [this.server, this.webBase].some((address) => link.host === hostOf(address ?? ""));
+    return !link.code && (own || placeAt(link.host)?.key === here) ? link.hash : undefined;
   }
 
   /**

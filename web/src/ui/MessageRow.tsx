@@ -761,23 +761,24 @@ export const MessageRow = memo(function MessageRow({
       void store.openReferenced({ hash: named[1], anchor: named[2] });
       return true;
     }
-    // A page link, `file://` or `?page=`, opens the page the reply carries;
-    // a web link to Vendetta opens the page it names. Other local paths go nowhere.
+    // A page link, `file://` or to this server, opens the page the reply carries, else a web
+    // link the page it names. Other local paths go nowhere, and other servers' links are not ours.
     const target = pageLinkTarget(href);
     if (!target) {
       if (route) location.hash = route;
       return !!route || href.startsWith("file:");
     }
+    if (target.web && !(at ? route : target.origin && store.isOwnOrigin(target.origin))) return false;
     const page = message.blobs.find((b) => isPage(b) && (pageName(b) === target.name || (!target.web && !b.fileName)));
     if (page) {
       window.dispatchEvent(new CustomEvent("vendetta-open-page", { detail: page.id }));
       return true;
     }
-    if (target.web && (at ? route : target.origin && store.isOwnOrigin(target.origin))) {
+    if (target.web) {
       void store.openPageLink(target.name);
       return true;
     }
-    return !target.web;
+    return true;
   };
 
   const items: MenuItem[] = [

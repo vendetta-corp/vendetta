@@ -152,6 +152,8 @@ export class AppStore {
   /** The worker the server is (`self_worker`). */
   pairedWorker?: string;
   server?: string;
+  /** `web_base`: the paired server's own address, which its links name; this browser may reach it at another. */
+  webBase?: string;
   hasCredentials = false;
   loaded = false;
   route: Route = parseRoute(location.hash);

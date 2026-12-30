@@ -133,3 +133,30 @@ test("in a message, this server's links open in the page and another's in a tab 
   await waitFor(() => expect(opened()).toHaveLength(1));
   expect(all(".toast--error")).toHaveLength(0);
 }, 60_000);
+
+test("a link at the address the server says is its own opens here, a stranger's never", async () => {
+  const { user } = await open("#/topic/t4");
+  const links = {
+    Stranger: `${location.origin}/#/at/other.example/view/mac~${PAGE}`,
+    Port: `${location.origin}/#/at/hub.example:8743/view/${PAGE}`,
+    Said: `${location.origin}/#/at/hub.example/view/${PAGE}`,
+  };
+  await mock(`/say?topic=t4&text=${encodeURIComponent(Object.entries(links).map(([name, href]) => `[${name}](${href})`).join(" "))}`);
+  const opened = () => sentFrames(["page"]).filter((frame) => frame.action === "open");
+  // The message carries a page of the name a stranger's link has.
+  await mock(`/say?topic=t4&page=plan&text=${encodeURIComponent(`[Namesake](${location.origin}/#/at/other.example/view/plan) [Carried](file:///home/me/pages/plan.html)`)}`);
+  const carried = vi.fn();
+  window.addEventListener("vendetta-open-page", carried);
+  for (const name of ["Stranger", "Port", "Namesake"]) {
+    const click = new Promise<boolean>((heard) => document.addEventListener("click", (event) => (heard(event.defaultPrevented), event.preventDefault()), { once: true }));
+    await user.click(await screen.findByRole("link", { name }));
+    expect(await click, name).toBe(false);
+  }
+  expect(opened()).toHaveLength(0);
+  expect(carried).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("link", { name: "Said" }));
+  await waitFor(() => expect(opened()).toHaveLength(1));
+  await user.click(await screen.findByRole("link", { name: "Carried" }));
+  expect(carried).toHaveBeenCalledOnce();
+  window.removeEventListener("vendetta-open-page", carried);
+}, 60_000);

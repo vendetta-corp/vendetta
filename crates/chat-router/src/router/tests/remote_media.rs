@@ -432,6 +432,11 @@ fn a_shared_agents_page_is_read_by_its_handle() {
         let shown = format!("[plan](file://{})", copy.display());
         assert_eq!(replies(&harness), [shown], "away: {away}");
         assert_eq!(fs::read(copy).unwrap(), b"the plan", "away: {away}");
+        let home = harness.lock().page_homes.pop().unwrap();
+        assert!(home.shows("ana--groceries--plan"), "{home:?}");
+        for other in ["plan", "groceries--plan", "mac~plan"] {
+            assert!(!home.shows(other), "{other}: {home:?}");
+        }
     }
 }
 
@@ -528,7 +533,13 @@ fn a_sandboxes_pages_and_its_apps_show_on_every_machine() {
             )],
             "{place} {client}"
         );
-        assert_eq!(fs::read(plan).unwrap(), b"the plan", "{place}");
-        assert_eq!(fs::read(app).unwrap(), b"the app", "{place}");
+        assert_eq!(fs::read(&plan).unwrap(), b"the plan", "{place}");
+        assert_eq!(fs::read(&app).unwrap(), b"the app", "{place}");
+        let home = harness.lock().page_homes.pop().unwrap();
+        let shows = |path: &Path| home.shows(path.file_stem().unwrap().to_str().unwrap());
+        assert!(shows(&plan) && shows(&app), "{place} {client}: {home:?}");
+        for other in ["gym-c0ffee", "plan", "groceries"] {
+            assert!(!shows(&at(other)), "{place} {client}: {home:?}");
+        }
     }
 }

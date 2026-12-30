@@ -436,6 +436,15 @@ impl Transport for FakeTransport {
             })
             .collect())
     }
+    fn render_final(
+        &self,
+        text: &str,
+        _anchor: &str,
+        home: &super::super::pages::Home,
+    ) -> Result<Vec<crate::Rendered>> {
+        self.0.lock().page_homes.push(home.clone());
+        self.render(text, crate::Format::Markdown)
+    }
     fn render_progress(&self, text: &str) -> Result<crate::Rendered> {
         Ok(crate::Rendered {
             payload: json!({"text":text,"markdown":false}),

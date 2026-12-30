@@ -5,7 +5,7 @@ import { deflateRawSync } from "node:zlib";
 import { replied } from "./ledger";
 import { silent } from "./link";
 import { custom } from "./custom";
-import { type J, now, sockets } from "./base";
+import { type J, WEB_BASE, now, sockets } from "./base";
 import { checkoutOf, withProjectId } from "./projects";
 import { pinnedField } from "./pins";
 import { listAfter, listField } from "./list";
@@ -180,6 +180,7 @@ export function snapshot(): J {
     device: custom.device ?? "mock-web",
     features,
     harnesses: HARNESSES,
+    web_base: WEB_BASE,
     ...pinnedField(),
     ...listField(),
   };

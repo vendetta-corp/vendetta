@@ -39,11 +39,7 @@ export class PagesSlice {
   /** Whether a web link points at this app or the server it pairs with, as agents link pages. */
   isOwnOrigin(this: AppStore, origin: string): boolean {
     if (origin === location.origin) return true;
-    try {
-      return !!this.server && new URL(this.server.replace(/^ws/, "http")).origin === origin;
-    } catch {
-      return false;
-    }
+    return [this.server?.replace(/^ws/, "http"), this.webBase].some((own) => !!own && URL.parse(own)?.origin === origin);
   }
 
   closeLinkedPage(this: AppStore) {

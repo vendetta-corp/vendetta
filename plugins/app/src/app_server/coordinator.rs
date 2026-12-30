@@ -186,6 +186,7 @@ pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
                         );
                         state.set_worker_id(status.worker_id);
                         state.coordinator_web = status.web_address;
+                        state.coordinator_app = status.app_url;
                     }
                     if let Some(fleet) = fleet {
                         state.set_worker_names(

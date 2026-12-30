@@ -685,14 +685,12 @@ struct MessageContent: View {
                 reference(target, refs)
                 return true
             }
-            if let blob = PageLink.page(url, in: pages) {
+            if let blob = app?.carriedPage(url, in: pages) {
                 open.wrappedValue = PageRef(blob)
                 return true
             }
             // The server's own link to a page the message does not carry: asked for by name.
-            guard let app, let server = app.server, PageLink.isTo(server, url), let page = PageLink.name(url) else { return false }
-            app.openPageView(PageView(page: page, topic: topic))
-            return true
+            return app?.openOwnPage(url, from: topic) == true
         }
     }
 

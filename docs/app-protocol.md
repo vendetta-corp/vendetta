@@ -68,8 +68,8 @@ the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin; `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `send_age`: a send may carry `ago_ms`; `live_text`: it takes [`live_text`](#a-reply-as-it-is-written); `restart_headless`: `agents` `restart` takes `headless` to go on without a terminal or in one; `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
 20 newest `messages` (the root chat's from its oldest open [secret card](#secret-requests) on, when that is older), `older`, `waiting` (every owner message that waits for its agent, see `receipt`), `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
-absent when none has one), `workers`, `self_worker` and `coordinator_web` ([Workers](#workers)), `list` (the [chat list](#chat-list)) and `pinned` (as the event); `welcome` carries the same `epoch`,
-`seq`, `device`, `features`, `harnesses`, `workers`, `self_worker`, `coordinator_web`, and `list`. Every later change is an event with a strictly increasing `seq`;
+absent when none has one), `workers`, `self_worker` and `coordinator_web` ([Workers](#workers)), `web_base` (the server's own address, `https://HOST/`, which [its links](#pages) name), `list` (the [chat list](#chat-list)) and `pinned` (as the event); `welcome` carries the same `epoch`,
+`seq`, `device`, `features`, `harnesses`, `workers`, `self_worker`, `coordinator_web`, `web_base`, and `list`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's
 voice comes from the admin once their link is up, or goes when the admin stops giving it.
 Reconnect with the last `epoch` and `seq`: the server replays missed events, or
@@ -2301,7 +2301,9 @@ worker, written as a Markdown link or bare, attaches its page as a `file://` lin
 does, with the same limits. Clients open such a link to a page the message does
 not carry with `open`, which reads a page of another worker or of a sandbox
 there each time. While that one is out of reach or does not answer, it opens the
-copy kept here, and says that it is one.
+copy kept here, and says that it is one. A link is to the server when it names the
+address the client is paired at or `web_base`; one to any other server opens as an
+ordinary web link.
 
 Clients render pages without network access or storage of their own, and give
 each page this script API:

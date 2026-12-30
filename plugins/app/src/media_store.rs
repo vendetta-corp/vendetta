@@ -1474,6 +1474,11 @@ impl Store {
         Ok(())
     }
 
+    /// Has the row of the reply `anchor` go out again: what it shows was just kept.
+    pub(crate) fn note_reply(&mut self, topic: &str, anchor: &str) {
+        self.note(Some(topic), FilesOf::Reply(anchor.to_owned()));
+    }
+
     fn note(&mut self, topic: Option<&str>, of: FilesOf) {
         let Some(topic) = topic else {
             return;

@@ -2023,6 +2023,11 @@ export interface Snapshot {
 	 */
 	self_worker?: string;
 	/**
+	 * This server's own address, `https://HOST/`, which its links name: a client
+	 * may reach it at another.
+	 */
+	web_base?: string;
+	/**
 	 * The web app's address at that worker's coordinator, where the other
 	 * workers' chats are; absent where the coordinator names none.
 	 */
@@ -2075,6 +2080,8 @@ export interface Welcome {
 	workers?: WorkerAddress[];
 	/** As the snapshot's. */
 	self_worker?: string;
+	/** As the snapshot's. */
+	web_base?: string;
 	/** As the snapshot's. */
 	coordinator_web?: string;
 	/** The chat list now, as the snapshot's; the missed events follow it. */
