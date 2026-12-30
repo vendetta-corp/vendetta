@@ -4962,6 +4962,69 @@ fn background_jobs_are_listed_and_one_opened_until_it_ends() {
 }
 
 #[test]
+fn an_open_jobs_output_stays_where_it_is_read_and_follows_only_at_its_end() {
+    let mut view = jobs_view(json!({"running_jobs": 1}));
+    press(&mut view, KeyCode::Char('B'));
+    let asked = jobs_asked(&mut view).remove(0);
+    let jobs = json!([{"id": "a", "kind": "command", "title": "Run the checks"}]);
+    jobs_told(&mut view, &asked, json!({"jobs": jobs}));
+    press(&mut view, KeyCode::Enter);
+    // Lines `from..=to`, the last still being written over.
+    let read = |view: &mut ChatView, from: usize, to: usize| {
+        let Some(Dialog::Jobs(dialog)) = &mut view.dialog else {
+            panic!("open")
+        };
+        dialog.now_due();
+        let asked = jobs_asked(view).remove(0);
+        let lines = (from..=to).map(|n| format!("line {n:03} {}\n", "word ".repeat(12)));
+        let output = lines.collect::<String>() + &format!("at {to}%");
+        jobs_told(
+            view,
+            &asked,
+            json!({"jobs": jobs, "open": {"id": "a", "command": "make check",
+                "output": output, "output_truncated": from > 1}}),
+        );
+    };
+    // The first and the last line of the output on the screen.
+    let shown = |view: &mut ChatView, width: u16| {
+        let screen = drawn(view, width, 30).join("\n");
+        let lines: Vec<usize> = (screen.match_indices("line "))
+            .map(|(at, _)| screen[at + 5..at + 8].parse().unwrap())
+            .collect();
+        (lines[0], *lines.last().unwrap())
+    };
+    read(&mut view, 1, 80);
+    assert_eq!(shown(&mut view, 120).1, 80);
+    read(&mut view, 1, 90);
+    assert_eq!(shown(&mut view, 120).1, 90, "it follows at its end");
+
+    for _ in 0..3 {
+        press(&mut view, KeyCode::PageUp);
+    }
+    let place = shown(&mut view, 120);
+    read(&mut view, 1, 120);
+    assert_eq!(shown(&mut view, 120), place, "it grew");
+    read(&mut view, 31, 230);
+    assert_eq!(shown(&mut view, 120), place, "its start was cut");
+    // Narrower, each line takes two rows, and the same one is on top; as before once wide again.
+    assert_eq!(shown(&mut view, 50).0, place.0);
+    read(&mut view, 32, 231);
+    assert_eq!(shown(&mut view, 50).0, place.0);
+    assert_eq!(shown(&mut view, 120), place);
+    // What was read is gone: the start of what is left.
+    read(&mut view, 101, 300);
+    assert_eq!(shown(&mut view, 120).0, 101);
+
+    // Scrolled back to the end, it follows again.
+    for _ in 0..30 {
+        press(&mut view, KeyCode::PageDown);
+    }
+    assert_eq!(shown(&mut view, 120).1, 300);
+    read(&mut view, 110, 310);
+    assert_eq!(shown(&mut view, 120).1, 310);
+}
+
+#[test]
 fn background_jobs_nobody_can_tell_of_say_so() {
     let mut view = jobs_view(json!({"running_jobs": 1}));
     press(&mut view, KeyCode::Char('B'));
