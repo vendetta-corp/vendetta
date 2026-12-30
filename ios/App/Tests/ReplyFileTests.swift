@@ -74,6 +74,19 @@ final class ReplyFileTests: XCTestCase {
         XCTAssertTrue(model.isOwn(try url("https://web.example/#/at/mock.invalid/view/plan")))
         for link in said { XCTAssertTrue(model.isOwn(link), link.absoluteString) }
         for link in strangers { XCTAssertFalse(model.isOwn(link), link.absoluteString) }
+        // Nor does a stranger's open the page of that name the message carries.
+        let carried = [Blob(id: "b1", mime: "text/html", size: 1, fileName: "mac~plan.html")]
+        XCTAssertEqual(model.carriedPage(said[0], in: carried)?.id, "b1")
+        XCTAssertEqual(model.carriedPage(try url("file:///p/vendetta/pages/mac~plan.html"), in: carried)?.id, "b1")
+        XCTAssertNil(model.carriedPage(strangers[0], in: carried))
+        // Tapped in a chat's bubble, a stranger's is left to the system and its own opens here.
+        for link in strangers { XCTAssertFalse(model.openLink(link, refs: nil, from: "t-running"), link.absoluteString) }
+        XCTAssertNil(model.pageViewAsk)
+        XCTAssertTrue(model.openLink(said[0], refs: nil, from: "t-running"))
+        let opening = Date().addingTimeInterval(5)
+        while model.pageViewAsk == nil && Date() < opening { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(model.pageViewAsk?.page, "mac~plan")
+        XCTAssertEqual(model.pageViewAsk?.topic, "t-running")
         // Another pairing starts with nothing said.
         model.server = try url("wss://second.example/v1")
         for link in said + strangers { XCTAssertFalse(model.isOwn(link), link.absoluteString) }

@@ -531,7 +531,7 @@ add({
   topic: "t7",
   from: "agent",
   ts: now - 48 * minute,
-  text: "Here is this week's plan, and a log for today. Tap **Log set** after each set; send it when you're done.\n\n[Weekly plan](https://arch.example.ts.net:8743/?page=2026-10-31-weekly-plan) · [Training log](https://arch.example.ts.net:8743/?page=2026-10-31-training-log)",
+  text: "Here is this week's plan, and a log for today. Tap **Log set** after each set; send it when you're done.\n\n[Weekly plan](file:///home/me/.local/state/vendetta/pages/2026-10-31-weekly-plan.html) · [Training log](file:///home/me/.local/state/vendetta/pages/2026-10-31-training-log.html)",
   blobs: [pageBlob(weeklyPlan, "2026-10-31-weekly-plan.html"), pageBlob(trainingLog, "2026-10-31-training-log.html")],
 });
 // Invoice export stopped at its provider's usage limit, mid-turn.

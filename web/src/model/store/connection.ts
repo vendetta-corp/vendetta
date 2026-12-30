@@ -55,6 +55,7 @@ export class ConnectionSlice {
     this.session?.stop();
     this.session = undefined;
     this.server = url;
+    this.webBase = undefined;
     this.connect(url, { kind: "pairing", code, deviceName });
     this.changed();
     return true;

@@ -602,9 +602,10 @@ const served = Bun.serve<J>({
       return new Response("added");
     }
     if (url.pathname === "/say") {
-      // An agent's Markdown reply, as a live event.
+      // An agent's Markdown reply, as a live event; it carries the page `page`.
+      const page = url.searchParams.get("page");
       const ts = Number(url.searchParams.get("ts")) || Date.now();
-      const message = addLive({ topic: url.searchParams.get("topic") ?? "t4", from: "agent", ts, text: url.searchParams.get("text") ?? "" });
+      const message = addLive({ topic: url.searchParams.get("topic") ?? "t4", from: "agent", ts, text: url.searchParams.get("text") ?? "", blobs: page ? [pageBlob("<p>Plan</p>", `${page}.html`)] : undefined });
       emit({ type: "message", message });
       return new Response(message.id);
     }

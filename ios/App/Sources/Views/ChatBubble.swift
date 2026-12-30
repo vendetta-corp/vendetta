@@ -109,7 +109,7 @@ enum ChatBubble {
         /// Opens or closes a thought.
         var think: @MainActor (String) -> Void
         var listen: @MainActor (Message) -> Void
-        /// Opens a link in the chat (a reference, with the refs naming its chat, or a plugin's page);
+        /// Opens a link in the app (a reference, with the refs naming its chat, or a page);
         /// false leaves it to the system.
         var open: @MainActor (URL, [WireRef]?) -> Bool
         /// Opens a chat by its key.

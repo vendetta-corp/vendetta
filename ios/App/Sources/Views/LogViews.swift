@@ -342,15 +342,7 @@ struct LogChatView: View {
                 model.toggleCollapsed(id)
             },
             listen: { _ in },
-            open: { [model] url, refs in
-                if let link = PageMarks.link(url) {
-                    model.push(.plugin(plugin: link.plugin, page: link.page))
-                    return true
-                }
-                guard let target = Reference(url) else { return false }
-                Task { await model.openReference(target, refs: refs, from: nil) }
-                return true
-            },
+            open: { [model] url, refs in model.openLink(url, refs: refs, from: nil) },
             chat: { [model] topic in
                 Haptics.select()
                 model.push(.topic(topic))
