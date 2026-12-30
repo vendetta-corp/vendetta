@@ -55,11 +55,11 @@ fn became(
     let Some(said) = hub.log_message(state, topic, row).filter(is_own) else {
         return Vec::new();
     };
-    // Not while it waits and the row was there before it, as the same words typed in the terminal.
+    // Not one the log had before: the same words sent earlier, or typed in the terminal.
     let may = |message: &wire::Message| {
         is_free(message)
             && (-EARLY_MS..=TURN_MS).contains(&(row.at_ms - message.ts))
-            && (message.receipt != Some(wire::Receipt::Waiting) || row.at_ms >= message.ts)
+            && !state.is_before(row, &message.id)
     };
     let same = messages()
         .filter(|message| may(message) && message.same.iter().any(|key| said.same.contains(key)));

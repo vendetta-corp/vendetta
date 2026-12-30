@@ -669,7 +669,7 @@ impl State {
             gone.extend(oldest);
         }
         for message in gone {
-            self.went_again.retain(|_, last| *last != message.id);
+            self.forget_message(&message.id);
         }
     }
 
@@ -693,6 +693,7 @@ impl State {
         crate::app_wire::derive(&mut message);
         self.link_refs(&mut message);
         self.name_log(&mut message);
+        self.note_sent_after(&message);
         self.push_quiet(message.clone());
         self.emit(json!({"type": "message", "message": message}));
         self.said_in_list(&message);
