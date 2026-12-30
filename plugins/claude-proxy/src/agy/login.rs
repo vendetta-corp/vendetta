@@ -135,14 +135,24 @@ pub fn parse(bytes: &[u8]) -> Kept<Token> {
 }
 
 /// The login in the keyring's item, read with `secret-tool lookup`, bounded.
-/// It says the same of no item as of a keyring that stayed locked: not known.
+/// That fails alike with no item and with a keyring that stayed locked;
+/// `search` lists a locked item too, so one that lists nothing found none.
 fn read_keyring(secret_tool: &Path) -> Kept<Token> {
-    let mut command = Command::new(secret_tool);
-    command.arg("lookup");
-    for (key, value) in KEYRING {
-        command.args([key, value]);
+    let ask = |how: &[&str]| {
+        let mut command = Command::new(secret_tool);
+        command.args(how);
+        for (key, value) in KEYRING {
+            command.args([key, value]);
+        }
+        read_secret(&mut command)
+    };
+    match ask(&["lookup"]) {
+        Ok(bytes) => parse(&bytes),
+        Err(Some(1)) if ask(&["search", "--all"]).is_ok_and(|listed| listed.is_empty()) => {
+            Kept::None
+        }
+        Err(_) => Kept::Unread,
     }
-    read_secret(&mut command).map_or(Kept::Unread, |bytes| parse(&bytes))
 }
 
 /// What `command`, a keyring's own tool, prints, if it succeeds in time; else
@@ -233,10 +243,12 @@ impl Login {
                 }
                 read.at = Some(Instant::now());
                 read.token = read_keyring(secret_tool);
-                if let (None, Source::Either(_, path)) = (read.token.login(), source)
-                    && let Kept::Login(token) = Kept::in_file(path, parse)
-                {
-                    read.token = Kept::Login(token);
+                if let (None, Source::Either(_, path)) = (read.token.login(), source) {
+                    match Kept::in_file(path, parse) {
+                        Kept::None => {}
+                        // Only where both have none is there none.
+                        other => read.token = other,
+                    }
                 }
             }
         }
@@ -409,19 +421,41 @@ mod tests {
         assert_eq!(rfc3339_ms("2030-13-01T00:00:00Z"), None);
     }
 
-    /// A keyring that answers nothing may be locked: no word that there is
-    /// no login. A file that is not there is one.
+    /// A keyring that lists no item has no login, as a file that is not
+    /// there; one that is locked, or can't be asked, says nothing of it.
     #[test]
-    fn only_a_file_can_say_that_there_is_no_login() {
+    fn a_login_that_could_not_be_read_is_not_none() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("antigravity-oauth-token");
+        // `lookup` fails alike each time; `search` tells them apart.
+        let keyring = |name: &str, search: &str| {
+            let tool = directory.path().join(name);
+            let script = format!("#!/bin/sh\n[ \"$1\" = search ] || exit 1\n{search}\n");
+            std::fs::write(&tool, script).unwrap();
+            std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+                .unwrap();
+            tool
+        };
+        let empty = keyring("empty", "exit 0");
+        let locked = keyring(
+            "locked",
+            "echo '[/org/freedesktop/secrets/collection/login/1]'",
+        );
+        let broken = keyring("broken", "exit 1");
         let signed_out = |source| {
             let login = Login::new(source, "/bin/false".into());
             assert!(login.status().0.is_none());
             login.signed_out()
         };
         assert!(signed_out(Source::File(path.clone())));
-        assert!(!signed_out(Source::Keyring("/usr/bin/false".into())));
-        assert!(!signed_out(Source::Either("/usr/bin/false".into(), path)));
+        assert!(signed_out(Source::Keyring(empty.clone())));
+        assert!(signed_out(Source::Either(empty.clone(), path.clone())));
+        for unread in [locked, broken, directory.path().join("missing")] {
+            assert!(!signed_out(Source::Keyring(unread.clone())));
+            assert!(!signed_out(Source::Either(unread, path.clone())));
+        }
+        // The file is there, half written: that login may be the one.
+        std::fs::write(&path, "{\"tok").unwrap();
+        assert!(!signed_out(Source::Either(empty, path)));
     }
 }
