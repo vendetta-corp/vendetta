@@ -262,7 +262,7 @@ impl Router {
         if self.is_master(agent) {
             return Some("excluded: configured Master is protected");
         }
-        if agent.team_working {
+        if agent.team_member.is_some() {
             return Some("excluded: team is working");
         }
         let Some(topic) = self.state.topics.iter().find(|topic| {

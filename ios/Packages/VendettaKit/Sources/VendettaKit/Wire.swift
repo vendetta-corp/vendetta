@@ -1728,6 +1728,21 @@ public enum WireTopicState: String, Codable, Equatable, Sendable {
 	case exited
 }
 
+/// The member an idle manager's team waits for or works through, and what it needs.
+public struct WireTopicMember: Codable, Equatable, Sendable {
+	/// Its chat, which clients open on a tap; absent where none is listed.
+	public let topic: String?
+	public let state: WireTopicState
+	/// Who and what in words, as clients show it: "Spawn check codex needs a sign-in".
+	public let text: String
+
+	public init(topic: String?, state: WireTopicState, text: String) {
+		self.topic = topic
+		self.state = state
+		self.text = text
+	}
+}
+
 /// A chat's picture: exactly one of an emoji or an image.
 public struct WireAvatar: Codable, Equatable, Sendable {
 	public let emoji: String?
@@ -2065,6 +2080,9 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	public let team_updates: Bool?
 	/// The chats of the managers whose teams this agent is in, oldest first.
 	public let managers: [String]?
+	/// On an idle or team-working manager's chat: the member its team waits for or works
+	/// through, at any depth; live state, never history.
+	public let team_member: WireTopicMember?
 	/// The newest message read on any device.
 	public let read: String
 	public let created_ms: Int64
@@ -2194,7 +2212,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// worker knows them (the `diff` plugin's changes); live state, never history.
 	public let git: WireTopicGit?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, running_jobs: UInt32?, turn_started_ms: Int64?, permission_mode: String?, headless: Bool?, choice_ms: Int64?, compacting_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, shared_log: WireChatInLog?, lacks: WireTopicLacks?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, team_member: WireTopicMember?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, running_jobs: UInt32?, turn_started_ms: Int64?, permission_mode: String?, headless: Bool?, choice_ms: Int64?, compacting_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, shared_log: WireChatInLog?, lacks: WireTopicLacks?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2203,6 +2221,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.manager = manager
 		self.team_updates = team_updates
 		self.managers = managers
+		self.team_member = team_member
 		self.read = read
 		self.created_ms = created_ms
 		self.avatar = avatar

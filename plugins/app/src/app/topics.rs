@@ -28,6 +28,7 @@ impl State {
             manager: place.manager,
             team_updates: place.team_updates,
             managers: place.managers,
+            team_member: self.team_member(topic, state),
             read: topic.read.to_string(),
             created_ms: topic.created_ms,
             // The owner's picture, else the one drawn for its conversation.
@@ -128,6 +129,30 @@ impl State {
             settled: topic.settled,
             git: self.git.get(&topic.id).copied(),
         }
+    }
+
+    /// The member an idle manager's team waits for or works through, with its chat.
+    fn team_member(&self, topic: &TopicMeta, state: TopicState) -> Option<wire::TopicMember> {
+        use vendetta_protocol::State as Agent;
+        if !state.turn_ended() {
+            return None;
+        }
+        let member = self.live_states.get(&topic.id)?.team_member.as_ref()?;
+        let chat = member
+            .conversation_key
+            .as_ref()
+            .and_then(|key| self.chats.get(key))
+            .filter(|chat| self.persisted.topics.contains_key(*chat) && !self.hidden(chat));
+        Some(wire::TopicMember {
+            topic: chat.cloned(),
+            state: match member.state {
+                Agent::Approval => TopicState::Approval,
+                Agent::Input => TopicState::Question,
+                Agent::Running => TopicState::Running,
+                _ => TopicState::Unknown,
+            },
+            text: member.text.clone(),
+        })
     }
 
     /// A chat's state as devices see it: a starting chat is starting until
@@ -1626,6 +1651,7 @@ impl State {
                 topic.choice_ms,
                 topic.compacting_ms,
                 topic.running_jobs,
+                topic.team_member,
             )
         };
         let before: Vec<_> = changed

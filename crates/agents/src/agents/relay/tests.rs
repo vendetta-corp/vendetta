@@ -933,3 +933,18 @@ fn a_member_stands_at_its_question_until_it_is_answered() {
     let left = json!({"state": "running", "background": {"jobs": 1, "since_ms": 1}});
     assert!(stands(Kind::Error, left));
 }
+
+#[test]
+fn a_members_sign_in_is_told_as_the_owners_to_complete() {
+    let sign_in = event(
+        Kind::Approval,
+        "Spawn check",
+        vendetta_protocol::history::SIGN_IN,
+    );
+    let text = notice(&[sign_in], &[], false, 0).0;
+    assert!(
+        text.contains("sign-in or setup screen, which only the owner can complete."),
+        "{text}"
+    );
+    assert!(!text.contains("vendetta agent question"), "{text}");
+}

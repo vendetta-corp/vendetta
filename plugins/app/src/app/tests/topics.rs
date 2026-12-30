@@ -532,6 +532,7 @@ fn the_workers_state_shows_at_once_and_only_changes_reemit() {
                             compacting_ms: None,
                             headless: false,
                             running_jobs: 0,
+                            team_member: None,
                         },
                     )
                 })
@@ -590,6 +591,7 @@ fn a_stopped_chat_reads_exited_until_another_process_runs_its_conversation() {
             compacting_ms: None,
             headless: false,
             running_jobs: 0,
+            team_member: None,
         };
         state.set_live_states(
             &process
@@ -652,6 +654,7 @@ fn a_chat_counts_the_jobs_of_a_running_turn_and_its_servers() {
             compacting_ms: None,
             headless: false,
             running_jobs,
+            team_member: None,
         };
         state.set_live_states(&[(key.to_owned(), live)].into());
         let events = state.events_after(&epoch, seq).unwrap();
@@ -670,6 +673,52 @@ fn a_chat_counts_the_jobs_of_a_running_turn_and_its_servers() {
         state.wire_topic(state.topic(&chat).unwrap()).running_jobs,
         0
     );
+}
+
+/// An idle manager's chat names the member its team waits for, with the chat a tap opens; one
+/// whose chat is not listed is only named, and a turn of its own says nothing of the team.
+#[test]
+fn an_idle_managers_chat_names_the_member_that_waits() {
+    let (_directory, hub, mut app) = hub();
+    let chat = topic(&mut app).thread.unwrap();
+    let member = topic(&mut app).thread.unwrap();
+    let mut state = hub.lock();
+    let key = "vendetta:conversation:v1/k";
+    state.conversation_keys.insert(chat.clone(), key.into());
+    state.chats.insert("member".into(), member.clone());
+    let mut told = |live: TopicState, waits: Option<&str>| {
+        let live = crate::app::Live {
+            state: live,
+            turn_started_ms: None,
+            permission_mode: None,
+            choice_ms: None,
+            compacting_ms: None,
+            headless: false,
+            running_jobs: 0,
+            team_member: waits.map(|key| vendetta_protocol::agent::TeamMember {
+                conversation_key: Some(key.into()),
+                state: vendetta_protocol::State::Approval,
+                text: "Spawn check codex needs a sign-in".into(),
+            }),
+        };
+        let (epoch, seq) = (state.epoch.clone(), state.seq);
+        state.set_live_states(&[(key.to_owned(), live)].into());
+        let events = state.events_after(&epoch, seq).unwrap();
+        let last = events.last().expect("the change is told");
+        serde_json::from_str::<Value>(last).unwrap()["topic"]["team_member"].clone()
+    };
+    let text = "Spawn check codex needs a sign-in";
+    assert_eq!(
+        told(TopicState::Idle, Some("member")),
+        json!({"topic": member, "state": "approval", "text": text})
+    );
+    assert_eq!(
+        told(TopicState::Idle, Some("unlisted")),
+        json!({"state": "approval", "text": text})
+    );
+    assert_eq!(told(TopicState::Running, Some("member")), json!(null));
+    assert!(told(TopicState::Idle, Some("member")).is_object());
+    assert_eq!(told(TopicState::Idle, None), json!(null));
 }
 
 /// A compaction reaches the apps as it begins and as it ends, the chat's state as it was; one of
@@ -691,6 +740,7 @@ fn a_chat_says_since_when_its_agent_compacts() {
             compacting_ms,
             headless: false,
             running_jobs: 0,
+            team_member: None,
         };
         state.set_live_states(&[(key.to_owned(), live)].into());
         let events = state.events_after(&epoch, seq).unwrap();
@@ -740,6 +790,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         compacting_ms: None,
         headless: false,
         running_jobs: 0,
+        team_member: None,
     };
     emitted(&mut state, idle);
     // Running before the router's bindings bring the turn start: the
@@ -752,6 +803,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         compacting_ms: None,
         headless: false,
         running_jobs: 0,
+        team_member: None,
     };
     let topics = emitted(&mut state, running.clone());
     assert_eq!(topics.len(), 1);
@@ -767,6 +819,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
             compacting_ms: None,
             headless: false,
             running_jobs: 0,
+            team_member: None,
             ..running
         },
     );
@@ -793,6 +846,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         compacting_ms: None,
         headless: false,
         running_jobs: 0,
+        team_member: None,
     };
     let topics = emitted(&mut state, switched.clone());
     assert_eq!(topics[0]["choice_ms"], 3_000);
@@ -816,6 +870,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         crate::app::Live {
             headless: true,
             running_jobs: 0,
+            team_member: None,
             ..again
         },
     );

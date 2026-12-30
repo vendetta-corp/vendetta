@@ -113,7 +113,7 @@ describe("desktop", () => {
     await waitFor(() => expect(location.hash).toMatch(/#\/topic\/t14$/));
   });
 
-  test("Team working shows in the chat list and the chat's header, and ends with the team's work", async () => {
+  test("Team working names the member on the strip, which opens it, and ends with the team's work", async () => {
     const { user } = await open();
     const lead = () => {
       const found = all(".row", screen.getByRole("region", { name: "docs-site" })).find((el) => el.querySelector(".row__title")?.textContent === "Docs lead");
@@ -125,7 +125,14 @@ describe("desktop", () => {
     await user.click(lead().querySelector<HTMLElement>(".row__link") ?? lead());
     // The header draws the same mark, and the strip says it in words.
     await waitFor(() => expect(document.querySelector(".chat__head .state-dot.is-team")).not.toBeNull());
-    expect(strip()).toHaveTextContent(/^Its team is working, \d of 4$/);
+    expect(strip()).toHaveTextContent(/^Endpoint examples is working$/);
+    // A member that waits for the owner is named, and is no team at work.
+    await mock("/state?topic=t14&state=approval");
+    await waitFor(() => expect(strip()).toHaveTextContent(/^Endpoint examples needs your approval$/));
+    expect(document.querySelector(".chat__head .state-dot")).toHaveAccessibleName("Ready");
+    expect(within(strip()!).getByRole("link", { name: "Endpoint examples needs your approval" })).toHaveAttribute("href", "#/topic/t14");
+    await mock("/state?topic=t14&state=running");
+    await waitFor(() => expect(strip()).toHaveTextContent(/^Endpoint examples is working$/));
     // Sending stays open: the manager itself is idle.
     expect(screen.getByRole("textbox", { name: /Message/ })).toHaveAttribute("contenteditable", "true");
     // The last of the tree finishes: both leads are done.

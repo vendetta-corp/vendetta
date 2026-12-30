@@ -90,7 +90,7 @@ export const topics: Record<string, J> = {
   t15: { id: "t15", title: "Error codes table", state: "unknown", stale_ms: now - 3 * 60 * minute, group: "g-docs", master: false, managers: ["t13"], read: "0", created_ms: now - 12 * 60 * minute, muted: true },
 };
 
-const WORKS: ReadonlySet<string> = new Set(["running", "question", "approval", "starting"]);
+const WORKS: ReadonlySet<string> = new Set(["running", "starting"]);
 
 /** The chats whose `managers` name this one, and theirs, at any depth. */
 function beneath(id: string): J[] {
@@ -119,6 +119,17 @@ export function managersAbove(id: string): string[] {
   };
   walk(id);
   return [...seen];
+}
+
+/** Whom an idle manager's team waits for or works through, as the worker names one: who needs the owner first. */
+export function teamMember(t: J): J {
+  if (t.state !== "idle") return {};
+  const team = beneath(t.id);
+  const asks = team.find((m) => m.state === "approval") ?? team.find((m) => m.state === "question");
+  if (asks) return { team_member: { topic: asks.id, state: asks.state, text: `${asks.title} ${asks.state === "approval" ? "needs your approval" : "has a question"}` } };
+  const [first, ...more] = team.filter((m) => WORKS.has(m.state));
+  if (!first) return {};
+  return { team_member: { topic: first.id, state: "running", text: more.length ? `${first.title} and ${more.length} more are working` : `${first.title} is working` } };
 }
 
 /** A chat's state as the apps get it: an idle manager with an agent beneath it at work is `team_working`. */

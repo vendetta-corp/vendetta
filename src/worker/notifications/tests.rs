@@ -2268,3 +2268,56 @@ fn a_state_folder_too_long_for_bridges_is_said_to_the_admin_and_never_to_a_perso
         "[person]\nname = 'ana'\nadmin = 'admin'\nroot = '/r'\nlinks = '/l'\n"
     ));
 }
+
+/// A muted member's sign-in alerts the owner as its approval does; its question is its manager's.
+/// One that never reported is told as of now, never of 1970.
+#[test]
+fn a_muted_members_sign_in_alerts_the_owner_and_its_question_does_not() {
+    vendetta_layers_testing::serve();
+    vendetta_agents::agents::teams::update(|teams| {
+        teams.assign("sign-in-lead", &["sign-in-member".to_owned()])
+    })
+    .unwrap();
+    let relay = Relay::start(std::path::PathBuf::from("/nonexistent")).unwrap();
+    let settings = Settings::default();
+    let router = Router {
+        settings: &settings,
+        master: None,
+        control: None,
+        relay: Some(&relay),
+        feed: None,
+    };
+    let route = |process: &str, detail: &str| {
+        let mut awaiting = Awaiting::default();
+        let happened = Happened {
+            process: process.into(),
+            key: "sign-in-member".into(),
+            provider: "fixture",
+            activity: Activity::Input,
+            title: "Spawn check",
+            project: "demo",
+            master: false,
+            pane: "",
+            session: "",
+            session_file: None,
+            detail,
+            updated_ms: 0,
+            expiry: EXPIRY,
+            turn_started_ms: None,
+            background: 0,
+            muted: true,
+            quiet: false,
+            noted: false,
+            managers_only: false,
+            next_started_ms: None,
+        };
+        let told = chrono::Utc::now().timestamp_millis() - happened.at_ms();
+        assert!((0..60_000).contains(&told), "{told}");
+        assert!(router.route(happened, &mut awaiting));
+        awaiting.held.len()
+    };
+    use vendetta_protocol::history::{SETUP, SIGN_IN};
+    assert_eq!(route("a", SIGN_IN), 1);
+    assert_eq!(route("b", SETUP), 1);
+    assert_eq!(route("c", "Which branch?"), 0);
+}

@@ -557,6 +557,9 @@ pub struct Strip {
     /// The app counts up from here beside the text; none where the text says the time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub since_ms: Option<i64>,
+    /// The chat a tap on the text opens: the member a team waits for or works through.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opens: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -577,8 +580,8 @@ pub struct StripFacts {
     pub step: Option<String>,
     /// The tool call a running turn has in flight.
     pub call: Option<Call>,
-    /// A manager's team, at any depth.
-    pub team: Vec<AgentState>,
+    /// Whom an idle manager's team waits for or works through, as the server words it.
+    pub member: Option<vendetta_app_wire::TopicMember>,
     /// Background jobs that keep an ended turn going, and since when.
     pub jobs: u32,
     pub jobs_since_ms: Option<i64>,
@@ -637,6 +640,7 @@ pub fn strip(facts: &StripFacts) -> Option<Strip> {
             state,
             text,
             since_ms: known(since_ms),
+            opens: None,
         })
     };
     if let Some(host) = &facts.away {
@@ -683,24 +687,23 @@ pub fn strip(facts: &StripFacts) -> Option<Strip> {
             facts.since_ms,
         ),
         AgentState::Starting => say(state, "Starting".into(), facts.since_ms),
-        AgentState::TeamWorking => {
-            let working = facts.team.iter().filter(|s| s.working()).count();
-            say(
-                state,
-                match facts.team.len() {
-                    0 => "Its team is working".into(),
-                    size => format!("Its team is working, {working} of {size}"),
-                },
-                None,
-            )
-        }
+        AgentState::Idle | AgentState::TeamWorking => match &facts.member {
+            Some(member) => Some(Strip {
+                state: member.state.into(),
+                text: member.text.clone(),
+                since_ms: None,
+                opens: member.topic.clone(),
+            }),
+            None if state == AgentState::Idle => None,
+            None => say(state, "Its team is working".into(), None),
+        },
         AgentState::Exited if facts.over => say(state, state.label().to_owned(), None),
         AgentState::Exited => say(
             state,
             format!("{}, a message starts it again", state.label()),
             None,
         ),
-        AgentState::Idle | AgentState::Unknown => None,
+        AgentState::Unknown => None,
     }
 }
 

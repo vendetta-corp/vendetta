@@ -334,6 +334,8 @@ pub struct KitTopic {
     pub tools: Vec<KitTool>,
     /// The working subagents, as their wire JSON array; none when empty.
     pub subagents: Option<String>,
+    /// The wire `TopicMember`, as JSON: whom its team waits for or works through.
+    pub team_member: Option<String>,
     pub pins: Vec<KitPin>,
     pub muted: bool,
     pub kept: bool,
@@ -454,6 +456,7 @@ fn topic(chat: &Chat, t: &Topic) -> KitTopic {
         ended: t.ended.clone(),
         deletes_ms: t.deletes_ms,
         subagents: (!t.subagents.is_empty()).then(|| json(&t.subagents)),
+        team_member: some_json(&t.team_member),
         sandbox: some_json(&t.sandbox),
         worker: some_json(&t.worker),
         checkout: some_json(&t.checkout),

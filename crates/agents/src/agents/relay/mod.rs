@@ -890,7 +890,7 @@ fn idle(control: &mut dyn crate::agents::handle::Handle) -> HashSet<String> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|agent| agent["state"] == "idle" && agent["team_working"] != true)
+        .filter(|agent| agent["state"] == "idle" && agent["team_member"].is_null())
         .filter_map(|agent| agent["conversation_key"].as_str().map(str::to_owned))
         .collect()
 }

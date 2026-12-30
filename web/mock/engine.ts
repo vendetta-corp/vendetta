@@ -10,7 +10,7 @@ import { checkoutOf, withProjectId } from "./projects";
 import { pinnedField } from "./pins";
 import { listAfter, listField } from "./list";
 import { chatLines } from "./log";
-import { addLive, conversationHash, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, sandboxOf, managersAbove, messages, progress, queues, sharing, shownState, stoppedMs, activeMs, topics } from "./world";
+import { addLive, conversationHash, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, sandboxOf, managersAbove, messages, progress, queues, sharing, shownState, stoppedMs, activeMs, teamMember, topics } from "./world";
 
 /** Long frames go deflated, as the server sends them. */
 export function out(ws: any, text: string | Uint8Array) {
@@ -60,12 +60,13 @@ function wireTopic(t: J): J {
   const group = groups.find((g) => g.id === t.group);
   const project = group?.name ?? "";
   const state = shownState(t);
-  sentState.set(t.id, state);
+  sentState.set(t.id, teamOf(t));
   return {
     ...rest,
     // `null`: none, as the server sends a chat whose harness it has not heard of.
     provider: t.provider === null ? undefined : (t.provider ?? "claude"),
     state,
+    ...teamMember(t),
     manager: t.manager === true,
     muted: t.muted === true,
     kept: kept.has(key),
@@ -124,8 +125,9 @@ export function change(next: J): J {
 /** Called after every event, as plugins that watch the world see it change. */
 export const emitted = new Set<() => void>();
 
-/** Each chat's state as last sent: a member's change sends its managers' whose Team working changed with it. */
+/** Each chat's state and named member as last sent: a member's change sends its managers' whose own changed with it. */
 const sentState = new Map<string, string>();
+const teamOf = (t: J) => JSON.stringify([shownState(t), teamMember(t)]);
 
 export function emit(frame: J) {
   for (const watch of emitted) watch();
@@ -136,7 +138,7 @@ export function emit(frame: J) {
   for (const ws of sockets) if (ws.data.authed) out(ws, text);
   listAfter(frame.type);
   if (frame.type !== "topic" || !frame.topic?.id) return;
-  for (const m of managersAbove(frame.topic.id)) if (sentState.get(m) !== shownState(topics[m])) emit({ type: "topic", topic: topics[m] });
+  for (const m of managersAbove(frame.topic.id)) if (sentState.get(m) !== teamOf(topics[m])) emit({ type: "topic", topic: topics[m] });
 }
 
 /** As the server: each chat's newest `size` messages in a snapshot, the rest read by `older`; 0 sends every one. `/window?n=20` sets it; `/unsent?topic=ID` leaves out all of that chat's. */

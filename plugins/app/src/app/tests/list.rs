@@ -62,6 +62,7 @@ fn the_list_comes_in_the_snapshot_and_again_only_when_it_changed() {
                         compacting_ms: None,
                         headless: false,
                         running_jobs: 0,
+                        team_member: None,
                     },
                 )
             })
@@ -251,6 +252,7 @@ fn ended_chats_are_the_exited_ones_the_list_holds() {
         compacting_ms: None,
         headless: false,
         running_jobs: 0,
+        team_member: None,
     };
     state.set_live_states(&HashMap::from([
         ("conv-ended".to_owned(), live(TopicState::Exited)),

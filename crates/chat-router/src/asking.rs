@@ -931,17 +931,21 @@ impl Router {
             let destination = destination.context("Unbound question topic")?;
             if self.questions.contains_key(key) {
                 self.young_dialogs.remove(key);
-                self.show_question(key, &destination)?;
+                self.question_send(agent, |router| router.show_question(key, &destination))?;
             } else if self.not_drawn(agent) {
                 self.unannounced.insert(key.clone());
             } else {
                 self.young_dialogs.remove(key);
                 let again = self.asking(Ask::Question, &destination, "")?;
                 let text = marked(
-                    "Agent has a structured question. This provider/session has no active native question bridge; answer in its terminal. Ordinary messages and photos will not be typed into the dialog.",
+                    if agent.owner_only {
+                        "Agent waits at its harness's sign-in or setup screen. Complete it in its terminal."
+                    } else {
+                        "Agent has a structured question. This provider/session has no active native question bridge; answer in its terminal. Ordinary messages and photos will not be typed into the dialog."
+                    },
                     again,
                 );
-                if self.status_notice(&destination, &text)? {
+                if self.question_send(agent, |router| router.status_notice(&destination, &text))? {
                     self.seen(Ask::Question, &destination, "")?;
                 }
             }

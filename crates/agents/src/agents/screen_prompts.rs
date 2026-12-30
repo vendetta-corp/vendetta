@@ -15,7 +15,8 @@
 //! the screen does, and is read every 5 s once its prompt keeps the keys, as
 //! under a question that can wait. One that never reported is read every 10 s,
 //! as it may ask whether to trust its folder first, and once a second while it
-//! asks. One in a pane the owner named, whose listed title is that name, has
+//! asks, its harness's sign-in or first setup told apart from a question, as
+//! only the owner completes those. One in a pane the owner named, whose listed title is that name, has
 //! its own read with its screen: every 5 s in a turn, else every 10 s, and once
 //! a second while it asks. A pane that cannot be read keeps what it last
 //! showed, and is read again after 10 s. Reading types nothing.
@@ -53,6 +54,8 @@ pub(crate) const DETAIL: &str = "Permission needed";
 enum Shown {
     Prompt,
     Question,
+    /// Its harness's sign-in or first setup, by the detail that says so.
+    Setup(&'static str),
     Approval,
     Idle(String),
     Running(String),
@@ -125,8 +128,15 @@ pub fn apply(pane: &mut Pane, host: &dyn Terminal, unseen: &HashMap<u32, Dialog>
             if let Some(pace) = may_ask(agent, pane, now) {
                 let read = || asked(pane, agent, host);
                 match shown(&pane.id, agent, "", pace, read) {
-                    Shown::Question => asks(&mut pane.agents[index], State::Input),
-                    Shown::Approval => asks(&mut pane.agents[index], State::Approval),
+                    Shown::Question => {
+                        asks(
+                            &mut pane.agents[index],
+                            State::Input,
+                            "Question needs an answer",
+                        );
+                    }
+                    Shown::Setup(detail) => asks(&mut pane.agents[index], State::Input, detail),
+                    Shown::Approval => asks(&mut pane.agents[index], State::Approval, DETAIL),
                     _ => {}
                 }
             }
@@ -143,7 +153,7 @@ pub fn apply(pane: &mut Pane, host: &dyn Terminal, unseen: &HashMap<u32, Dialog>
                 Shown::Idle(detail) => idled(&mut pane.agents[index], detail),
                 Shown::Running(detail) => pane.agents[index].detail = detail,
                 Shown::Compacting => compacts(&mut pane.agents[index]),
-                Shown::Question | Shown::Approval | Shown::Neither => {}
+                Shown::Question | Shown::Setup(_) | Shown::Approval | Shown::Neither => {}
             }
         } else if waiting(agent, now)
             && let Shown::Running(detail) =
@@ -258,22 +268,46 @@ fn asked(pane: &Pane, agent: &Agent, host: &dyn Terminal) -> Result<Shown> {
     Ok(
         match crate::agents::screen_input::holds(agent, Some(pane), host, "")? {
             Some(Holds::Approval) => Shown::Approval,
-            Some(Holds::View(_)) => Shown::Question,
+            Some(Holds::View(view)) => match first_run(&view) {
+                Some(detail) if agent.session_id.is_empty() => Shown::Setup(detail),
+                _ => Shown::Question,
+            },
             _ => Shown::Neither,
         },
     )
 }
 
+/// Whether `view`, on the terminal of an agent that never reported, is its
+/// harness's sign-in or first setup, by the detail that says so.
+fn first_run(view: &Blocker) -> Option<&'static str> {
+    let (text, options) = match view {
+        Blocker::Choice {
+            question, options, ..
+        } => (question.as_deref(), options.as_slice()),
+        Blocker::Field { question, .. } => (question.as_deref(), [].as_slice()),
+        Blocker::Unknown { text } | Blocker::Pager { text, .. } => {
+            (Some(text.as_str()), [].as_slice())
+        }
+        Blocker::Panel { .. } => return None,
+    };
+    let said: Vec<String> = text
+        .into_iter()
+        .chain(options.iter().map(|option| option.label.as_str()))
+        .map(str::to_lowercase)
+        .collect();
+    let says = |words: &str| said.iter().any(|said| said.contains(words));
+    if says("sign in") || says("log in") {
+        Some(vendetta_protocol::history::SIGN_IN)
+    } else {
+        says("welcome to").then_some(vendetta_protocol::history::SETUP)
+    }
+}
+
 /// It waits for the owner in its terminal, by its harness's words for it.
-fn asks(agent: &mut Agent, state: State) {
+fn asks(agent: &mut Agent, state: State, detail: &str) {
     agent.state = state;
     agent.question_pending = state == State::Input;
-    agent.detail = if state == State::Input {
-        "Question needs an answer"
-    } else {
-        "Permission needed"
-    }
-    .into();
+    agent.detail = detail.into();
 }
 
 fn read(pane: &Pane, agent: &Agent, host: &dyn Terminal) -> Result<Shown> {
@@ -370,6 +404,19 @@ mod tests {
             [Shown::Prompt, Shown::Neither, Shown::Prompt],
             "one command's dialog was taken for the next one's"
         );
+        for (text, detail) in [
+            (
+                "Welcome to Codex\nSign in\nPress enter to continue",
+                Some(vendetta_protocol::history::SIGN_IN),
+            ),
+            (
+                "Welcome to Codex\nDo you trust the contents of this directory?",
+                Some(vendetta_protocol::history::SETUP),
+            ),
+            ("Select Model and Effort", None),
+        ] {
+            assert_eq!(first_run(&Blocker::Unknown { text: text.into() }), detail);
+        }
         let reading = |shown, times| Reading {
             at: Instant::now(),
             shown,

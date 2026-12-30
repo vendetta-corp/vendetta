@@ -433,6 +433,15 @@ impl Happened<'_> {
     pub(super) fn early(&self) -> bool {
         self.activity == Activity::Completed && self.background > 0
     }
+
+    /// When it happened, as it is told: now for an agent that never reported.
+    pub(super) fn at_ms(&self) -> i64 {
+        if self.updated_ms > 0 {
+            self.updated_ms
+        } else {
+            chrono::Utc::now().timestamp_millis()
+        }
+    }
 }
 
 /// The members an exited manager leaves in its team, saved under any of `keys`.
@@ -512,6 +521,10 @@ impl Router<'_> {
     pub(super) fn route(&self, happened: Happened, awaiting: &mut Awaiting) -> bool {
         let kind = match happened.activity {
             Activity::Completed => relay::Kind::Finished,
+            // Its harness's sign-in is the owner's to do, as an approval is.
+            Activity::Input if vendetta_protocol::history::owner_only(happened.detail) => {
+                relay::Kind::Approval
+            }
             Activity::Input => relay::Kind::Question,
             Activity::Approval => relay::Kind::Approval,
             Activity::Error => relay::Kind::Error,
@@ -726,7 +739,7 @@ impl Router<'_> {
                         kind,
                         text,
                         anchor,
-                        at_ms: happened.updated_ms,
+                        at_ms: happened.at_ms(),
                         change: None,
                         background: happened.background,
                         hold,
@@ -771,7 +784,7 @@ impl Router<'_> {
             kind,
             text,
             anchor,
-            at_ms: happened.updated_ms,
+            at_ms: happened.at_ms(),
             change: None,
             background: happened.background,
             hold: false,
@@ -854,7 +867,7 @@ fn activity_entry(
     use vendetta_protocol::rpc::activity::{ActivityEntry, ActivityKind, ActivityRoute};
     ActivityEntry {
         seq: 0,
-        at_ms: happened.updated_ms,
+        at_ms: happened.at_ms(),
         kind: match kind {
             relay::Kind::Finished => ActivityKind::Finished,
             relay::Kind::Question => ActivityKind::Question,
