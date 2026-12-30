@@ -720,6 +720,7 @@ fn an_idle_manager_whose_team_works_has_a_team_working_card() {
         h.drawing = Some(discord_drawing());
         h.agents[0]["manager"] = json!(true);
         h.agents[0]["team_working"] = json!(true);
+        h.agents[0]["team_member"] = json!({"state": "running", "text": "Docs sweep is working"});
     }
     router.tick().unwrap();
     let h = harness.lock();
@@ -730,6 +731,7 @@ fn an_idle_manager_whose_team_works_has_a_team_working_card() {
         .unwrap();
     let encoded = card.1.to_string();
     assert!(encoded.contains("Team working"), "{encoded}");
+    assert!(encoded.contains("Docs sweep is working"), "{encoded}");
     assert!(!encoded.contains("Ready"), "{encoded}");
 }
 

@@ -538,6 +538,7 @@ fn an_idle_manager_whose_team_works_shows_it_and_still_takes_messages() {
         h.agents[0]["state"] = json!("idle");
         h.agents[0]["manager"] = json!(true);
         h.agents[0]["team_working"] = json!(true);
+        h.agents[0]["team_member"] = json!({"state": "running", "text": "Docs sweep is working"});
     }
     router.tick().unwrap();
     assert_eq!(harness.lock().renamed.last().unwrap(), "▷ project / Worker");
@@ -549,12 +550,12 @@ fn an_idle_manager_whose_team_works_shows_it_and_still_takes_messages() {
     let sent = sent_text(&harness);
     assert!(
         sent.iter()
-            .any(|text| text.contains("Worker [omp] — team working")),
+            .any(|text| text.contains("Worker [omp] — Docs sweep is working")),
         "{sent:?}"
     );
     assert!(
         sent.iter()
-            .any(|text| text.starts_with("Team working: its team is still at work.")),
+            .any(|text| text.starts_with("Docs sweep is working. Reply in its topic")),
         "{sent:?}"
     );
     // Delivery reads its own state: idle.

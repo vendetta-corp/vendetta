@@ -9,7 +9,7 @@ import { type Topic, elapsedText, subagentsLabel, toolText } from "../../kit/mod
 import { count } from "../../kit/teams";
 import type { Progress } from "../../kit/wire";
 import { readLocal, writeLocal } from "../../model/storage";
-import { store, useApp } from "../../model/store";
+import { routePath, store, useApp } from "../../model/store";
 import { QueueDialog } from "../Bars";
 import { Button, StateGlyph, cx } from "../common";
 import { SEND_NOW } from "../MessageRow";
@@ -207,53 +207,72 @@ function Strip({ topic, info, away }: { topic: string; info: Topic; away: boolea
     plan?.blocked && { text: `${progress?.summary.blocked ?? 1} blocked`, className: "strip__blocked" },
   ].filter((fact) => !!fact);
   const done = plan && `${plan.done} of ${plan.total} done`;
-  const line = says && (
+  // It names a member: its words open that member's chat, and what stands at their right the details.
+  const member = said?.opens;
+  const words = says && (
     <>
       <span className="strip__icon" aria-hidden>
         {says.icon}
       </span>
       {/* Beside it a time ticks, which nobody needs read out. */}
-      <span className="strip__text" title={says.text} role={opens ? undefined : "status"}>
+      <span className="strip__text" title={says.text} role={opens || member ? undefined : "status"}>
         {says.text}
       </span>
       {said?.sinceMs !== undefined && <Since ms={said.sinceMs} className="strip__since" />}
-      <span className="strip__facts">
-        {beside.map(({ text, className }) => (
-          <span key={text} className={className}>
-            {text}
-          </span>
-        ))}
-        {plan && (
-          <span className="strip__count num" role="img" aria-label={done}>
-            {plan.done}/{plan.total}
-          </span>
-        )}
-        {opens && <ChevronUp size={14} className={cx("strip__chevron", shown && "is-open")} aria-hidden />}
-      </span>
     </>
+  );
+  const facts = says && (
+    <span className="strip__facts">
+      {beside.map(({ text, className }) => (
+        <span key={text} className={className}>
+          {text}
+        </span>
+      ))}
+      {plan && (
+        <span className="strip__count num" role="img" aria-label={done}>
+          {plan.done}/{plan.total}
+        </span>
+      )}
+      {opens && <ChevronUp size={14} className={cx("strip__chevron", shown && "is-open")} aria-hidden />}
+    </span>
   );
   // All it shows, read aloud: the time to the minute, so the name keeps still.
   const since = said?.sinceMs !== undefined && Date.now() - said.sinceMs >= 60_000 && elapsedText(Date.now() - said.sinceMs);
-  const label = says && [`${shown ? "Hide" : "Show"} ${progress ? "Progress" : "details"}: ${says.text}`, since, ...beside.map(({ text }) => text), done].filter(Boolean).join(", ");
+  const label = says && [`${shown ? "Hide" : "Show"} ${progress ? "Progress" : "details"}${member ? "" : `: ${says.text}`}`, since, ...beside.map(({ text }) => text), done].filter(Boolean).join(", ");
+  const details = {
+    type: "button" as const,
+    "aria-expanded": shown,
+    "aria-label": label,
+    onClick: () => {
+      setOpen(!shown);
+      writeLocal("progressExpanded", !shown);
+    },
+  };
   return (
     <>
       {shown && <Details topic={topic} info={info} away={away} progress={progress} waiting={waiting} job={job} onJob={setJob} />}
       {says &&
-        (opens ? (
-          <button
-            type="button"
-            className={cx("strip", says.kind === "queue" && paused && "is-held")}
-            aria-expanded={shown}
-            aria-label={label}
-            onClick={() => {
-              setOpen(!shown);
-              writeLocal("progressExpanded", !shown);
-            }}
-          >
-            {line}
+        (member ? (
+          <div className="strip strip--member">
+            <a className="strip__part strip__open" href={`#/${routePath({ kind: "topic", topic: member })}`}>
+              {words}
+            </a>
+            {opens && (
+              <button className="strip__part" {...details}>
+                {facts}
+              </button>
+            )}
+          </div>
+        ) : opens ? (
+          <button className={cx("strip", says.kind === "queue" && paused && "is-held")} {...details}>
+            {words}
+            {facts}
           </button>
         ) : (
-          <div className="strip">{line}</div>
+          <div className="strip">
+            {words}
+            {facts}
+          </div>
         ))}
       {newest && !shown && <QueuedMessages {...waiting} away={away} cards={[newest]} />}
       {waiting.ordering && !silent && <QueueDialog topic={topic} onClose={() => waiting.setOrdering(false)} />}

@@ -16,6 +16,16 @@ pub fn asks(question_pending: bool, detail: &str) -> bool {
     question_pending || Activity::of(State::Input, detail) != Activity::Completed
 }
 
+/// The `detail` of an agent in `input` at its harness's own sign-in or first
+/// setup screen, which only the owner can complete.
+pub const SIGN_IN: &str = "Sign-in needed";
+pub const SETUP: &str = "Setup needed";
+
+/// Whether an agent's `detail` says it waits at such a screen.
+pub fn owner_only(detail: &str) -> bool {
+    matches!(detail, SIGN_IN | SETUP)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Activity {

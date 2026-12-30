@@ -1023,6 +1023,20 @@ impl Router {
         self.heard(name, args, timeout)
     }
 
+    /// `send` of what `agent` asks: its harness's sign-in or setup, which only
+    /// the owner completes, sounds as an approval does.
+    fn question_send<T>(
+        &mut self,
+        agent: &Agent,
+        send: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        if agent.owner_only {
+            self.approval_send(agent, send)
+        } else {
+            send(self)
+        }
+    }
+
     /// `send` of `agent`'s approval, which only the owner answers: a team
     /// member's sounds even in its muted chat (owner, 2026-11-18). An agent
     /// the owner muted alone stays silent.
@@ -1171,23 +1185,23 @@ pub(crate) fn is_status_symbol(word: &str) -> bool {
     matches!(word, "▶" | "▷" | "✓" | "?" | "⚠" | "◌" | "○" | "■")
 }
 
-/// An agent's state as `/agents` lists it: a manager whose team still works
-/// says so, though its own state stays idle.
-fn agent_state_label(agent: &Agent) -> &'static str {
-    if agent.team_working && matches!(agent.state, AgentState::Idle | AgentState::Input) {
-        "team working"
-    } else {
-        state_label(agent.state)
-    }
+/// Whom an idle manager's team waits for or works through, in the worker's words.
+pub(crate) fn team_says(agent: &Agent) -> Option<&str> {
+    let member = agent.team_member.as_ref()?;
+    matches!(agent.state, AgentState::Idle | AgentState::Input).then_some(member.text.as_str())
 }
 
-/// An agent's status text: a manager whose team still works says so, though
+/// An agent's state as `/agents` lists it, an idle manager's by its team.
+fn agent_state_label(agent: &Agent) -> &str {
+    team_says(agent).unwrap_or_else(|| state_label(agent.state))
+}
+
+/// An agent's status text: a manager whose team waits or works says so, though
 /// it takes messages as an idle one does.
-pub fn agent_status(agent: &Agent) -> &'static str {
-    if agent.team_working && matches!(agent.state, AgentState::Idle | AgentState::Input) {
-        "Team working: its team is still at work. Reply in its topic to send a message."
-    } else {
-        status(agent.state)
+pub fn agent_status(agent: &Agent) -> String {
+    match team_says(agent) {
+        Some(says) => format!("{says}. Reply in its topic to send a message."),
+        None => status(agent.state).to_owned(),
     }
 }
 

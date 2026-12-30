@@ -484,6 +484,7 @@ impl Control {
             pane: String::new(),
             window: String::new(),
             updated_ms: agent.updated_ms,
+            owner_only: vendetta_protocol::history::owner_only(&agent.detail),
             detail: agent.detail.clone(),
             tmux_session_id: String::new(),
             tmux_session_name: String::new(),

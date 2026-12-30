@@ -438,7 +438,8 @@ A call from another worker, or into a sandbox, that names an agent missing from 
 `process_key`, `conversation_key`, `session_id`, and `master: true` for the Master,
 which `list_history` and `overview` entries of its conversations carry too: the agent in
 Chats in the Master's folder, titled "Master"), its presentation (`title`,
-`state`, `detail`, `updated_ms`, `question_pending`, and `starting`: its
+`state`, `detail`, `updated_ms`, `question_pending`, `owner_only`, `true` while it waits at its
+harness's own sign-in or first setup screen, which only the owner can complete, and `starting`: its
 provider has reported nothing since its process started, at most five minutes
 ago; `list_history` marks live entries the same way; `bridge_stale_ms`, when
 a Claude's Mod last reported, present only while it reports no more and its `state`
@@ -508,8 +509,11 @@ once, while it still reads idle on that reset with no question (origin `worker`,
 
 `team_working` is `true` on a manager whose own `state` is `idle` while an agent anywhere
 beneath it (its members, their members, any depth, by `teams`) is live with `state`
-`running`, `input`, or `approval`, `question_pending`, or `starting`; `false` on every other
-entry. `state` stays the agent's own, so delivery and idle checks read it unchanged; clients
+`running` or `starting`; `false` on every other entry, a member waiting on a person alone too.
+`team_member`, `{conversation_key?, state, text}`, is on such an idle manager while anything
+beneath it works, waits on a person or stopped on an error: the agent to name for the team, one
+that waits before one at work. `text` is ready to show ("Docs needs a sign-in", "Docs and 2 more are
+working"), and `conversation_key` is what a tap opens, absent where the caller can't reach it. `state` stays the agent's own, so delivery and idle checks read it unchanged; clients
 show `team_working` as its own status, "Team working", wherever they show an agent's state.
 A manager is done only when it and its whole tree are idle. A manager's `list_agents` and
 `list_history` entries also carry `team_updates`, the effective Manager updates setting: `true`

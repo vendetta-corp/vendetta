@@ -262,24 +262,34 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// a member's managers are listed in this order, unlisted ones first.
     nonisolated(unsafe) static var joined: [String] = ["t-lead>t-checklist", "t-boss>t-checklist"]
 
-    /// As the worker marks them (docs/protocol.md `team_working`): an idle
-    /// manager with an agent beneath it, at any depth, working, asking, or
-    /// starting is `team_working`.
+    /// As the worker marks them (docs/protocol.md `team_member`): an idle manager's `team_member` is
+    /// the agent beneath it, at any depth, that waits for a person, else one that works, which also
+    /// makes it `team_working`.
     static func teamWorking(_ topics: [JSON]) -> [JSON] {
-        var states: [String: String] = [:]
-        for topic in topics { states[topic["id"].string ?? ""] = topic["state"].string }
-        func works(_ manager: String) -> Bool {
-            var stack = teams[manager] ?? [], seen: Set<String> = [manager]
+        var known: [String: JSON] = [:]
+        for topic in topics { known[topic["id"].string ?? ""] = topic }
+        func beneath(_ manager: String) -> [JSON] {
+            var stack = teams[manager] ?? [], seen: Set<String> = [manager], found: [JSON] = []
             while let member = stack.popLast() {
                 guard seen.insert(member).inserted else { continue }
-                if ["running", "question", "approval", "starting"].contains(states[member] ?? "") { return true }
+                if let topic = known[member] { found.append(topic) }
                 stack += teams[member] ?? []
             }
-            return false
+            return found.sorted { ($0["title"].string ?? "") < ($1["title"].string ?? "") }
         }
         return topics.map { topic in
-            guard topic["state"] == "idle", let id = topic["id"].string, works(id), case .object(var marked) = topic else { return topic }
-            marked["state"] = "team_working"
+            guard topic["state"] == "idle", let id = topic["id"].string, case .object(var marked) = topic else { return topic }
+            let team = beneath(id)
+            func first(_ state: String, _ words: String) -> (JSON, String)? {
+                team.first { $0["state"].string == state }.map { ($0, words) }
+            }
+            let working = team.filter { ["running", "starting"].contains($0["state"].string ?? "") }
+            let more = working.count - 1
+            guard let (member, words) = first("approval", "needs your approval") ?? first("question", "has a question") ?? first("error", "stopped on an error")
+                ?? working.first.map({ ($0, more > 0 ? "and \(more) more are working" : "is working") })
+            else { return topic }
+            if !working.isEmpty { marked["state"] = "team_working" }
+            marked["team_member"] = ["topic": member["id"], "state": member["state"], "text": .string("\(member["title"].string ?? "") \(words)")]
             return .object(marked)
         }
     }

@@ -181,7 +181,8 @@ export interface StripFacts {
   step?: string;
   /** The call in flight of a running turn. */
   call?: CallFacts;
-  team?: AgentState[];
+  /** Whom an idle manager's team waits for or works through. */
+  member?: Wire.TopicMember;
   jobs?: number;
   jobsSinceMs?: number;
   resetsMs?: number;
@@ -198,6 +199,8 @@ export interface StripLine {
   text: string;
   /** Counted up from here beside the text; none where the text says the time. */
   sinceMs?: number;
+  /** The chat its text opens: the member it names. */
+  opens?: string;
 }
 
 /** The line on a message box's top edge; none for an agent that is simply ready. */

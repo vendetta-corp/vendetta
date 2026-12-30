@@ -167,6 +167,9 @@ pub struct Topic {
     /// to it, one that names none may have one all the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unnamed: Option<u64>,
+    /// While it is a manager between turns: the member its team waits for or works through.
+    #[serde(default)]
+    pub team_member: Option<wire::TopicMember>,
     pub created_ms: i64,
     pub picture: Option<Picture>,
     pub tools: Vec<ToolCall>,
@@ -292,6 +295,7 @@ impl Topic {
             manager: topic.manager,
             team_updates: topic.team_updates,
             managers: topic.managers,
+            team_member: topic.team_member.filter(|_| state.turn_ended()),
             read: topic.read.parse().unwrap_or(0),
             unnamed: None,
             created_ms: topic.created_ms,

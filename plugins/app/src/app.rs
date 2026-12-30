@@ -241,6 +241,8 @@ pub(crate) struct Live {
     pub(crate) headless: bool,
     /// What its agent runs in the background now but its sub-agents.
     pub(crate) running_jobs: u32,
+    /// The member its team waits for or works through, while it is idle.
+    pub(crate) team_member: Option<vendetta_protocol::agent::TeamMember>,
 }
 
 pub(crate) struct State {

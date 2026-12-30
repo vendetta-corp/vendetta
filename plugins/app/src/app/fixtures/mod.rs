@@ -37,6 +37,7 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
         manager: false,
         team_updates: None,
         managers: Vec::new(),
+        team_member: None,
         read: read.to_string(),
         created_ms: 1_700_000_000_000,
         avatar: None,

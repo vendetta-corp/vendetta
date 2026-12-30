@@ -102,6 +102,7 @@ fn running(state: &mut State, topic: &str) {
             compacting_ms: None,
             headless: false,
             running_jobs: 0,
+            team_member: None,
         },
     )]);
     state.set_live_states(&live);

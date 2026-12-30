@@ -303,6 +303,11 @@ fn notice_with<T>(
                     text.push_str(&quoted(&event.text));
                 }
             }
+            Kind::Approval if vendetta_protocol::history::owner_only(&event.text) => {
+                text.push_str(
+                    " waits at its harness's sign-in or setup screen, which only the owner can complete.",
+                );
+            }
             Kind::Approval => {
                 text.push_str(" waits on a permission dialog only the owner can answer.");
             }

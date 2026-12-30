@@ -28,6 +28,7 @@ impl State {
             manager: place.manager,
             team_updates: place.team_updates,
             managers: place.managers,
+            team_member: self.team_member(topic, state),
             read: topic.read.to_string(),
             created_ms: topic.created_ms,
             // The owner's picture, else the one drawn for its conversation.
@@ -128,6 +129,41 @@ impl State {
             settled: topic.settled,
             git: self.git.get(&topic.id).copied(),
         }
+    }
+
+    /// The member an idle manager's team waits for or works through, with its chat.
+    fn team_member(&self, topic: &TopicMeta, state: TopicState) -> Option<wire::TopicMember> {
+        use vendetta_protocol::State as Agent;
+        if !state.turn_ended() {
+            return None;
+        }
+        let member = self.live_states.get(&topic.id)?.team_member.as_ref()?;
+        Some(wire::TopicMember {
+            topic: self.member_chat(member),
+            state: match member.state {
+                Agent::Approval => TopicState::Approval,
+                Agent::Input => TopicState::Question,
+                Agent::Running => TopicState::Running,
+                _ => TopicState::Unknown,
+            },
+            text: member.text.clone(),
+        })
+    }
+
+    fn member_chat(&self, member: &vendetta_protocol::agent::TeamMember) -> Option<String> {
+        let chat = self.chats.get(member.conversation_key.as_ref()?)?;
+        (self.persisted.topics.contains_key(chat) && !self.hidden(chat)).then(|| chat.clone())
+    }
+
+    /// The chat of the member each manager's team waits for or works through.
+    fn member_chats(&self) -> HashMap<String, String> {
+        let teams = self.live_states.iter();
+        teams
+            .filter_map(|(topic, live)| {
+                let member = live.team_member.as_ref()?;
+                Some((topic.clone(), self.member_chat(member)?))
+            })
+            .collect()
     }
 
     /// A chat's state as devices see it: a starting chat is starting until
@@ -748,6 +784,7 @@ impl State {
 
     fn set_chats_held(&mut self, chats: Vec<BoundChat>) {
         let places_before = self.placements_shown();
+        let members_before = self.member_chats();
         self.chats.clear();
         let mut muted = HashSet::new();
         let mut kept = HashSet::new();
@@ -1099,6 +1136,15 @@ impl State {
                 .map(|(topic, _)| topic.clone()),
         );
         self.remember_places(&places);
+        // A member's chat bound or gone changes what its manager's strip opens.
+        let members = self.member_chats();
+        changed.extend(
+            members_before
+                .keys()
+                .chain(members.keys())
+                .filter(|topic| members_before.get(*topic) != members.get(*topic))
+                .cloned(),
+        );
         // A group's sharer or sandbox follows its chats.
         for group in self.wire_groups() {
             if !groups_before.contains(&group) {
@@ -1626,6 +1672,7 @@ impl State {
                 topic.choice_ms,
                 topic.compacting_ms,
                 topic.running_jobs,
+                topic.team_member,
             )
         };
         let before: Vec<_> = changed

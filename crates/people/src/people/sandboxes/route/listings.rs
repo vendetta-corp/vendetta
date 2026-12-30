@@ -344,13 +344,8 @@ pub(super) fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
     let Some(host) = listing["agents"].as_array_mut() else {
         return;
     };
-    let working: std::collections::HashSet<String> = host
-        .iter()
-        .chain(added.iter())
-        .filter(|agent| vendetta_agents::agents::teams::works(agent))
-        .filter_map(|agent| agent["conversation_key"].as_str().map(str::to_owned))
-        .collect();
-    vendetta_agents::agents::teams::mark_team_working(&teams, host, &working);
+    let busy = vendetta_agents::agents::teams::busy(host.iter().chain(added.iter()));
+    vendetta_agents::agents::teams::mark_team_working(&teams, host, &busy);
 }
 
 /// Which sandbox agents a project file declares is the host's to say: a
