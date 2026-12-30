@@ -81,12 +81,19 @@ fn a_restore_requires_matching_persisted_metadata() {
     assert!(resume_arguments(&entry).is_err());
 }
 
+/// The lock, with no launch before it live or uncertain.
+fn at(dir: &Path, key: &str) -> Result<ResumeGuard> {
+    let guard = ResumeGuard::lock(dir, key)?;
+    guard.settled("fixture")?;
+    Ok(guard)
+}
+
 /// A lock just released can stay held for a moment by a child another
 /// test forked meanwhile, until that child execs.
 fn reacquire(dir: &Path, key: &str) -> ResumeGuard {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
-        match ResumeGuard::at(dir, key) {
+        match at(dir, key) {
             Ok(guard) => return guard,
             Err(error)
                 if format!("{error:#}").contains("already in progress")
@@ -104,11 +111,11 @@ fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
     let dir = vendetta_layers_testing::tempdir().unwrap();
     let boot = vendetta_protocol_rt::process::boot_id();
     let server = format!("/tmp/test,1,1,{}", boot.trim());
-    let first = ResumeGuard::at(dir.path(), "thread").unwrap();
-    assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+    let first = at(dir.path(), "thread").unwrap();
+    assert!(at(dir.path(), "thread").is_err());
     first.claim().unwrap();
     drop(first);
-    assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+    assert!(at(dir.path(), "thread").is_err());
     let receipt = crate::agents::master_start::Receipt {
         target: "$1:@1.%1".into(),
         server: server.clone(),
@@ -120,10 +127,11 @@ fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
         &path,
         &ResumeIntent {
             receipt: Some(receipt),
+            claim: None,
         },
     )
     .unwrap();
-    assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+    assert!(at(dir.path(), "thread").is_err());
     save_launch_value(
         &path,
         &ResumeIntent {
@@ -133,13 +141,95 @@ fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
                 pane_pid: u32::MAX,
                 pane_start: "1".into(),
             }),
+            claim: None,
         },
     )
     .unwrap();
     let recovered = reacquire(dir.path(), "thread");
     recovered.claim().unwrap();
     drop(recovered);
-    assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+    assert!(at(dir.path(), "thread").is_err());
+}
+
+/// The worker died, or lost its terminal, between a launch and its receipt.
+#[test]
+fn an_unknown_launch_holds_a_resume_back_only_while_its_process_may_run() {
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("unknown-launch");
+    let _entered = instance.enter();
+    let refused = || match at(dir.path(), "thread") {
+        Ok(_) => String::new(),
+        Err(error) => format!("{error:#}"),
+    };
+    let first = at(dir.path(), "thread").unwrap();
+    first.claim().unwrap();
+    let mark = format!("{START}={}", first.mark);
+    drop(first);
+    let held = |why: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let said = refused();
+            if said.contains(why) {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "{why}: {said}");
+            // sleep-ok: a step of the poll, until a forked child let go of the lock or came up.
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    held("may still come up");
+    instance.set_var("VENDETTA_TEST_RESUME_SETTLES_MS", "0");
+    // The agent, by what it carries; then a command still to start it, by its arguments.
+    let idles = "import sys; sys.stdin.read()";
+    for by_argument in [false, true] {
+        let mut command = vendetta_instance::command("python3");
+        command
+            .args(["-c", idles])
+            .stdin(std::process::Stdio::piped());
+        match by_argument {
+            true => command.arg(&mark),
+            false => command.env(START, mark.split_once('=').unwrap().1),
+        };
+        let mut child = command.spawn().unwrap();
+        held(&format!("Process {} (", child.id()));
+        drop(child.stdin.take());
+        child.wait().unwrap();
+    }
+    // None is left: the next start goes on, and one of an earlier boot is over at once.
+    let next = reacquire(dir.path(), "thread");
+    next.claim().unwrap();
+    instance.set_var("VENDETTA_TEST_RESUME_SETTLES_MS", "60000");
+    drop(next);
+    held("may still come up");
+    let path = dir.path().join("thread.json");
+    let mut intent: ResumeIntent = read_private_json(&path).unwrap().unwrap();
+    intent.claim.as_mut().unwrap().boot = "another boot".into();
+    save_launch_value(&path, &intent).unwrap();
+    reacquire(dir.path(), "thread");
+}
+
+#[test]
+fn what_a_fenced_launch_starts_carries_the_mark_its_claim_keeps() {
+    crate::agents::above::stand_in();
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let stub = crate::agents::any_terminal_tests::Stub::new(None);
+    let guard = at(dir.path(), "thread").unwrap();
+    let launch = RememberLaunch {
+        provider: "fixture",
+        cwd: "/",
+        destination: LaunchDestination::New { name: "project" },
+        command: &["idles"],
+        own: 1..1,
+        resume: Some(&guard),
+        saved: None,
+    };
+    let error = remember_launch(&stub, launch).err().unwrap();
+    assert_eq!(error.to_string(), "no answer");
+    let intent: ResumeIntent = read_private_json(&guard.path).unwrap().unwrap();
+    let mark = format!("{START}={}", intent.claim.unwrap().mark);
+    assert!(stub.typed().contains(&mark), "{:?}", stub.typed());
 }
 
 #[test]
@@ -158,7 +248,7 @@ fn a_launch_that_started_nothing_leaves_no_claim() {
     );
     // Free for the next try, which is not answered: that one stays fenced.
     assert!(launched("lost").1);
-    assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+    assert!(at(dir.path(), "thread").is_err());
 }
 
 #[test]
@@ -177,7 +267,7 @@ fn a_resume_that_fails_before_its_launch_started_nothing() {
 fn rejected_launch_does_not_consume_resume() {
     vendetta_layers_testing::serve();
     let dir = vendetta_layers_testing::tempdir().unwrap();
-    let guard = ResumeGuard::at(dir.path(), "thread").unwrap();
+    let guard = at(dir.path(), "thread").unwrap();
     let terminals = crate::terminals::terminal::Terminals::new(dir.path().join("unused.sock"));
     let error = command_with_resume(
         &terminals,
@@ -197,7 +287,7 @@ fn rejected_launch_does_not_consume_resume() {
     drop(guard);
     // A child another test spawns holds a copy of the lock until it execs.
     let reacquired = (0..200).any(|_| {
-        ResumeGuard::at(dir.path(), "thread").is_ok() || {
+        at(dir.path(), "thread").is_ok() || {
             // sleep-ok: a step of the poll above, until the lock is free.
             std::thread::sleep(std::time::Duration::from_millis(10));
             false
@@ -808,6 +898,7 @@ fn only_the_very_process_a_start_began_is_its() {
     let path = resume_store().unwrap().join(format!("{key}.json"));
     let intent = ResumeIntent {
         receipt: Some(receipt),
+        claim: None,
     };
     save_launch_value(&path, &intent).unwrap();
     let last = last_start("claude", "thread").unwrap();
@@ -919,6 +1010,7 @@ fn the_newest_start_alone_says_whether_a_chat_has_a_terminal() {
     };
     let intent = ResumeIntent {
         receipt: Some(receipt),
+        claim: None,
     };
     save_launch_value(&path, &intent).unwrap();
     assert!(headless());

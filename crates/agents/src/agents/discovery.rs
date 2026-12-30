@@ -299,7 +299,7 @@ fn is_harness_plugin(
 /// agy's helpers are) its nearest ancestor's in `processes`. One that hides
 /// it is Vendetta's own when a Vendetta harness plugin started it (whose
 /// own environment says so unseen) or it runs in Vendetta's jobs slice.
-fn reported_environment(pid: u32, processes: &HashMap<u32, (u32, String)>) -> Vec<u8> {
+pub(super) fn reported_environment(pid: u32, processes: &HashMap<u32, (u32, String)>) -> Vec<u8> {
     if let Some(environment) = vendetta_protocol_rt::process::environment(pid) {
         return environment;
     }
