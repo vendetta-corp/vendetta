@@ -20,6 +20,8 @@ use super::{
     route,
     serve::Coordinator,
 };
+use anyhow::Context;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -28,8 +30,9 @@ use std::{
 };
 use vendetta_people::people::remote::{SECTIONS, sort_history, sort_overview, text};
 use vendetta_protocol::{
-    Event, peer_identity,
+    Event, HarnessInfo, Harnesses, peer_identity,
     rpc::coordinator::{HARNESSES_PROTOCOL, OFFERS_PROTOCOL},
+    rpc::harnesses::{HarnessList, HarnessLogo, UnfoundProgram},
     rpc::overview::Dashboard,
     rpc::plugins::{PluginOffer, PluginOffersReply},
     worker_identity, worker_key,
@@ -726,6 +729,56 @@ impl Joined {
         drew.map(|(copy, _)| copy.id.clone())
     }
 
+    /// Each of the owner's workers' harnesses as it last told them, by its id and
+    /// whether that is what it has now: those first, the Master's worker's before
+    /// the others'.
+    fn told_harnesses(&self, coordinator: &Coordinator) -> Vec<(String, bool, HarnessList)> {
+        let master = master(coordinator);
+        let mut copies = self.copies(coordinator, "harnesses");
+        copies.retain(|copy| coordinator.registry.is_owner_worker(&copy.id));
+        copies.sort_by_key(|copy| (copy.why.is_some(), Some(&copy.id) != master.as_ref()));
+        let told = copies.into_iter().filter_map(|copy| {
+            let list = HarnessList::deserialize(&*copy.answer?).ok()?;
+            Some((copy.id, copy.why.is_none(), list))
+        });
+        told.collect()
+    }
+
+    /// The harnesses of all the owner's workers. Those of one that is off stay as
+    /// it last told them: its chats show them still.
+    pub(super) fn harnesses(&self, coordinator: &Coordinator) -> anyhow::Result<HarnessList> {
+        let told = self.told_harnesses(coordinator);
+        anyhow::ensure!(
+            !told.is_empty(),
+            "coordinator_unreachable: no worker has told its harnesses yet; try again"
+        );
+        Ok(join_harnesses(told.into_iter().map(|(_, _, list)| list)))
+    }
+
+    /// A linked worker that has the logo `asked` for.
+    pub(super) fn has_logo(
+        &self,
+        coordinator: &Coordinator,
+        asked: &HarnessLogo,
+    ) -> anyhow::Result<String> {
+        let has = |list: &HarnessList| {
+            let harness = list.harnesses.get(asked.id.as_str());
+            let logo = harness.and_then(|harness| harness.icon.logo.as_ref());
+            logo.is_some_and(|logo| {
+                logo.hash == asked.hash || logo.dark.as_ref() == Some(&asked.hash)
+            })
+        };
+        self.told_harnesses(coordinator)
+            .into_iter()
+            .find_map(|(id, now, list)| (now && has(&list)).then_some(id))
+            .with_context(|| {
+                format!(
+                    "worker_unreachable: no linked worker has {}'s logo",
+                    asked.id
+                )
+            })
+    }
+
     /// Marks each of `rows` with the picture drawn for its conversation and the
     /// owner's deletion of it that waits.
     pub(super) fn mark<'a>(
@@ -843,6 +896,45 @@ impl Joined {
             }
             _ => json!({}),
         }
+    }
+}
+
+/// `lists` as one: a harness as the first that has it declares it, one that any
+/// starts or runs launchable or running, and one that any finds, or has declared,
+/// neither `unfound` nor `undeclared`.
+fn join_harnesses(lists: impl Iterator<Item = HarnessList>) -> HarnessList {
+    let (mut joined, mut found) = (Vec::<HarnessInfo>::new(), HashSet::new());
+    let (mut unfound, mut undeclared) = (Vec::<UnfoundProgram>::new(), Vec::new());
+    for list in lists {
+        for harness in &list.harnesses {
+            if !list.unfound.iter().any(|lacks| lacks.id == harness.id) {
+                found.insert(harness.id.clone());
+            }
+            match joined.iter_mut().find(|known| known.id == harness.id) {
+                Some(known) => {
+                    known.launchable |= harness.launchable;
+                    known.running |= harness.running;
+                }
+                None => joined.push(harness.clone()),
+            }
+        }
+        for lacks in list.unfound {
+            if !unfound.iter().any(|known| known.id == lacks.id) {
+                unfound.push(lacks);
+            }
+        }
+        for id in list.undeclared {
+            if !undeclared.contains(&id) {
+                undeclared.push(id);
+            }
+        }
+    }
+    unfound.retain(|lacks| !found.contains(&lacks.id) && !undeclared.contains(&lacks.id));
+    undeclared.retain(|id| !joined.iter().any(|harness| harness.id == *id));
+    HarnessList {
+        harnesses: Harnesses::new(joined),
+        unfound,
+        undeclared,
     }
 }
 

@@ -68,6 +68,7 @@ pub const LISTS: &[List] = &[
         entries: &["pictures"],
     },
     small("plugin_offers", &[Topic::Services, Topic::Ui]),
+    small("harnesses", &[Topic::Harnesses]),
 ];
 
 /// Whether a list may be another after `event`.

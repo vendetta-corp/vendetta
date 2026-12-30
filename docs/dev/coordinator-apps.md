@@ -42,10 +42,10 @@ The coordinator serves its app's control connections (`coordinator::app`), each 
 three ways:
 
 - **Lists** (agents, history, overview, alerts, activities, notifications, projects, project files,
-  notes, plugin offers) come from the copies each worker tells (`coordinator::joined`), and no worker is asked. A
-  worker that is off has no rows, but its projects and last-known plugin offers; a linked one whose rows are missing, or one
+  notes, plugin offers, harnesses) come from the copies each worker tells (`coordinator::joined`), and no worker is asked. A
+  worker that is off has no rows, but its projects, harnesses and last-known plugin offers; a linked one whose rows are missing, or one
   `awaited`, makes the list `partial` or `incomplete`, so no chat is taken for gone and what is sent waits.
-- **What a worker has** (an agent by its handle or key, a prompt, an alert, a picture, notes between
+- **What a worker has** (an agent by its handle or key, a prompt, an alert, a picture, a harness's logo, notes between
   people, what `at` names, and any plugin's pages, buttons, and services) is one whole call on the
   computer that runs it (`vendetta_base::link::offers`: for `once` plugins, caller's own computer,
   coordinator's host worker, Master's, then join order; for `every` plugins, caller's own computer,
