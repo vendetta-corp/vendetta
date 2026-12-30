@@ -1,4 +1,5 @@
 // The engine lifecycle, state projection, view copies, and persistence for ChatState.
+import { type Fault, faultName, faultPlaces } from "../faults";
 import * as kit from "../rust";
 import { type Message, type ProjectGroup, type Topic, obj } from "../models";
 import { groupTitle } from "../sharing";
@@ -63,6 +64,12 @@ export function engineOf(state: ChatState): kit.ChatEngine {
   const engine = engines.get(state);
   if (!engine || heads.get(engine) !== state) throw new Error("A chat state changes only from the newest copy its engine made");
   return engine;
+}
+
+/** The newest state of its engine: `state` itself, unless a caller lost what came after it. */
+export function newest(state: ChatState): ChatState {
+  const engine = engines.get(state);
+  return (engine && heads.get(engine)) ?? state;
 }
 
 /** The engine a state reads from, for the kit's readers of the chat (voice mode). */
@@ -134,10 +141,20 @@ export interface Report {
   upto?: number | null;
   n?: number;
   logChat?: string;
+  /** Why the report, or its use, was lost: the state was read whole instead, and without the report its effects are unknown. */
+  lost?: Fault;
+}
+
+/** The engine can't be read any more: nothing goes on from its states. */
+export class EngineLost extends Error {
+  override name = "EngineLost";
+  constructor(readonly fault: Fault) {
+    super("The chat engine can't be read");
+  }
 }
 
 /** The copy with what the report says changed; the same copy when nothing did, and each untouched part the same object. */
-function project(state: ChatState, report: Report): ChatState {
+function project(state: ChatState, report: Report, chats = report.chats): ChatState {
   const s = report.scalars;
   const scalars: Partial<ChatState> = {
     epoch: s.epoch,
@@ -164,7 +181,7 @@ function project(state: ChatState, report: Report): ChatState {
     !report.progress &&
     !report.list &&
     !report.pinned &&
-    !report.chats.length;
+    !chats.length;
   if (same) return state;
   const next: ChatState = { ...state, ...scalars };
   if (report.topics.length || report.removedTopics.length) {
@@ -177,9 +194,9 @@ function project(state: ChatState, report: Report): ChatState {
   if (report.progress) next.progress = report.progress;
   if (report.list) next.list = report.list;
   if (report.pinned) next.pinned = report.pinned;
-  if (report.chats.length) {
+  if (chats.length) {
     next.messages = { ...state.messages };
-    for (const chat of report.chats) {
+    for (const chat of chats) {
       if (chat.gone) {
         delete next.messages[chat.key];
         continue;
@@ -201,34 +218,68 @@ function project(state: ChatState, report: Report): ChatState {
   return next;
 }
 
-export function call(state: ChatState, change: (engine: kit.ChatEngine) => string): [ChatState, Report] {
-  const engine = engineOf(state);
-  const report = JSON.parse(change(engine)) as Report;
-  return [own(engine, project(state, report)), report];
+/** Everything the engine holds, as its newest state. */
+function whole(engine: kit.ChatEngine): [ChatState, Report] {
+  const report = JSON.parse(engine.everything()) as Report;
+  return [own(engine, project(blank(), report)), report];
 }
 
-export function emptyState(): ChatState {
-  return own(new kit.ChatEngine(), {
-    epoch: "",
-    seq: 0,
-    groups: {},
-    topics: {},
-    messages: {},
-    rootRead: 0,
-    personalHub: false,
-    narration: false,
-    narrationAway: undefined,
-    narrationRewrite: false,
-    transcription: false,
-    transcriptionAway: undefined,
-    admin: false,
-    restartHeadless: false,
-    queues: {},
-    progress: {},
-    list: {},
-    pinned: { agents: [], projects: [] },
-  });
+/**
+ * Changes the engine and takes what it reports; the state returned is always its newest. A report that
+ * can't be used is `lost`, and the state read whole. Throws `EngineLost` when that can't be done either.
+ * `live`: a chat whose messages are as they were keeps its list, though it is to be drawn anew.
+ */
+export function take(state: ChatState, change: (engine: kit.ChatEngine) => string, live = false): [ChatState, Report] {
+  const engine = engineOf(state);
+  let step = "engine";
+  let report: Report | undefined;
+  try {
+    const json = change(engine);
+    step = "report";
+    report = JSON.parse(json) as Report;
+    step = "state";
+    const chats = live ? report.chats.filter((c) => (c.gone ? c.key in state.messages : c.order || c.changed.length)) : report.chats;
+    return [own(engine, project(state, report, chats)), report];
+  } catch (error) {
+    const lost = { step, error, lost: true };
+    try {
+      const [next, all] = whole(engine);
+      return [next, { ...(report ?? all), lost }];
+    } catch {
+      throw new EngineLost(lost);
+    }
+  }
 }
+
+/** `take`, for a change made here: a lost report is said in the console. */
+export function call(state: ChatState, change: (engine: kit.ChatEngine) => string): [ChatState, Report] {
+  const [next, report] = take(state, change);
+  if (report.lost) console.error(`Vendetta: a change's report was lost, ${faultName(report.lost)}${faultPlaces(report.lost)}`);
+  return [next, report];
+}
+
+const blank = (): ChatState => ({
+  epoch: "",
+  seq: 0,
+  groups: {},
+  topics: {},
+  messages: {},
+  rootRead: 0,
+  personalHub: false,
+  narration: false,
+  narrationAway: undefined,
+  narrationRewrite: false,
+  transcription: false,
+  transcriptionAway: undefined,
+  admin: false,
+  restartHeadless: false,
+  queues: {},
+  progress: {},
+  list: {},
+  pinned: { agents: [], projects: [] },
+});
+
+export const emptyState = (): ChatState => own(new kit.ChatEngine(), blank());
 
 // MARK: Saving
 
@@ -297,12 +348,10 @@ export function saveState(state: ChatState): Saved {
 export function tryRestoreState(value: unknown): ChatState | undefined {
   const saved = obj(value) as Partial<Saved>;
   if (saved.version !== STATE_VERSION || typeof saved.meta !== "string") return undefined;
-  const state = emptyState();
-  const engine = engineOf(state);
+  const engine = new kit.ChatEngine();
   if (!engine.loadMeta(saved.meta)) return undefined;
   for (const [k, chat] of Object.entries(obj(saved.chats))) if (typeof chat === "string") engine.loadChat(k, chat);
-  const [restored] = call(state, (e) => e.everything());
-  return own(engine, restored);
+  return whole(engine)[0];
 }
 
 export function restoreState(value: unknown): ChatState {

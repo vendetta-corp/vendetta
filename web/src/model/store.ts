@@ -2,6 +2,7 @@
 // action the screens take. Components read it through `useApp`.
 import { useSyncExternalStore } from "react";
 import * as chat from "../kit/chatState";
+import { faultName, faultPlaces } from "../kit/faults";
 import { Endpoints, type WorkerAddress } from "../kit/connect";
 import { MAC, type Overrides, readOverrides } from "../kit/keymap";
 import { type LaunchOptions } from "../kit/launch";
@@ -115,7 +116,14 @@ export {
 };
 
 export class AppStore {
-  state: chat.ChatState = chat.emptyState();
+  #state: chat.ChatState = chat.emptyState();
+  /** The newest state its engine made: a step that failed, or a caller that lost one, can't leave the store behind. */
+  get state(): chat.ChatState {
+    return chat.newest(this.#state);
+  }
+  set state(state: chat.ChatState) {
+    this.#state = state;
+  }
   link: LinkState = { kind: "idle" };
   /** The host that answers but refuses this page's address, on a page at its own address. */
   shutOut: string | undefined;
@@ -452,8 +460,11 @@ export class AppStore {
   networkPath?: NetworkPath;
   /** What modules outside the store keep of this pairing, forgotten as it ends. @internal */
   unpairHooks: (() => void)[] = [];
-  /** When this client last started over from the server after a frame it could not apply. @internal */
-  startedOver = 0;
+  /** When a frame that could not be read was last said to the owner. @internal */
+  faultSaid = 0;
+  /** When the server was last asked for everything again because of one, and the next time it is due. @internal */
+  askedAgain = 0;
+  /** @internal */ askAgainTimer?: ReturnType<typeof setTimeout>;
 
   constructor() {
     webPush.onOpen((target) => {
@@ -574,13 +585,25 @@ export class AppStore {
   notifyLiveText(topics: Iterable<string>) {
     for (const topic of topics) {
       this.textRev.set(topic, (this.textRev.get(topic) ?? 0) + 1);
-      for (const listener of this.textListeners.get(topic) ?? []) listener();
+      hear(this.textListeners.get(topic) ?? []);
     }
   }
 
   changed() {
     this.version++;
-    for (const listener of this.listeners) listener();
+    hear(this.listeners);
+  }
+}
+
+/** Tells every listener: one that throws costs neither the others nor what told them. */
+function hear(listeners: Iterable<Listener>) {
+  for (const listener of listeners) {
+    try {
+      listener();
+    } catch (error) {
+      const fault = { step: "listener", error };
+      console.error(`Vendetta: a listener failed, ${faultName(fault)}${faultPlaces(fault)}`);
+    }
   }
 }
 

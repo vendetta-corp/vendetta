@@ -1,5 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as chat from "../kit/chatState";
+import { newBook } from "../kit/log";
+import * as kit from "../kit/rust";
+import * as tasks from "../kit/tasks";
 import { asideSending } from "../kit/chatState";
 import type { HistoryEntry } from "../kit/support";
 
@@ -1276,7 +1279,7 @@ describe("the owner's sends", () => {
     const clientId = store.send("Hello", "t1")!;
     await settled();
     Object.assign((store as unknown as { session: object }).session, { resync() {} });
-    store.startOver(new Error("unreadable"));
+    store.startOver();
     store.settleHeld();
     expect(Object.keys(held)).toEqual([clientId]);
     await settled();
@@ -1591,26 +1594,213 @@ describe("routes", () => {
   });
 });
 
-describe("a frame the client cannot apply", () => {
-  const features = { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 };
-  it("drops the state held and has the server send everything again, once; then says so and keeps the link", async () => {
-    const { store, receive } = connected();
-    let resyncs = 0;
-    Object.assign((store as unknown as { session: Record<string, unknown> }).session, { resync: () => void resyncs++ });
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    receive({ type: "snapshot", epoch: "e", seq: 5, device: "d", features, groups: [], topics: [{ id: "t1", title: "One", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false }], messages: [], root_read: "0", queues: [] });
-    expect(store.state.seq).toBe(5);
-    // The same build is served: not a stale page.
+describe("a frame that fails somewhere", () => {
+  const SECRET = "HUSH-HUSH";
+  const topic = (id: string, more: object = {}) => ({ id, title: id, state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, ...more });
+  const features = { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900, live_text: true };
+  const snapshot = (more: object = {}) => ({ type: "snapshot", epoch: "e", seq: 5, device: "d", features, groups: [], topics: [topic("t1"), topic("t2")], messages: [], root_read: "0", queues: [], ...more });
+  const message = (id: number, topic = "t1") => ({ id: String(id), topic, from: "agent", ts: id, kind: "text", text: `${SECRET} ${id}`, format: "plain" });
+  const events = (seq: number, more: object[] = []) => ({ type: "events", seq, events: [{ type: "message", seq, message: message(seq) }, ...more] });
+  const engine = () => kit.ChatEngine.prototype;
+  /** Fails with words of a message in the error, as `JSON.parse` quotes what it read. */
+  const fails = (): never => {
+    throw new SyntaxError(`Unexpected token 'H', "${SECRET}" is not valid JSON`);
+  };
+
+  let said: string[] = [];
+  let toasts: string[] = [];
+  let resyncs = 0;
+  beforeEach(() => {
+    [said, toasts, resyncs] = [[], [], 0];
     vi.stubGlobal("fetch", async () => new Response("<html></html>"));
-    store.frameFailed(new Error("unreadable"), { type: "snapshot" });
-    await vi.waitFor(() => expect(resyncs).toBe(1));
-    expect(store.state.seq).toBe(0);
-    expect(Object.keys(store.state.topics)).toEqual([]);
-    // Again soon after: said, and no loop.
-    store.frameFailed(new Error("still unreadable"), { type: "snapshot" });
-    expect(resyncs).toBe(1);
-    expect(store.toast).toMatchObject({ error: true, text: "Couldn't read a snapshot update from Vendetta: still unreadable" });
+    for (const level of ["error", "warn"] as const) vi.spyOn(console, level).mockImplementation((...words) => void said.push(words.map((word) => (word instanceof Error ? `${word.stack} ${word.message}` : String(word))).join(" ")));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  function started(more: object = {}) {
+    const { store, sent, receive } = connected();
+    Object.assign((store as unknown as { session: object }).session, { resync: () => void resyncs++ });
+    const show = store.showToast.bind(store);
+    store.showToast = (text: string, error?: boolean) => (toasts.push(text), show(text, error));
+    receive(snapshot(more));
+    return { store, sent, receive };
+  }
+  const texts = (store: AppStore, id = "t1") => (store.state.messages[id] ?? []).map((m) => Number(m.id));
+  /** What was said: once in a toast, with the frame and the step, and never a word of a message. */
+  const saidOnce = (what: string) => {
+    expect(toasts).toEqual([`Couldn't read an update from Vendetta: ${what}`]);
+    expect(said.some((line) => line.includes(what))).toBe(true);
+    expect([...said, ...toasts].join("\n")).not.toContain(SECRET);
+  };
+
+  it("in the engine, halfway: the state is read whole from it, and the server asked again", () => {
+    const { store, receive } = started();
+    const real = engine().apply;
+    vi.spyOn(engine(), "apply").mockImplementationOnce(function (this: kit.ChatEngine, text) {
+      real.call(this, text);
+      return fails();
+    });
+    receive(events(6));
+    expect(texts(store)).toEqual([6]);
+    receive(events(7));
+    expect(texts(store)).toEqual([6, 7]);
+    expect(resyncs).toBe(1);
+    saidOnce("events (message), engine: SyntaxError");
+  });
+
+  it("in an engine that is dead after it: the store starts over at once, and takes the next ones", async () => {
+    const { store, receive } = started();
+    vi.spyOn(engine(), "apply").mockImplementationOnce(fails);
+    vi.spyOn(engine(), "everything").mockImplementationOnce(fails);
+    receive(events(6));
+    expect(store.state.seq).toBe(0);
+    receive(snapshot({ seq: 6, messages: [message(6)] }));
+    receive(events(7));
+    expect(texts(store)).toEqual([6, 7]);
+    await vi.waitFor(() => expect(resyncs).toBe(1));
+    saidOnce("events (message), engine: SyntaxError");
+  });
+
+  it("in reading the engine's report, or in making the state of it: no gap is left", () => {
+    for (const [report, step] of [
+      [(json: string) => `${SECRET}${json}`, "report: SyntaxError"],
+      [() => "", "report: SyntaxError"],
+      [(json: string) => JSON.stringify({ ...JSON.parse(json), chats: undefined }), "state: TypeError"],
+    ] as const) {
+      const { store, receive } = started();
+      const real = engine().apply;
+      const spy = vi.spyOn(engine(), "apply").mockImplementationOnce(function (this: kit.ChatEngine, text) {
+        return report(real.call(this, text));
+      });
+      receive(events(6, [{ type: "topic", seq: 7, topic: topic("t3") }]));
+      expect(texts(store)).toEqual([6]);
+      expect(store.state.topics.t3).toBeDefined();
+      receive(events(8));
+      expect(texts(store)).toEqual([6, 8]);
+      expect(resyncs).toBe(1);
+      saidOnce(`events (message, topic), ${step}`);
+      spy.mockRestore();
+      [said.length, toasts.length, resyncs] = [0, 0, 0];
+    }
+  });
+
+  it("in reading one effect: the others are carried out, and nothing is asked again", () => {
+    const { store, receive } = started();
+    const notify = vi.spyOn(store, "notify").mockImplementation(() => {});
+    vi.spyOn(tasks, "parseTaskList").mockImplementationOnce(fails);
+    const list = { type: "tasks", available: true, tasks: [], timezone: "UTC", pending: 0 };
+    receive({ ...events(6), events: [list, ...events(6).events] });
+    expect(notify).toHaveBeenCalledTimes(1);
+    receive(events(7));
+    expect(texts(store)).toEqual([6, 7]);
+    expect(resyncs).toBe(0);
+    saidOnce("events (tasks, message), reading tasks: SyntaxError");
+  });
+
+  it("in carrying out one effect, or taking one event: the others are taken", () => {
+    const { store, receive } = started();
+    const notify = vi.spyOn(store, "notify").mockImplementationOnce(fails).mockImplementation(() => {});
+    receive(events(6, [{ type: "message", seq: 7, message: message(7, "t2") }]));
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect([texts(store), texts(store, "t2")]).toEqual([[6], [7]]);
+    saidOnce("events (message), effect incoming: SyntaxError");
+    vi.spyOn(store, "pageStateHeard").mockImplementationOnce(fails);
+    receive(events(8, [{ type: "page_state" }]));
+    receive(events(9));
+    expect(texts(store)).toEqual([6, 8, 9]);
+    expect(notify).toHaveBeenCalledTimes(4);
+    expect(said.at(-1)).toContain("events (message, page_state), event page_state: SyntaxError");
+    expect(toasts).toHaveLength(1);
+    expect(resyncs).toBe(0);
+  });
+
+  it("in a listener: the others hear of it", () => {
+    const { store, receive } = started();
+    let heard = 0;
+    store.subscribe(fails);
+    store.subscribe(() => heard++);
+    receive(events(6));
+    receive(events(7));
+    expect(heard).toBeGreaterThanOrEqual(2);
+    expect(texts(store)).toEqual([6, 7]);
+    expect(toasts).toEqual([]);
+    expect(said.length).toBeGreaterThan(0);
+    expect(said.join("\n")).not.toContain(SECRET);
+  });
+
+  it("each time: said once a minute, and the server asked no more often", () => {
+    vi.useFakeTimers();
+    const { store, receive } = started();
+    const real = engine().apply;
+    const spy = vi.spyOn(engine(), "apply").mockImplementation(function (this: kit.ChatEngine, text) {
+      return `${real.call(this, text)}!`;
+    });
+    for (let seq = 6; seq < 26; seq++) receive(events(seq));
+    expect(texts(store)).toHaveLength(20);
+    expect([toasts.length, resyncs]).toEqual([1, 1]);
+    vi.advanceTimersByTime(60_000);
+    expect([toasts.length, resyncs]).toEqual([1, 2]);
+    receive(events(26));
+    expect([toasts.length, resyncs]).toEqual([2, 2]);
+    spy.mockRestore();
+  });
+
+  it("names what has no plain name as unnamed, in whatever shape it comes", () => {
+    const { store, receive } = started();
+    vi.spyOn(engine(), "apply").mockImplementationOnce(fails);
+    receive({ type: "events", events: [null, 5, { type: SECRET }, { type: "read" }] });
+    receive(events(7));
+    expect(texts(store)).toEqual([7]);
+    saidOnce("events (unnamed, read), engine: SyntaxError");
+  });
+
+  describe("after the drawing of a logged chat changed the engine", () => {
+    /** A message sent here, whose row the log has by now, as the drawing finds out. */
+    function drawn() {
+      const { store, sent, receive } = started({ topics: [topic("t1", { log: { worker: "w1", chat: "c" } }), topic("t2")], lines: [{ topic: "t1", active_ms: 1, unread: 0, read_n: 1, newest_n: 1, log_chat: "c" }] });
+      store.link = { kind: "online" };
+      const clientId = store.send("Hi", "t1")!;
+      const book = newBook("");
+      book.connected();
+      book.open("w1", "c");
+      const at = { epoch: "e1", rev: 1, seen: 1 };
+      const row = { chat: "c", key: 1, rev: 1, n: 1, kind: "message", state: "read", ts: 1000, source: clientId, request: clientId, message: { id: "c.1", topic: "c", from: "owner", ts: 1000, kind: "text", text: "Hi", format: "plain" } };
+      for (let turn = 0; turn < 3; turn++)
+        for (const ask of JSON.parse(book.asks()) as { id: string; action: string }[]) book.answered(ask.id, JSON.stringify(ask.action === "computers" ? { computers: [{ worker: "w1", name: "desk", at }] } : { rows: [row], more: false, chats: [], gone: [], at }));
+      const mine = () => store.state.messages.t1.find((m) => m.clientId === clientId)?.delivery;
+      expect(mine()).toBe("sending");
+      chat.drawLogged(store.state, "t1", book);
+      return { store, sent, receive, mine };
+    }
+
+    it("marking a chat read that has nothing unread keeps the change, and the next frame is applied", () => {
+      for (const mark of [(store: AppStore) => store.markRead("t2"), (store: AppStore) => store.markReadCovering(["t2"])]) {
+        const { store, sent, receive, mine } = drawn();
+        mark(store);
+        expect(mine()).toBe("accepted");
+        expect(sent.filter((frame) => frame.type === "read")).toEqual([]);
+        receive({ type: "events", seq: 6, events: [{ type: "message", seq: 6, message: message(6, "t2") }] });
+        expect(texts(store, "t2")).toEqual([6]);
+        expect(toasts.filter((text) => text !== "Nothing unread")).toEqual([]);
+      }
+    });
+
+    it("live text keeps the change", () => {
+      const { store, receive, mine } = drawn();
+      receive({ type: "reply_text", topic: "t1", reset: true, blocks: [{ block: "k.1", at: 0, text: "Look" }] });
+      expect(mine()).toBe("accepted");
+      const before = store.state;
+      let heard = 0;
+      store.subscribe(() => heard++);
+      receive({ type: "reply_text", topic: "t1", blocks: [{ block: "k.1", at: 4, text: "ing" }] });
+      expect(store.state).toBe(before);
+      expect(heard).toBe(0);
+      expect(toasts).toEqual([]);
+    });
   });
 });
 
@@ -2052,7 +2242,7 @@ describe("moving chats", () => {
     });
     await store.moveAgent("t1", { to: "mini", from: "desk" });
     expect(store.movingChats.size).toBe(1);
-    store.startOver(new Error("reset"));
+    store.startOver();
     expect(store.movingChats.size).toBe(0);
     expect(store.movePollers.size).toBe(0);
 

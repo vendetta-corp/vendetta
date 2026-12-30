@@ -2,7 +2,8 @@
 // (crates/kit/src/chat/log.rs), as last drawn.
 import type { LogBook } from "../log";
 import type { Message } from "../models";
-import { type ChatState, engineReading } from "./engine";
+import type { Fault } from "../faults";
+import { type ChatState, engineReading, take } from "./engine";
 
 /** Draws a chat of the message log anew from `book` and what is live: `rows` and all below are of the last drawing. After how long it is to be drawn again though nothing changed. */
 export function drawLogged(state: ChatState, topic: string, book: LogBook): number | undefined {
@@ -20,12 +21,10 @@ export function unlinked(state: ChatState): void {
   engineReading(state)?.unlinked();
 }
 
-/** Applies a `reply_text` frame in place without replacing `state`; returns the topic IDs whose written text changed. */
-export function applyLiveText(state: ChatState, frame: Record<string, unknown>, text?: string): string[] {
-  const json = engineReading(state)?.apply(text ?? JSON.stringify(frame));
-  if (!json) return [];
-  const report = JSON.parse(json) as { chats?: { key: string }[] };
-  return report.chats?.map((c) => c.key) ?? [];
+/** Applies a `reply_text` frame: the state, the same one unless a drawing had left changes to report, and the topic IDs whose written text changed. */
+export function applyLiveText(state: ChatState, frame: Record<string, unknown>, text?: string): [ChatState, string[], Fault[]] {
+  const [next, report] = take(state, (e) => e.apply(text ?? JSON.stringify(frame)), true);
+  return [next, report.chats.map((c) => c.key), report.lost ? [report.lost] : []];
 }
 
 /** Whether a chat is drawn from its messages: one without a `log`, or that showed them as it got it, until its rows are read. */
