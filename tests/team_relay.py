@@ -62,7 +62,7 @@ path = pathlib.Path({hooks!r}) / (str(pid) + ".json")
 tty.setraw(0)
 log = open(temp / ("input-" + pane), "ab", buffering=0)
 def publish(**changes):
-    hook.update(changes, updated_ms=int(time.time() * 1000))
+    hook.update(dict(updated_ms=int(time.time() * 1000)) | changes)
     path.with_suffix(".tmp").write_text(json.dumps(hook))
     path.with_suffix(".tmp").replace(path)
 publish()
@@ -673,9 +673,10 @@ def main():
             assert state_of('finisher') == 'running', agents()[fixtures['finisher'][1]]
             background = agents()[fixtures['finisher'][1]].get('background')
             assert background and background['jobs'] == 2, background
-            # Its work ends.
+            # Its work ends. Its record keeps the turn's end, as every harness's does.
             told_at = len(typed(manager_pane))
-            set_state('finisher', state='idle', detail='Done', background=[])
+            set_state('finisher', state='idle', detail='Done', background=[],
+                      updated_ms=agents()[fixtures['finisher'][1]]['updated_ms'])
             wait_for(lambda: state_of('finisher') == 'idle', 'The finisher\'s background work did not end')
             # A later turn's update comes after any the work's end would have sent.
             set_state('approver', state='running', detail='Working')
