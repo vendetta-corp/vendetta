@@ -339,10 +339,15 @@ fn a_turn_that_ends_with_background_work_is_told_once_saying_what_still_runs() {
     assert_eq!(ended.later().background, 0);
     // The same turn is told once: when its work ends, it is not told again.
     let member = "vendetta:conversation:v1/7:fixture/1:told-once";
-    assert!(first_telling(member, &ended.anchor, &ended.text));
-    assert!(!first_telling(member, &ended.anchor, &ended.text));
+    assert!(first_telling(member, 10_000, &ended.anchor, &ended.text));
+    assert!(!first_telling(member, 10_000, &ended.anchor, &ended.text));
     // Its next turn is news.
-    assert!(first_telling(member, "other", "Report: next."));
+    assert!(first_telling(member, 20_000, "other", "Report: next."));
+    // So is one with the same reply, or with none that could be read, twice.
+    assert!(first_telling(member, 30_000, "other", "Report: next."));
+    assert!(first_telling(member, 40_000, "", ""));
+    assert!(!first_telling(member, 40_040, "", ""), "a hook's time");
+    assert!(first_telling(member, 50_000, "", ""));
 }
 
 #[test]
@@ -867,12 +872,13 @@ fn a_turn_said_again_replaces_no_earlier_one() {
 
 #[test]
 fn the_next_worker_knows_what_managers_were_told() {
-    assert!(first_telling("resumed-a", "", "Done."));
+    assert!(first_telling("resumed-a", 10_000, "", "Done."));
     let kept = [("resumed-b".to_owned(), last_told("resumed-a").unwrap())];
     assert_eq!(last_told("resumed-b"), None);
     resume_told(&kept.into());
-    assert!(!first_telling("resumed-b", "", "Done."));
-    assert!(first_telling("resumed-b", "", "Merged."));
+    assert!(!first_telling("resumed-b", 10_000, "", "Done."));
+    assert!(first_telling("resumed-b", 20_000, "", "Done."));
+    assert!(first_telling("resumed-b", 30_000, "", "Merged."));
 }
 
 #[test]

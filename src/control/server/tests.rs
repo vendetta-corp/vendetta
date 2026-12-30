@@ -428,6 +428,24 @@ fn a_stuck_subscriber_holds_up_no_other_and_its_answers_still_go() {
 }
 
 #[test]
+fn a_watcher_that_is_behind_still_gets_every_listing() {
+    let mut hub = Hub::default();
+    let (sender, listings) = mpsc::channel();
+    hub.watchers.push(sender);
+    for state in 0..64 {
+        hub.deliver(&Arc::new(vec![json!({"state": state})]));
+    }
+    let seen: Vec<_> = listings
+        .try_iter()
+        .map(|one| one[0]["state"].clone())
+        .collect();
+    assert_eq!(seen, (0..64).map(|state| json!(state)).collect::<Vec<_>>());
+    drop(listings);
+    hub.deliver(&Arc::new(Vec::new()));
+    assert!(hub.watchers.is_empty());
+}
+
+#[test]
 fn lifecycle_events_tell_of_this_sandboxes_agents_starting_and_exiting() {
     let mut hub = Hub::default();
     let (queue, events) = mpsc::sync_channel(16);
