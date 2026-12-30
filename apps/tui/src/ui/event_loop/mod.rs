@@ -781,32 +781,11 @@ mod tests {
         }
     }
 
-    /// Two Escapes that reach the terminal in one read are two Escapes: the
-    /// test writes ESC ESC to a pty at once, and a copy of this test reading
-    /// that pty as its terminal names the keys crossterm gives it.
+    /// A pty, raw already: the line discipline hands bytes over as they are.
     #[cfg(unix)]
-    #[test]
-    fn two_escapes_in_one_read_are_two_escapes() {
-        use std::io::{Read as _, Write as _};
+    fn raw_pty() -> (std::fs::File, std::os::fd::OwnedFd) {
         use std::os::fd::{FromRawFd, OwnedFd};
-        const CHILD: &str = "VENDETTA_TEST_DOUBLE_ESC_CHILD";
-        if std::env::var_os(CHILD).is_some() {
-            crossterm::terminal::enable_raw_mode().unwrap();
-            let mut keys = Vec::new();
-            while keys.len() < 2 && event::poll(Duration::from_secs(5)).unwrap() {
-                if let Event::Key(key) = event::read().unwrap() {
-                    keys.push(format!(
-                        "{:?}{}",
-                        key.code,
-                        if key.modifiers.is_empty() { "" } else { "+mod" }
-                    ));
-                }
-            }
-            let _ = crossterm::terminal::disable_raw_mode();
-            println!("KEYS {}", keys.join(", "));
-            return;
-        }
-        let (mut master, slave) = {
+        let (master, slave) = {
             let (mut master, mut slave) = (0, 0);
             // SAFETY: openpty writes two descriptors this test then owns.
             let opened = unsafe {
@@ -827,8 +806,6 @@ mod tests {
                 )
             }
         };
-        // Raw already, so the line discipline hands both bytes over as they are,
-        // and both written before the reader starts: one read takes them.
         // SAFETY: termios is plain data, filled by tcgetattr.
         unsafe {
             let mut termios = std::mem::zeroed::<libc::termios>();
@@ -846,6 +823,94 @@ mod tests {
                 0
             );
         }
+        (master, slave)
+    }
+
+    /// A key and a resize that are ready together are both read: a child on a
+    /// pty of its own has both before it looks.
+    #[cfg(unix)]
+    #[test]
+    fn a_key_and_a_resize_ready_together_are_both_read() {
+        use std::io::{BufRead as _, Write as _};
+        const CHILD: &str = "VENDETTA_TEST_KEY_AND_RESIZE_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            // The reader starts, and listens for both.
+            assert!(!event::poll(Duration::ZERO).unwrap());
+            eprintln!("READY");
+            let mut unread = 0;
+            while unread == 0 {
+                // SAFETY: FIONREAD writes one int.
+                assert_eq!(unsafe { libc::ioctl(0, libc::FIONREAD, &mut unread) }, 0);
+                std::thread::yield_now();
+            }
+            // SAFETY: the reader handles the signal, in this thread, before this returns.
+            assert_eq!(unsafe { libc::raise(libc::SIGWINCH) }, 0);
+            let (mut key, mut resize) = (false, false);
+            while !(key && resize) && event::poll(Duration::from_secs(5)).unwrap() {
+                match event::read().unwrap() {
+                    Event::Key(_) => key = true,
+                    Event::Resize(..) => resize = true,
+                    _ => {}
+                }
+            }
+            eprintln!("READ key {key}, resize {resize}");
+            return;
+        }
+        let (mut master, slave) = raw_pty();
+        let name = concat!(
+            module_path!(),
+            "::a_key_and_a_resize_ready_together_are_both_read"
+        );
+        let name = name.split_once("::").map_or(name, |(_, rest)| rest);
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture", "--test-threads=1"])
+            .env(CHILD, "1")
+            // Its size is asked of standard output where it has no /dev/tty.
+            .stdout(std::process::Stdio::from(slave.try_clone().unwrap()))
+            .stdin(std::process::Stdio::from(slave))
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = std::io::BufReader::new(child.stderr.take().unwrap())
+            .lines()
+            .map(|line| line.unwrap());
+        assert!(lines.any(|line| line.ends_with("READY")));
+        master.write_all(b"x").unwrap();
+        let rest: Vec<String> = lines.collect();
+        assert!(child.wait().unwrap().success(), "{rest:?}");
+        assert!(
+            rest.iter()
+                .any(|line| line.ends_with("READ key true, resize true")),
+            "{rest:?}"
+        );
+    }
+
+    /// Two Escapes that reach the terminal in one read are two Escapes: the
+    /// test writes ESC ESC to a pty at once, and a copy of this test reading
+    /// that pty as its terminal names the keys crossterm gives it.
+    #[cfg(unix)]
+    #[test]
+    fn two_escapes_in_one_read_are_two_escapes() {
+        use std::io::{Read as _, Write as _};
+        const CHILD: &str = "VENDETTA_TEST_DOUBLE_ESC_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            crossterm::terminal::enable_raw_mode().unwrap();
+            let mut keys = Vec::new();
+            while keys.len() < 2 && event::poll(Duration::from_secs(5)).unwrap() {
+                if let Event::Key(key) = event::read().unwrap() {
+                    keys.push(format!(
+                        "{:?}{}",
+                        key.code,
+                        if key.modifiers.is_empty() { "" } else { "+mod" }
+                    ));
+                }
+            }
+            let _ = crossterm::terminal::disable_raw_mode();
+            println!("KEYS {}", keys.join(", "));
+            return;
+        }
+        // Both written before the reader starts: one read takes them.
+        let (mut master, slave) = raw_pty();
         master.write_all(b"\x1b\x1b").unwrap();
         let name = concat!(module_path!(), "::two_escapes_in_one_read_are_two_escapes");
         let name = name.split_once("::").map_or(name, |(_, rest)| rest);

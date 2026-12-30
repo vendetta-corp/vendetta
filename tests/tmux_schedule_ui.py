@@ -85,12 +85,13 @@ def main():
         def record(identifier):
             return next((r for r in schedule('list') if r['schedule']['id'] == identifier), None)
 
-        def editor():
+        def editor(shown=None):
             # The form's title, near the left edge of the page it covers.
-            return re.search(r'^.{2,4}(New schedule|Edit \S+)(?!\S)', screen(), re.M)
+            return re.search(r'^.{2,4}(New schedule|Edit \S+)(?!\S)', shown or screen(), re.M)
 
         def listed():
-            return 'Schedules ·' in screen() and not editor() and '?' not in screen().splitlines()[0]
+            shown = screen()
+            return 'Schedules ·' in shown and not editor(shown) and '?' not in shown.splitlines()[0]
 
         def selected(identifier):
             # The list has the saved schedule selected and shows its details.
