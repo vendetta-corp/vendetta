@@ -402,8 +402,8 @@ impl Router {
         held.into_iter().chain(spoken).chain(sending).collect()
     }
 
-    /// Applies a chat's new destination to every message that waits in memory:
-    /// Cancel, its receipt and its sending all find it by that.
+    /// Applies a chat's new destination to all that waits in memory, the owner's
+    /// messages and the buttons they may press: each is found by its chat.
     pub(super) fn move_waiting(&mut self, moved: impl Fn(&mut Destination)) {
         self.receipts.move_chats(&moved);
         let held = self
@@ -419,8 +419,38 @@ impl Router {
             .iter_mut()
             .flat_map(|send| std::iter::once(&mut send.update).chain(&mut send.held));
         let stops = self.held_stops.values_mut().map(|stop| &mut stop.update);
-        for update in held.chain(spoken).chain(sending).chain(stops) {
+        let retries = self.voice_retries.iter_mut().map(|retry| &mut retry.update);
+        let first = self.initial_sessions.iter_mut();
+        let first = first.map(|initial| &mut initial.update);
+        let albums = self.albums.iter_mut().flat_map(|album| &mut album.members);
+        let behind = self.deferred_inputs.iter_mut();
+        let behind = behind.map(|input| &mut input.update);
+        for update in held
+            .chain(spoken)
+            .chain(sending)
+            .chain(stops)
+            .chain(retries)
+            .chain(first)
+            .chain(albums)
+            .chain(behind)
+        {
             moved(&mut update.destination);
+            for member in &mut update.album {
+                moved(&mut member.destination);
+            }
+        }
+        let retries = self.voice_retries.iter_mut();
+        let deletions = self.delete_confirmations.values_mut();
+        let left = self.untaken.values_mut();
+        let wizard = self.session_wizard.iter_mut();
+        for destination in retries
+            .map(|retry| &mut retry.destination)
+            .chain(deletions.map(|confirmation| &mut confirmation.destination))
+            .chain(left.map(|left| &mut left.destination))
+            .chain(wizard.map(|wizard| &mut wizard.destination))
+            .chain(&mut self.recovered)
+        {
+            moved(destination);
         }
     }
 

@@ -263,6 +263,24 @@ fn auto_session_ready(router: &mut Router, harness: &Arc<Mutex<Harness>>, starte
     assert!(mutations(harness).is_empty());
 }
 
+/// The menu and the first message are found where their chat is once its group changed.
+#[test]
+fn a_chat_that_changes_group_keeps_its_session_menu_and_first_message() {
+    let (_directory, harness, mut router) = session_fixture();
+    let mut starter = rich_update(1, destination(Some("fresh-topic")));
+    starter.text = Some("starter".into());
+    let moved = |destination: &mut Destination| destination.group = Some("group-2".into());
+    router.handle(&starter).unwrap();
+    router.move_waiting(moved);
+    moved(&mut starter.destination);
+    let wizard = router.session_wizard.as_ref().unwrap();
+    assert!(wizard.destination == starter.destination);
+    let first = &router.initial_sessions[0].update;
+    assert_eq!(first.destination, starter.destination);
+    assert_eq!(first.text.as_deref(), Some("starter"));
+    assert!(mutations(&harness).is_empty());
+}
+
 #[test]
 fn auto_session_yes_submits_literal_starter_once_and_no_allows_future_prompts() {
     for (prompt, answer, thread) in [

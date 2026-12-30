@@ -178,8 +178,9 @@ impl Router {
 
     /// Moves the chats of group `from` into `into`: those in `threads`, or
     /// with none every one, and then `from` goes. Each saved destination
-    /// follows, whatever holds it, and so do the messages waiting in memory. Nothing changes where the transport
-    /// cannot move chats; a failure is tried again on a later tick.
+    /// follows, whatever holds it, and so does what waits in memory. Nothing
+    /// changes where the transport cannot move chats; a failure is tried again
+    /// on a later tick.
     fn move_chats(
         &mut self,
         from: &str,
