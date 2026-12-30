@@ -357,6 +357,12 @@ fn adopt(pid: u32) -> Result<()> {
     )
 }
 
+/// Records why the Claude `pid` has lost its keeper.
+fn not_kept(pid: u32, error: &anyhow::Error) {
+    let state = vendetta_protocol_rt::state_directory();
+    native::record_failure(&state, ID, &format!("Keeper of {pid}: {error:#}"));
+}
+
 /// The most workflow text accepted on stdin at launch (1 MiB, matching the Mod).
 const MAX_INSTRUCTIONS: u64 = 1024 * 1024;
 
@@ -373,10 +379,8 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
         && flag == "--adopt"
     {
         // Nobody reads what it says.
-        return adopt(pid.parse()?).inspect_err(|error| {
-            let state = vendetta_protocol_rt::state_directory();
-            native::record_failure(&state, ID, &format!("Keeper of {pid}: {error:#}"));
-        });
+        let pid = pid.parse()?;
+        return adopt(pid).inspect_err(|error| not_kept(pid, error));
     }
     if let [flag, command @ ..] = arguments
         && flag == "--check"
@@ -415,6 +419,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
         }
     };
     let mut held = Held::started(claude, pipes);
+    held.errors = Some(errors);
     let kept = keep(
         &launch.session,
         before,
@@ -424,13 +429,20 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
         &mut held,
     );
     let ended = !held.told && !held.runs();
+    let errors = held.errors.take();
+    if let (Err(error), true) = (&kept, held.told) {
+        // Nobody reads what it says any more.
+        not_kept(held.pid, error);
+    }
     // Before the error is told: with it, nothing runs.
     drop(held);
     match kept {
         Err(error) if ended => {
             bail!(
                 "{}",
-                start::why_it_ended(errors).unwrap_or(format!("{error:#}"))
+                errors
+                    .and_then(start::why_it_ended)
+                    .unwrap_or(format!("{error:#}"))
             )
         }
         kept => kept,
@@ -448,6 +460,8 @@ struct Held {
     pipes: Pipes,
     /// Whoever started this knows that it runs.
     told: bool,
+    /// What Claude writes to stderr, for whoever starts it, until they know that it runs.
+    errors: Option<std::fs::File>,
     /// Claude may have half a line, which the next one ends it with.
     half: bool,
     /// As last written.
@@ -461,6 +475,7 @@ impl Held {
             start: vendetta_protocol_rt::process::process_start(claude.id()),
             child: Some(claude),
             told: false,
+            errors: None,
             half: false,
             noted: Vec::new(),
             pipes,
@@ -611,6 +626,7 @@ fn keep(
             writeln!(starter, "{}", json!({"pid": root, "start": start}))?;
             starter.flush()?;
             held.told = true;
+            held.errors = None;
             start::let_go()?;
         }
         let mut deadline = tick;

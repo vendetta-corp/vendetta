@@ -638,6 +638,10 @@ fn what_cannot_be_shown_is_refused_with_the_reason() {
             tool("ExitPlanMode", json!({"plan": "x".repeat(50_000)})),
             "over 48 KB",
         ),
+        (
+            tool("Bash", json!("rm -r /")),
+            "can't show the owner this call",
+        ),
     ] {
         asks(&mut keeper, request);
         let answer = replied(&mut keeper);
@@ -2756,6 +2760,8 @@ fn initial_name_renames_new_session_and_sets_record_title_until_changed() {
     };
     let fresh = launch(&["claude", "--name", "HeadlessSub"]);
     assert!(!fresh.resumed);
+    let id = fresh.session.as_bytes();
+    assert!(id[14] == b'4' && b"89ab".contains(&id[19]), "a UUID v4");
     assert_eq!(fresh.name.as_deref(), Some("HeadlessSub"));
     let resumed = launch(&["claude", "--resume", UUID, "--name", "Ignored"]);
     assert!(resumed.resumed);

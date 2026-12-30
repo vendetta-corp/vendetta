@@ -144,7 +144,7 @@ plan or other dialog, or close a panel.
 
 - Claude holds its pipes and outlives its keeper. Half a line written ends it.
 - Refuse what it can't do in a sentence; decline what nobody can answer.
-- The next keeper can't read a form again and shows it to be declined: note ids, never words. A card with Accept shows all that is asked.
+- The next keeper can't read a form again and shows it to be declined: note ids and the name a `/model` or `/effort` sets, never words. A card with Accept shows all that is asked.
 - Always allow sends only the rules its text tells whole.
 - Never set `CLAUDE_CODE_ENTRYPOINT`: it decides what an account may do.
 - Never start a Claude on a conversation another one has.

@@ -215,6 +215,7 @@ impl Asked {
             "AskUserQuestion" => forms::questions(request_id, input).map(Asks::Card).map_err(|why| {
                 format!("Vendetta can't show the owner this question. {why}. Put it in your reply and end your turn; they answer with a message.")
             }),
+            _ if !input.is_object() => Err(UNSHOWN.to_owned()),
             _ => {
                 let agent = request["agent_id"].as_str().map(|id| {
                     let known = self.tasks.iter().find(|(agent, _)| agent == id);

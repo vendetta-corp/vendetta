@@ -109,7 +109,7 @@ impl Launch {
                 None => session,
             },
             None => {
-                let session = dashed(&nonce()?);
+                let session = uuid(nonce()?);
                 arguments.extend(["--session-id".into(), session.clone()]);
                 session
             }
@@ -186,6 +186,19 @@ fn new_enough(version: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// 32 random hex digits as a UUID of version 4.
+fn uuid(mut random: String) -> String {
+    random.replace_range(12..13, "4");
+    let variant = match &random[16..17] {
+        "0" | "4" | "8" | "c" => "8",
+        "1" | "5" | "9" | "d" => "9",
+        "2" | "6" | "a" | "e" => "a",
+        _ => "b",
+    };
+    random.replace_range(16..17, variant);
+    dashed(&random)
 }
 
 /// The last line of what an ended Claude wrote to `errors`.
