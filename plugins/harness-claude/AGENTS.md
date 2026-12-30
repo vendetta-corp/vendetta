@@ -157,6 +157,8 @@ plan or other dialog, or close a panel.
 - Always allow sends only the rules its text tells whole.
 - Never set `CLAUDE_CODE_ENTRYPOINT`: it decides what an account may do.
 - Claude's `later` is for order behind a command only.
+- The keeper allows by itself only Claude's removal checks the owner turned off (`removals.rs`), told by
+  the request's own reason: a new kind or wording goes to the owner until it was seen from real Claude.
 - Hook checks (`Stop`, `PostToolUse`, `UserPromptSubmit`) run off-thread under a 3 s deadline so
   nothing blocks the keeper loop; deploy handover waits while one is open and
   `control_cancel_request` drops it.

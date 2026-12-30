@@ -13,6 +13,7 @@ mod asks;
 mod forms;
 mod hooks;
 mod live;
+mod removals;
 mod start;
 #[cfg(test)]
 mod tests;
@@ -248,7 +249,8 @@ impl Keeper {
             && self.desk.snapshot().approvals.is_empty()
             && !self.desk.snapshot().compacting
             && self.turns.unread().is_empty();
-        let changed = self.work.tick(&mut self.desk, now, ready);
+        let changed =
+            self.asks.tick(&mut self.desk, now) | self.work.tick(&mut self.desk, now, ready);
         if changed {
             self.settle();
         }
@@ -258,7 +260,7 @@ impl Keeper {
     /// The state the record tells, from what the parts know.
     fn settle(&mut self) {
         let desk = &mut self.desk;
-        self.work.settle(desk);
+        self.work.settle(desk, self.asks.held());
         let (running, open) = (desk.running, self.opening.is_some());
         let asks = self.asks.questions();
         // One it has and has not begun starts a turn at any moment.
@@ -303,7 +305,9 @@ impl Speaker for Keeper {
         launch: &start::Launch,
         instructions: &str,
     ) -> Result<Self> {
-        Self::new(host, before, Some(instructions), launch.name.clone())
+        let mut keeper = Self::new(host, before, Some(instructions), launch.name.clone())?;
+        keeper.asks.removals(launch.removals_off);
+        Ok(keeper)
     }
     fn taken_over(host: Host, before: HashSet<u128>, noted: &Value) -> Result<Self> {
         Self::over(host, before, noted)

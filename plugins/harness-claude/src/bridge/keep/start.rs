@@ -43,6 +43,8 @@ pub(in crate::bridge) struct Launch {
     pub(super) resumed: bool,
     /// The display name passed via `--name` for a new conversation, if any.
     pub(super) name: Option<String>,
+    /// The owner turned Claude's removal checks off.
+    pub(super) removals_off: bool,
 }
 
 impl keep::Launch for Launch {
@@ -87,6 +89,7 @@ impl keep::Launch for Launch {
         ensure!(valid_session(&session), "Invalid conversation");
         Ok(Self {
             program: program.to_owned(),
+            removals_off: super::removals::off(own),
             arguments,
             session,
             resumed,

@@ -1,12 +1,14 @@
 //! What a headless Claude asks the owner: whether a tool may run, a plan, questions, an MCP server's
 //! form ([`super::forms`]), each answered once; and `/plan`, the permission mode of a chat. Nothing
-//! here is allowed but by the owner's answer.
+//! here is allowed but by the owner's answer, or by their setting for one kind ([`super::removals`]).
 
 use super::forms::{self, Card};
+use super::removals::{self, Check};
 use super::turns::plain;
 use super::{Desk, Talk, answer};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
+use std::time::Instant;
 use vendetta_harness::edits::key_of;
 use vendetta_harness::native::Approval;
 use vendetta_keeper::MAX_APPROVALS_BYTES;
@@ -50,6 +52,10 @@ pub(super) struct Asked {
     mode: Option<(String, Value)>,
     /// The last mode that was not planning.
     before: Option<String>,
+    /// The owner turned Claude's removal checks off for this Claude.
+    removals_off: bool,
+    /// The removal checks held until Claude says whether that counts.
+    checks: Vec<Check>,
 }
 
 impl Asked {
@@ -62,11 +68,16 @@ impl Asked {
         });
         let forms = forms.map(|open| &open.request).chain(&self.earlier);
         let forms: Vec<_> = forms.collect();
-        json!({"forms": forms, "before": self.before})
+        json!({"forms": forms, "before": self.before, "removals_off": self.removals_off})
+    }
+
+    pub(super) fn removals(&mut self, off: bool) {
+        self.removals_off = off;
     }
 
     pub(super) fn restore(&mut self, noted: &Value) {
         self.before = noted["before"].as_str().map(str::to_owned);
+        self.removals_off = noted["removals_off"] == true;
         let forms = noted["forms"].as_array().into_iter().flatten();
         self.earlier = forms
             .filter_map(|id| id.as_str().map(str::to_owned))
@@ -96,6 +107,8 @@ impl Asked {
         if line["type"] == "control_cancel_request" {
             self.open.retain(|open| line["request_id"] != open.request);
             self.earlier.retain(|form| line["request_id"] != *form);
+            self.checks
+                .retain(|check| line["request_id"] != check.request_id);
             self.show(desk);
         }
         if line["type"] == "system" {
@@ -110,6 +123,7 @@ impl Asked {
                 self.tasks.push_front((id.to_owned(), one_line(task, 300)));
             }
         }
+        self.check(desk, line);
         let asked = self.mode.as_ref().map(|(request, _)| request.as_str());
         let answered = answer(line, asked)?;
         let (_, command) = self.mode.take()?;
@@ -202,6 +216,52 @@ impl Asked {
 
     fn has(&self, request_id: &str) -> bool {
         self.open.iter().any(|open| open.request == request_id)
+            || self.held().any(|held| held == request_id)
+    }
+
+    /// The requests whose answer Claude's settings decide first.
+    pub(super) fn held(&self) -> impl Iterator<Item = &str> {
+        self.checks.iter().map(|check| check.request_id.as_str())
+    }
+
+    /// Whether Claude's removal checks are off now: in no other mode, nor on the way to one.
+    fn unchecked(&self, desk: &mut Desk) -> bool {
+        self.removals_off
+            && self.mode.is_none()
+            && desk.snapshot().permission_mode.as_deref() == Some("bypassPermissions")
+    }
+
+    /// What `line` settles of the checks held: the call runs, or the owner is asked.
+    fn check(&mut self, desk: &mut Desk, line: &Value) {
+        let mut checks = self.checks.iter_mut().enumerate();
+        let settled = checks.find_map(|(at, check)| Some((at, check.heard(line)?)));
+        let Some((at, may_run)) = settled else { return };
+        let Check {
+            request_id,
+            mut request,
+            ..
+        } = self.checks.remove(at);
+        if may_run && self.unchecked(desk) {
+            let input = request["input"].take();
+            desk.reply(
+                &request_id,
+                json!({"behavior": "allow", "updatedInput": input}),
+            );
+        } else {
+            self.shows(desk, &request_id, &request);
+        }
+    }
+
+    /// Asks the owner where Claude did not say in time. Whether anything changed.
+    pub(super) fn tick(&mut self, desk: &mut Desk, now: Instant) -> bool {
+        let late: Vec<_> = self
+            .checks
+            .extract_if(.., |held| held.overdue(now))
+            .collect();
+        for check in &late {
+            self.shows(desk, &check.request_id, &check.request);
+        }
+        !late.is_empty()
     }
 
     /// Claude asks whether a tool may run.
@@ -210,6 +270,17 @@ impl Asked {
         if self.has(request_id) {
             return;
         }
+        if self.unchecked(desk)
+            && removals::asks(request)
+            && let Ok(check) = Check::begin(desk, request_id, request)
+        {
+            return self.checks.push(check);
+        }
+        self.shows(desk, request_id, request);
+    }
+
+    /// Puts what Claude asks before the owner.
+    fn shows(&mut self, desk: &mut Desk, request_id: &str, request: &Value) {
         let tool = request["tool_name"].as_str().unwrap_or_default();
         let input = &request["input"];
         let asks = match tool {

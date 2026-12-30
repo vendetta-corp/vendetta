@@ -131,10 +131,15 @@ for subagents too. You give up two things:
   Chrome connected to that account, logged in as you, without asking.
 
 Claude ignores the variable while its settings have a deny or ask rule for Bash, Edit, or
-Read, or a `PermissionRequest` hook, and goes on ignoring it until it restarts. What else
-stops it is in
-[Claude's docs](https://code.claude.com/docs/en/permission-modes#turn-off-the-critical-path-removal-prompt-in-bypasspermissions-mode);
-Claude's startup message says whether it is on.
+Read, or a `PermissionRequest` hook. What else stops it is in
+[Claude's docs](https://code.claude.com/docs/en/permission-modes#turn-off-the-critical-path-removal-prompt-in-bypasspermissions-mode).
+In a terminal, Claude goes on ignoring it until it restarts, and its startup message says
+whether it is on.
+
+Headless, Claude itself always ignores the variable, so
+Vendetta answers these prompts for you, by the same rules. It also leaves them to you with
+`--disallowedTools` in `args`, and whenever Claude doesn't say why it asks or what its settings are.
+Everything else Claude asks still reaches you.
 
 - A model or effort picked for an agent stands in for the one in `args`.
 - A running agent takes a change of `args`, `env`, or `command` when it next restarts or

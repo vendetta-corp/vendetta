@@ -468,6 +468,288 @@ fn a_subagents_prompt_names_its_task_and_takes_words() {
     assert!(message.as_str().unwrap().ends_with("They say:\n\nuse y"));
 }
 
+const PATH: &str = "Dangerous rm operation on critical path: /tmp/gone";
+
+/// Claude's check of a removal, as it asks for a command it would else have run.
+fn removal() -> Value {
+    json!({"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "rm -rf /tmp/gone"},
+        "decision_reason_type": "safetyCheck", "decision_reason": PATH,
+        "classifier_approvable": false, "suppress_always_allow_rule": true})
+}
+
+/// A keeper whose owner turned these checks off, in the mode where that counts.
+fn unchecked() -> (Keeper, tempfile::TempDir) {
+    let (mut keeper, folder) = keeper();
+    keeper.asks.removals(true);
+    enters(&mut keeper, "bypassPermissions");
+    runs(&mut keeper, "running");
+    keeper.desk.out.clear();
+    (keeper, folder)
+}
+
+fn enters(keeper: &mut Keeper, mode: &str) {
+    keeper.heard(&json!({"type": "system", "subtype": "status", "permissionMode": mode}));
+}
+
+/// Takes what the keeper asked Claude for a check: its settings, then its hooks.
+fn consulted(keeper: &mut Keeper) -> [Value; 2] {
+    let asked: Vec<_> = keeper.desk.out.drain(..).collect();
+    let kinds: Vec<_> = asked
+        .iter()
+        .map(|line| &line["request"]["subtype"])
+        .collect();
+    assert_eq!(kinds, ["get_settings", "get_hooks_listing"]);
+    assert_eq!(state(keeper), State::Running);
+    asked.try_into().unwrap()
+}
+
+fn tells(keeper: &mut Keeper, asked: &Value, response: Value) {
+    keeper.heard(
+        &json!({"type": "control_response", "response": {"subtype": "success",
+        "request_id": asked["request_id"], "response": response}}),
+    );
+}
+
+fn clear_settings() -> Value {
+    json!({"effective": {"permissions": {"allow": ["Bash(ls:*)"], "deny": ["WebFetch"]}},
+        "applied": {"outsideFileToolReadsBlocked": false}})
+}
+
+/// The owner is asked, and Claude has no answer.
+fn owner_is_asked(keeper: &Keeper, case: &str) {
+    assert_eq!(snapshot(keeper).approvals.len(), 1, "{case}");
+    assert_eq!(state(keeper), State::Approval, "{case}");
+    let answers = |line: &Value| line["type"] == "control_response";
+    assert!(!keeper.desk.out.iter().any(answers), "{case}");
+}
+
+#[test]
+fn a_removal_runs_unasked_where_the_owner_turned_its_check_off() {
+    let whole = "Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal. Read the command, and don't go ahead if you can't tell what it does.";
+    for (tool, kind, code, reason) in [
+        ("Bash", "safetyCheck", Value::Null, PATH),
+        ("Monitor", "safetyCheck", json!("wide_removal"), PATH),
+        ("Bash", "subcommandResults", Value::Null, PATH),
+        ("Bash", "safetyCheck", Value::Null, whole),
+        (
+            "Bash",
+            "safetyCheck",
+            Value::Null,
+            "Dangerous rmdir operation on critical path: /",
+        ),
+        (
+            "Bash",
+            "safetyCheck",
+            Value::Null,
+            "This shell -c script runs rm and could not be checked",
+        ),
+    ] {
+        let (mut keeper, _folder) = unchecked();
+        let mut request = removal();
+        request["tool_name"] = json!(tool);
+        request["decision_reason_type"] = json!(kind);
+        request["decision_reason_code"] = code;
+        request["decision_reason"] = json!(reason);
+        asks(&mut keeper, request.clone());
+        // Said twice, it is one.
+        asks(&mut keeper, request.clone());
+        let [settings, hooks] = consulted(&mut keeper);
+        tells(
+            &mut keeper,
+            &hooks,
+            json!({"hooks": [{"event": "PreToolUse"}]}),
+        );
+        assert!(keeper.desk.out.is_empty());
+        tells(&mut keeper, &settings, clear_settings());
+        assert_eq!(
+            replied(&mut keeper),
+            json!({"behavior": "allow", "updatedInput": request["input"]}),
+            "{reason}"
+        );
+        assert!(keeper.desk.out.is_empty());
+        assert!(snapshot(&keeper).approvals.is_empty());
+        assert_eq!(state(&keeper), State::Running);
+    }
+}
+
+#[test]
+fn whatever_else_claude_asks_goes_to_the_owner() {
+    let changes = [
+        ("decision_reason", Value::Null),
+        ("decision_reason", json!("Something else")),
+        (
+            "decision_reason",
+            json!("A permission rule denies a command in this shell -c script"),
+        ),
+        (
+            "decision_reason",
+            json!(format!(
+                "{PATH}; reads /etc (permissions.blockReadsOutsideWorkingDirectories)"
+            )),
+        ),
+        ("decision_reason_type", Value::Null),
+        ("decision_reason_type", json!("rule")),
+        ("decision_reason_type", json!("hook")),
+        ("decision_reason_code", json!("outside_reads_blocked")),
+        ("matched_ask_rule", json!({"source": "userSettings"})),
+        ("hook_asked", json!(true)),
+        ("requires_user_interaction", json!(true)),
+        ("blocked_path", json!("/etc")),
+        ("tool_name", json!("Edit")),
+        ("tool_name", json!("mcp__files__remove")),
+    ];
+    for (key, value) in changes {
+        let (mut keeper, _folder) = unchecked();
+        let mut request = removal();
+        request[key] = value.clone();
+        asks(&mut keeper, request);
+        owner_is_asked(&keeper, &format!("{key}: {value}"));
+    }
+    for asked in [PLAN, ASKS] {
+        let (mut keeper, _folder) = unchecked();
+        hears(&mut keeper, asked);
+        owner_is_asked(&keeper, asked);
+    }
+    let (mut keeper, _folder) = unchecked();
+    hears(&mut keeper, QUESTION);
+    assert!(snapshot(&keeper).question.is_some() && keeper.desk.out.is_empty());
+}
+
+#[test]
+fn a_removal_asks_unless_the_owner_chose_otherwise_for_this_mode() {
+    let (mut keeper, _folder) = unchecked();
+    keeper.asks.removals(false);
+    asks(&mut keeper, removal());
+    owner_is_asked(&keeper, "without the variable");
+    for mode in ["plan", "default", "acceptEdits", "auto", "dontAsk"] {
+        let (mut keeper, _folder) = unchecked();
+        enters(&mut keeper, mode);
+        asks(&mut keeper, removal());
+        owner_is_asked(&keeper, mode);
+        // Entered while Claude was asked for its settings.
+        let (mut keeper, _folder) = unchecked();
+        asks(&mut keeper, removal());
+        let [settings, hooks] = consulted(&mut keeper);
+        enters(&mut keeper, mode);
+        tells(&mut keeper, &settings, clear_settings());
+        tells(&mut keeper, &hooks, json!({"hooks": []}));
+        owner_is_asked(&keeper, mode);
+    }
+    // On its way to another mode.
+    let (mut keeper, _folder) = unchecked();
+    let _worker = submit(&mut keeper, "/plan the shop");
+    asks(&mut keeper, removal());
+    owner_is_asked(&keeper, "a switch");
+}
+
+#[test]
+fn a_removal_asks_where_claudes_settings_keep_its_check() {
+    let with = |permissions: Value| json!({"effective": {"permissions": permissions}});
+    for settings in [
+        json!({}),
+        json!({"effective": null}),
+        with(json!({"deny": ["Bash(git push:*)"]})),
+        with(json!({"ask": ["Bash"]})),
+        with(json!({"ask": ["Monitor"]})),
+        with(json!({"deny": ["Read(~/.ssh/**)"]})),
+        with(json!({"deny": ["Edit(/etc/**)"]})),
+        with(json!({"deny": ["Write"]})),
+        with(json!({"ask": ["*"]})),
+        with(json!({"deny": "Bash"})),
+        with(json!({"deny": [7]})),
+        with(json!({"blockReadsOutsideWorkingDirectories": true})),
+        json!({"effective": {}, "applied": {"outsideFileToolReadsBlocked": true}}),
+    ] {
+        let (mut keeper, _folder) = unchecked();
+        asks(&mut keeper, removal());
+        let [asked, _] = consulted(&mut keeper);
+        tells(&mut keeper, &asked, settings.clone());
+        owner_is_asked(&keeper, &settings.to_string());
+    }
+    for hooks in [
+        json!({}),
+        json!({"hooks": [{}]}),
+        json!({"hooks": [{"event": "Stop"}, {"event": "PermissionRequest"}]}),
+    ] {
+        let (mut keeper, _folder) = unchecked();
+        asks(&mut keeper, removal());
+        let [_, asked] = consulted(&mut keeper);
+        tells(&mut keeper, &asked, hooks.clone());
+        owner_is_asked(&keeper, &hooks.to_string());
+    }
+    let (mut keeper, _folder) = unchecked();
+    asks(&mut keeper, removal());
+    let [settings, _] = consulted(&mut keeper);
+    keeper.heard(
+        &json!({"type": "control_response", "response": {"subtype": "error",
+        "request_id": settings["request_id"], "error": "Unknown request"}}),
+    );
+    owner_is_asked(&keeper, "refused");
+}
+
+#[test]
+fn a_removal_claude_says_nothing_more_of_goes_to_the_owner() {
+    let (mut keeper, _folder) = unchecked();
+    asks(&mut keeper, removal());
+    let [settings, hooks] = consulted(&mut keeper);
+    keeper.tick(Instant::now());
+    assert!(snapshot(&keeper).approvals.is_empty());
+    keeper.tick(Instant::now() + Duration::from_secs(6));
+    owner_is_asked(&keeper, "late");
+    // What it says after that decides nothing.
+    keeper.desk.out.clear();
+    tells(&mut keeper, &settings, clear_settings());
+    tells(&mut keeper, &hooks, json!({"hooks": []}));
+    owner_is_asked(&keeper, "too late");
+    // One it takes back in the meantime is gone.
+    let (mut keeper, _folder) = unchecked();
+    asks(&mut keeper, removal());
+    let [settings, hooks] = consulted(&mut keeper);
+    keeper.heard(&json!({"type": "control_cancel_request",
+        "request_id": "fa6fc72b-14a5-41c9-b4dc-867e349eefcc"}));
+    tells(&mut keeper, &settings, clear_settings());
+    tells(&mut keeper, &hooks, json!({"hooks": []}));
+    keeper.tick(Instant::now() + Duration::from_secs(6));
+    assert!(keeper.desk.out.is_empty() && snapshot(&keeper).approvals.is_empty());
+}
+
+#[test]
+fn the_next_keeper_keeps_to_what_the_owner_turned_off() {
+    let open = json!([{"type": "control_request", "request_id": UUID, "request": removal()}]);
+    for off in [true, false] {
+        let (mut was, _folder) = unchecked();
+        was.asks.removals(off);
+        let folder = tempfile::tempdir().unwrap();
+        let identity = was.desk.host.identity.clone();
+        let host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
+        let mut keeper = Keeper::over(host, Default::default(), &was.noted()).unwrap();
+        let id = keeper.desk.out[0]["request_id"].clone();
+        keeper.heard(
+            &json!({"type": "control_response", "response": {"subtype": "success",
+            "request_id": id, "pending_permission_requests": open,
+            "response": {"claude_code_version": "2.1.358", "commands": [],
+                "session_state": "requires_action", "current_permission_mode": "bypassPermissions"}}}),
+        );
+        assert_eq!(snapshot(&keeper).approvals.is_empty(), off);
+    }
+}
+
+#[test]
+fn a_subagent_waits_only_once_the_owner_is_asked() {
+    let (mut keeper, _folder) = unchecked();
+    keeper.heard(&json!({"type": "system", "subtype": "background_tasks_changed",
+        "tasks": [{"task_id": "a103508e8d853a604", "task_type": "local_agent", "description": "sub"}]}));
+    keeper.desk.out.clear();
+    let mut request = removal();
+    request["agent_id"] = json!("a103508e8d853a604");
+    asks(&mut keeper, request);
+    let [settings, _] = consulted(&mut keeper);
+    let status = |keeper: &Keeper| snapshot(keeper).subagents[0].status;
+    assert_eq!(status(&keeper), native::SubagentStatus::Running);
+    tells(&mut keeper, &settings, json!({}));
+    assert_eq!(status(&keeper), native::SubagentStatus::Waiting);
+}
+
 #[test]
 fn a_form_is_filled_in_as_its_fields_take_it() {
     let (mut keeper, _folder) = keeper();
@@ -775,6 +1057,23 @@ fn a_launch_names_its_conversation() {
     assert!(old.resumed && old.session == UUID);
     assert!(launch(&["claude", "--settings", "{}"]).is_err());
     assert!(launch(&["env"]).is_err());
+}
+
+#[test]
+fn a_launch_says_whether_removals_are_checked() {
+    let off = |set: &str, flag: &[&str]| {
+        let set = format!("CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS={set}");
+        let words = ["env", &set, "--", "claude"]
+            .into_iter()
+            .chain(flag.iter().copied());
+        let words: Vec<_> = words.map(|word| word.to_string()).collect();
+        read_launch::<Keeper>(&words).unwrap().removals_off
+    };
+    assert!(off("1", &["--dangerously-skip-permissions"]));
+    assert!(!off("0", &[]) && !off("true", &[]) && !off("", &[]));
+    // Claude tells of no tool denied this way.
+    assert!(!off("1", &["--disallowedTools", "Bash(git push:*)"]));
+    assert!(!off("1", &["--disallowed-tools=Read"]));
 }
 
 #[test]

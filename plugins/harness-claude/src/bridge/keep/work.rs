@@ -213,16 +213,18 @@ impl Work {
         }
     }
 
-    /// Updates what the snapshot derives from the current state (`subagents`, `shown`).
-    pub(super) fn settle(&mut self, desk: &mut Desk) {
+    /// Updates what the snapshot derives from the current state (`subagents`, `shown`). A request in
+    /// `held` waits on no one, but may yet be shown to the owner.
+    pub(super) fn settle<'a>(&mut self, desk: &mut Desk, held: impl Iterator<Item = &'a str>) {
         let open_ids: Vec<String> = desk
             .snapshot()
             .approvals
             .iter()
             .map(|open| open.id.clone())
             .collect();
+        let held: Vec<String> = held.map(plain).collect();
         self.waiting_approvals
-            .retain(|request_id, _| open_ids.contains(request_id));
+            .retain(|request_id, _| open_ids.contains(request_id) || held.contains(request_id));
 
         let mut agents: Vec<&AgentWork> = self.agents.values().collect();
         agents.sort_by(|a, b| {
@@ -238,7 +240,8 @@ impl Work {
             .take(native::MAX_SUBAGENTS)
             .rev()
             .filter_map(|agent| {
-                let waiting = self.waiting_approvals.values().any(|id| id == &agent.id);
+                let mut waits = self.waiting_approvals.iter();
+                let waiting = waits.any(|(request, id)| id == &agent.id && !held.contains(request));
                 let tools: Vec<ToolCall> = if !agent.open_calls.is_empty() {
                     agent
                         .open_calls
