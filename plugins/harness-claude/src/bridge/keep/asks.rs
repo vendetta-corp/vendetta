@@ -54,6 +54,8 @@ pub(super) struct Asked {
     before: Option<String>,
     /// The owner turned Claude's removal checks off for this Claude.
     removals_off: bool,
+    /// Claude said at the start of this turn what it loaded, and no mod was in it.
+    unmodded: bool,
     /// The removal checks held until Claude says whether that counts.
     checks: Vec<Check>,
 }
@@ -115,6 +117,9 @@ impl Asked {
             if let Some(mode) = line["permissionMode"].as_str() {
                 self.now(desk, mode);
             }
+            if line["subtype"] == "init" {
+                self.unmodded = self.removals_off && removals::unmodded(&line["plugins"]);
+            }
             if line["subtype"] == "task_started"
                 && let (Some(id), Some(task)) =
                     (line["task_id"].as_str(), line["description"].as_str())
@@ -122,6 +127,10 @@ impl Asked {
                 self.tasks.truncate(MAX_TASKS - 1);
                 self.tasks.push_front((id.to_owned(), one_line(task, 300)));
             }
+        }
+        // Mods load between turns.
+        if line["type"] == "result" {
+            self.unmodded = false;
         }
         self.check(desk, line);
         let asked = self.mode.as_ref().map(|(request, _)| request.as_str());
@@ -224,9 +233,10 @@ impl Asked {
         self.checks.iter().map(|check| check.request_id.as_str())
     }
 
-    /// Whether Claude's removal checks are off now: in no other mode, nor on the way to one.
+    /// Whether Claude's removal checks are off now: with no mod, in no other mode, nor on the way to one.
     fn unchecked(&self, desk: &mut Desk) -> bool {
         self.removals_off
+            && self.unmodded
             && self.mode.is_none()
             && desk.snapshot().permission_mode.as_deref() == Some("bypassPermissions")
     }

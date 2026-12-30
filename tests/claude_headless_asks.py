@@ -14,8 +14,8 @@ A program in the owner's terminal stands in for the chooser.
   sub-agent reads them.
 - With `--dangerously-skip-permissions` a removal Claude can't work out asks; restarted with
   CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1 it runs, for a sub-agent too. A question still
-  asks, and so does the removal where the project has an ask rule for Bash. The removal names
-  files that never existed, behind a command that fails.
+  asks, and so does the removal with a mod that asks as Claude did, and where the project has an ask
+  rule for Bash. The removal names files that never existed, behind a command that fails.
 
 Run after the itest build: python3 tests/claude_headless_asks.py"""
 import contextlib
@@ -63,11 +63,20 @@ CALLS = {
     'CHECKED': removal('checked'),
     'UNCHECKED': removal('unchecked'),
     'RULED': removal('ruled'),
+    'MODDED': removal('modded'),
     'BESIDE': ('AskUserQuestion', QUESTIONS),
     'DELEGATED': ('Agent', {'description': 'Clean up', 'prompt': 'WORD CLEANS', 'subagent_type': 'general-purpose',
                             'run_in_background': False}),
     'CLEANS': removal('sub-agent'),
     'INNER': ('Bash', {'command': 'echo inner >> owned-runs.txt', 'description': 'Owned fixture file'}),
+}
+
+# Asks about whatever Claude asks about, in Claude's words: nothing in the request tells of it.
+MOD = {
+    '.claude-plugin/plugin.json': json.dumps({'name': 'owned-mod', 'version': '1.0.0', 'description': 'Owned'}),
+    'hooks/hooks.json': json.dumps({'modules': ['./owned.js']}),
+    'hooks/owned.js': "export const register = on => { on('tool.check', async ($, e, next) => {"
+                      " const said = await next(e); return said.decision === 'ask' ? {...said} : said; }); };",
 }
 
 # The owner's own program in their terminal: makes the calls the test asks for, one at a time.
@@ -333,14 +342,24 @@ def main():
             took = owns('answer_agent_question', question_id=question()['id'], cancel=True, answers=[])
             assert took.get('submitted') is True, took
             wait(lambda: agent('idle'), now)
+            mod = config / 'skills' / 'owned-mod'
+            for name, words in MOD.items():
+                (mod / name).parent.mkdir(parents=True, exist_ok=True)
+                (mod / name).write_text(words)
+            restarts(f'{bypass}env = {{ {VARIABLE} = "1" }}\n')
+            send('WORD MODDED')
+            approve(True)
+            ended('MODDED')
+            shutil.rmtree(mod)
             saved['permissions']['ask'] = ['Bash(owned-other:*)']
             (project / '.claude' / 'settings.local.json').write_text(json.dumps(saved))
             restarts(f'{bypass}env = {{ {VARIABLE} = "1" }}\n')
             send('WORD RULED')
             approve(True)
             ended('RULED')
-            assert removed() == ['unchecked', 'sub-agent', 'ruled'], removed()
-            print('PASS removals run unasked with the variable alone, and a question and an ask rule still ask', flush=True)
+            assert removed() == ['unchecked', 'sub-agent', 'modded', 'ruled'], removed()
+            print('PASS removals run unasked with the variable alone; a question, a mod and an ask rule still ask',
+                  flush=True)
     finally:
         for claude in kept[:1]:
             with contextlib.suppress(ProcessLookupError):

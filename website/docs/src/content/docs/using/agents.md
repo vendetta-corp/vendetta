@@ -143,9 +143,10 @@ Read, or a `PermissionRequest` hook. What else stops it is in
 In a terminal, Claude goes on ignoring it until it restarts, and its startup message says
 whether it is on.
 
-Headless, Claude itself always ignores the variable, so
-Vendetta answers these prompts for you, by the same rules. It also leaves them to you with
-`--disallowedTools` in `args`, and whenever Claude doesn't say why it asks or what its settings are.
+Headless, Claude itself always ignores the variable, so Vendetta answers these prompts for you.
+It leaves them to you in the cases above, with `--disallowedTools` in `args`, with any
+[mod](https://code.claude.com/docs/en/plugins/mods/overview) loaded besides Claude's own, and
+whenever Claude doesn't say why it asks, what its settings are, or what it loaded.
 Everything else Claude asks still reaches you.
 
 - A model or effort picked for an agent stands in for the one in `args`.

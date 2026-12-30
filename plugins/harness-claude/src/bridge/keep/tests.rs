@@ -483,8 +483,13 @@ fn unchecked() -> (Keeper, tempfile::TempDir) {
     keeper.asks.removals(true);
     enters(&mut keeper, "bypassPermissions");
     runs(&mut keeper, "running");
+    loads(&mut keeper, json!([{"name": "own", "path": "builtin"}]));
     keeper.desk.out.clear();
     (keeper, folder)
+}
+
+fn loads(keeper: &mut Keeper, plugins: Value) {
+    keeper.heard(&json!({"type": "system", "subtype": "init", "plugins": plugins}));
 }
 
 fn enters(keeper: &mut Keeper, mode: &str) {
@@ -688,6 +693,86 @@ fn a_removal_asks_where_claudes_settings_keep_its_check() {
 }
 
 #[test]
+fn a_removal_asks_where_a_mod_is_loaded_or_may_be() {
+    const HOOKS: &str = "hooks/hooks.json";
+    const MANIFEST: &str = ".claude-plugin/plugin.json";
+    for (files, plain) in [
+        (vec![], true),
+        (vec![(MANIFEST, r#"{"name": "a"}"#)], true),
+        (vec![(HOOKS, r#"{"hooks": {"Stop": []}}"#)], true),
+        (vec![(MANIFEST, r#"{"hooks": {"Stop": []}}"#)], true),
+        (vec![(HOOKS, r#"{"modules": ["./a.js"]}"#)], false),
+        (vec![(HOOKS, "{")], false),
+        (vec![(HOOKS, "[]")], false),
+        (
+            vec![(MANIFEST, r#"{"hooks": "./hooks/other.json"}"#)],
+            false,
+        ),
+        (
+            vec![(MANIFEST, r#"{"hooks": {"modules": ["./a.js"]}}"#)],
+            false,
+        ),
+        (vec![(MANIFEST, "{")], false),
+    ] {
+        let plugin = tempfile::tempdir().unwrap();
+        for (file, text) in &files {
+            let file = plugin.path().join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let (mut keeper, _folder) = unchecked();
+        loads(
+            &mut keeper,
+            json!([{"path": "builtin"}, {"path": plugin.path()}]),
+        );
+        asks(&mut keeper, removal());
+        if plain {
+            consulted(&mut keeper);
+        } else {
+            owner_is_asked(&keeper, &format!("{files:?}"));
+        }
+    }
+    for plugins in [
+        Value::Null,
+        json!([{}]),
+        json!([{"path": "/nowhere/at/all"}]),
+    ] {
+        let (mut keeper, _folder) = unchecked();
+        loads(&mut keeper, plugins.clone());
+        asks(&mut keeper, removal());
+        owner_is_asked(&keeper, &plugins.to_string());
+    }
+    // Between turns, when one may have been loaded.
+    let (mut keeper, _folder) = unchecked();
+    keeper
+        .asks
+        .heard(&mut keeper.desk, &json!({"type": "result"}));
+    asks(&mut keeper, removal());
+    owner_is_asked(&keeper, "after a turn");
+}
+
+#[test]
+fn two_removals_held_at_once_are_settled_each_by_its_own_answers() {
+    const OTHER: &str = "0b1f6a52-5d0c-4f0e-9d3f-6a1c2b3d4e5f";
+    let (mut keeper, _folder) = unchecked();
+    asks(&mut keeper, removal());
+    let [settings, hooks] = consulted(&mut keeper);
+    keeper.heard(&json!({"type": "control_request", "request_id": OTHER, "request": removal()}));
+    let [_, others] = consulted(&mut keeper);
+    tells(
+        &mut keeper,
+        &others,
+        json!({"hooks": [{"event": "PermissionRequest"}]}),
+    );
+    assert_eq!(snapshot(&keeper).approvals.len(), 1);
+    assert!(keeper.desk.out.is_empty());
+    tells(&mut keeper, &settings, clear_settings());
+    tells(&mut keeper, &hooks, json!({"hooks": []}));
+    assert_eq!(replied(&mut keeper)["behavior"], "allow");
+    assert_eq!(snapshot(&keeper).approvals.len(), 1);
+}
+
+#[test]
 fn a_removal_claude_says_nothing_more_of_goes_to_the_owner() {
     let (mut keeper, _folder) = unchecked();
     asks(&mut keeper, removal());
@@ -730,7 +815,13 @@ fn the_next_keeper_keeps_to_what_the_owner_turned_off() {
             "response": {"claude_code_version": "2.1.358", "commands": [],
                 "session_state": "requires_action", "current_permission_mode": "bypassPermissions"}}}),
         );
-        assert_eq!(snapshot(&keeper).approvals.is_empty(), off);
+        // What Claude loaded it learns with the next turn.
+        assert_eq!(snapshot(&keeper).approvals.len(), 1);
+        loads(&mut keeper, json!([]));
+        keeper.heard(&json!({"type": "control_request",
+            "request_id": "0b1f6a52-5d0c-4f0e-9d3f-6a1c2b3d4e5f", "request": removal()}));
+        let approvals = if off { 1 } else { 2 };
+        assert_eq!(snapshot(&keeper).approvals.len(), approvals);
     }
 }
 

@@ -6,6 +6,9 @@
 use super::{Desk, Talk, answer};
 use anyhow::Result;
 use serde_json::{Value, json};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 const VARIABLE: &str = "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS";
@@ -90,6 +93,34 @@ fn unhooked(listing: &Value) -> bool {
         };
         hooks.iter().all(|hook| event(hook) == Some(true))
     })
+}
+
+/// Whether none of the `plugins` Claude loaded is a mod. A mod may ask too, and Claude then says so
+/// nowhere: neither the request nor the hooks listing tells of it.
+pub(super) fn unmodded(plugins: &Value) -> bool {
+    let plain = |plugin: &Value| match plugin["path"].as_str() {
+        Some("builtin") => true,
+        Some(path) => Path::new(path).is_dir() && names_no_module(Path::new(path)),
+        None => false,
+    };
+    plugins
+        .as_array()
+        .is_some_and(|plugins| plugins.iter().all(plain))
+}
+
+/// Whether the plugin in `folder` names no hooks module, in its hooks file or through its manifest.
+fn names_no_module(folder: &Path) -> bool {
+    let read = |file: &str| match fs::read(folder.join(file)) {
+        Ok(text) => serde_json::from_slice(&text).ok(),
+        Err(error) if error.kind() == ErrorKind::NotFound => Some(json!({})),
+        Err(_) => None,
+    };
+    let plain = |hooks: &Value| hooks.is_object() && hooks["modules"].is_null();
+    read("hooks/hooks.json").is_some_and(|hooks| plain(&hooks))
+        && read(".claude-plugin/plugin.json").is_some_and(|manifest: Value| {
+            // Another file it names may hold modules.
+            manifest.is_object() && (manifest["hooks"].is_null() || plain(&manifest["hooks"]))
+        })
 }
 
 /// A request held while Claude tells what else has a say.
