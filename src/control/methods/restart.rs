@@ -496,19 +496,23 @@ impl Control {
     }
 
     /// Whether agent `id`'s native bridge says its integration on disk was
-    /// replaced since it loaded, with nothing typed in its terminal; never for a
-    /// harness with a Mod, which reloads its own.
+    /// replaced since it loaded, with nothing typed in its terminal; for a harness with
+    /// a Mod, which reloads its own, whether its helper says it did not.
     pub(crate) fn integration_replaced(&mut self, id: &str) -> bool {
         // Decided by its listed provider first: resolving scans /proc afresh,
         // which for every idle agent of a harness with a Mod is wasted.
-        let Some((capabilities, start)) = self
-            .agents
-            .get(id)
-            .map(|identity| (identity.can(), identity.start.clone()))
-        else {
+        let Some(identity) = self.agents.get(id) else {
             return false;
         };
-        if capabilities.has_mod || !capabilities.native_interaction {
+        let (capabilities, start) = (identity.can(), identity.start.clone());
+        if capabilities.has_mod {
+            return vendetta_agents::agents::native::outdated(
+                &identity.provider,
+                identity.pid,
+                &start,
+            );
+        }
+        if !capabilities.native_interaction {
             return false;
         }
         let Ok((_, agent)) = self.resolve(id) else {

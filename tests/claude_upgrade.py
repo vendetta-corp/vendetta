@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from fixtures import tmux_end  # noqa: E402
 import tmux_control  # noqa: E402
-from fixtures import anthropic_model, build  # noqa: E402
+from fixtures import anthropic_model, build, claude_mod  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
@@ -207,7 +207,7 @@ def main():
 
         before = wait(told, lambda: f'The dialog was not told:\n{screen()}', timeout=15)
         third = helpers()
-        mod, = config.rglob('hooks/bridge.js')
+        mod = claude_mod.modules(config) / 'bridge.js'
         changed = mod.with_name('.bridge.new')
         changed.write_text(mod.read_text() + '\n// Another release.\n')
         os.replace(changed, mod)

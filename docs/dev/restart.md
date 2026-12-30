@@ -11,5 +11,6 @@ The owner's rules, as `agents.md`'s are (`src/control/methods/restart.rs`, `agen
   - with `[harnesses] restart_stale_when_idle`, one idle ten minutes on an older build, once per build;
   - one whose native bridge (no Mod) reports `replaced`, once idle a minute, once per process.
 - The first two are once per 30 minutes, and only of agents Vendetta launched: the chat of one started by hand is told once what its owner can do.
+- A session idle on another Mod than the installed one is told of in its chat, once per process, and never restarted for it; its managers hear nothing.
 - A stop at the same moment wins over the worker's restart.
 - Each is noted in its chat and told to its managers.

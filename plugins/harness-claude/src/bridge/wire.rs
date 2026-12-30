@@ -41,6 +41,8 @@ pub(super) struct WireSnapshot {
     pub(super) state: State,
     pub(super) can_submit: bool,
     #[serde(default)]
+    pub(super) r#mod: Option<Value>,
+    #[serde(default)]
     pub(super) keeps_ids: Option<Value>,
     #[serde(default)]
     pub(super) live: Option<Value>,
@@ -363,6 +365,8 @@ pub(super) struct Sent {
     pub(super) seq: u64,
     pub(super) session_id: String,
     pub(super) cwd: String,
+    /// The Mod's version; none from one of a release that told none.
+    pub(super) version: Option<String>,
     /// Its subagents' calls in flight; their input is dropped as they are shown.
     pub(super) tools: Vec<Call>,
     /// The model and effort Claude's header names.
@@ -411,6 +415,7 @@ impl Sent {
             seq: wire.seq,
             session_id: wire.session_id,
             cwd: wire.cwd,
+            version: token(wire.r#mod),
             tools: part(wire.tools).unwrap_or_default(),
             effort: part::<HeaderEffort>(wire.effort).filter(HeaderEffort::valid),
             left: part::<Left>(wire.left)

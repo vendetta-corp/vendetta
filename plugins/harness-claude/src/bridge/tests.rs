@@ -20,6 +20,7 @@ const CLAUDE: u32 = 999_999_999;
 fn host() -> Mod {
     let host = Host {
         first_session: "session".into(),
+        outdated: false,
         identity: Identity {
             provider: "claude".to_string(),
             pid: CLAUDE,
@@ -82,6 +83,8 @@ fn host() -> Mod {
         seq: 0,
         reads_told: false,
         out: Vec::new(),
+        version: None,
+        behind: false,
     }
 }
 #[test]
@@ -3014,6 +3017,36 @@ fn who_waits_as_another_conversation_begins_hears_nothing_of_it() {
     state(&mut host, 4, "third");
     text(&mut host, "third", 4, "Third");
     assert_eq!(told_live(empty)["error"], "stale_identity");
+}
+#[test]
+fn a_session_idle_on_another_mod_than_installed_for_two_looks_is_marked() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut host = host();
+    host.hook = folder.path().join("record.json");
+    let tells = |host: &mut Mod, state: &str, version: Value| {
+        let body = json!({"v":1,"seq":host.seq + 1,"session_id":"session","cwd":"/tmp",
+            "state":state,"can_submit":true,"mod":version});
+        host.control("/state", body.to_string().as_bytes()).unwrap();
+    };
+    let look = |host: &mut Mod, installed: Option<&str>| {
+        host.look_installed(installed).unwrap();
+        NativeRecord::read(&host.hook).unwrap().outdated
+    };
+    // One that tells no version is of an earlier release.
+    tells(&mut host, "idle", Value::Null);
+    assert!(!look(&mut host, Some("new")));
+    assert!(look(&mut host, Some("new")));
+    // Running, it may reload once idle: looked at anew.
+    tells(&mut host, "running", json!("old"));
+    assert!(!look(&mut host, Some("new")));
+    tells(&mut host, "idle", json!("old"));
+    assert!(!look(&mut host, Some("new")));
+    assert!(look(&mut host, Some("new")));
+    // None installed, or the one it runs: nothing to tell.
+    assert!(!look(&mut host, None));
+    tells(&mut host, "idle", json!("new"));
+    assert!(!look(&mut host, Some("new")));
+    assert!(!look(&mut host, Some("new")));
 }
 #[test]
 fn a_mod_that_sends_no_text_is_not_waited_on() {

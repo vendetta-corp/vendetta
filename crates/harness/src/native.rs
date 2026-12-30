@@ -295,6 +295,9 @@ pub struct NativeRecord {
     /// record it keeps does not.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub first_session: String,
+    /// The session, idle, keeps an older Mod than is installed: Claude did not reload it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outdated: bool,
 }
 
 /// How long a replaced helper's last state stands from its last write: as
@@ -1019,6 +1022,7 @@ mod tests {
             known: None,
             replaced,
             first_session: String::new(),
+            outdated: false,
         };
         let limit = HANDOVER.as_millis() as i64;
         assert!(record("idle", true, 1_000).handing_over(1_000 + limit));

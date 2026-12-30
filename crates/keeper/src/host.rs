@@ -90,6 +90,8 @@ pub struct Host<H> {
     /// The first session this program had, over every helper of it
     /// (`NativeRecord::first_session`).
     pub first_session: String,
+    /// The session keeps an older Mod than is installed (`NativeRecord::outdated`).
+    pub outdated: bool,
     pub snapshot: Option<Snapshot>,
     pub healthy: Option<Instant>,
     pub pending: Option<Pending>,
@@ -146,6 +148,7 @@ impl<H: Harness> Host<H> {
             first_session: first_session(prior, &provider, root, &start)
                 .unwrap_or_else(|| identity.session_id.clone()),
             identity,
+            outdated: false,
             headless: false,
             snapshot: None,
             healthy: None,
@@ -655,6 +658,7 @@ impl<H: Harness> Host<H> {
             known,
             replaced,
             first_session: self.first_session.clone(),
+            outdated: self.outdated,
         };
         let missing = match (self.hook_inode, fs::symlink_metadata(&self.hook)) {
             (None, Err(e)) if e.kind() == std::io::ErrorKind::NotFound => false,

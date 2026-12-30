@@ -1,7 +1,8 @@
 //! Installing the native Claude Mod and its exact-root helper into Claude's folder.
 
 use anyhow::{Context, Result, bail, ensure};
-use serde_json::Value;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -14,67 +15,41 @@ use vendetta_harness::config_edit::{self, Whose};
 /// whole, so the sandbox image's pin is at least this.
 const MINIMUM: [u32; 3] = [2, 1, 336];
 
-const FILES: &[(&str, &str)] = &[
+/// The Mod's modules, whole in a folder of their own for each version
+/// ([`version_of`]); `host.js`, written by the install, joins them.
+const MODULES: &[(&str, &str)] = &[
     (
-        "hooks/questions.js",
+        "questions.js",
         include_str!("../integrations/hooks/questions.js"),
     ),
+    ("tasks.js", include_str!("../integrations/hooks/tasks.js")),
+    ("live.js", include_str!("../integrations/hooks/live.js")),
+    ("rows.js", include_str!("../integrations/hooks/rows.js")),
+    ("titles.js", include_str!("../integrations/hooks/titles.js")),
     (
-        "hooks/tasks.js",
-        include_str!("../integrations/hooks/tasks.js"),
-    ),
-    (
-        "hooks/live.js",
-        include_str!("../integrations/hooks/live.js"),
-    ),
-    (
-        "hooks/rows.js",
-        include_str!("../integrations/hooks/rows.js"),
-    ),
-    (
-        "hooks/titles.js",
-        include_str!("../integrations/hooks/titles.js"),
-    ),
-    (
-        "hooks/answers.js",
+        "answers.js",
         include_str!("../integrations/hooks/answers.js"),
     ),
     (
-        "hooks/approvals.js",
+        "approvals.js",
         include_str!("../integrations/hooks/approvals.js"),
     ),
+    ("bridge.js", include_str!("../integrations/hooks/bridge.js")),
+    ("plans.js", include_str!("../integrations/hooks/plans.js")),
     (
-        "hooks/bridge.js",
-        include_str!("../integrations/hooks/bridge.js"),
-    ),
-    (
-        "hooks/plans.js",
-        include_str!("../integrations/hooks/plans.js"),
-    ),
-    (
-        "hooks/continuation.js",
+        "continuation.js",
         include_str!("../integrations/hooks/continuation.js"),
     ),
     (
-        "hooks/register.js",
+        "register.js",
         include_str!("../integrations/hooks/register.js"),
-    ),
-    (
-        "hooks/hooks.json",
-        include_str!("../integrations/hooks/hooks.json"),
-    ),
-    (
-        "types/index.d.ts",
-        include_str!("../integrations/types/index.d.ts"),
-    ),
-    (
-        ".claude-plugin/plugin.json",
-        include_str!("../integrations/.claude-plugin/plugin.json"),
     ),
 ];
 
+const MANIFEST: &str = include_str!("../integrations/.claude-plugin/plugin.json");
+
 /// Claude's folder: `CLAUDE_CONFIG_DIR`, else `~/.claude`.
-fn claude_folder() -> Result<PathBuf> {
+pub(crate) fn claude_folder() -> Result<PathBuf> {
     Ok(
         match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|value| !value.is_empty()) {
             Some(path) => PathBuf::from(path),
@@ -192,17 +167,7 @@ pub(super) fn install_into(claude: &Path, config: &Path, executable: &Path) -> R
     let executable = executable
         .to_str()
         .context("Vendetta executable path must be UTF-8")?;
-    vendetta_harness::install_extension_file(
-        &destination.join("hooks/host.js"),
-        &format!(
-            "export const executable = {};\n",
-            serde_json::to_string(executable)?
-        ),
-        None,
-    )?;
-    for (path, source) in FILES {
-        vendetta_harness::install_extension_file(&destination.join(path), source, None)?;
-    }
+    put_in_place(&destination, &serde_json::to_string(executable)?)?;
     // The skill an older install put in the Mod's folder: the library gives it now.
     vendetta_harness::install::remove_extension_file(&destination.join("SKILL.md"))?;
     if changed {
@@ -217,6 +182,103 @@ pub(super) fn install_into(claude: &Path, config: &Path, executable: &Path) -> R
         )?;
     }
     Ok(destination)
+}
+
+/// The version of the Mod whose helper is `executable`, a JavaScript string: a hash
+/// of all it loads.
+fn version_of(executable: &str) -> String {
+    let mut hash = Sha256::new();
+    for part in MODULES
+        .iter()
+        .flat_map(|(name, source)| [*name, *source])
+        .chain([executable])
+    {
+        hash.update(part.len().to_le_bytes());
+        hash.update(part);
+    }
+    hash.finalize()[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The version of the Mod Claude loads from the folder `config`, by its
+/// `hooks.json`; none where no Mod is installed or its files are in no folder of a version.
+pub(crate) fn installed_version(config: &Path) -> Option<String> {
+    let hooks = fs::read(config.join("skills/vendetta/hooks/hooks.json")).ok()?;
+    let hooks: Value = serde_json::from_slice(&hooks).ok()?;
+    let (version, _) = (hooks["modules"][0].as_str()?)
+        .strip_prefix("./")?
+        .split_once('/')?;
+    Some(version.to_owned())
+}
+
+/// Puts the Mod into its folder `destination` in one step. A Claude that starts
+/// meanwhile reads `hooks.json` once and then the modules it names, all of one
+/// version: the new one's are there before it is named, and the last one's stay until
+/// the next install.
+fn put_in_place(destination: &Path, executable: &str) -> Result<()> {
+    let version = version_of(executable);
+    let host =
+        format!("export const executable = {executable};\nexport const version = '{version}';\n");
+    let modules: Vec<(&str, &str)> = MODULES
+        .iter()
+        .copied()
+        .chain([("host.js", host.as_str())])
+        .collect();
+    let hooks = destination.join("hooks");
+    let folder = hooks.join(&version);
+    if let Some(current) = destination.ancestors().nth(2).and_then(installed_version) {
+        for entry in fs::read_dir(&hooks)?.flatten() {
+            let name = entry.file_name();
+            if [&current, &version, "hooks.json"]
+                .iter()
+                .any(|kept| name == **kept)
+            {
+                continue;
+            }
+            if entry.file_type()?.is_dir() {
+                fs::remove_dir_all(entry.path())?;
+            } else {
+                fs::remove_file(entry.path())?;
+            }
+        }
+    }
+    let whole = modules.iter().all(|(name, source)| {
+        fs::read(folder.join(name)).is_ok_and(|held| held == source.as_bytes())
+    });
+    if !whole {
+        let new = hooks.join(format!(".{version}.{}", std::process::id()));
+        if new.exists() {
+            fs::remove_dir_all(&new)?;
+        }
+        fs::create_dir_all(&new)?;
+        for (name, source) in &modules {
+            fs::write(new.join(name), source)?;
+        }
+        if folder.exists() {
+            fs::remove_dir_all(&folder)?;
+        }
+        fs::rename(&new, &folder).with_context(|| format!("Put {} in place", folder.display()))?;
+    }
+    vendetta_harness::install_extension_file(
+        &destination.join("types/index.d.ts"),
+        include_str!("../integrations/types/index.d.ts"),
+        None,
+    )?;
+    // Each through a rename; the manifest last, as a folder without one is no Mod.
+    let named = json!({"modules": [format!("./{version}/register.js")]});
+    let manifest = destination.join(".claude-plugin/plugin.json");
+    fs::create_dir_all(destination.join(".claude-plugin"))?;
+    for (path, text) in [
+        (hooks.join("hooks.json"), format!("{named}\n")),
+        (manifest, MANIFEST.to_owned()),
+    ] {
+        config_edit::remove_old_backups(&path)?;
+        let held = fs::read_to_string(&path).ok();
+        config_edit::write_if_changed(&path, held.as_deref(), &text, Whose::Vendetta)?;
+    }
+    Ok(())
 }
 
 fn owned_observer(command: &str) -> bool {
@@ -251,19 +313,16 @@ fn remove_observers(settings: &mut Value) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn every_file_of_the_mod_is_installed() {
         let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("integrations/hooks");
         for file in fs::read_dir(hooks).unwrap() {
             let name = file.unwrap().file_name().into_string().unwrap();
-            // The install writes this one, naming its own program.
-            let known = name == "host.js"
-                || FILES
-                    .iter()
-                    .any(|(path, _)| *path == format!("hooks/{name}"));
-            assert!(known, "{name} is not in FILES");
+            // The install writes these two, naming its own program and the version.
+            let known = ["host.js", "hooks.json"].contains(&name.as_str())
+                || MODULES.iter().any(|(module, _)| *module == name);
+            assert!(known, "{name} is not in MODULES");
         }
     }
 
@@ -354,7 +413,14 @@ mod tests {
             );
         }
         assert!(!mod_folder.join("SKILL.md").exists());
-        assert!(mod_folder.join("hooks/bridge.js").is_file());
+        let version = installed_version(&config).unwrap();
+        assert!(
+            mod_folder
+                .join("hooks")
+                .join(version)
+                .join("bridge.js")
+                .is_file()
+        );
         assert_eq!(
             backups(&config),
             [
@@ -363,6 +429,60 @@ mod tests {
             ]
         );
         assert_eq!(fs::read_to_string(&theirs).unwrap(), "theirs");
+    }
+
+    #[test]
+    fn the_mod_is_switched_whole_and_the_last_one_stays_until_the_next() {
+        let config = tempfile::tempdir().unwrap();
+        let destination = config.path().join("skills/vendetta");
+        let hooks = destination.join("hooks");
+        let names = || {
+            let mut names: Vec<String> = fs::read_dir(&hooks)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        let sorted = |mut names: Vec<String>| {
+            names.sort();
+            names
+        };
+        // The files of a release before, which a Claude starting now may still read.
+        fs::create_dir_all(&hooks).unwrap();
+        fs::write(
+            hooks.join("hooks.json"),
+            r#"{"modules": ["./register.js"]}"#,
+        )
+        .unwrap();
+        fs::write(hooks.join("register.js"), "old").unwrap();
+        assert_eq!(installed_version(config.path()), None);
+        let install = |executable: &str| {
+            put_in_place(&destination, executable).unwrap();
+            let version = installed_version(config.path()).unwrap();
+            assert_eq!(version, version_of(executable));
+            let host = fs::read_to_string(hooks.join(&version).join("host.js")).unwrap();
+            assert!(host.contains(&format!("version = '{version}'")), "{host}");
+            assert!(host.contains(executable), "{host}");
+            version
+        };
+        let one = install("\"/a\"");
+        assert_eq!(
+            names(),
+            sorted(vec!["hooks.json".into(), "register.js".into(), one.clone()])
+        );
+        let two = install("\"/b\"");
+        assert_ne!(one, two);
+        assert_eq!(names(), sorted(vec!["hooks.json".into(), one, two.clone()]));
+        // One someone changed is put right, and nothing is left beside it.
+        fs::write(hooks.join(&two).join("bridge.js"), "changed").unwrap();
+        fs::create_dir(hooks.join(".left.1")).unwrap();
+        assert_eq!(install("\"/b\""), two);
+        assert_eq!(names(), sorted(vec!["hooks.json".into(), two.clone()]));
+        assert_ne!(
+            fs::read_to_string(hooks.join(&two).join("bridge.js")).unwrap(),
+            "changed"
+        );
     }
 
     #[test]
@@ -396,8 +516,7 @@ mod tests {
     #[test]
     fn the_mod_names_the_oldest_claude_it_works_in() {
         let oldest = MINIMUM.map(|part| part.to_string()).join(".");
-        let manifest = include_str!("../integrations/.claude-plugin/plugin.json");
-        for said in [manifest, include_str!("../../../docs/install.md")] {
+        for said in [MANIFEST, include_str!("../../../docs/install.md")] {
             assert!(said.contains(&format!("Claude Code {oldest}")), "{oldest}");
         }
     }

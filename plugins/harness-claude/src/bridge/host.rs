@@ -34,6 +34,10 @@ pub(super) struct Mod {
     pub(super) reads_told: bool,
     /// What goes to the Mod over its pipe next, a line each ([`super::pipe`]).
     pub(super) out: Vec<Value>,
+    /// The version the Mod says it is.
+    pub(super) version: Option<String>,
+    /// It was idle on another version than is installed when last looked at.
+    pub(super) behind: bool,
 }
 
 impl Deref for Mod {
@@ -68,7 +72,19 @@ impl Mod {
             seq: 0,
             reads_told: false,
             out: Vec::new(),
+            version: None,
+            behind: false,
         })
+    }
+    /// Marks the record of a session that keeps another Mod than `installed`. Claude
+    /// reloads a changed Mod within a second once idle, which ends this helper: one still
+    /// idle on the old one a whole look later does not reload by itself.
+    pub(super) fn look_installed(&mut self, installed: Option<&str>) -> Result<()> {
+        let idle = self.fresh() && (self.snapshot.as_ref()).is_some_and(|s| s.state == State::Idle);
+        let behind = idle && installed.is_some_and(|new| self.version.as_deref() != Some(new));
+        self.host.outdated = behind && self.behind;
+        self.behind = behind;
+        self.persist()
     }
     /// The Mod is not heard any more: its poll ends too.
     pub(super) fn invalidate(&mut self) {
@@ -255,6 +271,7 @@ impl Mod {
                     self.host.enter(sent.session_id);
                 }
                 self.seq = sent.seq;
+                self.version = sent.version;
                 self.host.own.effort = sent.effort;
                 self.snapshot = Some(snapshot);
                 if let Some(left) = sent.left {

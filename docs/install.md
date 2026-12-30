@@ -162,7 +162,8 @@ Vendetta writes, such as the Claude Mod and the extensions, get no backup.
 - **Claude Code** gets a Mod in `$CLAUDE_CONFIG_DIR/skills/vendetta` (default
   `~/.claude/skills/vendetta`). It keeps Claude's own UI; what it adds is in
   [Claude Code](agents.md#claude-code). Installing it changes no login, permission,
-  trust setting, or other plugin.
+  trust setting, or other plugin. An update is switched to whole, and the version before it
+  stays until the next one.
 - **omp** questions need omp 18.1.14+, and permission dialogs a release with
   `tool_approval_requested`. Its async jobs keep a finished turn running until they end,
   servers included.

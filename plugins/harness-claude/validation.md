@@ -43,6 +43,8 @@ Claude Mod reload or worker restart changes also run `python3 tests/claude_unkno
 checks a session whose Mod lost its state reads idle again by asking Claude, and one that cannot ask
 is restarted in its conversation, never while its prompt holds unsent text or a subagent works, and from a worktree too;
 one started by hand is left alone, its chat told.
+Mod install or version changes also run `python3 tests/claude_mod_update.py`, which checks a running
+session reloads each install, and one that keeps an older Mod is told of once and not restarted.
 Bridge helper, native record, or `/proc` reading changes also run `python3 tests/claude_upgrade.py
 [NEW_DIR [OLD_DIR]]`, which checks a session takes input again after its binaries are replaced
 and the worker restarts (from an older build, given its release folder), after its helper is

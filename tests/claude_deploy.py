@@ -43,7 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from fixtures import tmux_end  # noqa: E402
 import tmux_control  # noqa: E402
-from fixtures import anthropic_model, build  # noqa: E402
+from fixtures import anthropic_model, build, claude_mod  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
@@ -184,8 +184,8 @@ def main():
             subprocess.run([str(harness), 'install'], check=True, env=env, capture_output=True)
         else:
             subprocess.run([str(installed), 'install-claude'], check=True, env=env, capture_output=True)
-        bridge = config / 'skills/vendetta/hooks/bridge.js'
         if old is None:
+            bridge = claude_mod.modules(config) / 'bridge.js'
             bridge.write_text(bridge.read_text() + SKEW)
         tmux_control.BINARY = installed
 
@@ -265,6 +265,7 @@ def main():
             assert not unknown, f'A session read unknown while its helper was replaced: {unknown}'
         before = helpers()
         subprocess.run([str(harness), 'install'], check=True, env=env, capture_output=True)
+        bridge = claude_mod.modules(config) / 'bridge.js'
         wait(lambda: helpers() - before, 'The idle session did not reload its Mod')
         wait(reads(running), f'A session did not read its state after the Mod changed: {states()}', timeout=15)
         replace(installed)

@@ -21,7 +21,7 @@ import tempfile
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fixtures import tmux_end  # noqa: E402
+from fixtures import claude_mod, tmux_end  # noqa: E402
 import owned_worker  # noqa: E402
 from fixtures import anthropic_model, build  # noqa: E402
 from fixtures.waiting import soon, wait  # noqa: E402
@@ -149,7 +149,7 @@ def main():
                 return wait(lambda: listed(then), lambda: f'Not {then} after {prompt}: {listed()}', timeout=30)
 
             before = ask(FIRST)
-            bridge = config / 'skills/vendetta/hooks/bridge.js'
+            bridge = claude_mod.modules(config) / 'bridge.js'
             # Claude draws its prompt anew at this reload, which says idle too: in this process alone,
             # the Mod goes by it no more, as when nothing draws it.
             register = bridge.with_name('register.js')

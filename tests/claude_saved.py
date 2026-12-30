@@ -49,6 +49,7 @@ import threading
 import time
 import uuid
 from fixtures import build
+from fixtures import claude_mod
 from fixtures import git_env
 from fixtures import tmux_end
 
@@ -349,7 +350,7 @@ def main():
             (root / name).mkdir(mode=0o700)
             env[variable] = str(root / name)
         subprocess.run([str(harness), 'install'], check=True, env=env, capture_output=True)
-        mod = config / 'skills/vendetta/hooks/bridge.js'
+        mod = claude_mod.modules(config) / 'bridge.js'
 
         def tmux(*args):
             return subprocess.run(['tmux', '-f', '/dev/null', '-S', socket, *args],
