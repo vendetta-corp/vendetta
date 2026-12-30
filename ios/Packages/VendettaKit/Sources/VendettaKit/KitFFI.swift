@@ -32209,7 +32209,7 @@ public func chatMoveDecide(reason: String?, message: String) -> KitMoveDecision 
 })
 }
 /**
- * Whether `provider` declares `transcript_cwd` (`chat_move::harness_moves`).
+ * Whether `provider` declares `moves` (`chat_move::harness_moves`).
  */
 public func chatMoveHarnessMoves(provider: String?, harnessesJson: String) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
@@ -35196,7 +35196,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_chat_move_decide() != 40160) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_chat_move_harness_moves() != 47160) {
+    if (uniffi_vendetta_kit_checksum_func_chat_move_harness_moves() != 25284) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_chat_move_host_options() != 19641) {

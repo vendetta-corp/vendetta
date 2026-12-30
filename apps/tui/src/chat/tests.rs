@@ -4628,7 +4628,7 @@ fn a_chat_on_a_run_that_is_going_has_its_mark() {
 }
 
 /// The chat menu offers "Move to another computer…" when the harness supports
-/// `transcript_cwd` and another linked computer exists (including mid-turn),
+/// `moves` and another linked computer exists (including mid-turn),
 /// confirms what stays behind (with "Move now" mid-turn), shows waiting and
 /// moving banners with trouble and "Stay on NAME" (sending `only_moving: true`).
 #[test]
@@ -4643,7 +4643,7 @@ fn move_to_another_computer_renders_in_menu_and_moves_through_dialog() {
         topic["provider"] = json!("claude");
     }
     let mut view = view(&[snapshot]);
-    // Ensure claude declares transcript_cwd in the test harness table.
+    // Ensure claude declares moves in the test harness table.
     crate::harnesses::with(|_| ());
     // Mid-turn chat (t1 is running in sync.json): menu offers enabled "Move to another computer…".
     view.open_chat("t1");

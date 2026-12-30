@@ -18,7 +18,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use vendetta_agents::agents::{folders, harness, harnesses, history, homes};
+use vendetta_agents::agents::{folders, harness, harness_link, harnesses, history, homes};
 use vendetta_harness::wire::SessionPlaced;
 use vendetta_message_log::{Standing, Whole};
 use vendetta_people::people::admin::jobs;
@@ -27,7 +27,10 @@ use vendetta_protocol::{
     conversation_identity,
     prompt_lines::Own,
     rpc::{
-        homes::{ChatHome, HomeAbout, HomeReady, HomeState, HomeWaiting, MoveStop},
+        homes::{
+            COPY_CANNOT, COPY_LACKS, COPY_UNCLEAR, ChatHome, ChatState, HomeAbout, HomeReady,
+            HomeState, HomeWaiting, MoveStop,
+        },
         people::JobState,
         projects::HOST,
     },
@@ -36,7 +39,7 @@ use vendetta_protocol_rt::Heartbeat;
 
 /// When a move that could not go on is tried again, if the coordinator says nothing before.
 const AGAIN: Duration = Duration::from_secs(30);
-/// Short rests after a copy-not-ready refusal (`copy_lacks:` or `copy_unclear:`): first try again
+/// Short rests after a copy-not-ready refusal (`copy_lacks:`, `copy_unclear:` or `copy_cannot:`): first try again
 /// soon, then a bit later, before falling back to [`AGAIN`].
 const COPY_AGAIN_FIRST: Duration = Duration::from_secs(2);
 const COPY_AGAIN_SECOND: Duration = Duration::from_secs(5);
@@ -115,7 +118,7 @@ pub fn start(
                     );
                 }
                 for home in homes::coming() {
-                    go_on(home, cur_seen, &under_way);
+                    go_on(home, cur_seen, &under_way, &tmux_socket, scans.clone());
                 }
                 let rests = vendetta_protocol::timer("CHAT_MOVES_AGAIN", AGAIN);
                 let rests = earliest_retry
@@ -143,7 +146,7 @@ fn drop_marks() -> Result<()> {
 
 /// Whether a `home_ready` refusal cannot resolve on its own without the owner acting (giving up
 /// or passing `--knowing`): don't re-ask every 30s until the coordinator sends a new update.
-/// `copy_lacks:` and `copy_unclear:` are deliberately excluded: a slow upload or late look may
+/// Those about the copy ([`copy_not_ready`]) are deliberately excluded: a slow upload or late look may
 /// finish seconds later.
 fn permanent_refusal(message: &str) -> bool {
     message.contains("owner_only:") || message.contains("declared:")
@@ -151,7 +154,9 @@ fn permanent_refusal(message: &str) -> bool {
 
 /// Whether a `home_ready` refusal may resolve on its own once an upload or the home's look ends.
 fn copy_not_ready(message: &str) -> bool {
-    message.contains("copy_lacks:") || message.contains("copy_unclear:")
+    [COPY_LACKS, COPY_UNCLEAR, COPY_CANNOT]
+        .iter()
+        .any(|copy| message.contains(&format!("{copy}:")))
 }
 
 fn copy_retry_delay(tries: u32) -> Duration {
@@ -164,7 +169,7 @@ fn copy_retry_delay(tries: u32) -> Duration {
     short.min(usual)
 }
 
-/// How many consecutive `copy_lacks:` / `copy_unclear:` retries before reporting `home_trouble`.
+/// How many consecutive [`copy_not_ready`] retries before reporting `home_trouble`.
 const COPY_TROUBLE_AFTER: u32 = 3;
 
 /// Checks one chat waiting to leave this computer: once its turn and background work end (or
@@ -245,15 +250,13 @@ fn leave(
     }
 }
 
-fn try_leave(
-    home: &ChatHome,
-    heartbeat: &Heartbeat,
+/// This worker's own agents, no other's.
+fn control(
     tmux_socket: &Path,
     scans: Option<vendetta_agents::agents::handle::SharedScan>,
-) -> Result<()> {
-    heartbeat.beat();
+) -> Result<crate::control::methods::Control> {
     let terminals = vendetta_agents::terminals::terminal::open(Some(tmux_socket.to_path_buf()))?;
-    let mut control = crate::control::methods::Control::opened(
+    Ok(crate::control::methods::Control::opened(
         terminals,
         vendetta_agents::agents::handle::Open {
             local_only: true,
@@ -261,7 +264,17 @@ fn try_leave(
             scans,
             ..Default::default()
         },
-    );
+    ))
+}
+
+fn try_leave(
+    home: &ChatHome,
+    heartbeat: &Heartbeat,
+    tmux_socket: &Path,
+    scans: Option<vendetta_agents::agents::handle::SharedScan>,
+) -> Result<()> {
+    heartbeat.beat();
+    let mut control = control(tmux_socket, scans)?;
     let stop = if home.now {
         MoveStop::Now
     } else {
@@ -310,18 +323,25 @@ fn try_leave(
 }
 
 /// Goes on with one move, unless that is under way.
-fn go_on(mut home: ChatHome, start_seen: u64, under_way: &Arc<Mutex<BTreeSet<String>>>) {
+fn go_on(
+    mut home: ChatHome,
+    start_seen: u64,
+    under_way: &Arc<Mutex<BTreeSet<String>>>,
+    tmux_socket: &Path,
+    scans: Option<vendetta_agents::agents::handle::SharedScan>,
+) {
     let key = home.conversation.clone();
     if !under_way.lock().unwrap().insert(key.clone()) {
         return;
     }
     let done = Done(key, start_seen, under_way.clone());
+    let tmux_socket = tmux_socket.to_path_buf();
     let spawned = vendetta_instance::Builder::new()
         .name("moving chat".into())
         .spawn(move || {
             let _done = done;
             let heartbeat = Heartbeat::new("Moving a chat", Duration::from_secs(180));
-            while let Err(error) = come(&home, &heartbeat) {
+            while let Err(error) = come(&home, &heartbeat, &tmux_socket, scans.clone()) {
                 let newer = homes::coming().into_iter();
                 let mut newer = newer.filter(|one| one.conversation == home.conversation);
                 // Given up and begun again meanwhile.
@@ -394,15 +414,57 @@ pub(crate) fn remove_left(under_way: &BTreeSet<String>) -> Result<()> {
         }
         if elsewhere.is_some() && history::forget_moved(&key)? {
             if let Some(found) = harness::sessions::locate(provider, session, None)? {
-                let beside = found.path.with_extension("");
-                if beside.is_dir() {
-                    std::fs::remove_dir_all(beside)?;
-                }
-                std::fs::remove_file(found.path)?;
+                remove_files(provider, session, &found.path)?;
             }
             folders::forget(&[key]);
         }
         std::fs::remove_file(note)?;
+    }
+    Ok(())
+}
+
+/// Removes a conversation's own files: each folder that has its id for a name, and each file that has;
+/// and the file its harness goes on from, with what SQLite keeps beside one.
+/// Its transcript goes last, by which one that was cut off is found again.
+fn remove_files(provider: &str, session: &str, transcript: &Path) -> Result<()> {
+    let of = vendetta_harness::wire::SessionRef {
+        session_id: session.to_owned(),
+        hint: Some(transcript.to_owned()),
+    };
+    let named = harness_link::held(provider)?.get().session_files(&of)?;
+    let named = named.unwrap_or_default();
+    let state = named.state_path.into_iter().flat_map(|file| {
+        ["", "-wal", "-shm", "-journal"].map(|end| {
+            let mut name = file.clone().into_os_string();
+            name.push(end);
+            PathBuf::from(name)
+        })
+    });
+    let files = named.files.into_iter();
+    let its = |path: &Path| {
+        let mut folders = path.ancestors().skip(1);
+        let folder = folders.find(|folder| folder.file_name().is_some_and(|name| name == session));
+        folder.map(Path::to_owned).or_else(|| {
+            let its = path.file_stem().is_some_and(|stem| stem == session);
+            its.then(|| path.to_owned())
+        })
+    };
+    let all: BTreeSet<PathBuf> = files
+        .filter_map(|file| its(&file.path))
+        .chain(state)
+        .collect();
+    let (last, first): (Vec<_>, Vec<_>) = (all.into_iter())
+        .chain([transcript.to_owned()])
+        .partition(|path| transcript.starts_with(path));
+    for path in first.into_iter().chain(last) {
+        let removed = match path.is_dir() {
+            true => std::fs::remove_dir_all(&path),
+            false => std::fs::remove_file(&path),
+        };
+        match removed {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -424,10 +486,15 @@ pub(crate) fn ensure_coordinator_moves() -> Result<()> {
 
 /// Whether a chat of this harness can go on at another computer.
 pub fn moves(provider: &str) -> bool {
-    harness::capabilities(provider).transcript_cwd
+    harness::capabilities(provider).moves
 }
 
-fn come(home: &ChatHome, heartbeat: &Heartbeat) -> Result<()> {
+fn come(
+    home: &ChatHome,
+    heartbeat: &Heartbeat,
+    tmux_socket: &Path,
+    scans: Option<vendetta_agents::agents::handle::SharedScan>,
+) -> Result<()> {
     #[cfg(test)]
     stays_broken()?;
     let key = &home.conversation;
@@ -447,6 +514,18 @@ fn come(home: &ChatHome, heartbeat: &Heartbeat) -> Result<()> {
     let (place, whole) = homes::fetch(&mut piece, key)?;
     heartbeat.beat();
     reached("fetched")?;
+    let state: Option<ChatState> = whole
+        .state
+        .clone()
+        .map(serde_json::from_value)
+        .transpose()?;
+    if let Some(state) = &state {
+        let mut files = whole.files.iter();
+        ensure!(
+            files.any(|file| file.name == state.name && file.modified.is_some()),
+            "{COPY_CANNOT}: The copy of this chat lacks what it goes on from"
+        );
+    }
     let title = about.title.clone().unwrap_or_default();
     let (project, cwd) = folder(provider, session, &about, heartbeat)?;
     // Before its file, which names the other computer's.
@@ -465,7 +544,10 @@ fn come(home: &ChatHome, heartbeat: &Heartbeat) -> Result<()> {
         .filter(|shared| shared.is_dir()),
         project: vendetta_agents::agents::message_log::files::project_of(Path::new(&cwd))
             .unwrap_or_else(|| PathBuf::from(&cwd)),
+        state,
     };
+    heartbeat.beat();
+    crate::control::methods::end_outdated(&mut control(tmux_socket, scans)?, key)?;
     heartbeat.beat();
     if history::recorded(key).is_empty()
         && harness::sessions::locate(provider, session, None)?.is_none()

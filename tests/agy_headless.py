@@ -66,7 +66,7 @@ def main():
         with contextlib.ExitStack() as stack:
             project = root / 'project'
             subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
-            programs, home = agy.lay_out(root, project)
+            programs, home = agy.lay_out(root)
             go, brain = home / 'go', home / '.gemini/antigravity-cli/brain'
             (home / '.gemini/antigravity-cli').mkdir(parents=True)
             worker_config = root / 'config.toml'

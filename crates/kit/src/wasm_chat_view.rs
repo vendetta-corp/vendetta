@@ -140,7 +140,7 @@ pub fn chat_move_current_computer(
     )
 }
 
-/// Whether `provider` declares `transcript_cwd` (`chat_move::harness_moves`).
+/// Whether `provider` declares `moves` (`chat_move::harness_moves`).
 #[wasm_bindgen(js_name = chatMoveHarnessMoves)]
 pub fn chat_move_harness_moves(provider: Option<String>, harnesses_json: &str) -> bool {
     let harnesses = crate::harnesses::read(harnesses_json);

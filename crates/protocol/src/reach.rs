@@ -493,6 +493,7 @@ const TABLE: &[(Reach, &[&str])] = &[
         &[
             "agent_known",
             "chat_stands",
+            "chat_takes",
             "claude_push",
             "claude_sync",
             "delete_bound_chats",
@@ -810,6 +811,7 @@ mod tests {
             "bind_session_profile",
             "chat_people",
             "chat_stands",
+            "chat_takes",
             "take_waiting",
             "confirm_master_start",
             "focus_agent",

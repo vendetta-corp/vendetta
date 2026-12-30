@@ -10,8 +10,14 @@
   lands after the last transcript write, hence `index_titles`.
 - `src/log.rs`: what the message log takes. A step names no call, so `placed` finds its reply by looking
   back; a call is `agy-CREATED_AT-STEP-INDEX`, as `/rewind` reuses step numbers in the same file.
-  The conversation's index entry goes to `scratch/.vendetta-index.json` for the coordinator's copy, which
-  only reads: agy resumes from `conversations/ID.db`, not copied.
+  The conversation's index entry goes to `scratch/.vendetta-index.json` for the coordinator's copy.
+- `src/saved.rs`: `conversations/ID.db`, all agy resumes from, for that copy. With its `-wal` empty it is
+  copied as it is, else by SQLite's backup to `STATE/transcripts/agy/ID.db` (goes with its chat), after a
+  quiet minute or once no agy holds its presence lock. Never written; `mode=ro` creates `-wal` and `-shm`
+  where none are, so its header is read from the file. Page 1 always changes, so all of it is
+  sent (half are under 4 MB, the largest 48 MB), hence the quiet minute and the 128 MB limit.
+- Its header's `user_version` is its form: agy refuses a later one than it knows. A chat goes to an agy as
+  new as its own, or one with a database of that form.
 - `src/install.rs`: `~/.gemini/config/plugins/vendetta/` (hooks, links to a target's tools);
   in agy's `settings.json`, `trustedWorkspaces` and no survey.
 - `src/screen.rs` reads agy's screen for what hooks never say; `src/blocker.rs` reads pickers;

@@ -95,14 +95,14 @@ pub fn current_computer(
         .map(|w| w.name.clone())
 }
 
-/// Whether the harness `provider` declares `transcript_cwd` and can move.
+/// Whether the harness `provider` declares `moves` and can move.
 pub fn harness_moves(provider: Option<&str>, harnesses: &[Harness]) -> bool {
     let Some(provider) = provider else {
         return false;
     };
     harnesses
         .iter()
-        .any(|h| h.id == provider && h.capabilities.iter().any(|c| c == "transcript_cwd"))
+        .any(|h| h.id == provider && h.capabilities.iter().any(|c| c == "moves"))
 }
 
 /// Whether the chat can move (Details → Host dropdown on web/iOS, chat menu on TUI).
@@ -346,7 +346,7 @@ mod tests {
             id: "claude".into(),
             name: "Claude".into(),
             logo: None,
-            capabilities: vec!["transcript_cwd".into()],
+            capabilities: vec!["moves".into()],
             efforts: vec![],
             launchable: true,
             running: true,
@@ -381,13 +381,13 @@ mod tests {
     }
 
     #[test]
-    fn harness_moves_requires_transcript_cwd() {
+    fn harness_moves_goes_by_what_it_declares() {
         let harnesses = vec![
             Harness {
                 id: "claude".into(),
                 name: "Claude".into(),
                 logo: None,
-                capabilities: vec!["launch".into(), "transcript_cwd".into()],
+                capabilities: vec!["launch".into(), "moves".into()],
                 efforts: vec![],
                 launchable: true,
                 running: true,
@@ -601,7 +601,7 @@ mod tests {
             id: "claude".into(),
             name: "Claude".into(),
             logo: None,
-            capabilities: vec!["transcript_cwd".into()],
+            capabilities: vec!["moves".into()],
             efforts: vec![],
             launchable: true,
             running: true,

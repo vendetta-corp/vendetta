@@ -262,7 +262,7 @@ fn given_folder(schedule: &Schedule) -> Result<Option<String>> {
         return Ok(None);
     };
     match vendetta_base::harnesses::id_of(&schedule.provider)
-        .filter(|p| vendetta_agents::agents::harness::capabilities(p).transcript_cwd)
+        .filter(|p| vendetta_agents::agents::harness::capabilities(p).moves)
     {
         Some(provider) => vendetta_agents::agents::folders::saved(provider, session),
         None => Ok(None),
@@ -1394,7 +1394,7 @@ fn dispatch_target(
         "Scheduled cwd must be an existing absolute directory: {}{}",
         schedule.cwd,
         if schedule.session_id.is_some()
-            && vendetta_agents::agents::harness::capabilities(provider).transcript_cwd
+            && vendetta_agents::agents::harness::capabilities(provider).moves
         {
             " (`vendetta agent resume KEY --cwd FOLDER` has its conversation go on in another)"
         } else {

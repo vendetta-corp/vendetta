@@ -36,6 +36,7 @@ fn registered(
     }
 }
 mod live;
+mod saved;
 mod screen;
 mod status;
 mod subagents;
@@ -51,12 +52,13 @@ use std::{
 };
 use vendetta_harness::{
     Background, Command, HiddenInput, HookStatus, JobAt, JobOutput, JobWords, Message,
-    ParseContext, Plugin, ProgressItem, Reported, ResumeTarget, SessionLayout, TurnEvent,
-    Unattended, UsageRecords, complete_line, owned,
+    ParseContext, Plugin, ProgressItem, Reported, ResumeTarget, SessionLayout, SessionState,
+    TurnEvent, Unattended, UsageRecords, complete_line, owned,
     wire::{Asks, Decided, Noted},
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, ProviderId, Services,
+    rpc::homes::ChatState,
 };
 
 /// The transcript each conversation keeps, every step in full.
@@ -178,6 +180,7 @@ impl Plugin for Agy {
                 IdleUntilRecorded,
                 DefersBaseline,
                 MatchesMessages,
+                Moves,
             ],
             detect: Detect {
                 names: owned(&["agy", BINARY]),
@@ -336,7 +339,11 @@ impl Plugin for Agy {
         // records name the folder of one still running.
         let cwd = index::data_dir(None)
             .and_then(|data| index::entry(&data, id)?.cwd)
-            .or_else(|| hooked_cwd(&vendetta_protocol_rt::state_directory(), id))?;
+            .or_else(|| hooked_cwd(&vendetta_protocol_rt::state_directory(), id));
+        // Nor does either know one that came from another computer, until it ran here.
+        let Some(cwd) = cwd else {
+            return Some((id.to_owned(), String::new()));
+        };
         vendetta_harness::header_identity(id, &cwd, id, valid_id)
     }
 
@@ -619,6 +626,15 @@ impl Plugin for Agy {
     }
     fn session_files(&self, transcript: &Path, id: &str) -> (PathBuf, Vec<PathBuf>) {
         log::session_files(transcript, id)
+    }
+    fn session_state(&self, transcript: &Path, id: &str) -> Option<SessionState> {
+        saved::state(transcript, id)
+    }
+    fn takes_session(&self, id: &str, state: Option<&ChatState>) -> Result<()> {
+        saved::takes(id, state)
+    }
+    fn session_place(&self, root: &Path, name: &Path, id: &str) -> Option<PathBuf> {
+        saved::place(root, name, id)
     }
     fn placed(&self, value: Value, before: &mut dyn FnMut() -> Option<Value>) -> Value {
         log::placed(value, before)

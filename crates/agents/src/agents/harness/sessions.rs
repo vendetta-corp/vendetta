@@ -67,7 +67,7 @@ pub fn recover_metadata(entry: &mut crate::agents::history::Entry) -> Result<()>
 pub fn locate(provider: &str, id: &str, hint: Option<&Path>) -> Result<Option<Located>> {
     let mut found = began(provider, id, hint)?;
     if let Some(found) = &mut found
-        && registry::capabilities(provider).transcript_cwd
+        && registry::capabilities(provider).moves
         && let Some(cwd) = crate::agents::folders::saved(provider, id)?
     {
         found.cwd = cwd;

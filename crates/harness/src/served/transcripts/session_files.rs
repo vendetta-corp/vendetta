@@ -2,9 +2,14 @@
 //! beside it. Regular files only: a link may lead to what is not the conversation's.
 
 use super::super::Kit;
+use crate::plugin::SessionState;
 use crate::wire::{ProjectFiles, ProjectRef, SessionFile, SessionFiles, SessionRef};
 use anyhow::{Result, ensure};
-use std::{fs, io, os::unix::fs::MetadataExt, path::Path};
+use std::{
+    fs, io,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
 
 /// The most files one conversation has here; the transcript is the first.
 const MAX_FILES: usize = 20_000;
@@ -24,7 +29,29 @@ pub(crate) fn session_files(provider: &Kit, session: &SessionRef) -> Result<Opti
     for path in beside {
         add(&root, &path, &mut found);
     }
+    if let Some(SessionState { state, file }) = provider.session_state(&transcript, id) {
+        let there = file.and_then(|file| Some((fs::symlink_metadata(&file).ok()?, file)));
+        match there.filter(|(metadata, _)| metadata.is_file()) {
+            Some((metadata, path)) => found.files.push(listed(&state.name, path, &metadata)),
+            None => found.left_out += 1,
+        }
+        let roots = provider.session_roots(std::env::home_dir().as_deref());
+        found.state_path = (roots.iter())
+            .find(|root| transcript.starts_with(root))
+            .or(roots.first())
+            .and_then(|root| provider.session_place(root, Path::new(&state.name), id));
+        found.state = Some(state);
+    }
     Ok(Some(found))
+}
+
+fn listed(name: &str, path: PathBuf, metadata: &fs::Metadata) -> SessionFile {
+    SessionFile {
+        name: name.to_owned(),
+        size: metadata.len(),
+        modified: metadata.mtime() * 1_000_000_000 + metadata.mtime_nsec(),
+        path,
+    }
 }
 
 /// What is in the folder a project's conversations share; none where there is no such folder.
@@ -71,12 +98,10 @@ fn add(root: &Path, path: &Path, found: &mut SessionFiles) {
             }
         } else if metadata.is_file() {
             match path.strip_prefix(root).ok().and_then(Path::to_str) {
-                Some(name) if found.files.len() < MAX_FILES => found.files.push(SessionFile {
-                    name: name.to_owned(),
-                    size: metadata.len(),
-                    modified: metadata.mtime() * 1_000_000_000 + metadata.mtime_nsec(),
-                    path,
-                }),
+                Some(name) if found.files.len() < MAX_FILES => {
+                    let file = listed(name, path.clone(), &metadata);
+                    found.files.push(file);
+                }
                 _ => found.left_out += 1,
             }
         }

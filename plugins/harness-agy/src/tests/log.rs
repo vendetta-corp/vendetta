@@ -333,6 +333,88 @@ fn a_conversations_files_are_its_transcript_plans_pictures_and_index_entry() {
     assert_eq!(entry["title"], "Title");
 }
 
+#[test]
+fn a_chat_from_another_computer_goes_on_from_its_database_alone() {
+    use vendetta_harness::wire::SessionPlaced;
+    use vendetta_protocol::rpc::homes::ChatState;
+    // Placing asks the process where its home is, not this test's thread.
+    let home = tempfile::tempdir().unwrap();
+    // SAFETY: nextest runs each test in a process of its own, and no thread runs yet.
+    unsafe { std::env::set_var("VENDETTA_TEST_AGY_HOME", home.path()) };
+    // One of its own, by which any agy here reads that form.
+    let own = Conversation::new("8450c25d-669c-4a04-9749-d85544c1b930");
+    let data = own.path.ancestors().nth(5).unwrap().to_owned();
+    assert!(data.starts_with(home.path()));
+    let databases = data.join("conversations");
+    fs::create_dir_all(&databases).unwrap();
+    let database = |path: &Path| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let made = rusqlite::Connection::open(path).unwrap();
+        let form = "PRAGMA user_version = 1; CREATE TABLE steps (words);";
+        made.execute_batch(form).unwrap();
+    };
+    database(&databases.join(format!("{}.db", own.id)));
+
+    let id = "8450c25d-669c-4a04-9749-d85544c1b931";
+    let copy = tempfile::tempdir().unwrap();
+    let state = format!("conversations/{id}.db");
+    let logs = copy.path().join(".system_generated/logs");
+    fs::create_dir_all(&logs).unwrap();
+    let said = format!("{}\n", typed(0, "go"));
+    fs::write(logs.join(TRANSCRIPT), &said).unwrap();
+    let mut placed = SessionPlaced {
+        session_id: id.into(),
+        own: copy.path().to_owned(),
+        shared: None,
+        project: "/here".into(),
+        state: Some(ChatState {
+            name: state.clone(),
+            format: 1,
+            version: String::new(),
+            too_large: false,
+        }),
+    };
+    let place = |placed: &SessionPlaced| Served::unguarded(&Agy).place_session(placed);
+    let refused = place(&placed).unwrap_err().to_string();
+    assert!(refused.contains("lacks what"), "{refused}");
+    assert!(!data.join("brain").join(id).exists());
+
+    database(&copy.path().join(&state));
+    // What an older database here logged would be written into the one that comes.
+    let log = databases.join(format!("{id}.db-wal"));
+    fs::write(&log, "of before").unwrap();
+    let transcript = place(&placed).unwrap();
+    assert_eq!(fs::read_to_string(&transcript).unwrap(), said);
+    let there = fs::read(data.join(&state)).unwrap();
+    assert_eq!(there, fs::read(copy.path().join(&state)).unwrap());
+    assert!(!log.exists());
+    // agy's index has it only once it ran here.
+    let mut first = fs::File::open(&transcript)
+        .map(std::io::BufReader::new)
+        .unwrap();
+    let header = vendetta_harness::Plugin::session_header(&Agy, &mut first, id);
+    assert_eq!(header, Some((id.to_owned(), String::new())));
+
+    // While its log holds something a copy goes along, and the database itself is named beside it.
+    let open = rusqlite::Connection::open(data.join(&state)).unwrap();
+    open.execute_batch("PRAGMA journal_mode = WAL; INSERT INTO steps VALUES ('one');")
+        .unwrap();
+    let instance = vendetta_instance::Instance::new("agy-copies");
+    let session = SessionRef {
+        session_id: id.into(),
+        hint: Some(transcript.clone()),
+    };
+    let found = instance.run(|| Served::unguarded(&Agy).session_files(&session));
+    let found = found.unwrap().unwrap();
+    let copy = found.files.iter().find(|file| file.name == state).unwrap();
+    assert!(copy.path.ends_with(format!("transcripts/agy/{id}.db")));
+    let own = found.state_path.unwrap().canonicalize().unwrap();
+    assert_eq!(own, data.join(&state).canonicalize().unwrap());
+
+    placed.state = None;
+    assert!(place(&placed).is_err(), "nothing to go on from");
+}
+
 /// As agy 1.6.3 records Esc while a reply is written.
 #[test]
 fn a_reply_stopped_as_it_was_written_keeps_its_words_and_says_so() {

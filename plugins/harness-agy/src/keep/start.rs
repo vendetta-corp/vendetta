@@ -156,10 +156,14 @@ pub(super) fn fits(answer: &Value) -> Result<(), String> {
     new_enough(answer["agentInfo"]["version"].as_str().unwrap_or("?"))
 }
 
-fn new_enough(version: &str) -> Result<(), String> {
+/// A version's three numbers, 0 for each it lacks.
+pub(crate) fn numbers(version: &str) -> [u32; 3] {
     let mut parts = version.split('.').map_while(|part| part.parse().ok());
-    let parts: [u32; 3] = std::array::from_fn(|_| parts.next().unwrap_or(0));
-    if parts < OLDEST {
+    std::array::from_fn(|_| parts.next().unwrap_or(0))
+}
+
+fn new_enough(version: &str) -> Result<(), String> {
+    if numbers(version) < OLDEST {
         let [a, b, c] = OLDEST;
         return Err(format!(
             "Antigravity {version} is too old to run without a terminal: it takes {a}.{b}.{c} or newer. Run `agy update`"
@@ -175,17 +179,20 @@ pub(super) fn is_agy(name: &str, arguments: &[u8], server: bool) -> bool {
         && (!server || arguments.any(|argument| argument == b"acp"))
 }
 
-/// Refuses while an agy has the conversation `session` open: it holds a lock file of that name as
-/// long as it does, and the file stays behind.
-pub(super) fn alone(session: &str) -> Result<()> {
+/// The agy that has the conversation `session` open: it holds a lock file of that name as long as it
+/// does, and the file stays behind.
+pub(crate) fn holder(session: &str) -> Option<u32> {
     if session.is_empty() {
-        return Ok(());
+        return None;
     }
-    let lock = index::data_dir(None).map(|data| data.join(format!("presence/{session}.lock")));
-    let Some(lock) = lock.and_then(|lock| lock.canonicalize().ok()) else {
-        return Ok(());
-    };
-    match process::pids().into_iter().find(|pid| holds(*pid, &lock)) {
+    let lock = index::data_dir(None)?.join(format!("presence/{session}.lock"));
+    let lock = lock.canonicalize().ok()?;
+    process::pids().into_iter().find(|pid| holds(*pid, &lock))
+}
+
+/// Refuses while an agy has the conversation `session` open.
+pub(crate) fn alone(session: &str) -> Result<()> {
+    match holder(session) {
         Some(pid) => bail!(
             "Another Antigravity (process {pid}) has this conversation open. Close it there, then try again"
         ),

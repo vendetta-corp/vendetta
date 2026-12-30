@@ -71,7 +71,7 @@ pub(super) fn resume_arguments(entry: &crate::agents::history::Entry) -> Result<
             && Path::new(&entry.cwd).is_dir(),
         "The saved working directory is missing or unavailable: {}{}",
         entry.cwd,
-        if capabilities(provider).transcript_cwd {
+        if capabilities(provider).moves {
             " (`vendetta agent resume --cwd FOLDER` goes on in another)"
         } else {
             ""

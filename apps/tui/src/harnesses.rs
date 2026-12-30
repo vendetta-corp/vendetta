@@ -128,6 +128,7 @@ pub(crate) mod tests {
                     "launch",
                     "transcripts",
                     "transcript_cwd",
+                    "moves",
                     "session_profiles",
                     "changes_model_live",
                     "sandboxes",

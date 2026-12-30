@@ -18,7 +18,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vendetta_protocol::{FinalReference, Profile, ProviderId};
+use vendetta_protocol::{FinalReference, Profile, ProviderId, rpc::homes::ChatState};
 use vendetta_protocol_rt::{Uncertain, bounded::Within, uncertain};
 
 const KIB: usize = 1024;
@@ -55,34 +55,74 @@ pub enum Request {
     SessionFiles(SessionRef),
     ProjectFiles(ProjectRef),
     PlaceSession(SessionPlaced),
+    TakesSession {
+        session: String,
+        state: Option<ChatState>,
+    },
     SaidSince(SaidSince),
     Peek(SessionRef),
-    FinalText { reference: FinalReference },
+    FinalText {
+        reference: FinalReference,
+    },
     UserInputSince(InputWatch),
     Usage(SessionRef),
-    Titles { sessions: Vec<TitleQuery> },
-    Account { transcript: PathBuf },
+    Titles {
+        sessions: Vec<TitleQuery>,
+    },
+    Account {
+        transcript: PathBuf,
+    },
     LiveLimits(LiveLimits),
-    Composer { screen: String },
-    Blocker { screen: String },
-    ScreenStatus { screen: String },
-    InterruptStep { screen: String },
-    ClearKey { screen: String },
-    Typed { screen: String, text: String },
-    Standing { screen: String },
-    Holds { screen: Drawn, text: String },
-    Watch { agents: Vec<Watched> },
+    Composer {
+        screen: String,
+    },
+    Blocker {
+        screen: String,
+    },
+    ScreenStatus {
+        screen: String,
+    },
+    InterruptStep {
+        screen: String,
+    },
+    ClearKey {
+        screen: String,
+    },
+    Typed {
+        screen: String,
+        text: String,
+    },
+    Standing {
+        screen: String,
+    },
+    Holds {
+        screen: Drawn,
+        text: String,
+    },
+    Watch {
+        agents: Vec<Watched>,
+    },
     Clients(ClientsQuery),
     EndTurn(SharedTurn),
     Prompt(SharedPrompt),
     Launch(LaunchRequest),
-    VerifyResume { target: ResumeTarget },
-    Resume { target: ResumeTarget },
-    LiveCommands { choice: Choice },
+    VerifyResume {
+        target: ResumeTarget,
+    },
+    Resume {
+        target: ResumeTarget,
+    },
+    LiveCommands {
+        choice: Choice,
+    },
     Models(ModelsRequest),
     SignIn(ModelsRequest),
-    CheckProfile { profile: Profile },
-    Prepare { cwd: PathBuf },
+    CheckProfile {
+        profile: Profile,
+    },
+    Prepare {
+        cwd: PathBuf,
+    },
     Commands(CommandsRequest),
     CompleteCommand(CompleteRequest),
     TalkCommand(TalkRequest),
@@ -118,6 +158,7 @@ impl Request {
             Self::SessionFiles(_) => "session_files",
             Self::ProjectFiles(_) => "project_files",
             Self::PlaceSession(_) => "place_session",
+            Self::TakesSession { .. } => "takes_session",
             Self::SaidSince(_) => "said_since",
             Self::Peek(_) => "peek",
             Self::FinalText { .. } => "final_text",
@@ -182,6 +223,8 @@ impl Request {
             Self::SessionFiles(_) | Self::ProjectFiles(_) => limits(8 * KIB, 16 * MIB, 10),
             // It writes the whole transcript.
             Self::PlaceSession(_) => limits(16 * KIB, 8 * KIB, 120),
+            // It may ask the harness for its version, and says why not.
+            Self::TakesSession { .. } => limits(8 * KIB, 8 * KIB, 10),
             // It reads the whole transcript.
             Self::SaidSince(_) => limits(8 * KIB, 64, 30),
             Self::FinalText { .. } => limits(16 * KIB, MIB + 128 * KIB, 2),
@@ -432,6 +475,9 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
         Request::SessionFiles(session) => json(harness.session_files(&session)?),
         Request::ProjectFiles(project) => json(harness.project_files(&project)?),
         Request::PlaceSession(placed) => json(harness.place_session(&placed)?),
+        Request::TakesSession { session, state } => {
+            json(harness.takes_session(&session, state.as_ref())?)
+        }
         Request::SaidSince(since) => json(harness.said_since(&since)?),
         Request::Peek(session) => json(harness.peek(&session)?),
         Request::FinalText { reference } => json(harness.final_text(&reference)?),
@@ -698,6 +744,12 @@ macro_rules! by_requests {
         }
         fn place_session(&self, placed: &SessionPlaced) -> Result<PathBuf> {
             self.call(&Request::PlaceSession(placed.clone()))
+        }
+        fn takes_session(&self, session: &str, state: Option<&ChatState>) -> Result<()> {
+            self.call(&Request::TakesSession {
+                session: session.to_owned(),
+                state: state.cloned(),
+            })
         }
         fn said_since(&self, since: &SaidSince) -> Result<bool> {
             self.call(&Request::SaidSince(since.clone()))

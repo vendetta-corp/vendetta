@@ -4,7 +4,8 @@
 //!
 //! What the copy has is asked once a link for each chat. A file that grew after what was sent is
 //! read on from there; any other change has its pieces compared, and those from the first that
-//! differs are sent. Each piece is read together with the end of what is before it, so that a change
+//! differs are sent. So has every change of the file its harness goes on from, as a database, which
+//! is written in the middle while its old end stays. Each piece is read together with the end of what is before it, so that a change
 //! there is seen, also while the file is being sent; of one shorter than a piece that is all of it.
 //! At the end of a look the copy hears how many files there are, and how many it has not. A file its harness removed, or left empty,
 //! stays in the copy.
@@ -29,6 +30,7 @@ use std::{
 use vendetta_base::project_identity;
 use vendetta_harness::wire::{ProjectFiles, ProjectRef, SessionFile, SessionFiles};
 use vendetta_message_log::{Owner, PIECE, Piece, SessionCopy, hash, pack};
+use vendetta_protocol::rpc::homes::ChatState;
 
 /// How much before the end of what was sent tells whether the file only grew.
 const TAIL: usize = 4096;
@@ -177,6 +179,8 @@ fn full(files: &SessionFiles) -> impl Iterator<Item = &SessionFile> {
 pub(super) trait Way {
     type Stop: From<anyhow::Error>;
     fn ask(&mut self, method: &str, params: Value) -> Result<Value, Self::Stop>;
+    /// The number of the last message or reply of `chat` that its harness has written.
+    fn said(&mut self, chat: &str) -> Result<i64, Self::Stop>;
     /// Before the next piece: anything more pressing is done.
     fn first(&mut self) -> Result<(), Self::Stop>;
     fn full(&self) -> Self::Stop;
@@ -192,7 +196,7 @@ pub(super) struct Files {
     unshared: bool,
     /// The one on this link takes how many files a chat has, and what it was told of each.
     looks: bool,
-    looked: HashMap<String, (u64, u64)>,
+    looked: HashMap<String, Value>,
     /// The chats that failed on this link, and how often in a row: they go behind the others.
     failed: HashMap<Key, u32>,
     /// By chat: how many of its files could not be read, as was said.
@@ -262,6 +266,8 @@ impl Files {
     }
 
     fn chat<W: Way>(&mut self, way: &mut W, key: &Key, look: &Look) -> Result<(), W::Stop> {
+        // Asked first: what is written from here on may be in the files, or not.
+        let said = way.said(&look.chat)?;
         // One that fails is asked again at the next look; its words may quote the files.
         let files = if is_sandboxes(key) {
             sandboxes::session_files(key).ok()
@@ -278,7 +284,11 @@ impl Files {
         };
         self.why = None;
         let own = Owner::from(&look.chat);
-        let mut left_out = files.left_out + self.send(way, own, &files)?;
+        // What it goes on from may only be written still: that is no failure to tell.
+        let waits = (files.state.as_ref())
+            .is_some_and(|state| files.files.iter().all(|file| file.name != state.name));
+        let mut left_out =
+            files.left_out.saturating_sub(u64::from(waits)) + self.send(way, own, &files)?;
         let (mut all, mut not_there) = self.count(own, &files);
         let shared = match is_sandboxes(key) {
             true => Ok(None),
@@ -302,7 +312,8 @@ impl Files {
             // It has some, for all that is known.
             Err(_) => (all, not_there) = (all + 1, not_there + 1),
         }
-        self.tell(way, &look.chat, (all, not_there))?;
+        let state = files.state.as_ref().map(|state| (state, said));
+        self.tell(way, &look.chat, (all, not_there), state)?;
         if left_out == 0 {
             self.left_out.remove(&look.chat);
         } else if self.left_out.insert(look.chat.clone(), left_out) != Some(left_out) {
@@ -327,13 +338,27 @@ impl Files {
         (all + files.left_out, all - there + files.left_out)
     }
 
-    /// Says how many files `chat` has and how many the copy has not, unless it knows.
-    fn tell<W: Way>(&mut self, way: &mut W, chat: &str, now: (u64, u64)) -> Result<(), W::Stop> {
+    /// Says how many files `chat` has and how many the copy has not, unless it knows. Of one that
+    /// goes on from a `state` also that, and, once the copy has all, the number of the last message
+    /// that is in it: the file itself does not say it.
+    fn tell<W: Way>(
+        &mut self,
+        way: &mut W,
+        chat: &str,
+        (all, not_there): (u64, u64),
+        state: Option<(&ChatState, i64)>,
+    ) -> Result<(), W::Stop> {
+        let mut now = json!({"chat": chat, "files": all, "left_out": not_there});
+        if let Some((state, said)) = state {
+            now["state"] = json!(state);
+            if not_there == 0 {
+                now["said"] = said.into();
+            }
+        }
         if hold_looked() || !self.looks || self.looked.get(chat) == Some(&now) {
             return Ok(());
         }
-        let asked = json!({"chat": chat, "files": now.0, "left_out": now.1});
-        let told: Kept = answer(way.ask("log_session_looked", asked)?)?;
+        let told: Kept = answer(way.ask("log_session_looked", now.clone())?)?;
         if told.taken {
             self.looked.insert(chat.to_owned(), now);
         }
@@ -398,7 +423,8 @@ impl Files {
             if same || file.size == 0 {
                 continue;
             }
-            left_out += u64::from(!self.file(way, owner, file)?);
+            let in_place = (files.state.as_ref()).is_some_and(|state| state.name == file.name);
+            left_out += u64::from(!self.file(way, owner, file, in_place)?);
         }
         if owner.folder.is_some() && files.left_out + left_out == 0 {
             self.keep(way, owner, files)?;
@@ -432,12 +458,14 @@ impl Files {
     }
 
     /// Sends what is new of a file; whether it could be read. One that is cut or goes meanwhile is
-    /// seen to be so at the next look.
+    /// seen to be so at the next look. That the end of what was sent is still there says nothing of
+    /// one that is written `in_place`.
     fn file<W: Way>(
         &mut self,
         way: &mut W,
         owner: Owner,
         file: &SessionFile,
+        in_place: bool,
     ) -> Result<bool, W::Stop> {
         let place = place(owner);
         let why = &mut self.why;
@@ -460,7 +488,7 @@ impl Files {
         let mut from = size.min(file.size);
         // Of what is before `from`, as it was sent; none when its pieces are to be compared.
         let mut end = known
-            .filter(|_| size < file.size)
+            .filter(|_| size < file.size && !in_place)
             .and_then(|sent| sent.tail.clone());
         let mut compared = false;
         loop {
@@ -589,7 +617,7 @@ pub(super) fn same_until(file: &File, size: u64, pieces: &[Piece]) -> io::Result
 mod tests {
     use super::*;
     use std::{fs, path::Path};
-    use vendetta_message_log::{Chat, Copied, Error, Log, NewPiece, Room};
+    use vendetta_message_log::{Chat, Copied, Error, GoesOn, Log, NewPiece, Room};
 
     const ROOM: Room = Room {
         accept: 0,
@@ -664,15 +692,19 @@ mod tests {
                     if let Some(folder) = folder {
                         self.copy.share_folder(chat.chat, folder)?;
                     }
-                    let files = self.copy.session_files(chat).ok();
+                    let files = self.copy.sent_files(chat).ok();
                     json!({"files": files, "folder": folder, "looks": !self.old})
                 }
                 "log_session_pieces" => {
-                    json!({"pieces": self.copy.session_pieces(chat, name)?})
+                    json!({"pieces": self.copy.sent_pieces(chat, name)?})
                 }
                 "log_session_looked" if !self.old => {
                     let count = |name: &str| params[name].as_u64().unwrap();
-                    (self.copy).looked(chat.chat, count("files"), count("left_out"))?;
+                    let goes_on = GoesOn {
+                        state: params.get("state").cloned(),
+                        said: params["said"].as_i64(),
+                    };
+                    (self.copy).looked(chat.chat, count("files"), count("left_out"), &goes_on)?;
                     json!({"taken": true})
                 }
                 "log_session_keep" if !self.old => {
@@ -696,7 +728,7 @@ mod tests {
                     let taken = !matches!(put, Err(Error::NotNext));
                     if taken {
                         put?;
-                        let files = self.copy.session_files(chat)?;
+                        let files = self.copy.sent_files(chat)?;
                         let size = files.iter().find(|file| file.name == name).unwrap().size;
                         self.sent += (size - from) as usize;
                     }
@@ -704,6 +736,10 @@ mod tests {
                 }
                 other => panic!("{other}"),
             })
+        }
+
+        fn said(&mut self, _chat: &str) -> anyhow::Result<i64> {
+            Ok(0)
         }
 
         fn first(&mut self) -> anyhow::Result<()> {
@@ -723,7 +759,7 @@ mod tests {
     fn files(paths: &[&Path]) -> SessionFiles {
         SessionFiles {
             files: paths.iter().map(|path| file(path)).collect(),
-            left_out: 0,
+            ..Default::default()
         }
     }
 
@@ -854,6 +890,78 @@ mod tests {
         }
     }
 
+    /// A database is written in the middle, and its old last page often stays as it was.
+    #[test]
+    fn a_database_that_grew_is_never_put_together_from_two_versions() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut way = Direct::new(folder.path());
+        let path = folder.path().join("one.jsonl");
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE step (words BLOB); CREATE TABLE other (words BLOB);")
+            .unwrap();
+        let add = |table: &str, count: usize| {
+            let sql = format!("INSERT INTO {table} VALUES (randomblob(1000))");
+            db.execute_batch(&format!(
+                "BEGIN; {} COMMIT;",
+                format!("{sql};").repeat(count)
+            ))
+            .unwrap();
+        };
+        add("step", 400);
+        add("other", 400);
+        let mut own = Files::default();
+        let mut send = || {
+            let listed = SessionFiles {
+                state: Some(ChatState {
+                    name: "one.jsonl".into(),
+                    ..Default::default()
+                }),
+                ..files(&[&path])
+            };
+            own.send(&mut way, Owner::from("a"), &listed).unwrap();
+            assert!(way.copy.session_files("a").unwrap()[0].modified.is_some());
+            assert!(
+                way.copied() == fs::read(&path).unwrap(),
+                "the copy is the file"
+            );
+        };
+        send();
+        let old = fs::read(&path).unwrap();
+        add("step", 400);
+        let new = fs::read(&path).unwrap();
+        assert!(old.len() > 2 * PIECE && new.len() > old.len());
+        assert!(old[..TAIL] != new[..TAIL]);
+        let last = old.len() - TAIL..old.len();
+        assert!(old[last.clone()] == new[last], "its old last page stays");
+        send();
+    }
+
+    /// As when the computer sleeps: the next link goes on where the last one ended.
+    #[test]
+    fn one_cut_off_between_two_pieces_goes_on_there_and_the_copy_stays_whole() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut way = Direct::new(folder.path());
+        let path = folder.path().join("one.jsonl");
+        let owner = Owner::from("a");
+        let old = vec![b'a'; 2 * PIECE + 10];
+        fs::write(&path, &old).unwrap();
+        (Files::default().send(&mut way, owner, &files(&[&path]))).unwrap();
+        let new: Vec<u8> = (0..3 * PIECE).map(|n| (n / PIECE) as u8).collect();
+        let first = NewPiece {
+            hash: &hash(&new[..PIECE]),
+            packed: &pack(&new[..PIECE]).unwrap(),
+        };
+        way.copy
+            .put_session("a", "one.jsonl", 0, Some(&first), None)
+            .unwrap();
+        assert!(way.copied() == old);
+        fs::write(&path, &new).unwrap();
+        way.sent = 0;
+        (Files::default().send(&mut way, owner, &files(&[&path]))).unwrap();
+        assert_eq!(way.sent, 2 * PIECE);
+        assert!(way.copied() == new);
+    }
+
     #[test]
     fn a_short_file_changed_before_its_end_is_sent_anew() {
         let folder = tempfile::tempdir().unwrap();
@@ -884,7 +992,7 @@ mod tests {
         let mut look = |own: &mut Files, listed: &SessionFiles| {
             own.send(&mut way, owner, listed).unwrap();
             let now = own.count(owner, listed);
-            own.tell(&mut way, "a", now).unwrap();
+            own.tell(&mut way, "a", now, None).unwrap();
             let asked = std::mem::take(&mut way.asked);
             let told = asked.iter().any(|asked| asked == "log_session_looked");
             (told, way.copy.whole("a").unwrap().left_out)
@@ -904,7 +1012,7 @@ mod tests {
         way.old = true;
         own.ask_again();
         own.send(&mut way, owner, &listed).unwrap();
-        own.tell(&mut way, "a", (2, 1)).unwrap();
+        own.tell(&mut way, "a", (2, 1), None).unwrap();
         assert_eq!(way.copy.whole("a").unwrap().left_out, Some(0));
     }
 

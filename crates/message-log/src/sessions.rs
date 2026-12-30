@@ -6,6 +6,10 @@
 //! The packed pieces of a file follow each other in one file, which `gunzip` reads as it is. A
 //! file stays when its home has it no more, and goes with its chat.
 //!
+//! One that is here whole stays so while a newer version of it comes, which may stop at any piece:
+//! that is a file of its own until it is whole, and takes the place of the other then. One that only
+//! grew is appended to.
+//!
 //! What the conversations of a project share, as its memory, is here once: under its folder, which
 //! each of its chats here names. It is as its home has it now, and goes with the last of them.
 
@@ -26,7 +30,7 @@ use std::{
 pub(crate) const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS session (
     no       INTEGER PRIMARY KEY AUTOINCREMENT, -- what its packed file is called
-    chat     TEXT NOT NULL,                     -- chat.id, or a folder's key
+    chat     TEXT NOT NULL,                     -- chat.id, a folder's key, or [`next`]
     name     TEXT NOT NULL,                     -- its path within the harness's folder
     size     INTEGER NOT NULL,
     packed   INTEGER NOT NULL,
@@ -49,6 +53,11 @@ CREATE TABLE IF NOT EXISTS session_look (
     chat     TEXT PRIMARY KEY, -- chat.id
     files    INTEGER NOT NULL, -- how many it had when its home last looked, shared ones too
     left_out INTEGER NOT NULL  -- how many of them did not come here whole
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS session_state (
+    chat  TEXT PRIMARY KEY, -- chat.id
+    state TEXT NOT NULL,    -- the file its harness goes on from, where that is not the transcript
+    said  INTEGER           -- row.n of the last message in it, as far as it came here
 ) WITHOUT ROWID;";
 
 /// Whose files: a chat's own, or those in the folder it shares with its project's others.
@@ -79,6 +88,35 @@ impl Owner<'_> {
             .query_row([self.chat, folder], |row| row.get(0))
             .optional()?)
     }
+}
+
+/// What `session.chat` says of the version that is to take the place of file `no`.
+fn next(no: i64) -> String {
+    format!("next:{no}")
+}
+
+/// A file, or the next version of one, as its row says.
+#[derive(Clone, Copy)]
+struct Known {
+    no: i64,
+    size: i64,
+    packed: i64,
+    whole: bool,
+}
+
+fn known(log: &Log, key: &str, name: &str) -> Result<Option<Known>> {
+    let known = "SELECT no, size, packed, modified IS NOT NULL FROM session
+         WHERE chat = ?1 AND name = ?2";
+    let mut known = log.db.prepare_cached(known)?;
+    let known = known.query_row([key, name], |row| {
+        Ok(Known {
+            no: row.get(0)?,
+            size: row.get(1)?,
+            packed: row.get(2)?,
+            whole: row.get(3)?,
+        })
+    });
+    Ok(known.optional()?)
 }
 
 /// The most of a file one piece holds.
@@ -163,23 +201,44 @@ impl Copied {
             gone.map(|(no, _)| no).collect()
         };
         for no in gone {
-            cut(log, no, 0)?;
-            log.db.execute("DELETE FROM session WHERE no = ?1", [no])?;
-            // One left behind goes at the next opening.
-            let _ = fs::remove_file(self::folder(log).join(no.to_string()));
+            let coming = "SELECT no FROM session WHERE chat = ?1";
+            let coming = log.db.query_row(coming, [next(no)], |row| row.get(0));
+            for no in [Some(no), coming.optional()?].into_iter().flatten() {
+                cut(log, no, 0, None)?;
+                log.db.execute("DELETE FROM session WHERE no = ?1", [no])?;
+                // One left behind goes at the next opening.
+                let _ = fs::remove_file(self::folder(log).join(no.to_string()));
+            }
         }
         Ok(())
     }
 
     /// The files of `owner` that are here.
     pub fn session_files<'a>(&self, owner: impl Into<Owner<'a>>) -> Result<Vec<SessionCopy>> {
+        self.files(
+            owner.into(),
+            "SELECT name, size, modified FROM session WHERE chat = ?1 ORDER BY name",
+        )
+    }
+
+    /// The same as their home sent them last: of one with a newer version still to come that one.
+    pub fn sent_files<'a>(&self, owner: impl Into<Owner<'a>>) -> Result<Vec<SessionCopy>> {
+        self.files(
+            owner.into(),
+            "SELECT here.name, coalesce(next.size, here.size),
+                    CASE WHEN next.no IS NULL THEN here.modified END
+             FROM session AS here LEFT JOIN session AS next
+             ON next.chat = 'next:' || here.no AND next.name = here.name
+             WHERE here.chat = ?1 ORDER BY here.name",
+        )
+    }
+
+    fn files(&self, owner: Owner, files: &str) -> Result<Vec<SessionCopy>> {
         let log = self.log();
-        let Some(key) = owner.into().key(log)? else {
+        let Some(key) = owner.key(log)? else {
             return Ok(Vec::new());
         };
-        let mut files = log.db.prepare_cached(
-            "SELECT name, size, modified FROM session WHERE chat = ?1 ORDER BY name",
-        )?;
+        let mut files = log.db.prepare_cached(files)?;
         let files = files.query_map([key], |row| {
             Ok(SessionCopy {
                 name: row.get(0)?,
@@ -196,14 +255,30 @@ impl Copied {
         owner: impl Into<Owner<'a>>,
         name: &str,
     ) -> Result<Vec<Piece>> {
-        let Some(key) = owner.into().key(self.log())? else {
+        self.pieces(owner.into(), name, false)
+    }
+
+    /// The same of what [`Self::sent_files`] says.
+    pub fn sent_pieces<'a>(&self, owner: impl Into<Owner<'a>>, name: &str) -> Result<Vec<Piece>> {
+        self.pieces(owner.into(), name, true)
+    }
+
+    fn pieces(&self, owner: Owner, name: &str, sent: bool) -> Result<Vec<Piece>> {
+        let log = self.log();
+        let Some(key) = owner.key(log)? else {
             return Ok(Vec::new());
         };
-        let mut pieces = self.log().db.prepare_cached(
-            "SELECT piece.size, hash FROM session_piece AS piece JOIN session ON no = session
-             WHERE chat = ?1 AND name = ?2 ORDER BY start",
+        let Some(here) = known(log, &key, name)? else {
+            return Ok(Vec::new());
+        };
+        let coming = match sent {
+            true => known(log, &next(here.no), name)?,
+            false => None,
+        };
+        let mut pieces = log.db.prepare_cached(
+            "SELECT size, hash FROM session_piece WHERE session = ?1 ORDER BY start",
         )?;
-        let pieces = pieces.query_map([key.as_str(), name], |row| {
+        let pieces = pieces.query_map([coming.unwrap_or(here).no], |row| {
             Ok(Piece {
                 size: row.get::<_, i64>(0)?.cast_unsigned(),
                 hash: row.get(1)?,
@@ -212,8 +287,9 @@ impl Copied {
         Ok(pieces.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Puts `piece` at `from` in a file of `owner`, which ends there from now on: what was after it
-    /// goes. With `modified` that was the last. A place that is no piece's end, or a piece that is
+    /// Puts `piece` at `from` in a file of `owner` as its home sent it last, which ends there from
+    /// now on: what was after it goes. With `modified` that was the last; until then a file that
+    /// was whole and did not only grow stays as it was. A place that is no piece's end, or a piece that is
     /// not what its hash says, is [`Error::NotNext`]; with too little room no piece is taken. A
     /// packed file that is not all there is [`Error::Damaged`], until [`check`] at the next open.
     pub fn put_session<'a>(
@@ -227,13 +303,12 @@ impl Copied {
         let log = self.log_mut();
         let key = owner.into().key(log)?.ok_or(Error::NotNext)?;
         let from = i64::try_from(from).map_err(|_| Error::NotNext)?;
-        let known: Option<(i64, i64, i64)> = log
-            .db
-            .prepare_cached("SELECT no, size, packed FROM session WHERE chat = ?1 AND name = ?2")?
-            .query_row([key.as_str(), name], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })
-            .optional()?;
+        let here = known(log, &key, name)?;
+        let coming = match here {
+            Some(here) => known(log, &next(here.no), name)?,
+            None => None,
+        };
+        let sent = coming.or(here);
         let bytes = match piece {
             Some(piece) => {
                 log.disk.accepts_files()?;
@@ -242,15 +317,29 @@ impl Copied {
             }
             None => None,
         };
-        if let Some((no, _, packed)) = known
+        if let Some(sent) = sent
             && from > 0
-            && stored(log, no)? < packed
+            && stored(log, sent.no)? < sent.packed
         {
             return Err(Error::Damaged);
         }
-        let (no, mut packed) = match known {
-            Some((no, size, packed)) if size == from => (no, packed),
-            Some((no, size, _)) if from < size => (no, cut(log, no, from)?),
+        let (no, mut packed) = match sent {
+            Some(sent) if sent.size == from => {
+                // Its home saw it change: that it is whole as it was stays true.
+                if sent.whole && piece.is_none() && modified.is_none() {
+                    return Ok(());
+                }
+                (sent.no, sent.packed)
+            }
+            Some(sent) if from < sent.size => {
+                if piece.is_none() && modified.is_some() && coming.is_none() {
+                    return cut(log, sent.no, from, modified).map(drop);
+                }
+                match sent.whole {
+                    true => begin_next(log, sent.no, name, from)?,
+                    false => (sent.no, cut(log, sent.no, from, None)?),
+                }
+            }
             None if from == 0 => {
                 log.db.execute(
                     "INSERT INTO session (chat, name, size, packed) VALUES (?1, ?2, 0, 0)",
@@ -285,27 +374,46 @@ impl Copied {
             size += bytes;
             packed += piece.packed.len() as i64;
         }
-        let writing = log.db.transaction()?;
-        if let Some(piece) = piece {
+        // The version before it, whose place it takes now that it is whole.
+        let before = here.filter(|here| here.no != no && modified.is_some());
+        let write = |log: &mut Log| -> Result<()> {
+            let writing = log.db.transaction()?;
+            if let Some(piece) = piece {
+                writing
+                    .prepare_cached(
+                        "INSERT INTO session_piece (session, start, size, packed, hash)
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                    )?
+                    .execute(params![
+                        no,
+                        from,
+                        size - from,
+                        piece.packed.len() as i64,
+                        piece.hash
+                    ])?;
+            }
+            if let Some(before) = before {
+                writing.execute("DELETE FROM session_piece WHERE session = ?1", [before.no])?;
+                writing.execute("DELETE FROM session WHERE no = ?1", [before.no])?;
+                writing.execute(
+                    "UPDATE session SET chat = ?2 WHERE no = ?1",
+                    params![no, key],
+                )?;
+            }
             writing
                 .prepare_cached(
-                    "INSERT INTO session_piece (session, start, size, packed, hash)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "UPDATE session SET size = ?2, packed = ?3, modified = ?4 WHERE no = ?1",
                 )?
-                .execute(params![
-                    no,
-                    from,
-                    size - from,
-                    piece.packed.len() as i64,
-                    piece.hash
-                ])?;
-        }
-        writing
-            .prepare_cached(
-                "UPDATE session SET size = ?2, packed = ?3, modified = ?4 WHERE no = ?1",
-            )?
-            .execute(params![no, size, packed, modified])?;
-        Ok(writing.commit()?)
+                .execute(params![no, size, packed, modified])?;
+            Ok(writing.commit()?)
+        };
+        let Some(before) = before else {
+            return write(log);
+        };
+        on_the_disk(log, write)?;
+        // One left behind goes at the next opening.
+        let _ = fs::remove_file(folder(log).join(before.no.to_string()));
+        Ok(())
     }
 
     /// Writes a file out as its home had it. Bytes that are not what came are [`Error::Damaged`].
@@ -349,38 +457,93 @@ fn row_len(len: i64) -> Result<usize> {
     usize::try_from(len).map_err(|_| Error::Damaged)
 }
 
-/// Leaves the pieces before `from`, which one ends at; how long they are, packed. Later pieces go
-/// over what is cut off, so that it was cut is on the disk first, unlike all else of a copy.
-fn cut(log: &mut Log, no: i64, from: i64) -> Result<i64> {
-    let fits = from == 0
-        || log
-            .db
-            .prepare_cached("SELECT 1 FROM session_piece WHERE session = ?1 AND start = ?2")?
-            .exists([no, from])?;
-    if !fits {
+/// Has what `write` commits be on the disk when it is done, unlike all else of a copy: bytes it
+/// speaks of no more go after it.
+fn on_the_disk<T>(log: &mut Log, write: impl FnOnce(&mut Log) -> Result<T>) -> Result<T> {
+    log.db.pragma_update(None, "synchronous", "FULL")?;
+    let done = write(log);
+    log.db.pragma_update(None, "synchronous", "NORMAL")?;
+    done
+}
+
+/// Whether a piece of file `no` starts at `from`, or it is the file's start.
+fn is_start(log: &Log, no: i64, from: i64) -> Result<bool> {
+    let piece = "SELECT 1 FROM session_piece WHERE session = ?1 AND start = ?2";
+    Ok(from == 0 || log.db.prepare_cached(piece)?.exists([no, from])?)
+}
+
+/// Begins the next version of file `no` with the pieces before `from`, which one ends at: its
+/// number, and how long they are, packed.
+fn begin_next(log: &mut Log, no: i64, name: &str, from: i64) -> Result<(i64, i64)> {
+    if !is_start(log, no, from)? {
         return Err(Error::NotNext);
     }
-    log.db.pragma_update(None, "synchronous", "FULL")?;
-    let done = (|| -> Result<i64> {
+    let packed: i64 = log.db.query_row(
+        "SELECT coalesce(sum(packed), 0) FROM session_piece WHERE session = ?1 AND start < ?2",
+        [no, from],
+        |row| row.get(0),
+    )?;
+    log.disk.accepts_files_with(packed.cast_unsigned())?;
+    let folder = folder(log);
+    let writing = log.db.transaction()?;
+    writing.execute(
+        "INSERT INTO session (chat, name, size, packed) VALUES (?1, ?2, ?3, ?4)",
+        params![next(no), name, from, packed],
+    )?;
+    let begun = writing.last_insert_rowid();
+    writing.execute(
+        "INSERT INTO session_piece (session, start, size, packed, hash)
+         SELECT ?1, start, size, packed, hash FROM session_piece
+         WHERE session = ?2 AND start < ?3",
+        [begun, no, from],
+    )?;
+    if packed > 0 {
+        let path = folder.join(begun.to_string());
+        let copied = (|| -> io::Result<()> {
+            let first = fs::File::open(folder.join(no.to_string()))?;
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&path)?;
+            io::copy(&mut first.take(packed.cast_unsigned()), &mut file)?;
+            file.sync_data()?;
+            fs::File::open(&folder)?.sync_all()
+        })();
+        if let Err(error) = copied {
+            let _ = fs::remove_file(&path);
+            return Err(error.into());
+        }
+    }
+    writing.commit()?;
+    Ok((begun, packed))
+}
+
+/// Leaves the pieces before `from`, which one ends at; how long they are, packed. Later pieces go
+/// over what is cut off, so that it was cut is on the disk first. With `modified` that is all of it.
+fn cut(log: &mut Log, no: i64, from: i64, modified: Option<i64>) -> Result<i64> {
+    if !is_start(log, no, from)? {
+        return Err(Error::NotNext);
+    }
+    let packed = on_the_disk(log, |log| {
         let writing = log.db.transaction()?;
         writing.execute(
             "DELETE FROM session_piece WHERE session = ?1 AND start >= ?2",
             [no, from],
         )?;
-        let packed = writing.query_row(
+        let packed: i64 = writing.query_row(
             "SELECT coalesce(sum(packed), 0) FROM session_piece WHERE session = ?1",
             [no],
             |row| row.get(0),
         )?;
         writing.execute(
-            "UPDATE session SET size = ?2, packed = ?3, modified = NULL WHERE no = ?1",
-            [no, from, packed],
+            "UPDATE session SET size = ?2, packed = ?3, modified = ?4 WHERE no = ?1",
+            params![no, from, packed, modified],
         )?;
         writing.commit()?;
         Ok(packed)
-    })();
-    log.db.pragma_update(None, "synchronous", "NORMAL")?;
-    let packed = done?;
+    })?;
     match fs::OpenOptions::new()
         .write(true)
         .open(folder(log).join(no.to_string()))
@@ -417,7 +580,7 @@ pub(crate) fn check(log: &mut Log) -> Result<usize> {
         }
         short += 1;
         let from = whole_until(log, no)?;
-        cut(log, no, from)?;
+        cut(log, no, from, None)?;
         if from == 0 {
             log.db.execute("DELETE FROM session WHERE no = ?1", [no])?;
         }
@@ -458,18 +621,26 @@ pub(crate) fn folder(log: &Log) -> PathBuf {
     folder.with_file_name("sessions")
 }
 
-/// Removes the files of chats that are here no more, and of folders none names any more.
+/// Removes the files of chats that are here no more, and of folders none names any more; with a
+/// file its next version.
 pub(crate) fn sweep(log: &Log) -> Result<()> {
     log.db.execute_batch(
         "DELETE FROM session_folder WHERE chat NOT IN (SELECT id FROM chat);
-         DELETE FROM session_look WHERE chat NOT IN (SELECT id FROM chat);",
+         DELETE FROM session_look WHERE chat NOT IN (SELECT id FROM chat);
+         DELETE FROM session_state WHERE chat NOT IN (SELECT id FROM chat);",
     )?;
     let gone = log.db.execute(
         "DELETE FROM session WHERE chat NOT IN (SELECT id FROM chat)
-         AND chat NOT IN (SELECT 'folder:' || folder FROM session_folder)",
+         AND chat NOT IN (SELECT 'folder:' || folder FROM session_folder)
+         AND chat NOT LIKE 'next:%'",
         [],
     )?;
-    if gone > 0 {
+    let next = log.db.execute(
+        "DELETE FROM session WHERE chat LIKE 'next:%'
+         AND chat NOT IN (SELECT 'next:' || no FROM session)",
+        [],
+    )?;
+    if gone + next > 0 {
         log.db.execute(
             "DELETE FROM session_piece WHERE session NOT IN (SELECT no FROM session)",
             [],

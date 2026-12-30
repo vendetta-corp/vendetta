@@ -12,7 +12,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
-use vendetta_protocol::{Capability, Declaration};
+use vendetta_protocol::{Capability, Declaration, rpc::homes::ChatState};
 
 /// What a harness declared it can do, as flags read on hot paths.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,6 +62,8 @@ pub struct Capabilities {
     /// The transcript header holds the working directory a conversation
     /// resumes in, and a conversation whose transcript is gone is gone.
     pub transcript_cwd: bool,
+    /// [`Capability::Moves`].
+    pub moves: bool,
     /// It may write a final answer again; the record's identity dedupes it.
     pub repeats_finals: bool,
     /// Idle, it appends untimed bookkeeping records that are not activity.
@@ -99,6 +101,15 @@ pub struct Capabilities {
     pub headless: bool,
 }
 
+/// The file a conversation goes on from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionState {
+    pub state: ChatState,
+    /// That file or a copy of it, whole and written no more; none while it is written, or when it
+    /// is too large.
+    pub file: Option<PathBuf>,
+}
+
 /// The arguments and environment that start an agent without approval prompts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Unattended {
@@ -132,6 +143,7 @@ impl Capabilities {
             index_titles: has(Capability::IndexTitles),
             titles_pane: has(Capability::TitlesPane),
             transcript_cwd: has(Capability::TranscriptCwd),
+            moves: has(Capability::Moves),
             repeats_finals: has(Capability::RepeatsFinals),
             idle_bookkeeping: has(Capability::IdleBookkeeping),
             transcript_status: has(Capability::TranscriptStatus),
@@ -982,6 +994,18 @@ pub trait Plugin: Send + Sync {
     /// goes on this one, whose first session root is `root`; none for a name that is not its own.
     fn session_place(&self, _root: &Path, _name: &Path, _id: &str) -> Option<PathBuf> {
         None
+    }
+
+    /// What conversation `id` goes on from besides its `transcript`; none where that is enough.
+    fn session_state(&self, _transcript: &Path, _id: &str) -> Option<SessionState> {
+        None
+    }
+
+    /// Refuses the files of conversation `id` whose copy says this of what it goes on from, when the
+    /// harness here can't, or has it open and would write on beside them, naming what is to be done
+    /// first.
+    fn takes_session(&self, _id: &str, _state: Option<&ChatState>) -> Result<()> {
+        Ok(())
     }
 
     /// Whether a record is of a kind known to be nobody's words to the agent. A deleted chat goes

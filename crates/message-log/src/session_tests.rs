@@ -111,6 +111,147 @@ fn a_file_grows_is_cut_and_written_anew_at_its_pieces() {
     assert_eq!(desk.copy.session_files("a").unwrap()[0].modified, Some(9));
 }
 
+/// Its home may go away between two pieces: until the last one came, what was whole here stays so.
+#[test]
+fn a_whole_file_stays_until_its_next_version_is_whole() {
+    // Anew from its start, and from its second piece on.
+    for (from, new) in [(0, &b"FIRST SECOND more"[..]), (6, b"first SECOND more")] {
+        let mut desk = desk();
+        desk.put("a", 0, b"first ", None).unwrap();
+        desk.put("a", 6, b"second ", Some(1)).unwrap();
+        let copied = |size, modified| {
+            let name = NAME.into();
+            [SessionCopy {
+                name,
+                size,
+                modified,
+            }]
+        };
+        let stays = |desk: &Desk| {
+            assert_eq!(desk.copy.session_files("a").unwrap(), copied(13, Some(1)));
+            assert_eq!(desk.copy.whole("a").unwrap().files, copied(13, Some(1)));
+            assert_eq!(desk.read(), b"first second ");
+            let part = desk.copy.session_part("a", NAME, 0, usize::MAX).unwrap();
+            assert_eq!(part.unpack().unwrap(), b"first second ");
+            let pieces = desk.copy.session_pieces("a", NAME).unwrap();
+            assert_eq!(pieces, part.pieces);
+        };
+        let within = desk.put("a", 3, b"x", None);
+        assert!(matches!(within, Err(Error::NotNext)));
+        // Its first piece, or the first that differs, and the home is gone.
+        let first = &new[from as usize..][..6];
+        desk.put("a", from, first, None).unwrap();
+        for _ in 0..2 {
+            stays(&desk);
+            assert_eq!(desk.copy.sent_files("a").unwrap(), copied(from + 6, None));
+            let sent = desk.copy.sent_pieces("a", NAME).unwrap();
+            assert_eq!(sent.last().unwrap().hash, hash(first));
+            assert_eq!(sent.len(), 1 + usize::from(from > 0));
+            desk.reopen(SMALL);
+        }
+        // With no room it neither goes on nor begins anew.
+        desk.reopen(Room {
+            accept: u64::MAX,
+            delete: 0,
+        });
+        for at in [from + 6, 0] {
+            let put = desk.put("a", at, b"x", None);
+            assert!(matches!(put, Err(Error::DiskFull)));
+        }
+        stays(&desk);
+        desk.reopen(SMALL);
+        // A newer one still takes its place, and then it is whole.
+        desk.put("a", from, b"other ", None).unwrap();
+        desk.put("a", from, first, None).unwrap();
+        stays(&desk);
+        assert_eq!(desk.stored("1").len(), 2);
+        let rest = &new[from as usize + 6..];
+        desk.put("a", from + 6, rest, Some(2)).unwrap();
+        for _ in 0..2 {
+            assert_eq!(desk.read(), new);
+            let now = copied(new.len() as u64, Some(2));
+            assert_eq!(desk.copy.session_files("a").unwrap(), now);
+            assert_eq!(desk.copy.sent_files("a").unwrap(), now);
+            assert_eq!(desk.stored("1").len(), 1);
+            desk.reopen(SMALL);
+        }
+        let of = "SELECT count(DISTINCT session) FROM session_piece";
+        let db = &desk.copy.log().db;
+        let of: i64 = db.query_row(of, [], |row| row.get(0)).unwrap();
+        assert_eq!(of, 1);
+    }
+}
+
+#[test]
+fn a_full_disk_keeps_a_whole_file_from_being_begun_anew() {
+    let mut desk = desk();
+    desk.put("a", 0, b"first ", None).unwrap();
+    desk.put("a", 6, b"second ", Some(1)).unwrap();
+    desk.reopen(Room {
+        accept: u64::MAX,
+        delete: 0,
+    });
+    for from in [0, 6] {
+        let put = desk.put("a", from, b"other", Some(2));
+        assert!(matches!(put, Err(Error::DiskFull)));
+    }
+    assert_eq!(desk.read(), b"first second ");
+    assert_eq!(desk.copy.sent_files("a").unwrap()[0].modified, Some(1));
+}
+
+#[test]
+fn a_version_still_to_come_goes_with_its_chat_and_with_the_one_before_it() {
+    let mut desk = desk();
+    let folder = desk.folder.path().join("copy/1/sessions");
+    for chat in ["a", "b"] {
+        desk.put(chat, 0, b"whole", Some(1)).unwrap();
+        desk.put(chat, 0, b"half ", None).unwrap();
+    }
+    assert_eq!(desk.stored("1").len(), 4);
+    desk.copy.delete_conversation("echo", "one").unwrap();
+    assert_eq!(desk.stored("1").len(), 2);
+    // The one before it is lost: its home sends all of it again.
+    let before = "SELECT no FROM session WHERE chat = 'b'";
+    let before: i64 = (desk.copy.log().db)
+        .query_row(before, [], |row| row.get(0))
+        .unwrap();
+    fs::remove_file(folder.join(before.to_string())).unwrap();
+    desk.reopen(SMALL);
+    assert_eq!(desk.copy.sent_files("b").unwrap(), []);
+    assert_eq!(desk.stored("1"), [] as [Vec<u8>; 0]);
+    // It is cut short itself: it goes on from there, and the one before stays.
+    desk.put("b", 0, b"whole", Some(1)).unwrap();
+    desk.put("b", 0, b"half ", None).unwrap();
+    let next = "SELECT no FROM session WHERE chat LIKE 'next:%'";
+    let next: i64 = (desk.copy.log().db)
+        .query_row(next, [], |row| row.get(0))
+        .unwrap();
+    fs::write(folder.join(next.to_string()), b"").unwrap();
+    desk.reopen(SMALL);
+    let there = desk.copy.session_files("b").unwrap();
+    assert_eq!(desk.copy.sent_files("b").unwrap(), there);
+    assert_eq!((there[0].size, there[0].modified), (5, Some(1)));
+    assert_eq!(desk.stored("1").len(), 1);
+}
+
+#[test]
+fn a_file_that_only_grew_is_appended_to() {
+    let mut desk = desk();
+    desk.put("a", 0, b"first ", Some(1)).unwrap();
+    // Changed while it was read: it is whole as it was.
+    desk.copy.put_session("a", NAME, 6, None, None).unwrap();
+    assert_eq!(desk.copy.session_files("a").unwrap()[0].modified, Some(1));
+    desk.put("a", 6, b"second ", None).unwrap();
+    assert_eq!(desk.stored("1").len(), 1);
+    assert_eq!(desk.read(), b"first second ");
+    desk.put("a", 13, b"third", Some(2)).unwrap();
+    assert_eq!(desk.stored("1").len(), 1);
+    // Shorter, it is whole at once.
+    desk.copy.put_session("a", NAME, 6, None, Some(3)).unwrap();
+    assert_eq!(desk.stored("1").len(), 1);
+    assert_eq!(desk.read(), b"first ");
+}
+
 #[test]
 fn a_piece_that_is_not_what_it_says_is_not_taken() {
     let mut desk = desk();
@@ -266,7 +407,7 @@ fn an_older_file_put_back_keeps_only_what_is_still_right() {
         let file = desk.folder.path().join("copy/1/sessions/1");
         let first: &[u8] = if same { b"first " } else { b"FIRST " };
         desk.put("a", 0, first, None).unwrap();
-        desk.put("a", 6, b"older ", Some(1)).unwrap();
+        desk.put("a", 6, b"older ", None).unwrap();
         let older = fs::read(&file).unwrap();
         // Written anew since, and longer.
         let from = if same { 6 } else { 0 };
@@ -394,6 +535,10 @@ fn what_the_transcript_lacks_is_told_by_the_log() {
 
 /// The log of chat `a`, whose rows have these ids, or none; and its transcript as `lines` are.
 fn said(ids: &[Option<&str>], lines: &str) -> Whole {
+    said_with(ids, lines, |_| {})
+}
+
+fn said_with(ids: &[Option<&str>], lines: &str, then: impl FnOnce(&mut Desk)) -> Whole {
     let folder = tempfile::tempdir().unwrap();
     let mut home = Log::open(&folder.path().join("home"), SMALL).unwrap();
     home.put_chat(&Chat {
@@ -415,6 +560,7 @@ fn said(ids: &[Option<&str>], lines: &str) -> Whole {
     }
     let mut desk = Desk { folder, copy };
     desk.put("a", 0, lines.as_bytes(), Some(1)).unwrap();
+    then(&mut desk);
     desk.copy.whole("a").unwrap()
 }
 
@@ -477,16 +623,16 @@ fn a_copy_is_whole_only_when_its_home_left_nothing_out() {
     assert_eq!(whole(&desk).left_out, None);
     assert!(!whole(&desk).is_whole());
     assert_eq!(whole(&desk).standing(), Standing::Unclear);
-    desk.copy.looked("a", 1, 0).unwrap();
+    desk.copy.looked("a", 1, 0, &GoesOn::default()).unwrap();
     assert!(whole(&desk).is_whole(), "{:?}", whole(&desk));
     assert_eq!(whole(&desk).standing(), Standing::Whole);
-    desk.copy.looked("a", 3, 1).unwrap();
+    desk.copy.looked("a", 3, 1, &GoesOn::default()).unwrap();
     // It knows of one alone; another went from here since.
     assert_eq!(whole(&desk).left_out, Some(2));
-    desk.copy.looked("a", 1, 1).unwrap();
+    desk.copy.looked("a", 1, 1, &GoesOn::default()).unwrap();
     assert_eq!(whole(&desk).left_out, Some(1));
     // What a file ends with is still to come.
-    desk.copy.looked("a", 1, 0).unwrap();
+    desk.copy.looked("a", 1, 0, &GoesOn::default()).unwrap();
     desk.put("a", 3, b"more", None).unwrap();
     assert!(!whole(&desk).is_whole());
     let lacks = |files, messages, all| Standing::Lacks {
@@ -501,7 +647,28 @@ fn a_copy_is_whole_only_when_its_home_left_nothing_out() {
         ..Default::default()
     };
     assert_eq!(short.standing(), lacks(0, 2, false));
-    assert!(desk.copy.looked("none", 1, 0).is_err());
+    assert!(desk.copy.looked("none", 1, 0, &GoesOn::default()).is_err());
+}
+
+#[test]
+fn what_a_chat_goes_on_from_says_which_messages_it_lacks() {
+    let mut whole = said(&[Some("first-one"), None, Some("third-one")], "x");
+    // No transcript here has any of them.
+    assert_eq!(whole.missing, None);
+    whole = said_with(&[Some("first-one"), None, Some("third-one")], "x", |desk| {
+        assert_eq!(desk.copy.log().last_written("a").unwrap(), 3);
+        let state = Some(serde_json::json!({"name": "it.db"}));
+        for said in [Some(1), None] {
+            // Said again without a number, it is still the one from before.
+            let goes_on = GoesOn {
+                state: state.clone(),
+                said,
+            };
+            desk.copy.looked("a", 1, 0, &goes_on).unwrap();
+        }
+    });
+    assert_eq!(whole.missing, Some(vec![2, 3]));
+    assert_eq!(whole.state.unwrap()["name"], "it.db");
 }
 
 #[test]

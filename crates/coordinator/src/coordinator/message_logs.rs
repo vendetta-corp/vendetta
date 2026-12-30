@@ -22,7 +22,9 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
-use vendetta_message_log::{Changes, Copied, Error, Fill, Gone, NewPiece, Owner, Room, Watch};
+use vendetta_message_log::{
+    Changes, Copied, Error, Fill, GoesOn, Gone, NewPiece, Owner, Room, Watch,
+};
 
 /// Below this much free no rows and files are taken, so the coordinator's own state still fits; and
 /// below twice this no session files, so that the messages go on longest.
@@ -155,7 +157,7 @@ impl MessageLogs {
                     if let Some(folder) = &params.folder {
                         copied.share_folder(&params.chat, folder)?;
                     }
-                    copied.session_files(params.owner())
+                    copied.sent_files(params.owner())
                 }) {
                     Err(Error::NoChat | Error::Gone) => None,
                     files => Some(files?),
@@ -165,14 +167,22 @@ impl MessageLogs {
             "log_session_pieces" => {
                 let params: SessionPieces = read(params, method)?;
                 let pieces = self.with(id, |copied| {
-                    copied.session_pieces(params.of.owner(), &params.name)
+                    copied.sent_pieces(params.of.owner(), &params.name)
                 })?;
                 return Ok(json!({ "pieces": pieces }));
             }
             "log_session_looked" => {
                 let params: SessionLooked = read(params, method)?;
                 let taken = match self.with(id, |copied| {
-                    copied.looked(&params.chat, params.files, params.left_out)
+                    copied.looked(
+                        &params.chat,
+                        params.files,
+                        params.left_out,
+                        &GoesOn {
+                            state: params.state,
+                            said: params.said,
+                        },
+                    )
                 }) {
                     Err(Error::NoChat | Error::Gone) => false,
                     noted => {
@@ -319,6 +329,11 @@ struct SessionLooked {
     chat: String,
     files: u64,
     left_out: u64,
+    /// The file it goes on from, where that is not the transcript, and the last message in it.
+    #[serde(default)]
+    state: Option<Value>,
+    #[serde(default)]
+    said: Option<i64>,
 }
 
 #[derive(Deserialize)]

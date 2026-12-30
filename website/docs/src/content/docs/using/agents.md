@@ -248,7 +248,7 @@ agent, and not for one a `vendetta.toml` declares, which runs where that file sa
 
 ## On another computer
 
-A Claude Code conversation can go on at another of your computers on the same
+A Claude Code or Antigravity conversation can go on at another of your computers on the same
 [coordinator](/running/coordinator/), whether its agent ended or is still running:
 
 ```sh
@@ -274,6 +274,9 @@ Chats. The agent starts and is told where it is.
 - Moving it to the computer it is leaving gives the move up; while waiting, the agent keeps
   running as if nothing had been.
 - Deleting it deletes what is left of it at the other computers too, once they are on.
+
+An Antigravity chat needs an `agy` there that is no older than the one it is from, and that computer on:
+both are checked before anything is stopped. Its copy is a minute behind a running agent.
 
 An agent may move only members of its own team, and none you keep. The Master, and an agent a
 `vendetta.toml` declares, stay where they are.

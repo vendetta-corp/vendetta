@@ -2175,6 +2175,7 @@ both! {
             own: own.clone(),
             shared: Some(shared.clone()),
             project: "/here".into(),
+            state: None,
         };
         let place = || harness().place_session(&placed);
         let transcript = config.join(&its[0]);

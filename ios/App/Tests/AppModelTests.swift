@@ -3560,7 +3560,7 @@ final class AppModelTests: XCTestCase {
             WireWorkerAddress(id: "w4", name: "old", os: "linux", icon: nil, run: nil, url: nil, state: .unreachable, needs_update: true, no_agents: nil),
         ]
         let harnesses = [
-            WireHarness(id: "claude", name: "Claude", logo: nil, capabilities: ["launch", "transcript_cwd"], efforts: [], launchable: true, running: true),
+            WireHarness(id: "claude", name: "Claude", logo: nil, capabilities: ["launch", "moves"], efforts: [], launchable: true, running: true),
             WireHarness(id: "plain", name: "Plain", logo: nil, capabilities: ["launch"], efforts: [], launchable: true, running: true),
         ]
         XCTAssertTrue(ChatMove.canMoveChat(

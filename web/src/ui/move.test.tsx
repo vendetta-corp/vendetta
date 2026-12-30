@@ -17,7 +17,7 @@ async function openFleet(topic: string) {
     },
   });
   await waitFor(() => expect(ctx.store.workerList.length).toBeGreaterThan(1));
-  ctx.store.harnesses = ctx.store.harnesses.map((h) => (h.capabilities.includes("transcript_cwd") ? h : { ...h, capabilities: [...h.capabilities, "transcript_cwd"] }));
+  ctx.store.harnesses = ctx.store.harnesses.map((h) => (h.capabilities.includes("moves") ? h : { ...h, capabilities: [...h.capabilities, "moves"] }));
   ctx.store.changed();
   return ctx;
 }

@@ -248,6 +248,13 @@ pub struct SessionFiles {
     /// How many are not among them, as they cannot be read or are too many; a folder that cannot be
     /// read is one.
     pub left_out: u64,
+    /// What the conversation goes on from, where that is not its transcript. The file is among
+    /// `files` once it stands still, and else in `left_out`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<vendetta_protocol::rpc::homes::ChatState>,
+    /// Where the harness has that file; the one among `files` may be a copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_path: Option<PathBuf>,
 }
 
 /// A file of a conversation's.
@@ -292,6 +299,9 @@ pub struct SessionPlaced {
     pub shared: Option<PathBuf>,
     /// The project's folder here, as [`ProjectRef`] has it.
     pub project: PathBuf,
+    /// [`SessionFiles::state`], as it was copied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<vendetta_protocol::rpc::homes::ChatState>,
 }
 
 /// The transcript at exactly `path`, and a time.

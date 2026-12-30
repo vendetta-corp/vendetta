@@ -9,7 +9,7 @@
 mod asks;
 mod choices;
 mod live;
-mod start;
+pub(crate) mod start;
 #[cfg(test)]
 mod tests;
 mod turns;

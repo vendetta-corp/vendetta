@@ -134,6 +134,9 @@ pub fn note_early(entry: &mut Value, keys: impl Iterator<Item = String>) {
 /// which, and may have it moved all the same.
 pub const COPY_LACKS: &str = "copy_lacks";
 pub const COPY_UNCLEAR: &str = "copy_unclear";
+/// What the refusal of a move starts with whose copy lacks the file the chat goes on from
+/// ([`ChatState`]): nothing goes on without it, whatever the owner knows.
+pub const COPY_CANNOT: &str = "copy_cannot";
 
 /// What the owner was told of the copy and wants moved as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -295,6 +298,41 @@ pub struct ChatStood {
     /// What it is started with when it goes on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch: Option<ChatLaunch>,
+    /// What it goes on from, of a harness that doesn't go on from the transcript.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<ChatState>,
+}
+
+/// The file a chat goes on from, of a harness that keeps one beside the transcript.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChatState {
+    /// Its name among the chat's files.
+    pub name: String,
+    /// Which form its harness wrote it in: an older harness can't read a later one.
+    pub format: u64,
+    /// The version of the harness there; empty when that can't be told.
+    pub version: String,
+    /// It is too large to be copied, so that the chat goes on nowhere else.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub too_large: bool,
+}
+
+/// Whether the asked worker's harness can go on from a chat's files, asked before its agent is
+/// stopped where it is. A refusal says what is to be done first.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChatTakes {
+    /// The chat's conversation_key.
+    pub agent: String,
+    /// As its computer has it, or its copy.
+    pub state: ChatState,
+}
+
+request!(ChatTakes = "chat_takes" => ChatTaken);
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ChatTaken {
+    pub takes: bool,
 }
 
 /// A message that waited for a chat at a computer it no longer lives at, handed on by that one: it is

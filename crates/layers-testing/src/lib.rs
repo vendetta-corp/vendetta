@@ -169,7 +169,7 @@ impl Plugin for Strict {
             "id": STRICT,
             "name": "Strict",
             "icon": {"glyph": "S", "fallback": "Strict", "color": "#654321"},
-            "capabilities": ["launch", "transcripts", "transcript_cwd", "names_at_launch"],
+            "capabilities": ["launch", "transcripts", "transcript_cwd", "moves", "names_at_launch"],
             "detect": {"names": ["strict-agent"]},
         }))
         .unwrap()
@@ -215,7 +215,7 @@ impl Plugin for Carried {
             "id": CARRIED,
             "name": "Carried",
             "icon": {"glyph": "C", "fallback": "Carried", "color": "#987654"},
-            "capabilities": ["launch", "transcripts", "transcript_cwd", "saves_messages", "native_interaction"],
+            "capabilities": ["launch", "transcripts", "transcript_cwd", "moves", "saves_messages", "native_interaction"],
             "detect": {"names": ["carried-agent"]},
         }))
         .unwrap()
@@ -260,6 +260,39 @@ impl Plugin for Carried {
         let its = name.file_stem().is_some_and(|stem| *stem == *id)
             || name.iter().nth(1).is_some_and(|folder| *folder == *id);
         its.then(|| root.join(name))
+    }
+    fn accepts_session_path(&self, path: &std::path::Path, id: &str) -> bool {
+        path.file_name()
+            .is_some_and(|name| *name == *format!("{id}.jsonl"))
+    }
+    /// A conversation with a `FORMAT words` file beside its transcript goes on from that.
+    fn session_state(
+        &self,
+        transcript: &std::path::Path,
+        id: &str,
+    ) -> Option<vendetta_harness::SessionState> {
+        let file = transcript.with_file_name(format!("{id}.db"));
+        let format = std::fs::read_to_string(&file).ok()?;
+        let folder = transcript.parent()?.file_name()?.to_str()?;
+        Some(vendetta_harness::SessionState {
+            state: vendetta_protocol::rpc::homes::ChatState {
+                name: format!("{folder}/{id}.db"),
+                format: format.split_whitespace().next()?.parse().ok()?,
+                ..Default::default()
+            },
+            file: Some(file),
+        })
+    }
+    fn takes_session(
+        &self,
+        _: &str,
+        state: Option<&vendetta_protocol::rpc::homes::ChatState>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            state.is_none_or(|state| state.format < 2),
+            "The harness there is newer"
+        );
+        Ok(())
     }
     fn project_folder(
         &self,

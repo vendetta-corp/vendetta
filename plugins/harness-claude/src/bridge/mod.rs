@@ -95,14 +95,7 @@ pub(super) fn task_id(output: &Path) -> Option<String> {
 /// The harness this helper serves.
 pub(super) const ID: &str = "claude";
 
-/// Whether process `name` with arguments `args` is a Claude this helper serves.
-/// Claude's own rules first, then the program its worker runs it through.
-pub(super) fn is_claude(name: &str, args: &[u8]) -> bool {
-    use vendetta_harness::{Plugin, detect};
-    let claude = &vendetta_harness_claude::Claude;
-    detect::identifies(&claude.declaration().detect, name, args)
-        || detect::own(claude).is_some_and(|detect| detect::identifies(&detect, name, args))
-}
+pub(super) use vendetta_harness_claude::open::is_claude;
 
 /// This helper is the exact direct child of the Claude root `root` started at `start`.
 pub(super) fn verify_self(root: u32, start: &str) -> Result<()> {

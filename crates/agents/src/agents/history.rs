@@ -104,6 +104,10 @@ impl Recorded for Entry {
         if capabilities.transcript_cwd {
             self.cwd.clone_from(&located.cwd);
             cwd = Some(located.cwd);
+        } else if capabilities.moves
+            && let Ok(Some(saved)) = crate::agents::folders::saved(provider, &self.session_id)
+        {
+            self.cwd = saved;
         }
         let title = with_title.then(|| {
             crate::agents::harness_link::link(provider)

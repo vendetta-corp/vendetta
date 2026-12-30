@@ -10,7 +10,7 @@ use super::{
     constant::{found, now_ms},
     files::{Files, Way},
     findings::Kind,
-    forget,
+    forget, inbox,
 };
 use anyhow::Context;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -304,6 +304,11 @@ impl Way for Line<'_> {
         let answer = ask_rested(self.link, method, params, FILES_REST)?;
         std::thread::sleep(least.saturating_sub(began.elapsed()));
         Ok(answer)
+    }
+
+    fn said(&mut self, chat: &str) -> std::result::Result<i64, Stop> {
+        let last = inbox::log().and_then(|log| lock(&log).last_written(chat));
+        Ok(last.map_err(anyhow::Error::from)?)
     }
 
     fn first(&mut self) -> std::result::Result<(), Stop> {

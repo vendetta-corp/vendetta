@@ -29,7 +29,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use vendetta_protocol::FinalReference;
+use vendetta_protocol::{FinalReference, rpc::homes::ChatState};
 
 /// What every call needs of the harness: the plugin, its id, and what it
 /// declared it can do, read once.
@@ -338,6 +338,10 @@ impl Harness for Served {
 
     fn place_session(&self, placed: &SessionPlaced) -> Result<std::path::PathBuf> {
         transcripts::place_session(self.transcripts()?, placed)
+    }
+
+    fn takes_session(&self, session: &str, state: Option<&ChatState>) -> Result<()> {
+        self.kit.takes_session(session, state)
     }
 
     fn said_since(&self, since: &SaidSince) -> Result<bool> {
