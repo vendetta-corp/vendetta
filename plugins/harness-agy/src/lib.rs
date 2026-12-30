@@ -8,6 +8,7 @@
 mod blocker;
 mod cached;
 mod commands;
+mod faults;
 pub mod hook;
 pub mod index;
 mod install;
@@ -33,8 +34,10 @@ fn registered(
         paths: vec![plugin],
     }
 }
+mod live;
 mod screen;
 mod status;
+mod tail;
 mod usage;
 
 use anyhow::Result;
@@ -281,6 +284,10 @@ impl Plugin for Agy {
         screen::typed(screen, text)
     }
 
+    fn standing(&self, screen: &str) -> Option<String> {
+        screen::standing(screen)
+    }
+
     // Sessions.
 
     fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
@@ -425,6 +432,13 @@ impl Plugin for Agy {
 
     // Transcript records.
 
+    fn live(
+        &self,
+        read: &vendetta_harness::wire::LiveRead,
+    ) -> Option<vendetta_harness::live::Answer> {
+        live::read(read)
+    }
+
     fn user_text(&self, value: &Value) -> Option<String> {
         self.is_user_input(value)
             .then(|| value["content"].as_str().map(request))
@@ -484,7 +498,18 @@ impl Plugin for Agy {
     }
 
     fn is_user_input(&self, value: &Value) -> bool {
-        value["type"] == "USER_INPUT" && value["source"] == "USER_EXPLICIT"
+        value["type"] == "USER_INPUT"
+            && value["source"] == "USER_EXPLICIT"
+            && !self.is_continuation(value)
+    }
+
+    /// What its keeper goes on with after a passing fault.
+    fn is_continuation(&self, value: &Value) -> bool {
+        use vendetta_keeper::again::CONTINUE;
+        value["type"] == "USER_INPUT"
+            && value["content"]
+                .as_str()
+                .is_some_and(|text| text.contains(CONTINUE) && request(text).trim() == CONTINUE)
     }
 
     fn reminder_content<'v>(&self, value: &'v Value) -> Option<&'v Value> {

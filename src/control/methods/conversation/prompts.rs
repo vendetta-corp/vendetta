@@ -316,8 +316,11 @@ fn send_once(
     let tracked = control.prompt_target(&args.id);
     let watch = tracked
         .as_ref()
-        .filter(|_| control.prompts.is_some() && !slash)
+        .filter(|_| !slash)
         .and_then(|target| vendetta_agents::agents::prompts::Watch::transcript(target, &args.text));
+    let proof = tracked.as_ref().filter(|_| !slash).and_then(|target| {
+        vendetta_agents::agents::prompts::Proof::of(target, &args.text, watch.as_ref())
+    });
     let tracked = tracked
         .filter(|_| control.prompts.is_some() || args.origin.is_some())
         .map(|target| (target, origin));
@@ -462,7 +465,7 @@ fn send_once(
             pane.as_ref(),
             &*control.terminals,
             &*target,
-            &args.text,
+            (&args.text, proof.as_ref()),
             typing_lock.as_ref(),
             (&runs, switches),
         ) {
@@ -526,13 +529,14 @@ const ENTERED: Duration = Duration::from_millis(900);
 /// its terminal's keys, see [`submit_seen`]. For another, captures `before`,
 /// refuses `Busy` without typing if `typing_lock` was preempted by an owner
 /// Stop right before `target.submit`, marks the active paste across
-/// `target.submit`, and confirms the typed input.
+/// `target.submit`, and confirms the typed input, by its transcript (`proof`)
+/// where the screen shows no sign of it.
 pub(in crate::control::methods) fn submit_guarded(
     agent: &Agent,
     pane: Option<&vendetta_agents::terminals::terminal::Pane>,
     host: &dyn vendetta_agents::terminals::terminal::Terminal,
     target: &dyn vendetta_agents::terminals::terminal::Input,
-    text: &str,
+    (text, proof): (&str, Option<&vendetta_agents::agents::prompts::Proof>),
     typing_lock: Option<&vendetta_agents::agents::screen_input::TypingLock>,
     (runs, switches): (&discovery::Runs, bool),
 ) -> std::result::Result<Result<()>, InputBlockReason> {
@@ -582,7 +586,17 @@ pub(in crate::control::methods) fn submit_guarded(
         target,
         text,
         typing_lock,
-        |before| screen_input::confirm(agent, pane, host, target, text, before, typing_lock),
+        |before| {
+            screen_input::confirm(
+                agent,
+                pane,
+                host,
+                target,
+                (text, proof),
+                before,
+                typing_lock,
+            )
+        },
     )
 }
 
@@ -913,7 +927,7 @@ pub(super) fn set_agent_choice(
                     pane.as_ref(),
                     &*control.terminals,
                     &*target,
-                    command,
+                    (command, None),
                     typing_lock.as_ref(),
                     (&runs, false),
                 ) {

@@ -14,24 +14,24 @@ use vendetta_harness::{fallback_id, hash_bytes};
 const MAX_LINE: u64 = 64 * 1024 * 1024;
 
 /// A whole line of the transcript.
-pub(super) struct Row {
-    pub(super) at: u64,
+pub(crate) struct Row {
+    pub(crate) at: u64,
     /// Its name in the history.
-    pub(super) id: String,
-    pub(super) value: Value,
+    pub(crate) id: String,
+    pub(crate) value: Value,
 }
 
 /// A call as its reply's row has it.
-pub(super) struct Call {
-    pub(super) id: String,
+pub(crate) struct Call {
+    pub(crate) id: String,
     /// The step that answers it.
-    pub(super) step: u64,
-    pub(super) name: String,
-    pub(super) input: Value,
+    pub(crate) step: u64,
+    pub(crate) name: String,
+    pub(crate) input: Value,
 }
 
 /// The calls a reply's row makes, in their order.
-pub(super) fn calls(row: &Value) -> Vec<Call> {
+pub(crate) fn calls(row: &Value) -> Vec<Call> {
     let step = row["step_index"].as_u64().unwrap_or_default();
     let calls = row["tool_calls"].as_array().into_iter().flatten();
     calls
@@ -46,15 +46,15 @@ pub(super) fn calls(row: &Value) -> Vec<Call> {
 }
 
 #[derive(Default)]
-pub(super) struct Tail {
+pub(crate) struct Tail {
     path: Option<PathBuf>,
     /// Where the next row begins.
-    pub(super) at: u64,
+    pub(crate) at: u64,
 }
 
 impl Tail {
     /// Of conversation `session`, from `at` on.
-    pub(super) fn of(session: &str, at: u64) -> Self {
+    pub(crate) fn of(session: &str, at: u64) -> Self {
         Self {
             path: index::data_dir(None).map(|data| transcript(&data, session)),
             at,
@@ -62,19 +62,29 @@ impl Tail {
     }
 
     /// Where conversation `session` ends now.
-    pub(super) fn end(session: &str) -> u64 {
+    pub(crate) fn end(session: &str) -> u64 {
         let path = index::data_dir(None).map(|data| transcript(&data, session));
         let length = path.and_then(|path| path.metadata().ok());
         length.map_or(0, |found| found.len())
     }
 
+    /// Of the conversation `id` under agy's folder `data`, from its end on.
+    pub(crate) fn end_of(data: &std::path::Path, id: &str) -> Self {
+        let path = transcript(data, id);
+        let at = path.metadata().map_or(0, |found| found.len());
+        Self {
+            path: Some(path),
+            at,
+        }
+    }
+
     /// The folder agy keeps the conversation's own files in.
-    pub(super) fn folder(&self) -> Option<PathBuf> {
+    pub(crate) fn folder(&self) -> Option<PathBuf> {
         Some(self.path.as_ref()?.ancestors().nth(3)?.to_owned())
     }
 
     /// The rows written since the last call; half a one waits for its end.
-    pub(super) fn read(&mut self) -> Vec<Row> {
+    pub(crate) fn read(&mut self) -> Vec<Row> {
         self.rows().unwrap_or_default()
     }
 
@@ -107,7 +117,7 @@ impl Tail {
     }
 
     #[cfg(test)]
-    pub(super) fn file(path: PathBuf) -> Self {
+    pub(crate) fn file(path: PathBuf) -> Self {
         Self {
             path: Some(path),
             at: 0,

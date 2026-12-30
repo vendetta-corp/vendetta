@@ -8,6 +8,7 @@
 //! prints nothing, which agy reads as no answer.
 
 use crate::Agy;
+use crate::faults::{self, Fault};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, Read, Seek, SeekFrom},
@@ -15,7 +16,7 @@ use std::{
     time::Duration,
 };
 use vendetta_harness::{
-    HookStatus,
+    HookStatus, Plugin,
     status::{Background, BackgroundKind, MAX_BACKGROUND},
 };
 use vendetta_protocol::{State, history::Activity};
@@ -78,6 +79,11 @@ fn record(value: &mut Value) -> anyhow::Result<()> {
     if let Some(mut record) = vendetta_harness::hooks::observe(&Agy, &raw)? {
         // Its questions are answered off its screen, never as native ones.
         record.question_pending = Some(false);
+        if record.state == State::Limited
+            && let Some(Fault::Limit(Some(after))) = used_up(value)
+        {
+            record.limit_resets_ms = Some(faults::resets_ms(after));
+        }
         // The owner's prompt the turn answers, the same turn after a brief idle.
         record.turn = turn_of(value, record.state, record.turn.take());
         if ended_with_work(value) {
@@ -99,6 +105,11 @@ fn record(value: &mut Value) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The used-up quota a Stop's error tells of.
+fn used_up(value: &Value) -> Option<Fault> {
+    faults::limit(value["error"].as_str()?)
+}
+
 /// What one event says of the agent.
 pub fn status(event: &str, value: &Value) -> Option<HookStatus> {
     let new = |state, detail: &str, activity| Some(HookStatus::new(state, detail, activity));
@@ -118,15 +129,12 @@ pub fn status(event: &str, value: &Value) -> Option<HookStatus> {
         },
         "PostToolUse" => new(State::Running, "Tool complete", Activity::Working),
         "Stop" => {
-            let error = value["error"]
-                .as_str()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
+            let limited = used_up(value).is_some();
             if value[CONTINUES] == true {
                 new(State::Running, "Working", Activity::Working)
             } else if value["terminationReason"] == "USER_CANCELED" {
                 new(State::Idle, "Interrupted", Activity::Interrupted)
-            } else if error.contains("resource_exhausted") || error.contains("quota") {
+            } else if limited {
                 new(State::Limited, "Usage limit reached", Activity::Limited)
             } else if value["terminationReason"] == "ERROR" {
                 new(State::Input, "Agent error · ready for you", Activity::Error)
@@ -477,7 +485,7 @@ fn classify(line: &[u8]) -> Option<Option<String>> {
     if record["status"] == "CANCELED" || crate::log::stopped(&record) {
         return Some(None);
     }
-    (record["type"] == "USER_INPUT" && record["source"] == "USER_EXPLICIT")
+    Agy.is_user_input(&record)
         .then(|| {
             record["step_index"]
                 .as_u64()

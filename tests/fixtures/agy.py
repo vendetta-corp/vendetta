@@ -285,6 +285,8 @@ class Turn:
         self.talk.row('USER_INPUT', 'USER_EXPLICIT', f'<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nx\n</ADDITIONAL_METADATA>')
         self.talk.hook('PreInvocation', invocationNum=0)
         if text == '/compact':
+            self.go('COMPACT')
+            self.server.update('usage_update', used=77, size=1048576)
             self.talk.row('CHECKPOINT', 'SYSTEM', 'owned checkpoint')
             return
         words = re.findall(r'WORD ([A-Z]+)', text)
@@ -368,8 +370,11 @@ class Turn:
         self.boundary()
         self.say(f'SYNTHETIC REPLY {word} woke')
 
-    def fails(self, *_):
-        self.server.update('agent_message_chunk', content={'type': 'text', 'text': '\n⚠ agent executor error: owned secret\n'},
+    def fails(self, word, _):
+        said = {'FAULT': 'agent executor error: owned secret',
+                'PASSING': 'agent executor error: Error 503, Message: owned secret, Status: UNAVAILABLE',
+                'LIMIT': 'Individual quota reached. Contact owned secret. Resets in 2h30m0s.'}[word]
+        self.server.update('agent_message_chunk', content={'type': 'text', 'text': f'\n⚠ {said}\n'},
                            messageId=f'step-{self.talk.step}')
 
     def dies(self, *_):
@@ -378,7 +383,8 @@ class Turn:
 
     WORDS = {'PICTURE': pictures, 'HOLD': holds, 'HELD': holds, 'STEPS': steps, 'APPROVE': runs, 'DECLINE': runs, 'ACROSS': runs,
              'KILLED': runs, 'FREE': runs, 'ASKED': questions, 'DISMISSED': questions, 'FORMED': questions, 'PLAN': plans,
-             'BACKGROUND': background, 'LOST': background, 'FAULT': fails, 'DIE': dies}
+             'BACKGROUND': background, 'LOST': background, 'FAULT': fails,
+             'PASSING': fails, 'LIMIT': fails, 'DIE': dies}
 
 
 def main():

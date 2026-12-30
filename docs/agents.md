@@ -183,7 +183,8 @@ Claude's own APIs, and bridges its questions and permission dialogs.
   goal. A manager is titled from your request. A session started with `--name`, or
   already titled, keeps its name.
 - **Retries.** A turn that ends on a temporary API error (a dropped connection, an
-  overload) is continued after 5 s, 30 s, and 2 min.
+  overload) is continued after 5 s, 30 s, and 2 min: Claude Code's, and Antigravity's
+  without a terminal.
 - **Background work.** A turn that ends while its subagents, background tasks, or
   background commands run reads running until they end; the apps say "Background ·
   2 jobs · 12m". You hear it finished only then; its manager hears at once. In Claude

@@ -1084,10 +1084,6 @@ fn from_keeper(value: &Value) -> bool {
     value["promptSource"] == "sdk" && value["origin"].is_null()
 }
 
-/// The prompt Vendetta sends to continue a turn cut off by a transient API error
-/// (`server_error` / `overloaded` / 5xx), matching `integrations/hooks/continuation.js`.
-pub const CONTINUE: &str = "Your previous response was cut off by a temporary API error. Continue where you left off, without repeating work you already finished.";
-
 /// The id under which a Claude without a terminal was given a message that joined a turn.
 fn joined(value: &Value) -> Option<&str> {
     let queued = &value["attachment"];
@@ -1113,8 +1109,8 @@ fn continuation(value: &Value) -> bool {
         && !value["message"]["content"]
             .as_str()
             .is_some_and(|text| text.trim_start().starts_with('<'));
-    let from_keep =
-        from_keeper(value) && content_text(&value["message"]["content"]).trim() == CONTINUE;
+    let from_keep = from_keeper(value)
+        && content_text(&value["message"]["content"]).trim() == vendetta_keeper::again::CONTINUE;
     from_mod || from_keep
 }
 

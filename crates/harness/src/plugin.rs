@@ -388,6 +388,12 @@ pub trait Plugin: Send + Sync {
         Ok(())
     }
 
+    /// The reply conversation `read.session_id` writes now, for a harness that writes it where it
+    /// can be read before its record; waits up to `read.wait_ms` for more, on the caller's thread.
+    fn live(&self, _read: &crate::wire::LiveRead) -> Option<crate::live::Answer> {
+        None
+    }
+
     // A live session's account and terminal, for a harness with a native bridge.
 
     /// The configuration folder of the account a transcript belongs to.
@@ -436,6 +442,14 @@ pub trait Plugin: Send + Sync {
     /// `screen` (plain text); `None` when the harness cannot tell, and the
     /// worker trusts the keys took.
     fn typed(&self, _screen: &str, _text: &str) -> Option<crate::native::Typed> {
+        None
+    }
+
+    /// The words that stand in the agent's prompt on `screen` (plain text):
+    /// text typed now goes behind them, and both become one message. `None`
+    /// when there are none, or the screen may not show them as they are (cut,
+    /// scrolled, wrapped).
+    fn standing(&self, _screen: &str) -> Option<String> {
         None
     }
 

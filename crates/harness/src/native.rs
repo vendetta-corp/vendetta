@@ -113,11 +113,14 @@ pub struct ModelSwitch {
 
 /// What an agent's screen says of it that no event does (`screen_prompts`):
 /// idle at its prompt with nothing running, or still running and what.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScreenStatus {
     pub idle: bool,
     pub detail: String,
+    /// It summarizes its conversation to make room; never while `idle`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compacting: bool,
 }
 
 /// The next thing an interrupt types, read off the agent's screen.

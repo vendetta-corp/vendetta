@@ -8,7 +8,7 @@ use vendetta_protocol::{FinalReference, Profile};
 
 /// The version of these calls and their types. A harness speaking another is
 /// refused at `hello`.
-pub const CONTRACT: u32 = 21;
+pub const CONTRACT: u32 = 22;
 
 /// The error of a call a harness does not answer.
 fn unsupported<T>(call: &str) -> Result<T> {
@@ -45,6 +45,11 @@ pub trait Harness: Send + Sync {
     /// The open turn's text and tool calls past the cursor.
     fn progress(&self, _read: &ProgressRead) -> Result<Progress> {
         unsupported("progress")
+    }
+    /// The reply that a conversation without a native bridge writes now, waited for up to
+    /// `read.wait_ms`; `None` where the harness tells none.
+    fn live(&self, _read: &LiveRead) -> Result<Option<crate::live::Answer>> {
+        unsupported("live")
     }
     /// One tool call in full, with its result when written, found in the
     /// transcript's newest part by its key; `None` when it is not there.
@@ -148,6 +153,11 @@ pub trait Harness: Send + Sync {
     /// `None` when the harness cannot tell.
     fn typed(&self, _screen: &str, _text: &str) -> Result<Option<crate::native::Typed>> {
         unsupported("typed")
+    }
+    /// The words that stand in the agent's prompt on `screen`; `None` when it
+    /// is empty or the harness cannot tell all of them for sure.
+    fn standing(&self, _screen: &str) -> Result<Option<String>> {
+        unsupported("standing")
     }
     /// What has the keys on `screen`, and whether its prompt holds `text`;
     /// `None` when the harness cannot tell.

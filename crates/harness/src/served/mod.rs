@@ -344,6 +344,10 @@ impl Harness for Served {
         transcripts::said_since(self.transcripts()?, since)
     }
 
+    fn live(&self, read: &LiveRead) -> Result<Option<crate::live::Answer>> {
+        Ok(self.kit.live(read))
+    }
+
     fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {
         transcripts::peek(
             self.transcripts()?,
@@ -404,6 +408,10 @@ impl Harness for Served {
 
     fn typed(&self, screen: &str, text: &str) -> Result<Option<crate::native::Typed>> {
         Ok(self.kit.typed(screen, text))
+    }
+
+    fn standing(&self, screen: &str) -> Result<Option<String>> {
+        Ok(self.kit.standing(screen))
     }
 
     fn holds(

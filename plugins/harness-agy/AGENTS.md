@@ -39,6 +39,8 @@
   tool's result.
 - agy runs `SessionStart` and writes its transcript only with its first prompt, so it
   declares `idle_until_recorded` and `defers_baseline`.
+- `/clear` moves its presence lock at once and runs no hook: an agent is in the conversation whose lock it
+  holds, whatever its last record says.
 - A screen without agy's prompt box (blank, "Signing in") reads "Starting": nothing is typed
   before the prompt draws. The Auto-mode banner holds nothing. A view with a `Keyboard:` line
   (`/tasks`, `?`) takes keys, not text; Esc closes it.
@@ -55,14 +57,21 @@
 - An interrupt runs no hook: one mid-step leaves a `CANCELED` record; otherwise the pane read
   makes it idle once the footer shows no turn or task. agy may end a turn idle with a task
   running, so a quiet idle or waiting agent's pane is read every 10 s too.
+- A terminal says that it compacts by its spinner alone ("Compacting conversation…").
+- Stopped in a terminal, agy puts what is queued back in its prompt, beside what the owner types: no Send
+  now and no take back there.
 - Never type Ctrl+C: agy then waits for a second one to exit. Interrupt keys go one at a time,
   the screen read after each (`interrupt_step`): Esc, then `/tasks`, `k` per running task, Esc.
   The call answers after the first key, the rest on their own thread; none typed refuses it.
 - A typed prompt is confirmed on the screen (`typed`: the newest `>` prompt, a line of a
   joined one, or a `▸` queued one, cut with `...` in a narrow pane, counted against those
-  before); still in the prompt it gets Enter once more; else the send is an error, never
-  `submitted`. Queued prompts run joined line by line (`joins_queued`): each reads delivered;
-  the apps show no extra bubble.
+  before), or by its row in the transcript, which also has what the screen can't show: a long
+  one, or one behind what Esc put back, whose row is both together. That proves it only where the
+  prompt showed those words for sure (`standing`: one row, not cut). Still in the prompt it gets
+  Enter once more; else the send is an error, never `submitted`. Queued prompts run joined line by line (`joins_queued`): each
+  reads delivered; the apps show no extra bubble.
+- The reply under way is only in the conversation's own database (`src/live.rs`), in a format of
+  agy's: read while a read waits, read-only, and what doesn't fit is no text, never an error.
 - A command (`/model`, `/effort`) shows its name, agy's answer under it: "Invalid …" makes it
   an error with agy's words, never `changed`. A model id naming its effort
   (`gemini-4-neon-medium`) takes no `--effort`.
@@ -83,7 +92,10 @@
   answered as undecided: agy waits for ever on one dropped in silence.
 - Pictures go beside the text only from Vendetta's own media folders; another path is words.
 - A provider's fault comes as a reply's words, then `end_turn`: `faults.rs` says it in fixed sentences.
-  agy's own words go to no record or error.
+  agy's own words go to no record or error. A server's fault is gone on after, by every keeper's rule
+  (`again.rs`); a failed connection is not.
+- `/compact` tells no more than its end, and the usage it sends is the summary's own, never shown. agy
+  gives no sign of one it makes by itself.
 - **Always allow** stands only where its text quotes all it allows, agy's warning under it.
 - A plan is a file and the turn ends: approving or changing it sends the next prompt.
 - Model ids map both ways in `choices.rs` alone: `agy models` names the effort in the id, ACP apart.

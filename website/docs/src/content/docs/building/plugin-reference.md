@@ -1,7 +1,7 @@
 ---
 title: "Writing a plugin"
 description: "A plugin is a program the worker starts, keeps running, and stops with itself; it reaches Vendetta only through the worker's control socket (Control protocol)."
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-30
 lead: false
 ---
 
@@ -495,6 +495,8 @@ agents' status is their transcript declares `transcript_status` and
 `open_transcript_prefix` and gives `status_records`: the worker sends it each agent's
 open transcript (`watch`), whole set each time and again after a restart, and the harness
 writes the agent's status from the transcript's tail at once, then as it grows. A harness
+without a bridge that keeps the reply under way where it can be read answers `live`, which the
+worker calls only while somebody reads along. A harness
 whose terminals share a background server that runs their conversations declares it as
 `detect.shared_server`, with the variable that names a tool's conversation: it is never
 listed as an agent. The worker asks `clients` what each of a server's terminals shows,

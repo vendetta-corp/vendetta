@@ -4,6 +4,7 @@
 //! [`keep::Launch`]. Sensitive snapshots and commands never leave memory.
 
 mod adopt;
+pub mod again;
 pub mod asks;
 pub mod forms;
 pub mod given;

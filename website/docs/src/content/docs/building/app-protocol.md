@@ -1668,7 +1668,7 @@ link, which gets what is new by then in one. The first frame has the block being
 Nothing of it is a message: never save, count, announce, search or quote it, and drop it all with the
 connection and as the chat's `log` changes. Only text of the main conversation comes, no thinking and no
 sub-agent's. A response that began while nobody showed the chat is not told; the next is. An agent whose
-harness tells no text (now all but Claude Code) gives one empty frame and no more. It works alike
+harness tells no text (now all but Claude Code and Antigravity) gives one empty frame and no more. It works alike
 for agents on other computers, in sandboxes, and shared ones, where a person has few places for such reads
 (docs/protocol.md, `read_agent_live`).
 

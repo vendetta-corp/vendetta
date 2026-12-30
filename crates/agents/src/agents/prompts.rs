@@ -198,6 +198,85 @@ impl Watch {
     }
 }
 
+/// The transcript as proof that an agent took what is typed to it, for where
+/// its screen shows no sign of it: a long message scrolled off, or one pasted
+/// behind what stood in its prompt.
+pub struct Proof {
+    target: Target,
+    watch: InputWatch,
+    /// When it was made; a conversation not known then counts only if begun since.
+    at: std::time::SystemTime,
+}
+
+impl Proof {
+    /// Made before `text` is typed to `target`, `watch` being its
+    /// [`Watch::transcript`]; none where no transcript can tell.
+    pub fn of(target: &Target, text: &str, watch: Option<&Watch>) -> Option<Self> {
+        let (path, offset) = match watch {
+            Some(Watch::Transcript { path, offset, .. }) => (path.clone(), *offset),
+            // Its conversation begins with its first message.
+            _ if target.session_id.is_empty()
+                && crate::agents::harness::capabilities(target.provider.as_str())
+                    .idle_until_recorded =>
+            {
+                (None, 0)
+            }
+            _ => return None,
+        };
+        Some(Self {
+            target: target.clone(),
+            watch: InputWatch {
+                path: path.unwrap_or_default(),
+                offset,
+                digest: digest(text),
+                lines: lines(text),
+            },
+            at: std::time::SystemTime::now(),
+        })
+    }
+
+    /// Whether the transcript has it by now, or `whole` as one message: the
+    /// words known to have stood in the prompt, with it behind them.
+    pub fn shown(&self, whole: Option<&str>) -> bool {
+        let mut watch = self.watch.clone();
+        if watch.path.as_os_str().is_empty() {
+            let Some(path) = self.begun() else {
+                return false;
+            };
+            watch.path = path;
+        }
+        let provider = self.target.provider.as_str();
+        let found =
+            |watch: &InputWatch| transcript_shows(provider, watch).is_ok_and(|seen| seen.found);
+        found(&watch)
+            || whole.is_some_and(|whole| {
+                watch.digest = digest(whole);
+                // A message that only holds it is another one.
+                watch.lines = 0;
+                found(&watch)
+            })
+    }
+
+    /// The transcript of a conversation that had none.
+    fn begun(&self) -> Option<PathBuf> {
+        if !self.target.session_id.is_empty() {
+            return session_file(&self.target);
+        }
+        let process = vendetta_harness::wire::Process {
+            pid: self.target.pid,
+            start: self.target.start.clone(),
+        };
+        let session_id = crate::agents::hooks::shown_by(self.target.provider.as_str(), &process)
+            .filter(|id| !id.is_empty())?;
+        let path = session_file(&Target {
+            session_id,
+            ..self.target.clone()
+        })?;
+        let created = std::fs::metadata(&path).ok()?.created().ok()?;
+        (created >= self.at).then_some(path)
+    }
+}
+
 /// Whether Vendetta's plugin writes the transcripts of its harness. One that lacks a message is no
 /// proof that the agent never reads it: the harness keeps what is queued at a stop or an exit, and
 /// another terminal may run it.
@@ -1295,6 +1374,57 @@ mod tests {
         assert_eq!(list[0]["delivery"], "read");
         assert_eq!(list[0]["conversation_key"], "conversation");
         assert!(!refresh(&prompts));
+    }
+
+    /// The first message of a conversation nothing knew of is proven by the
+    /// transcript begun since, never by an older one's same words.
+    #[test]
+    fn a_proof_is_what_the_transcript_got_since_it_was_typed() {
+        vendetta_layers_testing::serve();
+        let directory = tempfile::tempdir().unwrap();
+        // SAFETY: tests run in processes of their own (nextest).
+        unsafe { std::env::set_var("FIXTURE_AGENT_DIR", directory.path()) };
+        let sessions = directory.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let (pid, start) = own();
+        let mut target = target(pid, &start, vendetta_layers_testing::RECORDED);
+        let begins = |id: &str| {
+            let header = json!({"type": "session", "id": id, "cwd": "/project"});
+            let said = json!({"type": "message", "message": {"role": "user", "content": "go on"}});
+            let path = sessions.join(format!("1_{id}.jsonl"));
+            std::fs::write(path, format!("{header}\n{said}\n")).unwrap();
+        };
+        let tells = |id: &str| {
+            let state = crate::agents::hooks::directory();
+            std::fs::create_dir_all(&state).unwrap();
+            let record = json!({
+                "provider": vendetta_layers_testing::RECORDED, "pid": pid, "process_start": start,
+                "session_id": id, "state": "running", "detail": "", "updated_ms": 1, "cwd": "/",
+            });
+            std::fs::write(state.join(format!("{pid}-{id}.json")), record.to_string()).unwrap();
+        };
+        let proof = |target: &Target| {
+            let watch = Watch::transcript(target, "go on");
+            Proof::of(target, "go on", watch.as_ref()).unwrap()
+        };
+        begins("known");
+        target.session_id = "known".into();
+        let before = proof(&target);
+        assert!(!before.shown(None), "the same words before it");
+        begins("known");
+        assert!(!before.shown(None));
+
+        target.session_id.clear();
+        let unnamed = proof(&target);
+        assert!(!unnamed.shown(None));
+        tells("known");
+        assert!(!unnamed.shown(None), "a transcript older than it");
+        std::fs::remove_file(crate::agents::hooks::directory().join(format!("{pid}-known.json")))
+            .unwrap();
+        tells("fresh");
+        assert!(!unnamed.shown(None));
+        begins("fresh");
+        assert!(unnamed.shown(None));
     }
 
     /// A turn stopped before it read them drops them, and their texts are known

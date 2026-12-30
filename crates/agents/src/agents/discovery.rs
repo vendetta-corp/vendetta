@@ -764,6 +764,23 @@ impl Monitor {
                         .collect()
                 })
                 .unwrap_or_default();
+            // The conversation it holds now, which it may have moved to with no
+            // record of it yet (`/clear`): the newest record is then another's.
+            let held = (harness.capabilities.idle_until_recorded && !kept)
+                .then_some(harness.declaration.open_transcript_prefix.as_deref())
+                .flatten()
+                .and_then(|prefix| held_conversation(&transcripts, prefix));
+            let hook = match &held {
+                Some(held) if hook.is_some_and(|hook| hook.session_id != *held) => hooks
+                    .get(&pid)
+                    .into_iter()
+                    .flatten()
+                    .filter(|hook| {
+                        hook.process_start == start && !hook.shared && hook.session_id == *held
+                    })
+                    .max_by_key(|hook| hook.updated_ms),
+                _ => hook,
+            };
             if let shared::Tie::Shows(_, shown) = &tie {
                 transcripts.extend(shown.transcript.clone());
             }
@@ -865,6 +882,8 @@ impl Monitor {
                     && shown.transcript.is_some()
                 {
                     session_id = shown.session_id.clone();
+                } else if let Some(held) = held {
+                    session_id = held;
                 }
             }
             let now = chrono::Utc::now().timestamp_millis();
@@ -1054,6 +1073,20 @@ fn open_transcript(path: &Path, prefix: &str) -> bool {
         }
         None => name(path).is_some_and(|name| name.starts_with(prefix)),
     }
+}
+
+/// The one conversation `open` files name, each in the folder `prefix` names
+/// after its conversation (`FOLDER/START`); none by a `prefix` without one.
+fn held_conversation(open: &[PathBuf], prefix: &str) -> Option<String> {
+    let (_, start) = prefix.split_once('/')?;
+    let mut named = open.iter().map(|path| {
+        let stem = path.file_stem()?.to_str()?;
+        stem.strip_prefix(start).filter(|id| !id.is_empty())
+    });
+    let first = named.next()??;
+    named
+        .all(|name| name == Some(first))
+        .then(|| first.to_owned())
 }
 
 /// Whether an open file's name holds conversation `session_id`'s id, as

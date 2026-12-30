@@ -290,8 +290,34 @@ impl Plugin for Recorded {
             "icon": {"glyph": "R", "fallback": "Recorded", "color": "#345678"},
             "capabilities": ["transcripts", "idle_until_recorded"],
             "detect": {"names": ["recorded-agent"]},
+            "open_transcript_prefix": "presence/",
         }))
         .unwrap()
+    }
+    fn session_roots(&self, home: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
+        fixture::Fixture.session_roots(home)
+    }
+    fn session_layout(&self, id: &str) -> Option<vendetta_harness::SessionLayout> {
+        fixture::Fixture.session_layout(id)
+    }
+    fn session_header(
+        &self,
+        reader: &mut dyn std::io::BufRead,
+        id: &str,
+    ) -> Option<(String, String)> {
+        fixture::Fixture.session_header(reader, id)
+    }
+    fn user_text(&self, value: &serde_json::Value) -> Option<String> {
+        fixture::Fixture.user_text(value)
+    }
+    /// It writes its conversation's name, for as long as it is read.
+    fn live(
+        &self,
+        read: &vendetta_harness::wire::LiveRead,
+    ) -> Option<vendetta_harness::live::Answer> {
+        let mut live = vendetta_harness::live::Live::new(read.wait_ms.to_string());
+        live.write(1, &read.session_id, true);
+        Some(live.read(read.after.as_deref()))
     }
 }
 
@@ -408,6 +434,9 @@ impl Plugin for Screened {
         } else {
             Typed::Absent
         })
+    }
+    fn standing(&self, screen: &str) -> Option<String> {
+        Some(screen.strip_prefix("❯ ")?.trim().to_owned())
     }
 }
 

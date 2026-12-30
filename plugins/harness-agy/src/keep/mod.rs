@@ -1,37 +1,36 @@
 //! An agy without a terminal, `agy acp`, as [`vendetta_keeper::keep`] keeps it: the Agent Client
 //! Protocol, one JSON-RPC object a line. Each line of agy's goes through [`Keeper::heard`], each
 //! command of the worker's through [`Keeper::asked`]; what agy's lines leave out is read from the
-//! conversation's transcript ([`tail`]).
+//! conversation's transcript ([`crate::tail`]).
 //!
 //! Another keeper may take over ([`Speaker::taken_over`]). `session/load` and `session/resume` would
 //! cancel the turn, so it asks agy nothing of the conversation: it goes on from the notes.
 
 mod asks;
 mod choices;
-mod faults;
 mod live;
 mod start;
-mod tail;
 #[cfg(test)]
 mod tests;
 mod turns;
 mod work;
 
+use crate::faults::{self, Fault};
+use crate::tail::Tail;
 use anyhow::Result;
 use choices::Settled;
-use faults::Fault;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{Duration, Instant};
-use tail::Tail;
 use turns::End;
 use vendetta_harness::Plugin;
 use vendetta_harness::native::{Running, Usage};
 use vendetta_harness::usage::ContextUse;
 use vendetta_harness::wire::{MAX_COMMANDS, MAX_DESCRIPTION_CHARS, Reported, valid_name};
+use vendetta_keeper::again::{Again, CONTINUE};
 use vendetta_keeper::host::{Harness, Host};
 use vendetta_keeper::keep::Speaker;
-use vendetta_keeper::wire::Hit;
+use vendetta_keeper::wire::{Hit, Settlement};
 use vendetta_protocol::State;
 
 /// What the record asks of agy.
@@ -102,6 +101,9 @@ pub struct Keeper {
     work: work::Work,
     asks: asks::Asked,
     live: live::Live,
+    again: Again,
+    /// The fault that cut off the turn `again` is to go on with.
+    cut_off: Option<String>,
 }
 
 /// The keeper's program: `keep …`.
@@ -134,6 +136,8 @@ impl Keeper {
             work: Default::default(),
             asks: Default::default(),
             live: Default::default(),
+            again: Default::default(),
+            cut_off: None,
         }
     }
 
@@ -166,11 +170,22 @@ impl Keeper {
         if let Some(error) = line.get("error") {
             self.unfit = Some(match faults::answered(error) {
                 Fault::Failed(cause) if cause.contains("login") => start::SIGNED_OUT.to_owned(),
-                Fault::Limit(why) => why,
-                Fault::Failed(_) if !self.session.is_empty() => {
+                Fault::Limit(None) => faults::LIMIT.to_owned(),
+                Fault::Limit(Some(after)) => {
+                    let minutes = after.as_secs().div_ceil(60);
+                    format!(
+                        "{} It resets in {} h {} min.",
+                        faults::LIMIT,
+                        minutes / 60,
+                        minutes % 60
+                    )
+                }
+                Fault::Failed(_) | Fault::Passing(_) if !self.session.is_empty() => {
                     "Antigravity can't open this conversation: it may be deleted".to_owned()
                 }
-                Fault::Failed(cause) => format!("Antigravity started no conversation: {cause}"),
+                Fault::Failed(cause) | Fault::Passing(cause) => {
+                    format!("Antigravity started no conversation: {cause}")
+                }
             });
             return;
         }
@@ -223,6 +238,11 @@ impl Keeper {
 
     /// The turn is over.
     fn ended(&mut self, end: End) {
+        // agy's answer may have crossed the owner's Stop.
+        let end = match self.turns.stops() {
+            true => End::Stopped,
+            false => end,
+        };
         let fault = self.fault.take().map(|said| faults::fault(&said));
         let whole = matches!(end, End::Done) && fault.is_none();
         let fault = match end {
@@ -233,9 +253,30 @@ impl Keeper {
         let desk = &mut self.desk;
         desk.running = false;
         match fault {
-            Some(Fault::Limit(message)) => desk.snapshot().limit = Some(Hit { message }),
-            Some(Fault::Failed(cause)) => desk.snapshot().turn_error = Some(cause),
-            None => {}
+            // The message that waits goes on in its place.
+            Some(Fault::Passing(cause)) if !self.turns.holds() => {
+                match self.again.failed(Instant::now()) {
+                    true => self.cut_off = Some(cause),
+                    false => desk.snapshot().turn_error = Some(cause),
+                }
+            }
+            fault => {
+                self.again.over();
+                match fault {
+                    Some(Fault::Limit(after)) => {
+                        let message = faults::LIMIT.to_owned();
+                        let hit = Hit { message };
+                        desk.host.limit_resets = Some((hit.clone(), after.map(faults::resets_ms)));
+                        desk.snapshot().limit = Some(hit);
+                    }
+                    Some(Fault::Failed(cause)) => desk.snapshot().turn_error = Some(cause),
+                    Some(Fault::Passing(_)) | None => {}
+                }
+            }
+        }
+        if whole && self.turns.compacts() {
+            // How much is left is told with the next step.
+            desk.snapshot().usage = None;
         }
         self.over(whole);
     }
@@ -264,6 +305,7 @@ impl Keeper {
     /// A turn begins: what the last one ended with is over.
     fn begins(&mut self) {
         self.asks.passed();
+        self.again.begins();
         let snapshot = self.desk.snapshot();
         (snapshot.limit, snapshot.turn_error) = (None, None);
     }
@@ -285,6 +327,8 @@ impl Keeper {
             if let Some(text) = crate::Agy.user_text(value) {
                 self.turns.row(desk, &row.id, &text);
                 desk.snapshot().turn = Some(format!("step-{step}"));
+            } else if crate::Agy.is_continuation(value) {
+                self.turns.row(desk, &row.id, CONTINUE);
             } else if value["type"] == "PLANNER_RESPONSE" {
                 self.live.row(desk, step, &row.id, value);
             }
@@ -327,6 +371,10 @@ impl Keeper {
                 // None of a turn's yet: agy says it as it opens a conversation.
                 if let Some(used) = update["used"].as_u64().filter(|used| *used > 0) {
                     let window = update["size"].as_u64();
+                    if self.turns.compacts() {
+                        // What the summary took, not what is left after it.
+                        return true;
+                    }
                     self.desk.snapshot().usage = Some(Usage {
                         limits: Vec::new(),
                         cost_usd: None,
@@ -359,7 +407,9 @@ impl Keeper {
         let message = kind == "agent_message_chunk";
         if let Some(said) = live::notice(text).filter(|_| message) {
             self.turns.works(&mut self.desk);
-            self.fault = Some(said.to_owned());
+            if !faults::warns(said) {
+                self.fault = Some(said.to_owned());
+            }
             return true;
         }
         let (was, unheard) = (self.desk.running, self.turns.unread().len());
@@ -396,9 +446,12 @@ impl Keeper {
         let desk = &mut self.desk;
         self.asks.show(desk, &self.work);
         self.work.settle(desk);
-        let (running, open) = (desk.running, self.phase == Phase::Open);
+        let retries = self.again.due().is_some();
+        let (running, open) = (desk.running || retries, self.phase == Phase::Open);
+        let compacting = desk.running && self.turns.compacts();
         let snapshot = desk.snapshot();
-        snapshot.goes_on = self.work.goes_on() || self.turns.holds();
+        snapshot.compacting = compacting;
+        snapshot.goes_on = self.work.goes_on() || self.turns.holds() || retries;
         snapshot.state = if !snapshot.approvals.is_empty() {
             State::Approval
         } else if self.asks.questions() {
@@ -453,8 +506,10 @@ impl Speaker for Keeper {
         snapshot.turn = turn;
         snapshot.turn_error = noted["error"].as_str().map(str::to_owned);
         let limit = noted["limit"].as_str().map(str::to_owned);
-        snapshot.limit = limit.map(|message| Hit { message });
+        let limit = limit.map(|message| Hit { message });
+        snapshot.limit.clone_from(&limit);
         snapshot.title = serde_json::from_value(noted["title"].clone()).unwrap_or_default();
+        desk.host.limit_resets = limit.map(|hit| (hit, noted["resets"].as_i64()));
         desk.host.commands = serde_json::from_value(noted["commands"].clone()).unwrap_or_default();
         keeper.choices.restore(desk, &noted["choices"]);
         keeper.turns.restore(desk, &noted["turns"]);
@@ -522,13 +577,21 @@ impl Speaker for Keeper {
     fn asked(&mut self, command: &Value) {
         self.follow();
         let desk = &mut self.desk;
-        match command["op"].as_str().unwrap_or_default() {
+        let op = command["op"].as_str().unwrap_or_default();
+        let retries = self.again.due().is_some();
+        if matches!(op, "submit" | "interrupt") {
+            self.again.over();
+        }
+        match op {
             "submit" => {
                 let was = desk.running;
                 self.turns.submit(desk, &mut self.choices, command);
                 if !was && self.desk.running {
                     self.begins();
                 }
+            }
+            "interrupt" if !desk.running && retries && command["held"] != true => {
+                desk.host.finish(Settlement::Accepted, None, None);
             }
             "interrupt" => {
                 if self.turns.interrupt(desk, command) {
@@ -553,11 +616,15 @@ impl Speaker for Keeper {
     }
     fn noted(&self) -> Value {
         let snapshot = self.desk.host.snapshot.as_ref();
+        // The next keeper does not go on with the turn: it failed.
+        let cut_off = self.again.due().and(self.cut_off.as_ref());
+        let error = snapshot.and_then(|now| now.turn_error.as_ref());
         json!({
             "tail": self.tail.at,
             "running": self.desk.running,
-            "error": snapshot.and_then(|now| now.turn_error.as_ref()),
+            "error": error.or(cut_off),
             "limit": snapshot.and_then(|now| now.limit.as_ref()).map(|hit| &hit.message),
+            "resets": self.desk.host.limit_resets.as_ref().and_then(|(_, at)| *at),
             "title": snapshot.and_then(|now| now.title.clone()).flatten().map(Some),
             "commands": self.desk.host.commands,
             "choices": self.choices.noted(),
@@ -577,6 +644,7 @@ impl Speaker for Keeper {
             && !self.asks.waits()
             && !self.choices.waits()
             && self.turns.rests()
+            && self.again.due().is_none()
             && self.live.due().is_none()
     }
     fn tick(&mut self, now: Instant) -> Result<bool> {
@@ -590,13 +658,31 @@ impl Speaker for Keeper {
             self.ended(end);
             changed = true;
         }
+        let ready = !self.desk.running
+            && !self.asks.waits()
+            && !self.choices.waits()
+            && self.turns.unread().is_empty();
+        if let Some(goes_on) = self.again.tick(now, ready) {
+            if goes_on && self.turns.say(&mut self.desk, CONTINUE).is_ok() {
+                self.begins();
+            } else {
+                self.again.over();
+                self.desk.snapshot().turn_error = self.cut_off.take();
+            }
+            changed = true;
+        }
         if changed {
             self.settle();
         }
         Ok(changed)
     }
     fn due(&self) -> Option<Instant> {
-        let due = [self.live.due(), self.turns.due(), self.work.due()];
+        let due = [
+            self.live.due(),
+            self.turns.due(),
+            self.work.due(),
+            self.again.due(),
+        ];
         due.into_iter().flatten().min()
     }
 }

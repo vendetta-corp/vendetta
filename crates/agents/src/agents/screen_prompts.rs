@@ -5,8 +5,8 @@
 //! (`read_agent_dialog`); its prompt waiting with nothing running, as after
 //! an interrupt it has no event for, makes it idle, as its harness says why,
 //! and what still runs (its background tasks) names its detail
-//! (`screen_status`). An idle one quiet for a second is read every 10 s: a
-//! background task its screen shows makes it running. An agent whose Mod says
+//! (`screen_status`), or says that it compacts. An idle one quiet for a second
+//! is read every 10 s: a background task its screen shows makes it running. An agent whose Mod says
 //! its command may open a dialog the Mod cannot see (`unseen`: Claude's model
 //! switch) is read once a second while that command runs, and is input while
 //! the dialog shows. One whose harness tells what has its terminal's keys
@@ -56,6 +56,7 @@ enum Shown {
     Approval,
     Idle(String),
     Running(String),
+    Compacting,
     Neither,
 }
 
@@ -141,6 +142,7 @@ pub fn apply(pane: &mut Pane, host: &dyn Terminal, unseen: &HashMap<u32, Dialog>
                 Shown::Prompt => prompted(&mut pane.agents[index], DETAIL.into()),
                 Shown::Idle(detail) => idled(&mut pane.agents[index], detail),
                 Shown::Running(detail) => pane.agents[index].detail = detail,
+                Shown::Compacting => compacts(&mut pane.agents[index]),
                 Shown::Question | Shown::Approval | Shown::Neither => {}
             }
         } else if waiting(agent, now)
@@ -287,6 +289,7 @@ fn read(pane: &Pane, agent: &Agent, host: &dyn Terminal) -> Result<Shown> {
         .get()
         .screen_status(&screen)?;
     Ok(match status {
+        Some(status) if status.compacting => Shown::Compacting,
         Some(status) if status.idle => Shown::Idle(status.detail),
         Some(status) => Shown::Running(status.detail),
         None => Shown::Neither,
@@ -310,6 +313,11 @@ fn waiting(agent: &Agent, now_ms: i64) -> bool {
 fn working(agent: &mut Agent, detail: String) {
     agent.state = State::Running;
     agent.detail = detail;
+}
+
+/// It compacts since its status last changed, as far as its screen tells.
+fn compacts(agent: &mut Agent) {
+    agent.compacting_ms.get_or_insert(agent.updated_ms);
 }
 
 fn idled(agent: &mut Agent, detail: String) {
@@ -377,6 +385,9 @@ mod tests {
         ] {
             assert_eq!(pace.after(&reading(shown, times)), every);
         }
+        compacts(&mut agent);
+        assert_eq!(agent.compacting_ms, Some(agent.updated_ms));
+        assert_eq!(agent.state, State::Running);
         idled(&mut agent, "Interrupted".into());
         assert_eq!(
             (agent.state, agent.detail.as_str()),

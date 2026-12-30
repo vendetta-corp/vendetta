@@ -113,6 +113,9 @@ mod tests {
         assert!(holds(&joined, &watch(&joined), false));
         assert!(!holds(&joined, &watch("never sent"), true));
         assert!(!holds("one", &watch("one\ntwo"), true));
+        for other in ["make it ok", "book"] {
+            assert!(!holds(other, &watch("ok"), true), "{other}");
+        }
     }
 
     #[test]

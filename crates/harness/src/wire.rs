@@ -28,6 +28,18 @@ pub struct SessionRef {
     pub hint: Option<PathBuf>,
 }
 
+/// A read of the reply being written, as [`crate::live`] answers one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LiveRead {
+    pub session_id: String,
+    /// The last answer's cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// At most [`crate::live::MAX_LIVE_WAIT_MS`].
+    pub wait_ms: u64,
+}
+
 /// One exact conversation, and a live process that ran it, whose environment
 /// may name its own session folders.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

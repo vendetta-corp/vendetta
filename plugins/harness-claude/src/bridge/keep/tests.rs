@@ -3659,10 +3659,7 @@ fn transient_api_errors_auto_continue_up_to_three_times_and_cancel_on_input() {
         .iter()
         .find(|m| m["type"] == "user")
         .expect("continuation user prompt sent");
-    assert_eq!(
-        sent["message"]["content"],
-        vendetta_harness_claude::CONTINUE
-    );
+    assert_eq!(sent["message"]["content"], vendetta_keeper::again::CONTINUE);
     assert!(keeper.work.continue_due().is_none());
 
     // 2. 503 status on result without assistant error also schedules (2nd & 3rd attempts).

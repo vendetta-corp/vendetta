@@ -2715,7 +2715,7 @@ fn headless_continuation_is_hidden_like_mods_and_empty_source_uuid_falls_back() 
         "promptSource": "sdk",
         "isSidechain": false,
         "sessionId": "s",
-        "message": {"role": "user", "content": crate::CONTINUE}
+        "message": {"role": "user", "content": vendetta_keeper::again::CONTINUE}
     });
     assert!(crate::Claude.is_continuation(&cont));
     assert!(!crate::Claude.is_user_input(&cont));

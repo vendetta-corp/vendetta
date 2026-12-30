@@ -317,8 +317,8 @@ says where it is: starting, waiting for the agent, a prompt to answer in its ter
 taking longer than usual; if it fails, why, with **Retry**. What you write meanwhile is
 queued.
 
-A running Claude or omp agent switches model or effort in its chat's **Details**: Claude waits for a
-running turn to end, omp takes it only while idle. However it was switched (there, by `/model` or
+A running Claude, omp, or Antigravity agent switches model or effort in its chat's **Details**: Claude,
+and Antigravity without a terminal, wait for a running turn to end; the others take it only while idle. However it was switched (there, by `/model` or
 `/effort` in the chat, or in the agent's own terminal), the message box shows it once it takes hold.
 
 ## Media

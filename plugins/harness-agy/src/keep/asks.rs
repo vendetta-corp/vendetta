@@ -1,9 +1,9 @@
 //! What agy asks the owner: whether a call may run, its questions, a form, and the plan it stops at,
 //! each answered once. Nothing here is allowed but by the owner's answer.
 
-use super::tail::{Tail, calls};
 use super::work::Work;
 use super::{Desk, answer};
+use crate::tail::{Tail, calls};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;

@@ -3,7 +3,6 @@
 use super::Desk;
 use serde_json::Value;
 use std::time::{Duration, Instant};
-use vendetta_harness::wire::row_source;
 
 /// How long a step's row may take to come once its turn ended.
 const ROW: Duration = Duration::from_secs(2);
@@ -93,12 +92,9 @@ impl Live {
         if row["status"] != "DONE" {
             return desk.host.reads.take_back(open.number);
         }
-        // Its words come after its thoughts there.
-        let thinks = row["thinking"].as_str();
-        let thoughts = usize::from(thinks.is_some_and(|text| !text.trim().is_empty()));
         desk.host
             .reads
-            .stored(open.number, &row_source(id, thoughts));
+            .stored(open.number, &crate::log::words_source(id, row));
     }
 
     /// The turn is over: the rows that are to come do so soon.

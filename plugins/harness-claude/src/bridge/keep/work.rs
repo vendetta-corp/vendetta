@@ -8,23 +8,17 @@ use super::{Desk, Talk, answer};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use vendetta_harness::native::{self, RateLimit, Subagent, SubagentStatus, Usage};
 use vendetta_harness::status::{Background, BackgroundKind, MAX_BACKGROUND};
 use vendetta_harness::usage::{ContextUse, model_name};
 use vendetta_harness::wire::ToolCall;
 use vendetta_harness_claude::Switch;
+use vendetta_keeper::again::{Again, CONTINUE};
 use vendetta_keeper::wire::Hit;
 
 const MAX_LIMITS: usize = 8;
 const MAX_SHOWN_TOOLS: usize = 4;
-/// Delays before continuing a turn cut off by a transient API error (5 s, 30 s, 2 m),
-/// matching `integrations/hooks/continuation.js`.
-const CONTINUATION_DELAYS: [Duration; 3] = [
-    Duration::from_secs(5),
-    Duration::from_secs(30),
-    Duration::from_secs(120),
-];
 const USAGE_WINDOWS: [&str; 4] = [
     "five_hour",
     "seven_day",
@@ -71,10 +65,8 @@ pub(super) struct Work {
     transient_error: bool,
     /// Current turn saw a failed API request (`isApiErrorMessage` / non-empty `error` on root assistant).
     api_error: bool,
-    /// Consecutive automatic continuations attempted for transient API errors.
-    continuations: usize,
-    /// When the next automatic continuation should be sent.
-    continue_at: Option<Instant>,
+    /// Automatic continuation after transient API errors.
+    again: Again,
 }
 
 struct AgentWork {
@@ -318,47 +310,33 @@ impl Work {
         };
         self.rejoined_tasks
             || self.wakeups > 0
-            || self.continue_at.is_some()
+            || self.again.due().is_some()
             || self.tasks.iter().any(|task| !serves(task))
     }
 
     pub(super) fn rests(&self) -> bool {
-        self.continue_at.is_none()
+        self.again.due().is_none()
     }
 
     pub(super) fn continue_due(&self) -> Option<Instant> {
-        self.continue_at
+        self.again.due()
     }
 
     pub(super) fn reset_continuation(&mut self) {
         self.transient_error = false;
-        self.continuations = 0;
-        self.continue_at = None;
-    }
-
-    fn schedule_continuation(&mut self, desk: &mut Desk, now: Instant) {
-        if let Some(&delay) = CONTINUATION_DELAYS.get(self.continuations) {
-            self.continuations += 1;
-            self.continue_at = Some(now + delay);
-        } else {
-            self.continuations = 0;
-            self.continue_at = None;
-            self.set_turn_error(desk);
-        }
+        self.again.over();
     }
 
     pub(super) fn tick(&mut self, desk: &mut Desk, now: Instant, ready: bool) -> bool {
-        if !self.continue_at.is_some_and(|at| now >= at) {
+        let ready = ready && !self.auth_failed && self.limit.is_none();
+        let Some(goes_on) = self.again.tick(now, ready) else {
             return false;
-        }
-        self.continue_at = None;
-        if ready && !self.auth_failed && self.limit.is_none() {
+        };
+        if goes_on {
             desk.out.push(json!({
                 "type": "user",
-                "message": {"role": "user", "content": vendetta_harness_claude::CONTINUE},
+                "message": {"role": "user", "content": CONTINUE},
             }));
-        } else {
-            self.continuations = 0;
         }
         true
     }
@@ -497,7 +475,7 @@ impl Work {
                 let running = line["state"] != "idle";
                 if running && !self.was_running {
                     self.clear_turn_errors(desk);
-                    self.continue_at = None;
+                    self.again.begins();
                     self.transient_error = false;
                     self.api_error = false;
                 } else if !running {
@@ -794,7 +772,9 @@ impl Work {
             } else if self.auth_failed || self.limit.is_some() {
                 self.reset_continuation();
             } else if transient || status.is_some_and(|s| (500..600).contains(&s)) {
-                self.schedule_continuation(desk, Instant::now());
+                if !self.again.failed(Instant::now()) {
+                    self.set_turn_error(desk);
+                }
             } else {
                 self.reset_continuation();
                 // Only a failed API request sets turn_error; a stopped turn

@@ -6,6 +6,7 @@
 //! stops its turn, and a paste of Vendetta's own that stayed unsent, taken back.
 
 use crate::agents::discovery::Agent;
+use crate::agents::prompts::Proof;
 use crate::terminals::terminal::{Input, Pane, Terminal};
 use anyhow::{Context, Result, bail};
 use std::{
@@ -43,6 +44,8 @@ const TYPED_WAIT: Duration = Duration::from_secs(8);
 /// How long a prompt may sit unsent in the prompt box before Enter again.
 const UNSENT_GRACE: Duration = Duration::from_millis(1500);
 const POLL: Duration = Duration::from_millis(100);
+/// The transcript is looked at once in this many looks at the screen.
+const PROOF_EVERY: u32 = 3;
 /// How long a typed command's changed screen shows no answer before it counts
 /// as taken.
 const COMMAND_SETTLE: Duration = Duration::from_secs(2);
@@ -770,26 +773,31 @@ pub fn before(
 /// Confirms `text`, just typed into `agent`'s prompt and submitted, was
 /// taken: its screen shows it queued or as its newest prompt. Still in its
 /// prompt, it is submitted once more; still there, or nowhere, the error
-/// says so. `before` is [`before`]'s reading; without one nothing is checked.
+/// says so, unless its transcript, the `proof`, has it, alone or behind the
+/// words that surely stood in its prompt. `before` is [`before`]'s reading;
+/// without one nothing is checked.
 /// Yields at once when `typing_lock` is preempted by an owner Stop.
 pub fn confirm(
     agent: &Agent,
     pane: Option<&Pane>,
     host: &dyn Terminal,
     input: &dyn Input,
-    text: &str,
+    (text, proof): (&str, Option<&Proof>),
     before: Option<(String, Typed)>,
     typing_lock: Option<&TypingLock>,
 ) -> Result<()> {
     let (Some((earlier, was)), Some(pane), Some(link)) = (before, pane, harness(agent)) else {
         return Ok(());
     };
+    let standing = proof.and_then(|_| link.get().standing(&earlier).ok().flatten());
+    let whole = standing.map(|standing| standing + text);
     confirm_with(
         text,
         (earlier, was),
         || host.capture(pane, 0),
         |screen| link.get().typed(screen, text),
         || input.key(press("enter")),
+        || proof.is_some_and(|proof| proof.shown(whole.as_deref())),
         ConfirmTiming {
             typing_lock,
             wait: TYPED_WAIT,
@@ -810,6 +818,7 @@ fn confirm_with(
     capture: impl Fn() -> Result<String>,
     typed_of: impl Fn(&str) -> Result<Option<Typed>>,
     reenter: impl Fn() -> Result<()>,
+    proven: impl Fn() -> bool,
     timing: ConfirmTiming<'_>,
 ) -> Result<()> {
     let ConfirmTiming {
@@ -822,6 +831,7 @@ fn confirm_with(
     let mut unsent_since: Option<Instant> = None;
     let mut unshown_since: Option<Instant> = None;
     let mut entered = false;
+    let mut proof_due = started;
     loop {
         if typing_lock.is_some_and(TypingLock::preempted) {
             bail!("Interrupted while confirming the input");
@@ -865,7 +875,15 @@ fn confirm_with(
                     unsent_since = None;
                 }
             }
-            _ => unsent_since = None,
+            _ => {
+                unsent_since = None;
+                if Instant::now() >= proof_due {
+                    if proven() {
+                        return Ok(());
+                    }
+                    proof_due = Instant::now() + poll * PROOF_EVERY;
+                }
+            }
         }
         if typing_lock.is_some_and(TypingLock::preempted) {
             bail!("Interrupted while confirming the input");
@@ -1209,6 +1227,35 @@ mod tests {
         });
     }
 
+    /// A message longer than the screen, or pasted behind what stood in the
+    /// prompt, shows nowhere: its transcript tells. What stands unsent there
+    /// was not taken, whatever a transcript has.
+    #[test]
+    fn what_the_screen_shows_no_sign_of_is_taken_once_the_transcript_has_it() {
+        let confirmed = |now: Typed, has_it: bool| {
+            let looks = RefCell::new(0);
+            confirm_with(
+                "a long message",
+                ("earlier".into(), Typed::Absent),
+                || Ok("working".into()),
+                |_| Ok(Some(now.clone())),
+                || Ok(()),
+                || {
+                    *looks.borrow_mut() += 1;
+                    has_it && *looks.borrow() == 2
+                },
+                ConfirmTiming {
+                    typing_lock: None,
+                    wait: Duration::from_millis(200),
+                    poll: Duration::from_millis(1),
+                },
+            )
+        };
+        assert!(confirmed(Typed::Absent, true).is_ok());
+        assert!(confirmed(Typed::Absent, false).is_err());
+        assert!(confirmed(Typed::InPrompt, true).is_err());
+    }
+
     #[test]
     fn lock_pane_within_times_out_and_returns_busy() {
         within_deadline(|| {
@@ -1252,6 +1299,7 @@ mod tests {
                         },
                         |_| Ok(Some(Typed::Absent)),
                         || Ok(()),
+                        || false,
                         ConfirmTiming {
                             typing_lock: Some(&_lock),
                             wait: Duration::from_secs(30),
