@@ -54,7 +54,7 @@ pub(super) const HOLD: Duration = Duration::from_secs(3);
 pub(super) const SHOWN_WAIT: Duration = Duration::from_secs(12);
 /// How often held alerts check whether their chat was shown.
 pub(super) const SHOWN_POLL: Duration = Duration::from_millis(100);
-/// One alert per conversation within this window, whichever source saw it first.
+/// One event of a conversation alerts once within this window, whichever source saw it first.
 pub(super) const REPEAT: Duration = Duration::from_secs(20);
 /// How long after the worker's start what it was still to alert the owner of
 /// waits at least: one plugin may listen well before the one that pushes.
@@ -498,7 +498,7 @@ pub(crate) fn run(
                     }
                     if router.route(happened, &mut awaiting) && !early {
                         transitions.ended(&process, activity, at_ms);
-                        transitions.alerted(held_by(&key), Instant::now(), at_ms);
+                        transitions.alerted(held_by(&key), activity, Instant::now(), at_ms);
                     }
                 },
             )?;
@@ -537,7 +537,8 @@ pub(crate) fn run(
             };
             if router.route(happened, &mut awaiting) {
                 let chat = held_by(&entry.conversation_key);
-                transitions.alerted(chat, Instant::now(), entry.at_ms);
+                let activity = sandbox_activity(entry.kind);
+                transitions.alerted(chat, activity, Instant::now(), entry.at_ms);
             }
         }
         for (process, chat, at_ms) in awaiting.quiet_ended.drain(..) {
