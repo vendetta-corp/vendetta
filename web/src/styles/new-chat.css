@@ -72,7 +72,7 @@
   color: var(--ink-2);
   font-size: var(--text-sm);
 }
-.new-chat__panel > .attachments {
+.new-chat__panel > .tray {
   padding-inline: 18px;
 }
 .new-chat__editor {
@@ -270,6 +270,9 @@
   }
   .new-chat__head h2 {
     font-size: var(--text-lg);
+  }
+  .new-chat__panel > .tray {
+    padding-inline: 16px;
   }
   .new-chat__field {
     max-height: none;

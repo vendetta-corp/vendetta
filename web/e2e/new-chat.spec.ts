@@ -2,7 +2,7 @@ import { holdToRecord, newAgent, settled, test, recordId, online } from "./helpe
 // The new chat screen where a browser is needed: where its mic, To Master, and menus sit, Ctrl+B
 // bold, a voice note, and a pasted photo. Projects, To Master, and a manager's request:
 // src/ui/new-chat.test.tsx.
-import { type Page, expect } from "@playwright/test";
+import { type Locator, type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 
@@ -32,6 +32,21 @@ const screen = (page: Page) => page.getByRole("dialog", { name: /^New (agent|man
 async function newChat(page: Page) {
   await newAgent(page);
   await expect(screen(page)).toBeVisible();
+}
+
+/** Pastes a photo in the field that has the focus, and these Markdown files with it. */
+async function pastePhoto(page: Page, files: Record<string, string> = {}) {
+  await page.evaluate(async (files) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 40;
+    canvas.height = 40;
+    canvas.getContext("2d")!.fillRect(0, 0, 40, 40);
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), "image/png"));
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], "shot.png", { type: "image/png" }));
+    for (const [name, text] of Object.entries(files)) dt.items.add(new File([text], name, { type: "text/markdown" }));
+    document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, files);
 }
 
 for (const size of [
@@ -130,17 +145,7 @@ for (const kind of ["agent", "manager"]) test(`photos and files go with a new ${
   await newChat(page);
   const field = screen(page).getByRole("textbox", { name: "First message" });
   await field.fill("Crop these");
-  await page.evaluate(async () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 40;
-    canvas.height = 40;
-    canvas.getContext("2d")!.fillRect(0, 0, 40, 40);
-    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), "image/png"));
-    const dt = new DataTransfer();
-    dt.items.add(new File([blob], "shot.png", { type: "image/png" }));
-    dt.items.add(new File(["# Notes"], "notes.md", { type: "text/markdown" }));
-    document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
-  });
+  await pastePhoto(page, { "notes.md": "# Notes" });
   await expect(screen(page).locator(".tray__item")).toHaveCount(2);
   if (kind === "manager") {
     await screen(page).getByRole("button", { name: "Type: Agent" }).click();
@@ -161,6 +166,30 @@ for (const kind of ["agent", "manager"]) test(`photos and files go with a new ${
   });
   await expect.poll(sentPhotos).toEqual([expect.objectContaining({ text: "Crop these" })]);
 });
+
+for (const width of [390, 1280]) {
+  test(`a photo stands in line with the title and the words under it, ${width} wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page);
+    await newChat(page);
+    const field = screen(page).getByRole("textbox", { name: "First message" });
+    await field.fill("Crop this");
+    await pastePhoto(page);
+    const thumb = screen(page).locator(".tray__item");
+    await expect(thumb).toHaveCount(1);
+    await shot(page, `new-chat-photo-${width}`);
+    /** Where its words begin, whatever its padding. */
+    const words = (of: Locator) =>
+      of.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return range.getBoundingClientRect().x;
+      });
+    const edges = { title: await words(screen(page).locator(".new-chat__type .pick__value")), field: await words(field), photo: (await thumb.boundingBox())!.x };
+    expect(Math.abs(edges.photo - edges.field), JSON.stringify(edges)).toBeLessThanOrEqual(1);
+    expect(Math.abs(edges.photo - edges.title), JSON.stringify(edges)).toBeLessThanOrEqual(1);
+  });
+}
 
 for (const width of [360, 390]) {
   test(`everything stays within a phone ${width} wide: Cancel, the title and Start, for an agent, a manager and one in a team`, async ({ page }) => {
