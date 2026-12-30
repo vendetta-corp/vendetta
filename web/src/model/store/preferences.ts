@@ -191,7 +191,12 @@ export class PreferencesSlice {
 
   /** Puts `text` after a chat's draft, and a composer showing that chat takes it at once. */
   putDraft(this: AppStore, text: string, topic?: string) {
-    this.setDraft(draftAfter(this.draft(topic), text), topic);
+    this.replaceDraft(draftAfter(this.draft(topic), text), topic);
+  }
+
+  /** Makes `text` a chat's draft, and a composer showing that chat takes it at once. */
+  replaceDraft(this: AppStore, text: string, topic?: string) {
+    this.setDraft(text, topic);
     this.draftPut = { key: chat.key(topic), n: (this.draftPut?.n ?? 0) + 1 };
     this.changed();
   }

@@ -4,11 +4,13 @@ use crate::state::{
     Paths, State, absolute, check_expected, conversation_started, find, heard, nonce,
 };
 use crate::sync::{Claimed, fires_here};
-use crate::{Agents, Cron, History, Outcome, RunOutcome, Schedule, parse_at, zone};
+use crate::{Agents, Cron, History, Outcome, Record, RunOutcome, Schedule, parse_at, zone};
 use anyhow::{Result, bail, ensure};
 use chrono::Utc;
 use serde_json::Value;
+use std::fs::File;
 use std::path::Path;
+use std::time::Instant;
 
 /// A dispatch that may have run: kept with a failed occurrence. It is not proof of delivery.
 #[derive(Debug)]
@@ -203,7 +205,7 @@ pub fn trigger(
             trigger: Some(trigger),
             now: Utc::now().timestamp(),
             expected: None,
-            evaluate_cron: true,
+            passes: None,
         },
     )?)?)
 }
@@ -213,7 +215,82 @@ pub(crate) struct DispatchOptions<'a> {
     pub(crate) trigger: Option<&'a Trigger>,
     pub(crate) now: i64,
     pub(crate) expected: Option<&'a Schedule>,
-    pub(crate) evaluate_cron: bool,
+    /// The scheduler's passes; without them, only `now`'s own cron minute counts.
+    pub(crate) passes: Option<&'a mut Passes>,
+}
+
+/// The scheduler's passes over the schedules, each taking the cron minutes
+/// that passed since the one before, while a run or another's lock held it.
+#[derive(Default)]
+pub(crate) struct Passes {
+    /// The last pass's minute, and when it began.
+    last: Option<(i64, Instant)>,
+    /// This pass takes the minutes after this one.
+    after: i64,
+    /// The records as the last pass left them.
+    known: Vec<Record>,
+    /// The state's lock, from [`Passes::begin`] to the pass.
+    lock: Option<File>,
+}
+
+impl Passes {
+    /// Begins a pass at `now`, `at` on a clock that stands still while the
+    /// computer sleeps: whether its minute is a new one. It looks back no
+    /// further than the scheduler ran, so neither a sleep nor a clock set
+    /// forward is caught up. `lock` is the state's, held since before `now`:
+    /// a change that got it first is then part of a pass no older than it.
+    pub(crate) fn begin(&mut self, lock: File, now: i64, at: Instant) -> bool {
+        self.lock = Some(lock);
+        let minute = now.div_euclid(60);
+        let last = self.last.replace((minute, at));
+        self.after = match last {
+            Some((last, began)) if last <= minute => {
+                let ran = at.saturating_duration_since(began).as_secs() / 60;
+                last.max(minute - 1 - i64::try_from(ran).unwrap_or(0))
+            }
+            _ => minute - 1,
+        };
+        last.is_none_or(|(last, _)| last != minute)
+    }
+
+    /// Whether the last pass already had `record` to run here at the same
+    /// times: one added, retimed, turned on or moved here since has missed nothing.
+    fn knew(&self, me: Option<&str>, record: &Record) -> bool {
+        self.known.iter().any(|known| {
+            known.schedule.id == record.schedule.id
+                && known.schedule.cron == record.schedule.cron
+                && known.schedule.timezone == record.schedule.timezone
+                && known.schedule.enabled
+                && known.target == record.target
+                && fires_here(me, known)
+        })
+    }
+}
+
+/// The newest minute up to `minute` that `record`'s `cron` is due and unclaimed
+/// at. Several missed ones are one run.
+fn due_minute(
+    record: &Record,
+    cron: &str,
+    minute: i64,
+    passes: Option<&Passes>,
+    me: Option<&str>,
+) -> Result<Option<i64>> {
+    let mut after = passes.map_or(minute - 1, |passes| passes.after);
+    if after < minute - 1 && !passes.is_some_and(|passes| passes.knew(me, record)) {
+        after = minute - 1;
+    }
+    after = after.max(record.created_minute);
+    if let Some(claimed) = record.last_claimed_minute {
+        after = after.max(claimed);
+    }
+    if after >= minute {
+        return Ok(None);
+    }
+    let (cron, zone) = (Cron::parse(cron)?, zone(&record.schedule)?);
+    Ok((after + 1..=minute)
+        .rev()
+        .find(|minute| cron.due(*minute, zone)))
 }
 
 pub(crate) fn execute(
@@ -236,7 +313,7 @@ pub(crate) fn execute_with(
         trigger,
         now,
         expected,
-        evaluate_cron,
+        mut passes,
     } = options;
     ensure!(
         trigger.is_none() || explicit.is_some(),
@@ -245,7 +322,10 @@ pub(crate) fn execute_with(
     let minute = now.div_euclid(60);
     // Keep the flock through dispatch and completion. Thus management, manual
     // runs, worker ticks and other CLI ticks share one serialization boundary.
-    let _lock = paths.lock("state.lock")?;
+    let _lock = match passes.as_mut().and_then(|passes| passes.lock.take()) {
+        Some(lock) => lock,
+        None => paths.lock("state.lock")?,
+    };
     let mut state = paths.state()?;
     check_expected(&state, expected)?;
     if let Some(id) = explicit {
@@ -272,15 +352,14 @@ pub(crate) fn execute_with(
             .at
             .as_ref()
             .is_some_and(|at| record.last_claimed_at.as_ref() == Some(at));
+        let mut due = None;
         let eligible = match explicit {
             Some(id) => record.schedule.id == id,
             None if !record.schedule.enabled || consumed => false,
             None => match (&record.schedule.cron, &record.schedule.at) {
                 (Some(cron), None) => {
-                    evaluate_cron
-                        && minute > record.created_minute
-                        && record.last_claimed_minute.is_none_or(|last| minute > last)
-                        && Cron::parse(cron)?.due(minute, zone(&record.schedule)?)
+                    due = due_minute(record, cron, minute, passes.as_deref(), me.as_deref())?;
+                    due.is_some()
                 }
                 (None, Some(at)) => parse_at(at)?.timestamp() <= now,
                 (None, None) => false,
@@ -334,10 +413,10 @@ pub(crate) fn execute_with(
             format!("{}:{}:{}", trigger.source, trigger.name, trigger.run)
         } else if let Some(at) = &schedule.at {
             format!("at:{at}")
-        } else if explicit.is_some() {
-            format!("manual:{}", nonce()?)
+        } else if let Some(due) = due {
+            format!("minute:{due}")
         } else {
-            format!("minute:{minute}")
+            format!("manual:{}", nonce()?)
         };
         let unclaimed = state.records[index].clone();
         let record = &mut state.records[index];
@@ -346,8 +425,8 @@ pub(crate) fn execute_with(
         if let Some(at) = &schedule.at {
             record.last_claimed_at = Some(at.clone());
             record.schedule.enabled = false;
-        } else if explicit.is_none() {
-            record.last_claimed_minute = Some(minute);
+        } else if due.is_some() {
+            record.last_claimed_minute = due;
         }
         let started_ms = Utc::now().timestamp_millis();
         record.recovery_needed = true;
@@ -360,7 +439,7 @@ pub(crate) fn execute_with(
         state.history.push(History {
             id: schedule.id.clone(),
             occurrence,
-            scheduled_minute: (schedule.cron.is_some() && explicit.is_none()).then_some(minute),
+            scheduled_minute: due,
             scheduled_at: schedule.at.clone(),
             started_ms,
             finished_ms: None,
@@ -451,6 +530,9 @@ pub(crate) fn execute_with(
         }
         paths.save("state.json", &state)?;
         outcomes.push(outcome(&schedule.id, status, None, None));
+    }
+    if let Some(passes) = passes {
+        passes.known = state.records;
     }
     Ok(outcomes)
 }

@@ -70,8 +70,9 @@ project, and why. From the command line, `vendetta agent create --place NAME`;
 computers [in turn](coordinator.md#auto).
 
 - **A checkout there:** the agent starts in the same folder of it: the main checkout, or with
-  none there, the worktree used last. The chooser's Folder starts there too; type a
-  worktree's folder, or give `--cwd`, to start in that worktree.
+  none there, the worktree used last. Of several clones, the one Vendetta knew first. The
+  chooser's Folder starts there too; type another clone's or a worktree's folder, or give
+  `--cwd`, to start in that one.
 - **No checkout:** Vendetta clones `origin` first. On this host it goes into
   `[sandboxes] checkouts`/NAME. For its own sandbox, Vendetta makes the project's sandbox,
   named after it, from `origin`, with git through your

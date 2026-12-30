@@ -2714,7 +2714,7 @@ Options:
 
 Run the scheduler in the foreground (for a service manager).
 
-One runs per state folder. An overdue one-time schedule runs once; missed cron minutes are not made up.
+One runs per state folder. An overdue one-time schedule runs once; cron minutes missed while no scheduler ran are not made up.
 
 ```text
 vendetta schedule run [OPTIONS]

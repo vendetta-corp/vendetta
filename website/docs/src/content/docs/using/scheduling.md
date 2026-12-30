@@ -1,7 +1,7 @@
 ---
 title: "Scheduling"
 description: "Vendetta can send a prompt on a cron schedule, once at a set time, or on demand, when you run it or a webhook does, without crontab or systemd timers."
-lastUpdated: 2026-12-29
+lastUpdated: 2026-12-30
 lead: false
 ---
 
@@ -74,7 +74,9 @@ vendetta schedule disable review   # also: enable, remove
   `tomorrow 9am`, `friday 18:00` (the next Friday; today's weekday is refused),
   `2026-12-03 14:30`. A time already past, or one a clock change skips or repeats,
   is refused. A one-time job missed while the worker was down runs once when it
-  returns. Missed cron minutes are not caught up.
+  returns. Cron minutes missed while the scheduler was down or the computer slept
+  are not caught up. Those that pass while it is busy with another run are run after
+  it, once for each schedule however many it missed.
 - `--on-demand` gives a schedule no time of its own: it runs with `run-now`, or when
   a [webhook](/using/webhooks/) calls it.
 

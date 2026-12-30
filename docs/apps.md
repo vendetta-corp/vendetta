@@ -218,7 +218,7 @@ arrived. OpenCode keeps what is queued when a turn is stopped or its terminal cl
 to it never reads Not delivered. A mark the worker forgets in a restart goes away; it never turns into Read.
 
 **Queue** (Ctrl+Enter on a keyboard) holds up to 50 messages for after the turn, each in a turn of its own;
-reorder, edit, or remove them. They wait on the agent's computer, over restarts too. Stopping the agent or a refused
+reorder, edit, or remove them. The words stay in the message box until Vendetta has them. Queued messages wait on the agent's computer, over restarts too. Stopping the agent or a refused
 message pauses the queue until you resume it. One marked Not confirmed may have reached the agent: Send again
 queues it once more. A chat someone shares with you has no queue; one of yours that you share has one, which only you see. A prompt the agent got elsewhere, from the Master, its
 terminal, or a schedule, shows in its chat too.
