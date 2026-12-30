@@ -9,6 +9,9 @@
 //!   worker that waits for the very same. Workers that come and go meanwhile
 //!   change that card in place, its buttons anew: a press decides for the
 //!   workers it named and no other.
+//! - A card whose workers are all out of reach is hidden in place: at once when
+//!   they are not linked, else as soon as a press finds it so. The same message
+//!   holds it again, silently and with new buttons, once one of them lists it.
 //! - A press decides once through `secret_decide`, the card forgotten before
 //!   the answer goes out; a save's press carries the vault the presser saw.
 //! - A request that ends anywhere settles its card, which drops the command.
@@ -56,7 +59,7 @@ pub(super) struct Secrets {
     read_ms: u64,
     /// Each open request as last read, by ID: what its card shows.
     open: HashMap<String, SecretRequest>,
-    retry_at: Option<Instant>,
+    pub(super) retry_at: Option<Instant>,
     /// A worker asked did not answer the last read, or a card may not have arrived:
     /// read again then, though nothing is reported. A change meanwhile is read at once, as is a worker linked again.
     again_at: Option<Instant>,
@@ -93,6 +96,9 @@ pub(super) struct SecretMenu {
     /// Binds the buttons to this card.
     token: String,
     expires_ms: u64,
+    /// Its message is hidden: no worker it is of can be reached.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    away: bool,
 }
 
 impl SecretMenu {
@@ -103,6 +109,14 @@ impl SecretMenu {
     /// Whether it shows `request`, or some of what that stands for.
     fn shows(&self, request: &SecretRequest) -> bool {
         ids(request).any(|id| self.ids().any(|own| own == id))
+    }
+
+    /// Those of its workers that did not answer.
+    fn silent<'a>(
+        &'a self,
+        answer: &'a contract::RequestsAnswer,
+    ) -> impl Iterator<Item = &'a contract::SilentWorker> {
+        self.ids().filter_map(|id| answer.silent(id))
     }
 }
 
@@ -157,6 +171,13 @@ impl Router {
         }
     }
 
+    /// A worker's link changed: a card of one that went is hidden.
+    pub(super) fn secret_workers_changed(&mut self) {
+        let elsewhere = |id: &String| vendetta_protocol::prompt_worker(id).is_some();
+        let mut cards = self.state.secret_cards.iter();
+        self.secrets.due |= cards.any(|card| !card.away && card.ids().any(elsewhere));
+    }
+
     /// Reads the open requests after the worker reports a change, or a card
     /// passes its expiry: shows a card for each new one, and settles each card
     /// whose request ended. A failed read is retried after a while, and so is one
@@ -205,10 +226,11 @@ impl Router {
                 .iter()
                 .find(|request| card.shows(request))
                 .filter(|request| shown.insert(&request.id));
-            if request.is_none()
-                && card.ids().any(|id| answer.silent(id).is_some())
-                && card.expires_ms > now
-            {
+            if request.is_none() && card.silent(&answer).next().is_some() && card.expires_ms > now {
+                // One asked in vain may only be slow: a press finds out.
+                if !card.away && card.silent(&answer).all(|silent| !silent.asked) {
+                    self.hide_secret(&card, &silent_names(&card, &answer));
+                }
                 continue;
             }
             if let Some(request) = request {
@@ -225,7 +247,7 @@ impl Router {
                     if let Some(transport) = self.effect_or_skip() {
                         let _ = transport.clear_keyboard(&card.destination, &card.message);
                     }
-                } else if !ids(request).eq(card.ids()) {
+                } else if card.away || !ids(request).eq(card.ids()) {
                     self.restate_secret(&card, request);
                 }
                 continue;
@@ -311,23 +333,66 @@ impl Router {
             .ok()
             .filter(|parts| parts.len() == 1)
             .and_then(|mut parts| parts.pop());
-        let edited = part.is_some_and(|part| {
-            self.effect_or_skip().is_some_and(|transport| {
-                transport
-                    .edit(&card.destination, &card.message, &part)
-                    .is_ok()
-            })
-        });
-        if !edited {
-            self.secrets.due = true;
-            self.secrets.retry_at = Some(Instant::now() + retry());
-            return;
-        }
-        let mut cards = self.state.secret_cards.iter_mut();
-        if let Some(kept) = cards.find(|kept| kept.token == card.token) {
+        let also = ids(request).skip(1).cloned().collect();
+        self.edit_secret(card, part, |kept| {
             kept.token = token;
             kept.request.clone_from(&request.id);
-            kept.also = ids(request).skip(1).cloned().collect();
+            kept.also = also;
+            kept.away = false;
+        });
+    }
+
+    /// Hides the card while `names`, its workers, can't be reached: the apps drop a
+    /// message without content, and count it nowhere; a chat service says why.
+    fn hide_secret(&mut self, card: &SecretMenu, names: &str) {
+        let Ok(token) = token() else {
+            return;
+        };
+        let part = if self.transport.capabilities().secret_cards {
+            Some(Rendered {
+                payload: json!({"text": ""}),
+            })
+        } else {
+            let mut text = StyledText::default();
+            text.push("A request from ");
+            text.push_code(names);
+            text.push(", which can't be reached now. It comes back here once it can.");
+            let parts = self.transport.render_styled(&text).ok();
+            parts.and_then(|mut parts| parts.pop())
+        };
+        self.edit_secret(card, part, |kept| {
+            // The buttons of before decide nothing.
+            kept.token = token;
+            kept.away = true;
+        });
+    }
+
+    /// Edits the card's message to `part`, and then the card. Tried again after a
+    /// while; a message that is gone takes its card along, so a new one can come.
+    fn edit_secret(
+        &mut self,
+        card: &SecretMenu,
+        part: Option<Rendered>,
+        change: impl FnOnce(&mut SecretMenu),
+    ) {
+        let edited = part.and_then(|part| {
+            let transport = self.effect_or_skip()?;
+            Some(transport.edit(&card.destination, &card.message, &part))
+        });
+        let mut cards = self.state.secret_cards.iter_mut();
+        match edited {
+            Some(Ok(())) => {
+                if let Some(kept) = cards.find(|kept| kept.token == card.token) {
+                    change(kept);
+                }
+            }
+            Some(Err(error)) if error.is::<crate::MessageGone>() => {
+                (self.state.secret_cards).retain(|kept| kept.token != card.token);
+            }
+            _ => {
+                self.secrets.due = true;
+                self.secrets.retry_at = Some(Instant::now() + retry());
+            }
         }
     }
 
@@ -369,6 +434,7 @@ impl Router {
             message,
             token,
             expires_ms: request.expires_ms,
+            away: false,
         });
         // In whichever chat an earlier card of it went.
         self.secrets_open(|id| id != request.id);
@@ -443,6 +509,20 @@ impl Router {
         }
     }
 
+    /// A press found the card's workers, `names`, out of reach: it is hidden, and read
+    /// again, as one that still answers brings it back.
+    fn found_away(&mut self, update: &Incoming, card: &SecretMenu, names: &str) -> Result<()> {
+        self.callback_refusal(
+            update,
+            &format!(
+                "{names} can't be reached now. Nothing was decided; the request comes back once it can."
+            ),
+        );
+        self.hide_secret(card, names);
+        self.secrets.due = true;
+        self.save()
+    }
+
     /// The owner's press on a card: answers its request once, with the vault
     /// the owner saw picked for a save.
     pub(super) fn secret_callback(&mut self, update: &Incoming) -> Result<()> {
@@ -484,7 +564,7 @@ impl Router {
         let only = card.also.is_empty().then_some(&*card.request);
         let request = match self.read_secret_requests(only) {
             Read::Requests(answer) => {
-                let silent = card.ids().any(|id| answer.silent(id).is_some());
+                let silent = silent_names(&card, &answer);
                 let open = (answer.requests.iter())
                     .find(|request| card.shows(request))
                     .map(|request| only_shown(request.clone(), &card))
@@ -493,9 +573,8 @@ impl Router {
                         let absent = absent(&card, &request, kept, &answer);
                         (request, absent)
                     });
-                if open.is_none() && card.expires_ms > now_ms() && silent {
-                    self.callback_refusal(update, AWAY);
-                    return Ok(());
+                if open.is_none() && card.expires_ms > now_ms() && !silent.is_empty() {
+                    return self.found_away(update, &card, &silent);
                 }
                 open
             }
@@ -586,6 +665,10 @@ impl Router {
         // Another worker may have taken a minute over it.
         self.beat();
         // Refused before it left: the request is as open as it was.
+        if answer.as_ref().err().is_some_and(unreachable) {
+            self.state.secret_cards.push(card.clone());
+            return self.found_away(update, &card, &runs_on(&request));
+        }
         if let Some(why) = answer.as_ref().err().and_then(unsent) {
             self.state.secret_cards.push(card);
             self.save()?;
@@ -643,6 +726,34 @@ impl Router {
         }
         Ok(())
     }
+}
+
+/// `names`, for a sentence of at most 200 characters, as Telegram's answer to a press.
+fn joined(names: &[String]) -> String {
+    shown(&vendetta_kit::secret_card::computers(names), MAX_NAME)
+}
+
+/// The names of `card`'s workers that did not answer; empty when each did.
+fn silent_names(card: &SecretMenu, answer: &contract::RequestsAnswer) -> String {
+    let names: Vec<String> = (card.silent(answer))
+        .map(|silent| shown(&silent.name, MAX_NAME))
+        .collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    joined(&names)
+}
+
+/// The workers `request` waits on, by name.
+fn runs_on(request: &SecretRequest) -> String {
+    let names = match &request.requester {
+        Actor::Agent(agent) => agent.worker.iter().cloned().collect(),
+        _ => computers(request),
+    };
+    if names.is_empty() {
+        return "Its computer".into();
+    }
+    joined(&names)
 }
 
 /// `request` for the workers `card` named alone: one that came since the owner
@@ -704,15 +815,15 @@ fn computers(request: &SecretRequest) -> Vec<String> {
     names.iter().map(|name| shown(name, MAX_NAME)).collect()
 }
 
-const AWAY: &str =
-    "The agent's worker cannot be reached now. Nothing was decided; try again once it is back.";
+/// Whether a decision failed as its worker could not be reached, before it was sent.
+fn unreachable(error: &anyhow::Error) -> bool {
+    let mut causes = error.chain().map(ToString::to_string);
+    causes.any(|cause| cause.starts_with("worker_unreachable: "))
+}
 
 /// What to say of a decision that failed before anything was sent, when it did.
 fn unsent(error: &anyhow::Error) -> Option<String> {
     error.chain().map(ToString::to_string).find_map(|cause| {
-        if cause.starts_with("worker_unreachable: ") {
-            return Some(AWAY.to_owned());
-        }
         (ErrorCode::of(&cause) == Some(ErrorCode::Unsealed)).then(|| {
             let (_, why) = cause.split_once(": ").unwrap_or_default();
             // Telegram's answer to a press is 200 characters at most.

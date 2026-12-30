@@ -534,6 +534,53 @@ fn a_lost_secret_card_of_a_silent_computer_is_not_read_for_each_tick() {
     assert_eq!(told(&harness, text), (1, 1));
 }
 
+/// In a chat service the card's message says that its computer is away, without
+/// buttons, and is the card again once that is back.
+#[test]
+fn a_secret_card_of_an_unlinked_computer_says_so_and_comes_back() {
+    const WORKER: &str = "00112233aabbccdd";
+    for telegram in [true, false] {
+        let ((_directory, harness, mut router), text) = asks("secret", telegram);
+        let id = vendetta_protocol::worker_prompt(WORKER, "r-0011223344556677");
+        open_secret(&harness, &mut router, &id);
+        router.tick().unwrap();
+        let old = (button(&harness, "Deny"), newest(&harness));
+        let sent = told(&harness, text);
+        let requests = std::mem::take(&mut harness.lock().secret_requests);
+        {
+            let mut h = harness.lock();
+            h.secrets_unanswered = vec![WORKER.into()];
+            h.secrets_unlinked = true;
+            h.edits.clear();
+        }
+        router.secret_workers_changed();
+        // The service refuses at first: tried again.
+        harness.lock().fail_edit_only = true;
+        router.tick().unwrap();
+        harness.lock().fail_edit_only = false;
+        router.secrets.retry_at = None;
+        router.tick().unwrap();
+        let (_, message, away) = harness.lock().edits.last().unwrap().clone();
+        assert_eq!(message, old.1);
+        assert!(away.to_string().contains("can't be reached now"), "{away}");
+        assert!(away.get("reply_markup").is_none());
+        press(&harness, &mut router, 1, &old.0, &old.1);
+        assert_eq!(last_answer(&harness), OLDER);
+
+        harness.lock().secrets_unanswered.clear();
+        harness.lock().secret_requests = requests;
+        router.secrets.due = true;
+        router.tick().unwrap();
+        let (_, message, back) = harness.lock().edits.last().unwrap().clone();
+        assert_eq!(message, old.1);
+        assert!(back.to_string().contains(text), "{back}");
+        assert!(back.get("reply_markup").is_some());
+        assert!(!back.to_string().contains(&old.0));
+        assert_eq!(told(&harness, text), sent, "not sent a second time");
+        assert!(decisions(&harness).is_empty());
+    }
+}
+
 /// Lost in one chat and confirmed in another, it waits in neither.
 #[test]
 fn a_secret_card_confirmed_in_another_chat_is_not_waited_for() {
