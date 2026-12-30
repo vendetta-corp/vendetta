@@ -246,9 +246,9 @@ fn marks_name_media_of_the_message_they_reply_to() {
 fn an_image_the_store_cannot_keep_is_said_not_failed() {
     let (directory, hub, mut app) = hub();
     let destination = topic(&mut app);
-    let index = directory.path().join("media/index.json");
-    fs::remove_file(&index).unwrap();
-    fs::create_dir(&index).unwrap();
+    let media = directory.path().join("media");
+    fs::remove_dir_all(&media).unwrap();
+    fs::write(&media, b"no folder").unwrap();
     let mut bytes = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut bytes, 2, 2);

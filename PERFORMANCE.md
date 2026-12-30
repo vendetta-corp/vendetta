@@ -83,6 +83,10 @@ A save rewrites what changed, not the whole store, and skips the write when noth
   two minutes of a real chat (4.5 answers a second together): 1.0 → 3.3 writes a second, 58 → 150 KB
   a second to its journal, its thread 0.13 → 0.3% of a core. At eight times that pace 9.5 writes a
   second and 0.8%: it rests nine times as long as it worked, and what came meanwhile goes in one.
+- The app's media index names some 10,000 files at 2 GiB. A change adds its own line to a file beside it
+  (`plugins/app/src/media_store/changes.rs`), and the index is written whole once those lines outgrow it: at
+  10,000 files 4.9 MB → a few hundred bytes a change. A reply's files are found by its name (`Rows`), not by
+  reading the list: 300 lookups 484 → 0.1 ms (a Mac, optimized), and a page of a chat makes that many.
 - The iPhone saved its chats once events paused for 0.8 s: never while agents worked. It saves them 60 s after
   the first change at the latest (`AppModel.saveLimit`), only the chats that changed, off the main thread; the
   server sends again what was not saved. 12 agents at work, 100 chats of 400 messages (simulator, optimized):
