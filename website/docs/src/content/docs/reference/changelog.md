@@ -9,8 +9,22 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- See an agent's background jobs, and open one for its command and latest output, on the web, the iPhone and in the terminal app.
+- The coordinator's computer can run every plugin: name it in `coordinator.toml`, and that computer's worker is joined and started by itself.
+- No agent starts on the coordinator's computer unless `[coordinator] agents = true` is set: set it if you run agents there today.
+- `vendetta coordinator worker` and `vendetta coordinator setup --no-worker` are gone.
+- Starting an agent with a photo works again after other files were sent to a chat on the same computer.
+- Logins on `auto`: the menu says when neither the coordinator nor the computer has a login, new agents choose rightly just after a restart, and Google logins fall back too.
+- A changed master harness or login reaches the coordinator at once.
+- Switching an agent between headless and a terminal says where it goes on, and a switch that fails leaves the chat as it was.
+- Headless agents close as idle after a failed wake-up, keep a cleared title cleared, and show no outdated context use while compacting.
+- A wrapper script works as Claude's command for headless agents.
+- Deleting `vendetta.toml` ends its workflows without a restart.
+- A half-written link or code block in a reply can't be pressed or copied.
+- In the terminal app, Enter on an agent opens its chat ready to write, also with the preview off.
+- Web: an update that can't be read no longer stops the ones after it, and shows one message instead of one each.
+- OpenCode: a failed turn shown in two terminals leaves one failure note, not two.
 - A Claude Code chat can go on at another of your computers, also while its agent runs: pick the computer under Details → Host in the apps, or run `vendetta agent move KEY COMPUTER`. A busy one moves when its turn ends, or at once with "Move now". Its name, team, schedules, model and effort go along, and its links open it there.
-- The coordinator's computer can run every plugin: set it in `coordinator.toml`. `vendetta coordinator worker` gives a coordinator that has none its own worker.
 - A plugin's buttons, pages and voice work in the apps whichever of your computers runs it. When that computer is off, they say so by name.
 - Replies flow smoothly while they are written, on the web and the iPhone.
 - The Telegram group's plugin no longer ends right after its start when several computers share a coordinator, and dictation and the voice assistant see the agents of all of them.
