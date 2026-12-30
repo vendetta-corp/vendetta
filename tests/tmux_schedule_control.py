@@ -176,8 +176,8 @@ def main():
             assert call('run_schedule', {'id': config['id']}) == [{'id': config['id'], 'status': 'blocked_uncertain'}]
             assert call('schedule_history') == history
 
-            # Seed a crash claim in owned state. Target edits must not release the old
-            # conversation's cross-schedule recovery block; cron/prompt edits preserve it.
+            # Seed a crash claim in owned state. Target edits must not release its
+            # recovery block; cron/prompt edits preserve it.
             state = json.loads(state_file.read_text())
             state['records'][0]['last_claimed_minute'] = int(time.time() // 60) - 1
             state['records'][0]['last_outcome']['status'] = 'uncertain'
@@ -193,9 +193,11 @@ def main():
                 unchanged_on_error('update_schedule', {**config, **changes})
             peer = {**config, 'id': 'same-conversation'}
             call('create_schedule', peer)
-            assert call('run_schedule', {'id': peer['id']}) == [
-                {'id': peer['id'], 'status': 'blocked_uncertain'}]
+            # Another schedule of that conversation runs all the same: here to its own failure.
+            assert call('run_schedule', {'id': peer['id']}) == [{'id': peer['id'], 'status': 'failed'}]
+            assert len(call('schedule_history', {'id': peer['id']})) == 1
             call('delete_schedule', {'id': peer['id']})
+            atomic_state(state_file, state)  # without the peer's run
             config = {**config, 'prompt': 'Edited while recovery remains blocked'}
             call('update_schedule', config)
             assert {key: value for key, value in record().items() if key != 'schedule'} == {

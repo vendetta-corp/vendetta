@@ -120,6 +120,8 @@ agent, then run:
 vendetta schedule enable ID --acknowledge-uncertain
 ```
 
+Other schedules for the same conversation keep running meanwhile.
+
 History keeps the latest 1,000 runs. A successful run means the prompt was
 submitted, not that the task is done: one for a busy Claude Code chat waits there, in
 order with your own messages. A run due while the worker restarts waits up to a
