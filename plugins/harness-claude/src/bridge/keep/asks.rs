@@ -8,12 +8,15 @@ use super::turns::plain;
 use super::{Desk, Talk, answer};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
+use std::fs::OpenOptions;
+use std::io::{ErrorKind, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::time::Instant;
 use vendetta_harness::edits::key_of;
 use vendetta_harness::native::Approval;
-use vendetta_keeper::MAX_APPROVALS_BYTES;
 use vendetta_keeper::asks::{approval, argument, one_line};
 use vendetta_keeper::wire::{Settlement, fitting};
+use vendetta_keeper::{MAX_APPROVALS_BYTES, nonce};
 use vendetta_protocol::Answer;
 use vendetta_protocol::prompt_lines::{ends_planning, plan_command};
 use vendetta_protocol::relayed::MAX_PLAN_BYTES;
@@ -318,9 +321,7 @@ impl Asked {
                 } else if let Some((offered, says)) = always(request) {
                     (shown.always, rules) = (Some(says), offered);
                 }
-                let bytes = shown.plan.as_ref().and_then(|plan| serde_json::to_vec(plan).ok());
-                let long = bytes.is_some_and(|bytes| bytes.len() > MAX_PLAN_BYTES);
-                if tool == "ExitPlanMode" && (shown.plan.is_none() || long) {
+                if tool == "ExitPlanMode" && shown.plan.is_none() {
                     Err(LONG_PLAN.to_owned())
                 } else if shown.validate().is_err() {
                     Err(UNSHOWN.to_owned())
@@ -389,18 +390,27 @@ impl Asked {
         let Some(at) = at else {
             return desk.refuse("That permission dialog is no longer open.");
         };
+        let allowed = command["allow"] == true;
+        if allowed && self.asks_again(desk, at) {
+            return;
+        }
         let open = self.open.remove(at);
         let Asks::Call(shown, mut input, rules) = open.asks else {
             return;
         };
-        let allowed = command["allow"] == true;
         let words = command["words"].as_str().map(str::trim).unwrap_or_default();
         let answer = if allowed {
-            // The commands a plan asks to run unasked are not on its card, so not approved.
-            if shown.plan.is_some()
-                && let Some(input) = input.as_object_mut()
-            {
+            if let (Some(approved), Some(input)) = (&shown.plan, input.as_object_mut()) {
+                // The commands it asks to run unasked are not on its card, so not approved.
                 input.remove("allowedPrompts");
+                // Claude goes on with the text given here only where it is not the one it asked
+                // with; else it reads the plan's file again.
+                let end = if input["plan"] == **approved {
+                    "\n"
+                } else {
+                    ""
+                };
+                input.insert("plan".into(), json!(format!("{approved}{end}")));
             }
             let mut answer = json!({"behavior": "allow", "updatedInput": input});
             if command["always"] == true {
@@ -426,6 +436,64 @@ impl Asked {
         desk.host.finish(Settlement::Accepted, None, None);
         self.show(desk);
     }
+
+    /// Whether the plan open `at` is in its file as another one than its card shows, and not
+    /// approved so: the owner is asked about that one instead.
+    fn asks_again(&mut self, desk: &mut Desk, at: usize) -> bool {
+        let Asks::Call(shown, input, _) = &mut self.open[at].asks else {
+            return false;
+        };
+        let written = match &shown.plan {
+            Some(_) => json!(input["planFilePath"].as_str().and_then(written)),
+            None => return false,
+        };
+        if written.is_null() || shown.plan.as_ref() == Some(&argument(&written)) {
+            return false;
+        }
+        shown.plan = showable(&written);
+        match nonce() {
+            Ok(id) if shown.plan.is_some() => shown.id = id,
+            _ => {
+                let open = self.open.remove(at);
+                desk.reply(
+                    &open.request,
+                    json!({"behavior": "deny", "message": LONG_PLAN}),
+                );
+            }
+        }
+        desk.refuse("The plan was changed since. Nothing was approved.");
+        self.show(desk);
+        true
+    }
+}
+
+/// What the plan's file at `path` has now, empty where that can't be read; none without a file.
+fn written(path: &str) -> Option<String> {
+    let opened = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path);
+    let file = match opened {
+        Err(error) if error.kind() == ErrorKind::NotFound => return None,
+        opened => opened.ok(),
+    };
+    let mut bytes = Vec::new();
+    if let Some(file) = file.filter(|file| file.metadata().is_ok_and(|about| about.is_file())) {
+        // Line ends may be shown shorter: more than this is too long either way.
+        let most = 2 * MAX_PLAN_BYTES as u64 + 1;
+        if file.take(most).read_to_end(&mut bytes).is_err() {
+            bytes.clear();
+        }
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// A plan as its card shows it; none where it is empty or too long for one.
+fn showable(plan: &Value) -> Option<String> {
+    plan.as_str().filter(|plan| !plan.trim().is_empty())?;
+    let shown = argument(plan);
+    let bytes = serde_json::to_vec(&shown).ok()?;
+    (bytes.len() <= MAX_PLAN_BYTES).then_some(shown)
 }
 
 /// `shown` as the plan Claude asks to go on with, whole.
@@ -434,10 +502,7 @@ fn plan(shown: Approval, input: &Value) -> Approval {
         input: BTreeMap::new(),
         full: BTreeMap::new(),
         whole: false,
-        plan: input["plan"]
-            .as_str()
-            .filter(|plan| !plan.trim().is_empty())
-            .map(|_| argument(&input["plan"])),
+        plan: showable(&input["plan"]),
         ..shown
     }
 }
