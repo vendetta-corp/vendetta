@@ -2221,10 +2221,14 @@ fn two_chats_refused_for_good_at_once_stop_retrying() {
             {"folder": "/tmp/p", "id": "two", "provider": CARRIED, "cwd": "/tmp/p", "conversation_key": key2, "spec": {}}
         ]
     });
-    // Put there whole: a worker that reads it before its mode is set keeps that refusal.
-    desk.a.0.run(|| {
+    // Put there whole, and held: no such project is trusted, so `a` would soon take them for undeclared.
+    let _held = desk.a.0.run(|| {
         let folder = vendetta_agents::agents::bindings::directory();
+        let lock = vendetta_protocol_rt::open_state_file(&folder, "project-agents.lock", true);
+        let lock = lock.unwrap();
+        lock.lock().unwrap();
         vendetta_agents::agents::bindings::save(&folder, "project-agents.json", &declared).unwrap();
+        lock
     });
 
     a1.set("idle", json!([]));
