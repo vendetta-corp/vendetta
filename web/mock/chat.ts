@@ -399,7 +399,7 @@ export function handleFetch(ws: any, frame: J) {
 
 export function handleQueue(ws: any, frame: J) {
   const topic = frame.topic;
-  if (frame.action === "add" && topics[topic]?.start) return out(ws, JSON.stringify({ type: "queue_result", request: frame.request, ok: false, message: "The chat is still starting. Queue the message once its agent works." }));
+  if (frame.action === "add" && topics[topic]?.start) return out(ws, JSON.stringify({ type: "error", code: "request", request: "queue", id: frame.request, message: "The chat is still starting. Queue the message once its agent works." }));
   const q = (queues[topic] ??= { items: [], paused: false });
   let added: string | null = null;
   switch (frame.action) {
