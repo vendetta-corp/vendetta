@@ -101,6 +101,7 @@ extension ChatState {
         if voiceMaxSeconds != voice { voiceMaxSeconds = voice }
         if admin != s.admin { admin = s.admin }
         if restartHeadless != s.restartHeadless { restartHeadless = s.restartHeadless }
+        if restartLogin != s.restartLogin { restartLogin = s.restartLogin }
         if awaitingCopies != Int(s.awaitingCopies) { awaitingCopies = Int(s.awaitingCopies) }
         for topic in report.topics {
             topics[topic.id] = Topic(kit: topic)

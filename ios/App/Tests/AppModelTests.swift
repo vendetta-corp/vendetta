@@ -6151,6 +6151,44 @@ extension AppModelTests {
         XCTAssertTrue(newEffort)
     }
 
+    /// An agent's details list the logins it can go on with; another restarts it, asking first while it works.
+    func testAnotherLoginRestartsTheAgent() async throws {
+        let own: JSON = [["provider": "claude", "source": "own"]]
+        MockSocket.createdLogins = ["t-checklist": own, "t-running": own]
+        addTeardownBlock { @MainActor in
+            MockSocket.createdLogins = [:]
+            MockSocket.restarted = [:]
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        await model.refreshLaunchOptions()
+        func logins(_ id: String) async -> AgentLogins {
+            let reader = AgentInfoReader(topic: id)
+            await reader.read(model, asked: false)
+            return AgentLogins(.init(model, model.state.topics[id], reader.info))
+        }
+        let before = await logins("t-checklist")
+        XCTAssertEqual(before.entries.map(\.source), ["own", "coordinator"])
+        XCTAssertEqual(before.current?.source, "own")
+        XCTAssertFalse(before.note.isEmpty)
+        let coordinator = try XCTUnwrap(before.entries.last)
+        let asks = await model.restart(topic: "t-checklist", login: coordinator)
+        XCTAssertFalse(asks)
+        XCTAssertEqual(model.toast?.text.hasSuffix(" goes on with \(coordinator.label)"), true, model.toast?.text ?? "")
+        let after = await logins("t-checklist")
+        XCTAssertEqual(after.current?.source, "coordinator")
+        // Working, it is asked about first, and nothing changed.
+        let busy = await model.restart(topic: "t-running", login: coordinator)
+        XCTAssertTrue(busy)
+        XCTAssertEqual(MockSocket.createdLogins["t-running"], own)
+        XCTAssertTrue(restartQuestion(name: "Docs", headless: nil, login: coordinator.label).contains(coordinator.label))
+        // A server that takes none shows it in words.
+        var asked = AgentLogins.Asked(model, model.state.topics["t-checklist"], AgentInfoReader(topic: "t-checklist").info)
+        asked.restartLogin = false
+        XCTAssertTrue(AgentLogins(asked).entries.isEmpty)
+    }
+
     /// The info sheet's read out as the choice changes may be from before it: another follows, never joined to that one.
     func testAChoiceChangedDuringTheInfoSheetsReadIsReadAgain() async throws {
         let model = model()
