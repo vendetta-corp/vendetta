@@ -177,3 +177,60 @@ fn the_masters_worker_takes_the_app_back_once_nothing_is_under_way() {
     ends(&app);
     assert_eq!(by(&connect(&socket)), "masters");
 }
+
+/// Linked and heard, but leaving a hello unanswered or ending its channel, the Master's worker
+/// is no better than the one the app is on: its connections stay until that worker takes them.
+#[test]
+fn a_masters_worker_that_takes_no_hello_leaves_the_app_where_it_is() {
+    timers(&[
+        ("RELAY_HELLO", "200"),
+        ("RELAY_BACK", "50"),
+        ("COORDINATOR_POLL", "50"),
+        ("ADOPT_DEVICES", "0"),
+    ]);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = super::served::bridged(scratch.path(), "app");
+    let answers = |name: &'static str| -> Answer {
+        Arc::new(move |method, _| match method {
+            "teams" => Ok(json!({"by": name})),
+            "list_agents" => Ok(json!({"agents": []})),
+            _ => bail!("{name} serves no {method}"),
+        })
+    };
+    let masters = StandIn::join(&coordinator, "masters");
+    let other = StandIn::join(&coordinator, "other");
+    let _other = other.link(&coordinator, answers("other"));
+    let by = |app: &Client| app.call("teams", json!({})).unwrap()["by"].clone();
+    let app = connect(&socket);
+    assert_eq!(by(&app), "other");
+    masters.channels.lock().unwrap().0 = Channels::Leaves;
+    let link = masters.link(&coordinator, answers("masters"));
+    for does in [Channels::Leaves, Channels::Ends] {
+        let before = {
+            let mut channels = masters.channels.lock().unwrap();
+            channels.0 = does;
+            channels.1
+        };
+        // Asked again and again, each time it is heard once more, and never left for.
+        wait(
+            || "the Master's worker is asked".into(),
+            || {
+                link.tells();
+                assert!(!app.closed());
+                (masters.channels.lock().unwrap().1 >= before + 2).then_some(())
+            },
+        );
+        link.tells();
+        let _ = app.next_event(Duration::from_millis(500));
+        assert!(!app.closed());
+    }
+    masters.channels.lock().unwrap().0 = Channels::Serves;
+    wait(
+        || "the app leaves".into(),
+        || {
+            link.tells();
+            app.closed().then_some(())
+        },
+    );
+    assert_eq!(by(&connect(&socket)), "masters");
+}

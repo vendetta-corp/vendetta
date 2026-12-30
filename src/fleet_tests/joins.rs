@@ -141,6 +141,7 @@ fn a_run_that_is_gone_does_not_come_back_with_its_code() {
             token: joined.token,
             name: name.into(),
             instance,
+            channels: Default::default(),
             _dir: dir,
         };
         (code, run)

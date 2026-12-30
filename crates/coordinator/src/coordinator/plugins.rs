@@ -29,7 +29,7 @@ use super::{Line, Own, serve::Coordinator};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     io::{BufReader, Write},
     os::unix::net::UnixStream,
     path::PathBuf,
@@ -669,8 +669,8 @@ pub(super) struct UnderWay(Mutex<Doing>);
 
 #[derive(Default)]
 struct Doing {
-    /// The requests read and not answered yet, by id.
-    requests: HashSet<u64>,
+    /// The requests read and not answered yet, by id, with the service call one takes.
+    requests: HashMap<u64, Option<u64>>,
     /// The service calls the app took and has not answered, and when it did.
     calls: HashMap<u64, Instant>,
     /// When the last request came or was answered.
@@ -690,22 +690,26 @@ impl UnderWay {
         if doing.left {
             return false;
         }
-        doing.requests.insert(id);
+        let call = params["call"].as_u64();
+        let takes = call.filter(|_| method == "service_take");
+        doing.requests.insert(id, takes);
         doing.last = Some(Instant::now());
-        if let Some(call) = params["call"].as_u64() {
-            match method {
-                "service_take" => drop(doing.calls.insert(call, Instant::now())),
-                "service_reply" => drop(doing.calls.remove(&call)),
-                _ => {}
-            }
+        match call {
+            Some(call) if takes.is_some() => drop(doing.calls.insert(call, Instant::now())),
+            Some(call) if method == "service_reply" => drop(doing.calls.remove(&call)),
+            _ => {}
         }
         true
     }
 
-    /// Request `id`'s answer was written.
-    pub(super) fn done(&self, id: u64) {
+    /// Request `id`'s answer was written, one that says it was `carried_out` or not.
+    pub(super) fn done(&self, id: u64, carried_out: bool) {
         let mut doing = self.lock();
-        doing.requests.remove(&id);
+        if let Some(Some(call)) = doing.requests.remove(&id)
+            && !carried_out
+        {
+            doing.calls.remove(&call);
+        }
         doing.last = Some(Instant::now());
     }
 }
@@ -735,6 +739,8 @@ const BUSY_PAUSES: u32 = 30;
 /// One connection's channel to the rest's worker.
 struct Held {
     channel: UnixStream,
+    /// What the app said hello with.
+    hello: Value,
     under_way: Arc<UnderWay>,
 }
 
@@ -748,6 +754,9 @@ pub struct Relay {
     connections: u64,
     /// The Master's worker's link that takes them back, and since when it could.
     back: Option<(Arc<super::link::Link>, Instant)>,
+    /// Whether that worker is being asked now, and when it last was.
+    trying: bool,
+    tried: Option<Tried>,
     /// The app's voice call, which ends with its connection, and until when it may last.
     voice: Option<(String, Instant)>,
 }
@@ -781,6 +790,7 @@ impl Relay {
         worker: &str,
         link: &Arc<super::link::Link>,
         channel: &UnixStream,
+        hello: &Value,
         under_way: &Arc<UnderWay>,
     ) -> Result<u64> {
         let channel = channel.try_clone()?;
@@ -795,6 +805,7 @@ impl Relay {
         self.connections += 1;
         let held = Held {
             channel,
+            hello: hello.clone(),
             under_way: under_way.clone(),
         };
         self.channels.insert(self.connections, held);
@@ -808,48 +819,81 @@ impl Relay {
         }
     }
 
-    /// Ends its connections once `master`, the Master's worker's link, can take
-    /// them back: all together, and only while none has anything under way, so
-    /// nothing is cut off, asked twice or left unknown. A link that just came is
-    /// left a round, as it may flap.
-    fn go_back(&mut self, master: Option<Arc<super::link::Link>>) {
-        let elsewhere = |link: &Arc<_>| {
+    /// Whether `master`, the Master's worker's link, may take its connections back now:
+    /// none has anything under way, so nothing is cut off, asked twice or left
+    /// unknown. A link that just came is left a round, as it may flap.
+    fn may_go_back(&mut self, master: Option<&Arc<super::link::Link>>) -> bool {
+        let elsewhere = |link: &&Arc<_>| {
             self.on
                 .as_ref()
                 .is_some_and(|(_, on)| !Arc::ptr_eq(on, link))
         };
         let Some(master) = master.filter(elsewhere) else {
             self.back = None;
-            return;
+            return false;
         };
-        let since = match &self.back {
-            Some((link, since)) if Arc::ptr_eq(link, &master) => *since,
-            _ => {
-                self.back = Some((master, Instant::now()));
-                return;
-            }
-        };
-        if (self.voice.as_ref()).is_some_and(|(_, until)| Instant::now() < *until) {
-            return;
+        if !(self.back.as_ref()).is_some_and(|(link, _)| Arc::ptr_eq(link, master)) {
+            self.back = Some((master.clone(), Instant::now()));
+            return false;
         }
+        let talks = (self.voice.as_ref()).is_some_and(|(_, until)| Instant::now() < *until);
+        !talks && self.when_quiet(|_| ())
+    }
+
+    /// Does `with` what each connection has under way, if that is nothing.
+    fn when_quiet(&self, with: impl Fn(&mut Doing)) -> bool {
         let pause = relay_back_pause();
-        let pause = match since.elapsed() < pause * BUSY_PAUSES {
+        let since = self.back.as_ref().map(|(_, since)| since.elapsed());
+        let pause = match since.unwrap_or_default() < pause * BUSY_PAUSES {
             true => pause,
             false => Duration::ZERO,
         };
         let mut doing: Vec<_> = (self.channels.values())
             .map(|held| held.under_way.lock())
             .collect();
-        if !doing.iter_mut().all(|doing| doing.quiet(pause)) {
-            return;
+        let quiet = doing.iter_mut().all(|doing| doing.quiet(pause));
+        if quiet {
+            doing.iter_mut().for_each(|doing| with(doing));
         }
-        for doing in &mut doing {
-            doing.left = true;
+        quiet
+    }
+
+    /// Ends its connections, all together, unless something came under way.
+    fn leave(&mut self) -> bool {
+        let left = self.when_quiet(|doing| doing.left = true);
+        if left {
+            self.shut();
+            self.on = None;
+            self.back = None;
         }
-        drop(doing);
-        self.shut();
-        self.on = None;
-        self.back = None;
+        left
+    }
+}
+
+/// When a relay last tried to go back, and how long it waits before the next try:
+/// longer each time, so a worker that is linked but slow, or that comes and goes,
+/// does not have the app connect anew over and over.
+#[derive(Clone, Copy)]
+struct Tried {
+    at: Instant,
+    wait: Duration,
+}
+
+impl Tried {
+    /// The longest wait, in pauses; tries are forgotten after twice that.
+    const MOST: u32 = 300;
+
+    /// The try after `before`, or none while it is too soon.
+    fn next(before: Option<Self>, pause: Duration) -> Option<Self> {
+        let wait = match before {
+            Some(before) if before.at.elapsed() < before.wait => return None,
+            Some(before) if before.at.elapsed() < pause * Self::MOST * 2 => {
+                (before.wait * 2).min(pause * Self::MOST)
+            }
+            _ => pause,
+        };
+        let at = Instant::now();
+        Some(Self { at, wait })
     }
 }
 
@@ -859,18 +903,58 @@ fn relay(coordinator: &Coordinator, plugin: &str) -> Arc<Mutex<Relay>> {
     relays.entry(plugin.to_owned()).or_default().clone()
 }
 
+/// The Master's worker's link, when it would take a plugin's next connection.
+fn masters(coordinator: &Coordinator) -> Option<Arc<super::link::Link>> {
+    let master = coordinator.master.resolve(&coordinator.registry)?;
+    let (id, link) = pick(coordinator)?;
+    (id == master.id && !link.hangs()).then_some(link)
+}
+
 /// Has the rest go back to the Master's worker where another took it while that
-/// one was away.
-pub(super) fn go_back(coordinator: &Coordinator) {
-    let relays: Vec<_> = (coordinator.relays.lock().unwrap().values())
-        .cloned()
+/// one was away, once it answers a hello as the app's.
+pub(super) fn go_back(coordinator: &Arc<Coordinator>) {
+    let relays: Vec<_> = (coordinator.relays.lock().unwrap().iter())
+        .map(|(plugin, relay)| (plugin.clone(), relay.clone()))
         .collect();
-    for relay in relays {
-        let mut relay = relay.lock().unwrap();
-        let master = coordinator.master.resolve(&coordinator.registry);
-        let first = pick(coordinator)
-            .filter(|(id, link)| master.is_some_and(|master| master.id == *id) && !link.hangs());
-        relay.go_back(first.map(|(_, link)| link));
+    for (plugin, relay) in relays {
+        let mut held = relay.lock().unwrap();
+        let master = masters(coordinator);
+        if !held.may_go_back(master.as_ref()) || held.trying {
+            continue;
+        }
+        let hello = held.channels.values().next().map(|held| held.hello.clone());
+        let before = held.tried;
+        let (Some(link), Some(hello), Some(tried)) =
+            (master, hello, Tried::next(before, relay_back_pause()))
+        else {
+            continue;
+        };
+        (held.trying, held.tried) = (true, Some(tried));
+        drop(held);
+        let (trying, coordinator) = (relay.clone(), coordinator.clone());
+        let spawned = vendetta_instance::Builder::new()
+            .name("coordinator app goes back".into())
+            .spawn(move || {
+                let answers = match relayed(&coordinator, &plugin, &hello, &link) {
+                    Ok(Hello::Taken(channel, _)) => {
+                        let _ = channel.shutdown(std::net::Shutdown::Both);
+                        true
+                    }
+                    _ => false,
+                };
+                let mut relay = trying.lock().unwrap();
+                relay.trying = false;
+                let at = Instant::now();
+                relay.tried = Some(Tried { at, ..tried });
+                let still = masters(&coordinator).filter(|now| Arc::ptr_eq(now, &link));
+                if answers && !(relay.may_go_back(still.as_ref()) && relay.leave()) {
+                    // It would take them: something came under way meanwhile.
+                    relay.tried = before;
+                }
+            });
+        if spawned.is_err() {
+            relay.lock().unwrap().trying = false;
+        }
     }
 }
 
@@ -953,7 +1037,7 @@ impl Names {
         conduit: &Arc<Conduit>,
     ) {
         while let Ok(Some(line)) = vendetta_link::read_line(&mut from_worker) {
-            let answered = answered_id(&line);
+            let answered = answer_to(&line);
             let mut line = self.out(line);
             if line.starts_with(br#"{"type":"event""#) {
                 if let Ok(Frame::Event { event, .. }) = serde_json::from_slice(&line) {
@@ -966,8 +1050,8 @@ impl Names {
             if conduit.answer(|app| Ok(app.write_all(&line)?)).is_err() {
                 break;
             }
-            if let Some(id) = answered {
-                self.under_way.done(id);
+            if let Some((id, carried_out)) = answered {
+                self.under_way.done(id, carried_out);
             }
         }
         super::app::shut(conduit);
@@ -1007,13 +1091,15 @@ impl Names {
     }
 }
 
-/// The id of the request a line of a worker's answers.
-fn answered_id(line: &[u8]) -> Option<u64> {
+/// The id of the request a line of a worker's answers, and whether it was carried out.
+fn answer_to(line: &[u8]) -> Option<(u64, bool)> {
     #[derive(serde::Deserialize)]
     struct Answer {
         id: Option<u64>,
+        error: Option<serde::de::IgnoredAny>,
     }
-    serde_json::from_slice::<Answer>(line).ok()?.id
+    let answer = serde_json::from_slice::<Answer>(line).ok()?;
+    Some((answer.id?, answer.error.is_none()))
 }
 
 /// A connection of the app's that reads the message logs: what it sends, and
@@ -1083,7 +1169,7 @@ impl Rest {
                     let _ = channel.shutdown(std::net::Shutdown::Both);
                     continue;
                 }
-                relays.take(&worker, &link, &channel, under_way)?
+                relays.take(&worker, &link, &channel, hello, under_way)?
             };
             let names = Arc::new(Names {
                 worker: worker.clone(),
@@ -1456,28 +1542,51 @@ mod going_back {
         assert!(quiet(60));
         assert!(under_way.begin(1, "create_agent", &json!({})));
         assert!(under_way.begin(2, "service_take", &json!({"call": 7})));
-        under_way.done(1);
+        under_way.done(1, true);
         assert!(!quiet(0));
-        under_way.done(2);
+        under_way.done(2, true);
         // The call it took is unanswered still.
         assert!(!quiet(0));
         assert!(under_way.begin(3, "service_reply", &json!({"call": 7, "result": {}})));
         assert!(!quiet(0));
-        under_way.done(3);
+        under_way.done(3, true);
+        assert!(quiet(0));
+        // One it could not take is not its to answer.
+        assert!(under_way.begin(4, "service_take", &json!({"call": 8})));
+        under_way.done(4, false);
         assert!(quiet(0));
         assert!(!quiet(60), "the next call of one action may follow");
         under_way.lock().left = true;
-        assert!(!under_way.begin(4, "create_agent", &json!({})));
+        assert!(!under_way.begin(5, "create_agent", &json!({})));
     }
 
     #[test]
     fn a_worker_s_answer_names_its_request_and_an_event_none() {
-        let id = |line: Value| answered_id(line.to_string().as_bytes());
+        let id = |line: Value| answer_to(line.to_string().as_bytes());
         assert_eq!(
             id(json!({"type": "response", "id": 5, "result": {"id": "x"}})),
-            Some(5)
+            Some((5, true))
+        );
+        assert_eq!(
+            id(json!({"type": "response", "id": 6, "error": "no"})),
+            Some((6, false))
         );
         let event = json!({"type": "event", "seq": 1, "event": {"kind": "agents"}});
         assert_eq!(id(event), None);
+    }
+
+    #[test]
+    fn each_try_soon_after_another_waits_longer() {
+        let pause = Duration::from_secs(1);
+        let ago = |at: u64, wait: u64| Tried {
+            at: Instant::now().checked_sub(Duration::from_secs(at)).unwrap(),
+            wait: Duration::from_secs(wait),
+        };
+        let wait = |before| Tried::next(before, pause).map(|tried| tried.wait.as_secs());
+        assert_eq!(wait(None), Some(1));
+        assert_eq!(wait(Some(ago(1, 2))), None);
+        assert_eq!(wait(Some(ago(3, 2))), Some(4));
+        assert_eq!(wait(Some(ago(301, 300))), Some(300));
+        assert_eq!(wait(Some(ago(601, 300))), Some(1));
     }
 }

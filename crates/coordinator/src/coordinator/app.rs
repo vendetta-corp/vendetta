@@ -337,10 +337,11 @@ pub(super) fn serve(
             Ok(None) => continue,
             Err(error) => Err(error),
         };
+        let carried_out = answer.is_ok();
         if respond(&conduit, &mut buf, id, answer).is_err() {
             break;
         }
-        app.under_way.done(id);
+        app.under_way.done(id, carried_out);
     }
     if let Some(rest) = app.rest.take() {
         rest.end(coordinator);
@@ -871,7 +872,7 @@ impl App {
                     })
                     .and_then(|on| cancel_on(&coordinator, &plugin, &params, on));
                 let _ = respond(&conduit, &mut Reply::default(), id, answer);
-                under_way.done(id);
+                under_way.done(id, true);
             })?;
         Ok(true)
     }

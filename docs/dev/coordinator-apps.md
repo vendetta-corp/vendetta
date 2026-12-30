@@ -80,7 +80,8 @@ Rules:
 - Failover: a link that drops, flaps or hangs never ends the app (`Kept`). Its connections that use
   the rest move together to the next linked worker, and back to the Master's once it is linked again and
   no request, taken service call or voice call is under way (`plugins::UnderWay`): nothing is cut off or
-  sent twice. With none linked only the rest fails; the app connects anew once one links.
+  sent twice. It answers a hello first, and each try soon after another waits longer (`plugins::Tried`), so
+  the app never goes back and forth. With none linked only the rest fails; the app connects anew once one links.
 - Badge: one read state. A linked worker's app writes read markers by `fleet_key` (a deleted
   chat's at its last message) and sends them whole on its link (`reads`); the coordinator merges
   them and its app reads its chats up to them.
