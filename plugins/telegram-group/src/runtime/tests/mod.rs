@@ -1307,6 +1307,7 @@ fn sample_history_entry() -> Value {
         muted: false,
         kept: false,
         team_working: false,
+        team_member: None,
         team_updates: None,
         ephemeral: false,
         deletes_ms: None,

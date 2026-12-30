@@ -846,3 +846,58 @@ fn an_agent_of_a_harness_listed_later_gets_its_chat_at_that_change() {
     }
     assert!(shown(&router));
 }
+
+/// Its computer has not told its harnesses yet: the agent is listed, so its chat stays open and
+/// what is sent there waits, also with no history of it, and other chats go on.
+#[test]
+fn a_chat_whose_agents_harness_is_not_known_yet_stays_open_and_its_input_waits() {
+    let (_directory, harness, mut router) = fixture("idle");
+    let mut other = agent("idle");
+    for (field, value) in [
+        ("id", "live-other"),
+        ("provider", "claude"),
+        ("conversation_key", "conversation-other"),
+        ("process_key", "process-other"),
+        ("session_id", "session-other"),
+        ("pane", "%99"),
+    ] {
+        other[field] = json!(value);
+    }
+    harness.lock().agents.push(other);
+    router.tick().unwrap();
+    let key = harness.lock().agents[0]["conversation_key"].clone();
+    let provider = harness.lock().agents[0]["provider"].clone();
+    let open = |router: &Router, key: &Value| {
+        let mut topics = router.state.topics.iter();
+        topics.any(|topic| topic.conversation_key == *key && !topic.closed && !topic.deleted)
+    };
+    assert!(open(&router, &key));
+    harness.lock().history.clear();
+    let listed = crate::router::harness::fixture_harnesses();
+    let others = listed
+        .iter()
+        .filter(|harness| harness.id != provider.as_str().unwrap());
+    router.configure_harnesses(vendetta_protocol::Harnesses::new(others.cloned().collect()));
+    update(&mut router, &harness, 1, "one sentinel", false);
+    router.lost_wait = Duration::ZERO;
+    router.absent_wait = Duration::ZERO;
+    for _ in 0..5 {
+        let _ = router.tick();
+    }
+    assert!(open(&router, &key));
+    assert!(open(&router, &json!("conversation-other")));
+    assert!(super::question_menus::sent_prompts(&harness).is_empty());
+    // It has them now.
+    router.harnesses_read = false;
+    for wait in router.held_prompts.values_mut() {
+        wait.wait.next_try = None;
+    }
+    for _ in 0..5 {
+        let _ = router.tick();
+    }
+    assert!(open(&router, &key));
+    assert_eq!(
+        super::question_menus::sent_prompts(&harness),
+        ["one sentinel"]
+    );
+}

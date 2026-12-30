@@ -67,7 +67,8 @@ private struct Alone: ViewModifier {
 
 /// The message box's top edge whenever its agent isn't simply ready, or has work waiting: the state's
 /// icon, what it does and for how long; at the right its subagents, what is queued and its plan's
-/// count. One button, which opens all three in one sheet.
+/// count. One button, which opens all three in one sheet; where the words name a member of its team, they
+/// open that member's chat and what stands at their right the sheet.
 struct ChatStrip: View {
     @Environment(AppModel.self) private var model
     let topic: String
@@ -91,7 +92,9 @@ struct ChatStrip: View {
             VStack(spacing: 0) {
                 if under { Hairline() }
                 Group {
-                    if more {
+                    if let member = head.opens {
+                        parts(feed, head, member: member, more: more)
+                    } else if more {
                         Button {
                             Haptics.select()
                             open = true
@@ -99,14 +102,16 @@ struct ChatStrip: View {
                             label(feed, head, more: true).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityHint(Self.opensWork)
+                        .accessibilityIdentifier("chat-strip")
                     } else {
                         label(feed, head, more: false)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("chat-strip")
                     }
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(more ? .isButton : [])
-                .accessibilityHint(more ? "Opens its plan, what is queued, its subagents and background jobs" : "")
-                .accessibilityIdentifier("chat-strip")
                 if !alone, !under { Hairline() }
             }
             .modifier(Alone(alone: alone))
@@ -134,10 +139,19 @@ struct ChatStrip: View {
         return feed.jobs.map { StripLine(state: state, text: $0) }
     }
 
-    @ViewBuilder private func label(_ feed: ChatFeed, _ head: StripLine, more: Bool) -> some View {
-        // Under its start's card only what was queued is said, and the card has the icon.
-        let starting = feed.topic?.starting == true
-        let queued = starting ? nil : feed.queueWords.flatMap { $0 == head.text ? nil : $0 }
+    private static let opensWork = "Opens its plan, what is queued, its subagents and background jobs"
+
+    /// What stands beside the words, and whether it takes a line of its own.
+    private struct Beside {
+        var subagents: String?
+        var jobs: Int?
+        var queued: String?
+        var two = false
+    }
+
+    private func beside(_ feed: ChatFeed, _ head: StripLine) -> Beside {
+        // Under its start's card only what was queued is said.
+        let queued = feed.topic?.starting == true ? nil : feed.queueWords.flatMap { $0 == head.text ? nil : $0 }
         let subagents = feed.words.subagents.flatMap { head.text.hasPrefix($0) ? nil : $0 }
         // Where the words don't tell of them already.
         let jobs = feed.jobs != nil && head.text != feed.jobs && feed.topic?.background == nil ? feed.topic?.runningJobs : nil
@@ -147,44 +161,102 @@ struct ChatStrip: View {
         // And both a queue and a plan beside a compaction, whose one word would be cut on a small phone.
         let compacts = feed.topic?.compactingMs != nil && queued != nil && feed.plan != nil
         let two = compacts || subagents != nil && (queued != nil || feed.plan != nil) || jobs != nil && (subagents != nil || queued != nil || feed.plan != nil) || large && (subagents != nil || jobs != nil || queued != nil || feed.plan != nil)
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-                // A stopped queue waits on the owner, whatever its agent does.
-                let stopped = feed.queueStopped && head.text == feed.queueWords
-                if stopped {
-                    Image(systemName: "pause.fill").symbolSize(12).foregroundStyle(Quiet.askInk).symbolFrame(14)
-                        .accessibilityHidden(true)
-                } else if head.text == feed.jobs {
-                    // Its agent is ready: these say nothing of its state.
-                    Image(systemName: "terminal").symbolSize(12).foregroundStyle(Quiet.muted).symbolFrame(14)
-                        .accessibilityHidden(true)
-                } else if !starting {
-                    StateGlyph(state: head.state, size: 14)
-                }
-                HStack(spacing: 6) {
-                    Text(head.text).secondFont(.medium).foregroundStyle(stopped ? Quiet.askInk : Quiet.ink).lineLimit(large ? 2 : 1)
-                    if let since = head.sinceMs.map({ Date(timeIntervalSince1970: Double($0) / 1000) }) {
-                        RunningTime(since: since).accessibilityIdentifier("strip-elapsed")
-                    }
-                }
-                Spacer(minLength: 0)
-                if !two { waiting(feed, subagents: subagents, jobs: jobs, queued: queued) }
-                if more {
-                    Image(systemName: "chevron.up").symbolSize(11, .semibold).foregroundStyle(Quiet.muted)
-                }
+        return Beside(subagents: subagents, jobs: jobs, queued: queued, two: two)
+    }
+
+    /// Words that name a member open its chat; the rest, a button of its own, the sheet.
+    private func parts(_ feed: ChatFeed, _ head: StripLine, member: String, more: Bool) -> some View {
+        let beside = beside(feed, head)
+        let layout = beside.two ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        return layout {
+            Button {
+                Haptics.select()
+                model.push(.topic(member))
+            } label: {
+                words(feed, head)
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
-            if two { waiting(feed, subagents: subagents, jobs: jobs, queued: queued).padding(.leading, 22) }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Opens its chat")
+            .accessibilityIdentifier("chat-strip-member")
+            if more {
+                Button {
+                    Haptics.select()
+                    open = true
+                } label: {
+                    HStack(spacing: 8) {
+                        waiting(feed, beside)
+                        if beside.two { Spacer(minLength: 0) }
+                        chevron.accessibilityLabel("Details")
+                    }
+                    .padding(.leading, beside.two ? 36 : 8)
+                    .padding(.trailing, 14)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint(Self.opensWork)
+                .accessibilityIdentifier("chat-strip")
+            }
         }
-        .padding(.vertical, two || large ? 8 : 0)
+    }
+
+    private func label(_ feed: ChatFeed, _ head: StripLine, more: Bool) -> some View {
+        let beside = beside(feed, head)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                words(feed, head)
+                Spacer(minLength: 0)
+                if !beside.two { waiting(feed, beside) }
+                if more { chevron }
+            }
+            if beside.two { waiting(feed, beside).padding(.leading, 22) }
+        }
+        .padding(.vertical, beside.two || typeSize.isAccessibilitySize ? 8 : 0)
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
 
-    private func waiting(_ feed: ChatFeed, subagents: String?, jobs: Int?, queued: String?) -> some View {
+    private var chevron: some View {
+        Image(systemName: "chevron.up").symbolSize(11, .semibold).foregroundStyle(Quiet.muted)
+    }
+
+    /// Its icon, what it says and for how long.
+    private func words(_ feed: ChatFeed, _ head: StripLine) -> some View {
+        // A stopped queue waits on the owner, whatever its agent does.
+        let stopped = feed.queueStopped && head.text == feed.queueWords
+        return HStack(spacing: 8) {
+            if stopped {
+                Image(systemName: "pause.fill").symbolSize(12).foregroundStyle(Quiet.askInk).symbolFrame(14)
+                    .accessibilityHidden(true)
+            } else if head.text == feed.jobs {
+                // Its agent is ready: these say nothing of its state.
+                Image(systemName: "terminal").symbolSize(12).foregroundStyle(Quiet.muted).symbolFrame(14)
+                    .accessibilityHidden(true)
+            } else if feed.topic?.starting != true {
+                // Under its start's card, the card has the icon.
+                StateGlyph(state: head.state, size: 14)
+            }
+            HStack(spacing: 6) {
+                Text(head.text).secondFont(.medium).foregroundStyle(stopped ? Quiet.askInk : Quiet.ink).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                if let since = head.sinceMs.map({ Date(timeIntervalSince1970: Double($0) / 1000) }) {
+                    RunningTime(since: since).accessibilityIdentifier("strip-elapsed")
+                }
+            }
+        }
+    }
+
+    private func waiting(_ feed: ChatFeed, _ beside: Beside) -> some View {
         HStack(spacing: 10) {
-            if let subagents { Text(subagents).foregroundStyle(Quiet.ink2) }
-            if let jobs { Text(jobs == 1 ? "1 job" : "\(jobs) jobs").foregroundStyle(Quiet.ink2) }
-            if let queued { Text(queued).foregroundStyle(feed.queueStopped ? Quiet.askInk : Quiet.ink2) }
+            if let subagents = beside.subagents { Text(subagents).foregroundStyle(Quiet.ink2) }
+            if let jobs = beside.jobs { Text(jobs == 1 ? "1 job" : "\(jobs) jobs").foregroundStyle(Quiet.ink2) }
+            if let queued = beside.queued { Text(queued).foregroundStyle(feed.queueStopped ? Quiet.askInk : Quiet.ink2) }
             if let plan = feed.plan {
                 if let blocked = feed.progress?.summary.blocked, blocked > 0 {
                     Text("\(blocked) blocked").foregroundStyle(Quiet.alarmInk)

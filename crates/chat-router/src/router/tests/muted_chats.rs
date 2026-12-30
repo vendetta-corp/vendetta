@@ -799,3 +799,36 @@ fn a_muted_members_approval_sounds_and_nothing_else_it_sends_does() {
         assert!(after.iter().all(|(_, alerting)| !*alerting), "{after:?}");
     }
 }
+
+#[test]
+fn a_muted_members_sign_in_sounds_as_its_approval_does_and_its_question_does_not() {
+    for owner_only in [true, false] {
+        let (_directory, harness, mut router) = fixture("idle");
+        {
+            let mut h = harness.lock();
+            h.agents[0]["muted"] = json!(true);
+            h.agents[0]["managers"] = json!(["conversation-lead"]);
+            h.agents[0]["pane"] = json!("");
+        }
+        router.tick().unwrap();
+        let before = harness.lock().sent.len();
+        {
+            let mut h = harness.lock();
+            h.agents[0]["state"] = json!("input");
+            h.agents[0]["question_pending"] = json!(true);
+            h.agents[0]["owner_only"] = json!(owner_only);
+        }
+        router.tick().unwrap();
+        let sent = sent_with_alerting(&harness)[before..].to_vec();
+        let wanted = if owner_only {
+            "sign-in or setup screen"
+        } else {
+            "structured question"
+        };
+        assert!(
+            sent.iter()
+                .any(|(text, alerting)| text.contains(wanted) && *alerting == owner_only),
+            "{owner_only}: {sent:?}"
+        );
+    }
+}

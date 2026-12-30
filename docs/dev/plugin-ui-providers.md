@@ -19,9 +19,7 @@ What a person connects, as [plugin UI](plugin-ui.md).
 
 ### Ask
 
-`ask` (on a `button`, `toggle_row`, or row action): `{title?, text, note?, cancel?,
-choices: [{label, style?, on?}], fields?}`. Each choice runs its own `on` (`ui_call` with
-`choice`, and `item` for an action); one without `on` closes.
+The public reference has `ask`'s shape. `ui_call` carries the `choice`; one without `on` closes.
 
 - `fields` (≤ 4, lowercase-word ids): `{id, label, placeholder?, value?}` one line ≤ 2,000
   chars; `kind: "multiline"` keeps newlines, ≤ 16,384; `kind: "toggle"` a switch sent as

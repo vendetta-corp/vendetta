@@ -4,11 +4,7 @@ Wire types:
 `crates/protocol/src/rpc/coordinator.rs`; what a worker answers:
 `src/control/methods/coordinator.rs`; the contract: docs/protocol.md, "Coordinator". Read with
 `worker.md`, `agents.md`, `projects.md`, and, for sandboxes and people, `people.md`. The rest:
-`coordinator-state.md` (projects, schedules, teams, mutes, shared settings),
-`coordinator-apps.md` (its app and ntfy, relay, devices, pushes),
-`coordinator-updates.md` (releases, updates, rollouts),
-`coordinator-credentials.md` (synced credentials), and
-`coordinator-proxies.md` (the Claude and git proxies).
+`coordinator-{state,apps,updates,credentials,proxies}.md`.
 
 ## Behavior to preserve
 
@@ -43,12 +39,12 @@ Wire types:
   never passes on what the coordinator gave it. Fleet events reach only subscribers
   (`Hub::deliver_event`), never the tap that sends its own up.
 - A worker's live agents reach the coordinator only as `base::link::agents` lines, and others only
-  from its copies (`coordinator/agents.rs`): nothing asks a worker for them. An event that the list
-  may have changed stays on its worker; only a changed copy sends `agents` on.
+  from its copies (`coordinator/agents.rs`): nothing asks a worker for them. Only a changed copy
+  sends `agents` on, never the worker's own event.
 - Where a method runs when what it names is another worker's or a sandbox's is one table,
-  `vendetta_protocol::reach`, which the fleet and sandbox routes read. A new method is placed there: `Here` only for what is this machine's or its caller's own,
-  with the reason a refusal gives. What a contained worker may ask is in `coordinator::policy`
-  (`hosts.md`).
+  `vendetta_protocol::reach`. Place a new method there: `Here` only for what is this machine's or
+  its caller's own, with the reason a refusal gives. What a contained worker may ask:
+  `coordinator::policy` (`hosts.md`).
 - A call is routed by its method and the keys and handles it names (`route.rs`
   `unwrap_keys`, `KEY_ARGS`); listing keys are wrapped by `WRAPPING`. One about another worker's
   agent is never answered as this worker's: it goes there, or is refused with why
@@ -89,18 +85,19 @@ reading for the peer's write deadline is dropped and every call in flight turns 
 ## Where things live
 
 - `coordinator.toml` takes `[coordinator]`, `[[shared]]`, `[[placement]]`, and `[plugins.NAME]` for any plugin: the eight (`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`) run in the coordinator's process; every other plugin table is read by the worker on the coordinator's own computer (`config.toml` > `coordinator.toml` `[plugins.*]` > `shared.toml` > defaults). `places` is the owner's own program (`auto.rs`).
-- `coordinator::local_worker(&registry)` is the one function that says which enrolled worker is on the coordinator's own computer, however it joined (by matching `enrollment.json`'s id and token digest against `registry`).
-- `own_worker.rs` alone brings that worker up, from a thread of its own: it joins it in-process (no invite code) and starts its services when they are not *enabled*. Whether they run is not asked: a deploy stops them while the coordinator is up. The service manager supervises them, never the coordinator.
+- `coordinator::local_worker(&registry)` alone says which enrolled worker is on the coordinator's own computer, however it joined.
+- `own_worker.rs` alone brings that worker up, on its own thread: it joins it in-process (no invite code) and starts its services when they are not *enabled*, never asking whether they run: a deploy stops them while the coordinator is up. The service manager supervises them, never the coordinator.
 - The coordinator asks no worker for a list it joins (`joined.rs`): each tells its own as they
-  change (`base::link::lists`), whole only after a gap. A list more is a line in `LISTS`, with the
-  events after which it may be another. The other workers read these copies, and hear
-  of a change after.
+  change (`base::link::lists`), whole only after a gap. A new list is a line in `LISTS`, with the
+  events that may change it. The other workers read these copies, and hear of a change after.
+- Harnesses are the worker's own but for who asks `harnesses {fleet: true}` (the chat router): those
+  of a computer that is off, or while the coordinator is, stay as last told. A chat whose agent is
+  listed with a harness not known here never ends, and what is sent there waits (`unknown_harness`).
 - An action that decides by such a list waits for one on its way (`fleet.rs` `listed_to_act`,
   `Joined::wait`), and what it refuses after says whose list is missing. What only shows a list or
   a picture never waits, nor do the calls beside a waiting one on the app's connection (`app.rs` `cancel_later`).
 - `src/worker/coordinator.rs` rereads the table and enrollment every `COORDINATOR_POLL`, so join
   and leave need no restart. It keeps the Master's worker in `master.json`.
-- `people::identity`: `identity.pk8` and `seal.key` are 0600.
 
 ## Validation
 

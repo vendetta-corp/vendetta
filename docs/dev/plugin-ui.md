@@ -53,9 +53,3 @@ set, the layouts, and the elements. Beyond it:
 - The public reference's "Who may do what" holds.
 - Only the owning plugin answers a call; messaging checks and bounds its context (`topic` is
   this person's chat; `secret`, `query`, `cursor`, `fields`).
-
-## Validation
-
-Web: the page's test in `web/`; chooser: `cargo nextest run -p vendetta-tui page`; iOS:
-`ios/scripts/kit-test.sh`; the kit's model: `cargo nextest run -p vendetta-kit ui::`; the worker's
-side: `tests/plugin_ui.py`.

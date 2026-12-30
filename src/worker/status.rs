@@ -320,7 +320,9 @@ fn agents(on: &[&str], config: &Config, known: Option<&HarnessList>) -> Vec<Line
 fn harnesses() -> Option<HarnessList> {
     let socket = vendetta_protocol_rt::socket_path().ok()?;
     let worker = vendetta_protocol_rt::Client::connect(&socket, "status").ok()?;
-    worker.request_timeout(&ListHarnesses {}, ANSWERS).ok()
+    worker
+        .request_timeout(&ListHarnesses::default(), ANSWERS)
+        .ok()
 }
 
 /// The worker's word on its coordinator; none when it does not answer.

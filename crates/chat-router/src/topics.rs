@@ -1406,10 +1406,10 @@ impl Router {
         let elsewhere = self.transport.capabilities().own_alone
             && vendetta_protocol::worker_identity(&self.state.topics[index].conversation_key)
                 .is_some();
-        if elsewhere || self.unnamed(index) {
+        let key = self.state.topics[index].conversation_key.clone();
+        if elsewhere || self.unnamed(index) || self.unknown_harness.contains(&key) {
             return Ok(false);
         }
-        let key = self.state.topics[index].conversation_key.clone();
         // A name the owner gave the exited conversation retitles its topic.
         let owner = self.owner_name(&key);
         match &owner {

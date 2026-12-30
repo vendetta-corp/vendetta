@@ -12,45 +12,45 @@ Routing agents to one chat platform, its checkpoints, and the `Transport` trait.
 
 ### Transport and topics
 
-- The router beats its 90 s watch before each bounded step; none blocks past 60 s; long work (transcription, read-aloud) runs on its own threads.
+- The router beats its 90 s watch before each bounded step; none blocks past 60 s; long work runs on its own threads.
 - Route every provider by exact identity.
 - Preserve topic IDs, cursors, owner pinning, private metadata, uncertain-delivery checkpoints, existing bindings, and process-only provider promotion. Never merge distinct conversations by project/title.
 - A state that can't load alerts the owner.
 - Create OMP/Codex/Claude topics only once a conversation ID is known: no orphan or duplicate topics.
-- A creation nobody confirmed is never repeated on Telegram and Discord. The app finds the chat or group it made, so there it is made good: the chat it has, else a new one, never a second.
+- An unconfirmed creation is never repeated on Telegram and Discord. The app finds the chat or group it made: it uses that, else makes a new one, never a second.
 - Private-chat topic archive/resume is local routing state: never call Telegram's supergroup-only close/reopen.
 - Telegram topic names lead with a status symbol from observed state, not terminal titles; completion changes it with no extra message. Discord channel names never change after creation.
-- Discord status: pinned cards and a project-grouped dashboard, every entry kept across bounded pages. Display receipts stay apart from input/reply checkpoints; reconcile by exact bot-message ID; never replay uncertain message creation.
+- Discord status: pinned cards and a project-grouped dashboard, every entry kept across bounded pages. Display receipts stay apart from input/reply checkpoints; reconcile by exact bot-message ID.
 - Refresh is read-only. Stop binds to the exact card and process, revalidates, and uses the durable interrupt path; never terminates or approves.
 
 ### Prompts and receipts
 
 - Text, voice, and photo prompts use normal submission while idle, ready, or running, never an automatic interrupt. Keep question, approval, identity, and ambiguity guards through final submission. One sent while an approval is open, or refused for what passes by itself (`waiting::passing`), waits in memory, saying why; never a thread. `/stop` drops what waits.
-- A message with a `request` for an agent that `saves_messages` (`goes_saved`) goes to the worker whatever the agent does and waits there. A try without an answer is made again; after one, only the worker may say it was not taken. After a restart (`src/owed.rs`) its device sends what the worker never got.
-- Telegram's and Discord's messages have a `request` made from the platform's own ids, so one is the same row whenever it comes. What the worker never got before a restart, the platform gives again (`Capabilities::gives_again`): Telegram by an offset that stays at the oldest such message, for 50 updates at most, Discord by its id. Later messages of that chat wait behind it, those of others don't. Never a button, an answer or a command.
-- Input that comes while the agents can't be listed is not taken (`src/unlisted.rs`): the offset stays before it, so it goes once, in order, by whichever router comes next. Never refuse for a passing fault, or send the owner to a terminal for one.
+- A message with a `request` for an agent that `saves_messages` (`goes_saved`) goes to the worker whatever the agent does and waits there. An unanswered try is made again; after one, only the worker may say it was not taken. After a restart (`src/owed.rs`) its device sends what the worker never got.
+- Telegram's and Discord's `request` comes from the platform's own ids, so a message is one row whenever it comes. What the worker never got before a restart, the platform gives again (`Capabilities::gives_again`): Telegram by an offset kept at the oldest such message, for 50 updates at most, Discord by its id. Later messages of that chat alone wait behind it. Never a button, an answer or a command.
+- Input that comes while the agents can't be listed is not taken (`src/unlisted.rs`): the offset stays before it, so the next router takes it once, in order. Never refuse for a passing fault, or send the owner to a terminal for one.
 - An unconfirmed prompt or answer is never resent: its message says it may not have arrived; the next goes to the live agent. A dropped receipt is told, never resent; only the owner's Resend sends again.
 - A refusal for an open question shows its card; state changes sync at once. Any other refusal before sending is settled and never stops the router.
-- Never replay uncertain mutations. Approve a provider dialog only on the owner's press of its exact app buttons, forgotten before the answer goes out. A command lost with its link is asked once more under its `request_id`; the worker runs it once.
+- Never replay uncertain mutations or message creations. Approve a provider dialog only on the owner's press of its exact app buttons, forgotten before the answer goes out. A command lost with its link is asked once more under its `request_id`; the worker runs it once.
 
 ### Deletion and stop
 
 - Deletion is authorized only by: an owner-confirmed /delete in its bound topic; a local Vendetta confirmation listing affected conversations and topics; `delete_agent` (an app's confirmed Delete, or a manager's of its own member, never a kept agent or one working, asking, or awaiting approval: one SIGTERM once idle, confirmed exit, then the same path); enabled `[auto_delete]` for exited conversations' history, chats, topics, and channels (never ends a process, touches a file, or authorizes anything else); removing a sandbox project, whose plan lists its conversations, once the sandbox is gone; another worker's word that it deleted the conversation, or the coordinator's that the owner removed that worker (`list_history`'s `deleted`).
-- Without asking, the router also deletes a chat of a conversation proven never saved, once its process shows another that has a chat, and the stale one of two chats of one conversation: the listed one stays, else the one written to last. A chat with a reply or waiting input is never dropped as unsaved.
+- Unasked, the router also deletes the chat of a conversation proven never saved, once its process shows another that has a chat, and the stale one of a conversation's two chats: the listed one stays, else the one written to last. A chat with a reply or waiting input is never dropped as unsaved.
 - Telegram /delete's Yes/No binds to the exact owner, destination, conversation, and process; resolved controls are disabled; a stale one never touches a replacement agent. Pin the process with pidfd and revalidate before its one SIGTERM. Keep unrelated processes, shells, and conversation files (direct-exec panes may end).
 - /stop ends only the exact agent process, keeping conversation and topic. Exit, crash, or /stop leaves it restorable.
 - Never infer termination or deletion authority from Telegram errors, native topic deletion, or a process disappearing.
 - Keep tombstones and uncertain shutdown/delete intents across restarts; never recreate deleted topics or replay uncertain operations. A deleted conversation resumed by a new process (old one confirmed exited) gets a new topic in its binding's place.
 - A blocked request whose process is gone, history entry deleted, and agent unlisted deletes its chats as a ready one does.
-- A send of our own nobody confirmed (`src/notices.rs`) holds nothing up. A plain notice is never repeated; what asks the owner is shown again, marked, until confirmed or closed, and a press never reaches another question, approval or secret request.
+- Our own unconfirmed send (`src/notices.rs`) holds nothing up. A plain notice is never repeated; what asks the owner is shown again, marked, until confirmed or closed, and a press never reaches another question, approval or secret request.
 
 ### Voice, replies, and images in
 
-- Voice transcription is opt-in. Download only for an authorized exact idle/ready/running target with no open question or approval; revalidate after transcribing. Spoken text is a literal prompt, never a command or answer. Keep audio and transcripts out of checkpoints and files; bound bytes, duration, deadlines; never retry uncertain input.
-- Once a voice prompt is confirmed, echo its exact transcription as plain text. Never echo a failed or uncertain one as sent, persist it, or replay an uncertain echo.
+- Voice transcription is opt-in. Download only for an authorized exact idle/ready/running target with no question or approval open; revalidate after transcribing. Spoken text is a literal prompt, never a command or answer. Keep audio and transcripts out of checkpoints and files; bound bytes, duration, deadlines; never retry uncertain input.
+- Echo a confirmed voice prompt's exact transcription as plain text; never a failed or uncertain one as sent. Never persist an echo or replay an uncertain one.
 - ChatGPT transcription reuses Codex subscription auth with no paid fallback; test it only with owned synthetic audio.
 - Replies to the owner's voice notes quote the transcription; replies to owner or bot text quote it, in memory only; never submit a contextless reply on failure.
-- Image replies may reference owner- or configured-bot images in the same chat/topic, keeping image, quoted caption, and current input. Native images go as one batch, references first; never fall back to file paths for native providers.
+- Image replies may reference the owner's or configured bot's images in the same chat/topic, keeping image, quoted caption, and current input. Native images go as one batch, references first; native providers never get file paths instead.
 
 ### Replies and progress
 
@@ -67,11 +67,11 @@ Routing agents to one chat platform, its checkpoints, and the `Transport` trait.
 - OMP/OpenCode native images and text prompts use the guarded bridge when advertised (so long pastes never hit paste dialogs); slash commands stay terminal input. Other providers get explicit private-file/caption/path delivery.
 - Interrupts end only a running turn: native abort for Claude/OMP/OpenCode, one Ctrl+C in the pinned pane for others; refused while idle or with a question/approval open, but the owner's from an app, which ends an approval's turn too.
 - Remove question buttons once resolved; a menu the app lost to a restart is shown again once. Keep failed/uncertain answer controls; cleanup never replays an answer or uncertain edit.
-- After a confirmed Telegram answer, send a plain-text receipt of question and accepted answer (or cancellation). Never claim a rejected or uncertain answer was accepted, persist receipt text, or replay an uncertain receipt.
+- After a confirmed Telegram answer, send a plain-text receipt of question and accepted answer (or cancellation), never for a rejected or uncertain one. Never persist its text or replay an uncertain receipt.
 
 ### Images out and app media
 
 - Export only final-answer images/links, OMP/Claude tool-result images (no tool text, arguments, or paths; never replacing the final answer's reference), and `/photo` files the owner asks for. Never export user attachments or scan terminal output for references. Keep Markdown context across chunks, private cache bounds, and uncertain image receipts.
-- The app keeps each photo and video it shows as a private copy named by hash: a message always shows what it first showed; a removed copy is gone, never replaced. A media URL serves one device one copy for an hour, ended when the device is revoked.
+- The app keeps a private copy, named by hash, of each photo and video it shows: a message always shows what it first showed; a removed copy is never replaced. A media URL serves one device one copy for an hour, ended when the device is revoked.
 - Marks reach the agent only through a send's normal guards, checked whole first against media the chat showed; history reads them back from the prompt or shows plain text.
 - Spoken notes are transcribed off the router thread, a few at a time within one deadline, the agent rechecked after; any failure sends nothing. With `saves_voice` it is a row first (`src/hearing.rs`). Voice notes and clips are kept media (the one exception to not persisting messages).

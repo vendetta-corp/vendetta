@@ -28,4 +28,5 @@ runs a click itself.
 
 `python3 tests/hyprland_panels.py` needs a
 Hyprland session and the `vendetta-hud` build (`-p vendetta-hud`); `--snapshots DIR` keeps a
-picture of each card.
+picture of each card. It skips while every monitor sleeps, or while a window is fullscreen on
+the focused one, where the HUD goes.

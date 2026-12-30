@@ -174,7 +174,10 @@ Events (`type`):
   working or idle chat says, its messages staying as they are; `team_working` is
   an idle manager with an agent beneath it at any depth still working (`list_agents`'
   `team_working`): shown as "Team working", and treated as `idle` wherever an app waits for
-  a turn to end or decides what may be sent; `starting` is an
+  a turn to end or decides what may be sent; `team_member` (live, never history),
+  `{topic?, state, text}`, on an idle or `team_working` manager, names the agent beneath it that waits on a
+  person or works (`list_agents`' `team_member`): show `text` as it is, with `state`'s mark, and open the
+  chat `topic` on a tap; `starting` is an
   agent whose provider has reported nothing since its process started, a few
   minutes at most, as while a long conversation resumes. History entries and
   overview agents use the same states. `avatar`, the chat's picture, holds

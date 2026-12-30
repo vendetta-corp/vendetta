@@ -206,7 +206,7 @@ afresh.
 | `service_call {call, service}` | A [service](#services) call waits for its plugin (topic `service_calls`). |
 | `service_cancelled {call}` | A service call's caller stopped waiting (topic `service_calls`). |
 | `secrets {changed}` | [Secrets](#secrets): requests, grants, the audit, the policy, or providers changed (topic `secrets`). |
-| `harnesses` | A [harness](#harnesses) was declared, went down, or came back; reread `harnesses`. |
+| `harnesses` | A [harness](#harnesses) was declared, went down, or came back, here or on another of the owner's computers; reread `harnesses`. |
 | `activity {seq}` | The [activity feed](#activity) grew to entry `seq`; read the new ones with `activity`. |
 | `coordinator` | This worker's link to its [coordinator](#coordinator) changed; reread `coordinator_status`. |
 | `workers` | On a coordinator: a worker enrolled, linked, went unreachable, or was removed; reread `list_workers`. |
@@ -445,7 +445,8 @@ A call from another worker, or into a sandbox, that names an agent missing from 
 `process_key`, `conversation_key`, `session_id`, and `master: true` for the Master,
 which `list_history` and `overview` entries of its conversations carry too: the agent in
 Chats in the Master's folder, titled "Master"), its presentation (`title`,
-`state`, `detail`, `updated_ms`, `question_pending`, and `starting`: its
+`state`, `detail`, `updated_ms`, `question_pending`, `owner_only`, `true` while it waits at its
+harness's own sign-in or first setup screen, which only the owner can complete, and `starting`: its
 provider has reported nothing since its process started, at most five minutes
 ago; `list_history` marks live entries the same way; `bridge_stale_ms`, when
 a Claude's Mod last reported, present only while it reports no more and its `state`
@@ -515,8 +516,11 @@ once, while it still reads idle on that reset with no question (origin `worker`,
 
 `team_working` is `true` on a manager whose own `state` is `idle` while an agent anywhere
 beneath it (its members, their members, any depth, by `teams`) is live with `state`
-`running`, `input`, or `approval`, `question_pending`, or `starting`; `false` on every other
-entry. `state` stays the agent's own, so delivery and idle checks read it unchanged; clients
+`running` or `starting`; `false` on every other entry, a member waiting on a person alone too.
+`team_member`, `{conversation_key?, state, text}`, is on such an idle manager while anything
+beneath it works, waits on a person or stopped on an error: the agent to name for the team, one
+that waits before one at work. `text` is ready to show ("Docs needs a sign-in", "Docs and 2 more are
+working"), and `conversation_key` is what a tap opens, absent where the caller can't reach it. `state` stays the agent's own, so delivery and idle checks read it unchanged; clients
 show `team_working` as its own status, "Team working", wherever they show an agent's state.
 A manager is done only when it and its whole tree are idle. A manager's `list_agents` and
 `list_history` entries also carry `team_updates`, the effective Manager updates setting: `true`
@@ -614,7 +618,8 @@ id no harness has as the id itself with their generic agent icon.
 undeclared?: [id]}`, in the worker's order (`unfound`: the enabled harnesses, declared or not, whose
 program the worker does not find; `undeclared`: those it finds whose plugin is installed and has not declared them).
 A coordinator's app gets those of all the owner's workers as one, the linked ones' first and the Master's
-before the others', with what one that is off last told. A harness:
+before the others', with what one that is off last told. `harnesses {fleet: true}` gives them on a worker
+too, its own first, as its messaging reads them: `list_agents` has the agents of every computer. A harness:
 
 ```json
 {"id": "claude", "name": "Claude",
@@ -2825,9 +2830,9 @@ On the link, channels either end opens carry control frames. The coordinator ope
 channels into a worker for the calls above; a worker opens channels into the
 coordinator for `fleet_list {method, params, wait_ms?}` (`{workers: [{id, name, result}]}`, a
 linked worker whose call failed as `{id, name, error}`). `list_agents` and, but for a
-`list_history` that names conversations, the first seven lists above are answered from what each
+`list_history` that names conversations, the lists above but `notifications` and `pictures` are answered from what each
 worker [told](#a-workers-agents), their agents' `id`s empty and people's agents left out; one that
-told no such list, or whose list missed a change, is named with an `error`. Such a list is on its
+told no such list, or whose list missed a change, is named with an `error`; a worker that is off keeps its part of `plugin_offers` and `harnesses`. Such a list is on its
 way, as right after a link: with `wait_ms`, set by an action that decides by the answer, the
 coordinator waits for it so long, 10 s at most. The event of a list
 reaches the others once the coordinator has the change. A worker opens them too for

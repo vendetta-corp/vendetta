@@ -483,7 +483,12 @@ fn observed_turns_alert_once_after_the_hold_unless_a_hook_did() {
         &listing(&[("a", "idle", false, ""), ("b", "idle", false, "")]),
         start + HOLD / 2,
     );
-    transitions.alerted(held_by("conversation-a"), start + HOLD / 2, 0);
+    transitions.alerted(
+        held_by("conversation-a"),
+        Activity::Completed,
+        start + HOLD / 2,
+        0,
+    );
     assert_eq!(
         kinds(transitions.due(start + HOLD)),
         [("b".to_owned(), Activity::Completed as u8)]
@@ -601,7 +606,7 @@ fn an_alert_holds_back_none_of_its_sessions_copy_elsewhere() {
         };
         transitions.observe(&at("running"), start);
         transitions.observe(&at("idle"), start);
-        transitions.alerted(held_by(told), start, 0);
+        transitions.alerted(held_by(told), Activity::Completed, start, 0);
         assert_eq!(transitions.due(start + HOLD).len(), alerts, "{told}");
     }
 }
@@ -634,10 +639,157 @@ fn questions_apart_in_time_alert_though_seen_together() {
         ]
     );
     // Its hook told this one already: no second alert.
-    transitions.alerted(held_by("conversation-a"), start + HOLD, 9_000);
+    transitions.alerted(
+        held_by("conversation-a"),
+        Activity::Input,
+        start + HOLD,
+        9_000,
+    );
     transitions.observe(&asking("idle", false, 9_010), start + HOLD);
     transitions.observe(&asking("input", true, 9_020), start + HOLD);
     assert!(transitions.due(start + HOLD * 2).is_empty());
+}
+
+/// Agent `a` in `state`, with a question or none, by a record of `at_ms`.
+fn waiting_at(state: &str, question: bool, at_ms: i64) -> Vec<serde_json::Value> {
+    let mut agents = listing(&[("a", state, question, "")]);
+    agents[0]["updated_ms"] = at_ms.into();
+    agents
+}
+
+/// What is due once `listings` follow each other in one go, for the owner.
+fn told_of(transitions: &mut Transitions, listings: &[(&str, bool, i64)]) -> Vec<Activity> {
+    let start = Instant::now();
+    for (state, question, at_ms) in listings {
+        transitions.observe(&waiting_at(state, *question, *at_ms), start);
+    }
+    let due = transitions.due(start + HOLD);
+    due.iter()
+        .filter(|alert| !alert.managers_only)
+        .map(|alert| alert.activity)
+        .collect()
+}
+
+/// The repeat window holds back an event told twice, never another kind of
+/// event, nor a question or approval after the agent went on from the last.
+#[test]
+fn an_approval_question_or_limit_soon_after_another_event_is_told() {
+    vendetta_layers_testing::serve();
+    let waits = [
+        ("approval", false, Activity::Approval),
+        ("input", true, Activity::Input),
+        ("limited", false, Activity::Limited),
+    ];
+    for (state, question, activity) in waits {
+        let mut transitions = Transitions::default();
+        let turn = [("running", false, 1_000), ("idle", false, 10_000)];
+        assert_eq!(told_of(&mut transitions, &turn), [Activity::Completed]);
+        // The next turn waits a second later, and once more after it went on.
+        let next = [("running", false, 10_500), (state, question, 11_000)];
+        assert_eq!(told_of(&mut transitions, &next), [activity], "{state}");
+        let again = [("running", false, 14_000), (state, question, 15_000)];
+        assert_eq!(told_of(&mut transitions, &again), [activity], "{state}");
+    }
+    // Another approval opened beside the first, which still waits.
+    let mut transitions = Transitions::default();
+    transitions.opened_now.insert("a".into(), 2_000);
+    let first = [("running", false, 1_000), ("approval", false, 2_000)];
+    assert_eq!(told_of(&mut transitions, &first), [Activity::Approval]);
+    transitions.opened_now.insert("a".into(), 6_000);
+    let beside = [("approval", false, 6_000)];
+    assert_eq!(told_of(&mut transitions, &beside), [Activity::Approval]);
+    // The end of a turn after a question or a failure is another event too.
+    for (told, at_ms) in [(Activity::Input, 6_000), (Activity::Error, 6_000)] {
+        let mut transitions = Transitions::default();
+        transitions.observe(&waiting_at("running", false, 1_000), Instant::now());
+        transitions.ended("a", told, at_ms);
+        transitions.alerted(held_by("conversation-a"), told, Instant::now(), at_ms);
+        let mut running = waiting_at("running", false, 7_000);
+        running[0]["turn_started_ms"] = 7_000.into();
+        transitions.observe(&running, Instant::now());
+        let end = [("idle", false, 12_000)];
+        assert_eq!(told_of(&mut transitions, &end), [Activity::Completed]);
+    }
+}
+
+/// agy's permission prompt, which only its screen shows, is listed as `input`
+/// with no question pending: a wait, not the end of a turn.
+#[test]
+fn a_prompt_only_the_screen_shows_is_told_as_a_wait() {
+    vendetta_layers_testing::serve();
+    let at = |state: &str, detail: &str, at_ms: i64| {
+        let mut agents = waiting_at(state, false, at_ms);
+        agents[0]["detail"] = detail.into();
+        agents
+    };
+    let told = |transitions: &mut Transitions, listings: &[(&str, &str, i64)]| {
+        let start = Instant::now();
+        for (state, detail, at_ms) in listings {
+            transitions.observe(&at(state, detail, *at_ms), start);
+        }
+        let due = transitions.due(start + HOLD);
+        due.iter()
+            .map(|alert| (alert.activity, alert.managers_only))
+            .collect::<Vec<_>>()
+    };
+    let tool = "Tool: run_command";
+    let mut transitions = Transitions::default();
+    let end = [
+        ("running", "Working", 1_000),
+        ("input", "Turn complete · ready for you", 10_000),
+    ];
+    assert_eq!(told(&mut transitions, &end), [(Activity::Completed, false)]);
+    // The next turn asks for a permission, dated by the call that needs it,
+    // and once allowed for another.
+    for at_ms in [15_000, 19_000] {
+        let asks = [
+            ("running", tool, at_ms),
+            ("input", "Permission needed", at_ms),
+        ];
+        assert_eq!(told(&mut transitions, &asks), [(Activity::Input, false)]);
+        // The allowed command still runs, and one reading takes it for a prompt.
+        assert_eq!(told(&mut transitions, &asks), []);
+    }
+}
+
+/// One event a hook and a listing tell, or the listing shows again, alerts once.
+#[test]
+fn one_wait_shown_twice_is_told_once() {
+    vendetta_layers_testing::serve();
+    let hook = |activity: Activity, at_ms: i64| {
+        let mut transitions = Transitions::default();
+        transitions.observe(&waiting_at("running", false, 1_000), Instant::now());
+        transitions.alerted(held_by("conversation-a"), activity, Instant::now(), at_ms);
+        transitions
+    };
+    // A screen's approval has the date of the record before it.
+    let mut transitions = hook(Activity::Approval, 9_000);
+    assert_eq!(told_of(&mut transitions, &[("approval", false, 1_000)]), []);
+    // A terminal that shows the session too dates it a moment later.
+    let mut transitions = hook(Activity::Approval, 9_000);
+    let copy = [("running", false, 9_010), ("approval", false, 9_020)];
+    assert_eq!(told_of(&mut transitions, &copy), []);
+    // agy's question is listed with none pending, by the same record.
+    let mut transitions = hook(Activity::Input, 9_000);
+    let asked = [("input", false, 9_000)];
+    assert_eq!(told_of(&mut transitions, &asked), []);
+    // Nor by the next worker.
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let kept = hook(Activity::Input, 9_000).kept(&HashSet::new(), now_ms);
+    let mut next = Transitions::resumed(Some(kept), now_ms);
+    assert_eq!(told_of(&mut next, &asked), []);
+    // A question an approval covered for a while is the same one.
+    let mut transitions = Transitions::default();
+    let covered = [
+        ("running", false, 1_000),
+        ("input", true, 2_000),
+        ("approval", false, 5_000),
+        ("input", true, 9_000),
+    ];
+    assert_eq!(
+        told_of(&mut transitions, &covered),
+        [Activity::Input, Activity::Approval]
+    );
 }
 
 /// A turn that fails right after another ended is news of its own: only its
@@ -2071,7 +2223,7 @@ fn a_turn_soon_after_a_told_one_is_its_managers_alone_once() {
     let now = now + HOLD * 2;
     transitions.observe(&turn_at(Some(6_000), 0), now);
     transitions.ended("a", Activity::Completed, 7_000);
-    transitions.alerted(held_by("conversation-a"), now, 7_000);
+    transitions.alerted(held_by("conversation-a"), Activity::Completed, now, 7_000);
     transitions.observe(&turn_at(None, 7_100), now);
     assert_eq!(turns_due(&mut transitions, now + HOLD), []);
 }
@@ -2227,10 +2379,15 @@ fn a_restart_repeats_no_event_its_hook_told_though_the_listing_dates_it_later() 
     let start = Instant::now();
     let now_ms = chrono::Utc::now().timestamp_millis();
     let next = |state: &str, relaying: &[&str], listed_ms: i64| {
+        let told = if state == "idle" {
+            Activity::Completed
+        } else {
+            Activity::Approval
+        };
         let mut last = Transitions::default();
         last.observe(&listing(&[("a", "running", false, "")]), start);
         // Its hook's event alerts at once; the listing's waits for the hold.
-        last.alerted(held_by("conversation-a"), start, 10_000);
+        last.alerted(held_by("conversation-a"), told, start, 10_000);
         let mut shown = listing(&[("a", state, false, "")]);
         shown[0]["updated_ms"] = listed_ms.into();
         last.observe(&shown, start);
@@ -2244,6 +2401,14 @@ fn a_restart_repeats_no_event_its_hook_told_though_the_listing_dates_it_later() 
         assert_eq!(next(state, &[], 15_000), 1, "another {state}");
         assert_eq!(next(state, &["a"], 10_040), 1, "its managers wait: {state}");
     }
+    // An approval right after the turn end that worker told is another event.
+    let mut last = Transitions::default();
+    let turn = [("running", false, 1_000), ("idle", false, 10_000)];
+    assert_eq!(told_of(&mut last, &turn), [Activity::Completed]);
+    last.observe(&waiting_at("running", false, 10_500), start);
+    let mut next = Transitions::resumed(Some(last.kept(&HashSet::new(), now_ms)), now_ms);
+    let asks = [("approval", false, 11_000)];
+    assert_eq!(told_of(&mut next, &asks), [Activity::Approval]);
 }
 
 #[test]
@@ -2267,4 +2432,128 @@ fn a_state_folder_too_long_for_bridges_is_said_to_the_admin_and_never_to_a_perso
     assert!(!unusable(
         "[person]\nname = 'ana'\nadmin = 'admin'\nroot = '/r'\nlinks = '/l'\n"
     ));
+}
+
+/// A muted member's sign-in alerts the owner as its approval does; its question is its manager's.
+/// One that never reported is told as of now, never of 1970.
+#[test]
+fn a_muted_members_sign_in_alerts_the_owner_and_its_question_does_not() {
+    vendetta_layers_testing::serve();
+    vendetta_agents::agents::teams::update(|teams| {
+        teams.assign("sign-in-lead", &["sign-in-member".to_owned()])
+    })
+    .unwrap();
+    let relay = Relay::start(std::path::PathBuf::from("/nonexistent")).unwrap();
+    let settings = Settings::default();
+    let router = Router {
+        settings: &settings,
+        master: None,
+        control: None,
+        relay: Some(&relay),
+        feed: None,
+    };
+    let route = |process: &str, detail: &str| {
+        let mut awaiting = Awaiting::default();
+        let happened = Happened {
+            process: process.into(),
+            key: "sign-in-member".into(),
+            provider: "fixture",
+            activity: Activity::Input,
+            title: "Spawn check",
+            project: "demo",
+            master: false,
+            pane: "",
+            session: "",
+            session_file: None,
+            detail,
+            updated_ms: 0,
+            expiry: EXPIRY,
+            turn_started_ms: None,
+            background: 0,
+            muted: true,
+            quiet: false,
+            noted: false,
+            managers_only: false,
+            next_started_ms: None,
+        };
+        let told = chrono::Utc::now().timestamp_millis() - happened.at_ms();
+        assert!((0..60_000).contains(&told), "{told}");
+        assert!(router.route(happened, &mut awaiting));
+        awaiting.held.len()
+    };
+    use vendetta_protocol::history::{SETUP, SIGN_IN};
+    assert_eq!(route("a", SIGN_IN), 1);
+    assert_eq!(route("b", SETUP), 1);
+    assert_eq!(route("c", "Which branch?"), 0);
+}
+
+/// A sign-in alerts whatever its agent showed before: another question, nothing for a reading, or
+/// no listing at all. One seen before is told once, over a restart too.
+#[test]
+fn a_sign_in_alerts_after_another_question_or_first_listed_and_once() {
+    use vendetta_protocol::history::{SETUP, SIGN_IN};
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let shows = |state: &str, detail: &str| {
+        let mut agents = listing(&[("a", state, state == "input", detail)]);
+        agents[0]["updated_ms"] = 0.into();
+        agents
+    };
+    let mut transitions = Transitions::default();
+    transitions.observe(&[], start);
+    let mut at = start;
+    let mut told = |transitions: &mut Transitions, state: &str, detail: &str| {
+        at += HOLD;
+        transitions.observe(&shows(state, detail), at);
+        let due = transitions.due(at + HOLD);
+        due.into_iter()
+            .map(|alert| alert.detail)
+            .collect::<Vec<_>>()
+    };
+    let none: [&str; 0] = [];
+    assert_eq!(told(&mut transitions, "input", SIGN_IN), [SIGN_IN]);
+    assert_eq!(told(&mut transitions, "input", SETUP), none);
+    assert_eq!(told(&mut transitions, "unknown", ""), none);
+    assert_eq!(told(&mut transitions, "input", SIGN_IN), none);
+
+    let mut transitions = Transitions::default();
+    transitions.observe(&shows("idle", ""), start);
+    assert_eq!(told(&mut transitions, "input", "Which?"), ["Which?"]);
+    assert_eq!(told(&mut transitions, "input", SIGN_IN), [SIGN_IN]);
+
+    let mut transitions = Transitions::default();
+    transitions.observe(&shows("idle", ""), start);
+    assert_eq!(told(&mut transitions, "input", "Which?"), ["Which?"]);
+    assert_eq!(told(&mut transitions, "idle", ""), none);
+    assert_eq!(told(&mut transitions, "input", SIGN_IN), [SIGN_IN]);
+
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let kept = transitions.kept(&HashSet::new(), now_ms);
+    for first in ["input", "idle", "unknown"] {
+        let mut next = Transitions::resumed(Some(kept.clone()), now_ms);
+        let detail = if first == "input" { SIGN_IN } else { "" };
+        assert_eq!(told(&mut next, first, detail), none);
+        assert_eq!(told(&mut next, "input", SIGN_IN), none, "after {first}");
+    }
+    let untold = transitions.kept(&HashSet::from(["a".to_owned()]), now_ms);
+    let mut next = Transitions::resumed(Some(untold), now_ms);
+    assert_eq!(
+        told(&mut next, "input", SIGN_IN),
+        [SIGN_IN],
+        "its managers wait"
+    );
+    let mut next = Transitions::resumed(
+        Some(Kept {
+            saved_ms: now_ms,
+            ..Kept::default()
+        }),
+        now_ms,
+    );
+    assert_eq!(
+        told(&mut next, "input", SIGN_IN),
+        [SIGN_IN],
+        "it came up during the restart"
+    );
+    let mut first = Transitions::default();
+    assert_eq!(told(&mut first, "input", SIGN_IN), none, "a baseline");
 }

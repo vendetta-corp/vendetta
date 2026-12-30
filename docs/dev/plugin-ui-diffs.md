@@ -9,8 +9,6 @@ The kit holds the shared logic: `vendetta_kit::diffs` (hunks, trees, drafts) and
 
 | Kind | Fields |
 |---|---|
-| `segmented` | other views; the `selected` option is this page and has no `on` |
-| `picker` | one of many of the same view (a change's revisions); a choice replaces this page, in history too |
 | `file_tree` | `entries: [{path, status, add, del, node}]` (`status` as `diff_file`'s, or `staged`, `unstaged`, `untracked`), `parts?` (keys of further `file_tree`s continuing the list, drawn only through this one); a click scrolls to `node` |
 | `diff_file` | `path`, `old_path?`, `status` (`added`, `modified`, `deleted`, `renamed`, `binary`), `add`, `del`, `collapsed?`, `reason?` (`lockfile`, `generated`, `large`, `binary`), `lazy?`, `children` (`diff_hunk`, `thread`), `actions?: [{label, on}]`, `on?`, `mark?` |
 | `diff_hunk` | `header?`, `old_start`, `new_start`, `lines: [[op, text]]` (`" "`, `"+"`, `"-"`), `mark?` |
@@ -46,8 +44,5 @@ line comments, and Send to agent).
 
 ## Pages on request
 
-`on_demand` prefixes: the public reference. A plugin keeps ≤ 32 such pages beside its 8 others and
-evicts the least recently wanted itself; the worker refuses more.
-
-`fresh` prefixes are rebuilt on every whole read (open, not patch); when none comes in time, the
-worker serves what it has.
+`on_demand` and `fresh`: the public reference. A plugin evicts the least recently wanted page
+itself; the worker refuses more than its limit, and serves what it has when a `fresh` page comes late.

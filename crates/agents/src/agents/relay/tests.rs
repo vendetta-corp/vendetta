@@ -933,3 +933,39 @@ fn a_member_stands_at_its_question_until_it_is_answered() {
     let left = json!({"state": "running", "background": {"jobs": 1, "since_ms": 1}});
     assert!(stands(Kind::Error, left));
 }
+
+#[test]
+fn a_members_sign_in_is_told_as_the_owners_to_complete() {
+    let sign_in = event(
+        Kind::Approval,
+        "Spawn check",
+        vendetta_protocol::history::SIGN_IN,
+    );
+    let text = notice(&[sign_in], &[], false, 0).0;
+    assert!(
+        text.contains("sign-in or setup screen, which only the owner can complete."),
+        "{text}"
+    );
+    assert!(!text.contains("vendetta agent question"), "{text}");
+}
+
+/// An agent that never reported dates no approval: over a restart, the one it is owed for is the
+/// one it still waits on.
+#[test]
+fn the_owner_heard_an_undated_approval_the_last_worker_told() {
+    let relay = Relay::<()>::start(PathBuf::from("/nonexistent")).unwrap();
+    let owed = |approval_ms| Owed {
+        approval_ms,
+        ..Owed::default()
+    };
+    let left = [
+        ("asked".to_owned(), owed(50_000)),
+        ("ended".to_owned(), owed(0)),
+    ];
+    relay.open.lock().unwrap().left = left.into();
+    assert!(!relay.owner_heard("asked", 90_000));
+    assert!(relay.owner_heard("asked", 0));
+    assert!(!relay.owner_heard("asked", 0), "the next one is another");
+    assert!(!relay.owner_heard("ended", 0));
+    assert!(!relay.owner_heard("other", 0));
+}

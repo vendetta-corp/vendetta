@@ -15,19 +15,19 @@ The owner's rules: change only when asked; add new ones here.
   verified direct child of the exact native root process.
 - Root rendering never overwrites active turns or tools; stale state never grants input or
   shutdown. Acknowledgments need native effects, not helper dispatch.
-- Claude keeps a running Mod until its turn ends: the helper reads a Mod one release older or
+- Claude keeps a running Mod until its turn ends: the helper reads one a release older or
   newer, ignoring unknown fields. A reloaded Mod's helper ends the one before it.
 - A Mod that lost the loop's state asks Claude (`askState`): only idle takes prompts.
-- Claude begins watching a Mod's files moments after it read them, so a change in between goes unseen:
-  an install puts a version's modules in a folder of their own and switches `hooks.json` to it last.
+- Claude starts watching a Mod's files only moments after reading them, so a change in between goes unseen:
+  an install puts each version's modules in their own folder and switches `hooks.json` to it last.
   The Mod names its version, and the helper marks a session that stays on another one.
 - A reloaded Mod takes up the idle loop its predecessor settled in the same process, and its open
   dialog, unless activity came since; never at startup or resume. There, the band drawn before
   the start settled counts, unless anything came since.
 - The Mod reports without events: a heartbeat binds a session
   unread at its event; its two timers re-arm each other; one whose native call never settles
-  is left behind. They slow down (`pace`) while the session is `quiet`, to a beat that only looks after what no
-  event told of; what ends that calls `stir`, what may leave something untold `rouse`.
+  is left behind. While the session is `quiet` they slow (`pace`) to a beat that only looks after what no
+  event told; what ends that calls `stir`, what may leave something untold `rouse`.
 - The Mod talks to the helper over its pipes (`src/bridge/pipe.rs`), never `$.http.fetch` (which
   makes Claude read a file of every open session; kept only for a helper of the release before,
   as the control socket is for such a Mod).
@@ -37,8 +37,8 @@ The owner's rules: change only when asked; add new ones here.
   Posted to an older helper in a session no one sits at (`claude -p`), it is open only while a turn is
   at work: Claude ends only once no request of a Mod's is. A pipe left open holds up no end.
 - The reply's text (`live.js`, `crates/keeper/src/reads.rs`) goes out only while someone reads along, which a poll's answer
-  says. `turn.step` reads a response's pieces only if someone did as it began: reading costs, and one let by
-  cannot be taken up. Its hook awaits nothing: Escape fails what a hook waits on, shown in the terminal.
+  says. `turn.step` reads a response's pieces only if someone did as it began: reading
+  costs, and one let by cannot be taken up. Its hook awaits nothing: Escape fails what a hook waits on, shown in the terminal.
   A block ends as its row or as nothing (`live.js`, `piece`); never compare texts.
 - Commands expire without replay; reloads, session changes, and process replacement
   invalidate pending work.
@@ -50,15 +50,14 @@ The owner's rules: change only when asked; add new ones here.
 - An open permission dialog (root's or any subagent's) reads as an approval from
   PermissionRequest until its call runs or ends, or its turn ends. A call being checked,
   reviewed or run reads running and takes prompts.
-- A Mod that handles PermissionRequest turns Claude's
-  `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1` off: with it set, register no handler
-  for that event; `session.state` waiting on a permission prompt tells of dialogs instead, until
-  it waits on nobody. A plan is then rejected by ending its call and approved by one key in its
+- With `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1` set, register no PermissionRequest
+  handler: one turns it off. `session.state` waiting on a permission prompt tells of dialogs
+  instead, until it waits on nobody. A plan is then rejected by ending its call and approved by one key in its
   dialog (`dialogs::approve_plan`), never into a looser mode than the one before planning.
 - A turn ending while background work it started runs reads running until that work ends; the
   owner hears it finished only then, managers at once (naming what runs) and not again. It
-  still takes prompts. Which commands and watchers a turn left running, and their
-  ends, the helper reads in the transcript, not the Mod, which a reload makes forget.
+  still takes prompts. What a turn left running, and its end, the helper reads in the
+  transcript, not the Mod, which forgets on reload.
   One that began before a Stop whose whole list does not name it is over too.
   `vendetta_harness::status` alone judges it.
 - Background servers do not count (`vendetta_harness::serving`), never by command text. Never
@@ -81,8 +80,8 @@ The owner's rules: change only when asked; add new ones here.
   never another's; fake no origin. `session.stop` tells the Escape, never a turn's
   end; blame it only for what Claude refused.
 - A prompt sent while another enters Claude (a background task's end, one typed) is held as a
-  mid-turn one is, never refused: it joins the turn that one starts, or goes once it is refused.
-  Claude reads running meanwhile, so what needs it idle is refused, never held.
+  mid-turn one, never refused: it joins the turn that one starts, or goes once it is refused.
+  Claude reads running meanwhile: what needs it idle is refused, never held.
 - Mid-turn prompts are held in `$.state`, join the next root tool result exactly once, else
   fall to Claude's queue at turn end or reload. A known slash command is held with them, never
   joins a tool result, and runs through Claude's command API at turn end or reload, in order,
@@ -91,7 +90,7 @@ The owner's rules: change only when asked; add new ones here.
   now only while one is held and none joined. Until that turn ends, later calls are refused
   before they start.
 - Each prompt is reported read once it joins or enters input, dropped when refused; never sent
-  again. `withdraw` only while held, through the same versioned write a join races with.
+  again. `withdraw` only while held, through the versioned write a join races with.
 - A held prompt or command belongs to its conversation: after `/clear` or `/resume` it is dropped,
   never run in the next. Claude's queue may hold it already behind the `/clear`, so its own hook
   refuses it as it comes out (`outlived`). After `/clear` the helper still tells the worker the
@@ -135,7 +134,7 @@ plan or other dialog, or close a panel.
   has shown 150 ms; one still open after is the terminal's, never typed again. Esc only on
   the owner's tap, or unasked on a show-only view (`/mcp`, settings) when the owner's message
   comes. Never Claude's settings.
-- Claude is said to ask only when it says so (`session.state` `waiting`), never for a refused
+- Claude asks only when it says so (`session.state` `waiting`), never by a refused
   empty `prompt.fill`, which any panel gives, nor by a timer. Vendetta's `/model` also asks once
   its hook asked, or its question is on screen (`unseen`, the worker's): an organization's
   hooks skip the Mod's.

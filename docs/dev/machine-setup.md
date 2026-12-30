@@ -5,8 +5,7 @@
 - Rust stable through rustup: `rustup component add clippy rustfmt`; for the web kit,
   `rustup target add wasm32-unknown-unknown`. On Linux also a C toolchain, pkg-config and clang
   ([install.md](../install.md)).
-- `cargo install cargo-nextest --locked`. Without it `tests/rust-tests` falls back to the much slower
-  `cargo test`, and the gate's profile and test budget do not apply.
+- `cargo install cargo-nextest --locked`.
 - `cargo install sccache --locked` (or the distro's), on PATH or in `~/.cargo/bin`.
 - `python3` 3.11+ (`tomllib`).
 - Web checks: [Bun](https://bun.sh) and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml`

@@ -261,3 +261,94 @@ fn a_conversation_another_worker_deleted_is_gone_at_once() {
     assert_eq!(entries.len(), 1, "{read:?}");
     assert_ne!(entries[0]["conversation_key"], key);
 }
+
+/// The messaging a worker runs shows the agents of every computer, so it reads every computer's
+/// harnesses, also of one that is off or while the coordinator is; the rest reads its own.
+#[test]
+fn a_worker_reads_the_harnesses_of_every_computer_for_its_messaging() {
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    let b = StandIn::join(&coordinator, "b");
+    let listed = |id: &str| {
+        json!({"harnesses": [{"id": id, "name": id, "capabilities": [], "launchable": true,
+            "icon": {"glyph": "x", "fallback": "x", "color": "#000000"}}]})
+    };
+    let answer = |has: Value| -> Answer {
+        Arc::new(move |method, _| match method {
+            "harnesses" => Ok(has.clone()),
+            _ => lists(method),
+        })
+    };
+    let link = b.link_listing(&coordinator, answer(listed("theirs")));
+    let follows = a.0.subscribed(&[vendetta_protocol::Topic::Harnesses]);
+    a.join(&coordinator, "a");
+    let ids = |params: Value| -> Vec<String> {
+        let read = a.call("harnesses", params);
+        let rows = read["harnesses"].as_array().unwrap().iter();
+        rows.map(|row| row["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let every = || ids(json!({"fleet": true}));
+    let has = |id: &str| every().iter().any(|listed| listed == id);
+    wait(|| format!("{:?}", every()), || has("theirs").then_some(()));
+    let own = ids(json!({}));
+    assert!(!own.contains(&"theirs".to_owned()), "{own:?}");
+    assert_eq!(every()[..own.len()], own);
+
+    // Another starts there: the worker's messaging hears it, once it can read it.
+    while let Ok(Some(_)) = follows.next_event(Duration::from_millis(700)) {}
+    link.close();
+    let link = b.link_listing(&coordinator, answer(listed("later")));
+    wait(
+        || format!("{:?}", every()),
+        || {
+            let heard = follows.next_event(Duration::from_millis(200)).unwrap();
+            (heard == Some(Event::Harnesses) && has("later")).then_some(())
+        },
+    );
+
+    // That computer is off, then the coordinator.
+    link.close();
+    assert!(has("later"));
+    coordinator.cut();
+    wait(
+        || "the link is down".into(),
+        || (a.status()["state"] != "linked").then_some(()),
+    );
+    assert!(has("later"));
+    assert_eq!(ids(json!({})), own);
+}
+
+/// A contained host tells no harnesses. A read of the harnesses that names nobody is therefore
+/// no word that this worker is alone: the host's agents stay listed.
+#[test]
+fn a_read_of_the_harnesses_leaves_a_contained_hosts_agents_listed() {
+    let coordinator = Coordinator::start("");
+    let maker = StandIn::join(&coordinator, "maker");
+    let link = maker.link_listing(&coordinator, Arc::new(|method, _| lists(method)));
+    let lab = super::contained::made(&coordinator, &maker, &link, "lab");
+    link.close();
+    let agent = json!({"agents": [{"conversation_key": own("boxed"), "process_key": own("boxed"),
+        "provider": "claude", "cwd": "/", "title": "t"}]});
+    let _lab = lab.link_listing(
+        &coordinator,
+        Arc::new(move |method, _| match method {
+            "list_agents" => Ok(agent.clone()),
+            _ => lists(method),
+        }),
+    );
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let boxed = json!(worker_key(&lab.id, &own("boxed")).unwrap());
+    let has = || {
+        let listed = a.call("list_agents", json!({}));
+        let mut rows = listed["agents"].as_array().unwrap().iter();
+        rows.any(|row| row["conversation_key"] == boxed)
+    };
+    wait(
+        || "the host's agent is listed".into(),
+        || has().then_some(()),
+    );
+    a.call("harnesses", json!({"fleet": true}));
+    assert!(has(), "the host's agent is gone");
+}

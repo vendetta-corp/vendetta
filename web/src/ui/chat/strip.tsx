@@ -2,8 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import * as chat from "../../kit/chatState";
 import { type StripLine, stripLine } from "../../kit/lists";
-import { type AgentState, type Topic, currentTool, elapsedText, unreachableWorker } from "../../kit/models";
-import { teamStates } from "../../kit/teams";
+import { type Topic, currentTool, elapsedText, unreachableWorker } from "../../kit/models";
 import { store, useApp } from "../../model/store";
 import { SANDBOX_DOWN } from "../common";
 import { useMinute } from "../minute";
@@ -17,7 +16,6 @@ export function useStrip(topic: string | undefined, { doing = false, inChat = fa
   // Its sharer's Vendetta, out of reach, says so as its host does.
   const away = useApp((s) => (unlinked(info) ? `${info!.shared!.by}'s Vendetta` : unreachableWorker(info, s.endpoints) ? s.workerNameOf(info?.worker) : undefined));
   const list = useApp((s) => (topic ? s.state.messages[topic] : undefined));
-  const team = useApp((s) => (topic && s.state.topics[topic]?.state === "team_working" ? teamStates(s.state, topic).join(",") : ""));
   const progress = useApp((s) => (doing && topic ? s.state.progress[topic] : undefined));
   const waited = useApp((s) => (info ? chat.activity(s.state, info) : 0));
   const asked = useApp((s) => inChat && !!info && !!chat.asking(s.state, info.id, info.state)?.message);
@@ -47,7 +45,7 @@ export function useStrip(topic: string | undefined, { doing = false, inChat = fa
     sandboxDown: sandbox && SANDBOX_DOWN[sandbox.state as keyof typeof SANDBOX_DOWN],
     step,
     call: call && !call.done ? { name: call.name, detail: call.detail } : undefined,
-    team: team ? (team.split(",") as AgentState[]) : undefined,
+    member: info.teamMember,
     jobs: info.backgroundJobs,
     jobsSinceMs: info.backgroundSinceMs,
     resetsMs: info.state === "limited" ? info.limitResetsMs : undefined,

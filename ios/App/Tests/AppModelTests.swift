@@ -5253,7 +5253,9 @@ extension AppModelTests {
         // The info sheet leads with the strip's words.
         XCTAssertEqual(model.feed("t-tax").headline, model.feed("t-tax").strip)
         XCTAssertEqual(model.feed("t-tax").headline?.text.contains("resets in 2h"), true)
-        XCTAssertEqual(model.feed("t-store").headline?.text.hasPrefix("Its team is working, "), true)
+        XCTAssertEqual(model.feed("t-store").headline, StripLine(state: .running, text: "Checkout lead and 1 more are working", opens: "t-checkout"))
+        // One that waits for the owner comes before those at work, and a tap opens it.
+        XCTAssertEqual(model.feed("t-lead").strip, StripLine(state: .approval, text: "Deploy needs your approval", opens: "t-approval"))
         // At work it says that; the step in hand is the strip's.
         XCTAssertEqual(model.feed("t-running").headline?.text, "Working")
         XCTAssertNotEqual(model.feed("t-running").strip?.text, "Working")
