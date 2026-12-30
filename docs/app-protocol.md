@@ -2154,7 +2154,8 @@ are sent again once it takes input. Optional `headless` switches it to headless 
 terminal (`true`) or to a terminal (`false`), and when absent keeps how it ran. It replies
 `{resending, continues?}`: how many, and `continues` as `stop`'s. Refused, `ok: false` with
 a message starting `busy:`, while it works or a question or approval is open: clients ask
-(the kit's `force_restart_prompt`, or `force_switch_prompt` when switching) and send
+(the kit's `restart_question` with `force_restart_prompt`, or `force_switch_prompt` when
+switching) and send
 `restart {topic, force: true, headless?}`.
 
 `interrupt {topic}` ends the agent's current turn, as Escape does in its

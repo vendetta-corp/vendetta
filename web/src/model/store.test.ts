@@ -1856,6 +1856,7 @@ describe("restarting an agent", () => {
     expect(sent[0].args).not.toHaveProperty("force");
     receive({ type: "agents_result", request: sent[0].request, action: "restart", ok: true, value: { resending: 0 } });
     await toHeadless;
+    expect(store.toast?.text).toBe("Vendetta goes on headless");
     const toTerminal = store.restartAgent("t1", true, false);
     expect(sent[1]).toMatchObject({ type: "agents", action: "restart", args: { topic: "t1", force: true, headless: false } });
     receive({ type: "agents_result", request: sent[1].request, action: "restart", ok: true, value: { resending: 0 } });

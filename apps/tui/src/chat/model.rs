@@ -1517,10 +1517,11 @@ impl Model {
                 {
                     subject.detail = "dismissed".into();
                 }
-                if action == "restart"
-                    && let Some(why) = value["continues"].as_str()
-                {
-                    subject.detail = why.to_owned();
+                if action == "restart" {
+                    subject.headless = headless;
+                    if let Some(why) = value["continues"].as_str() {
+                        subject.detail = why.to_owned();
+                    }
                 }
                 (Outcome::Done, "")
             }

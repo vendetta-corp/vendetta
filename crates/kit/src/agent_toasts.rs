@@ -37,6 +37,9 @@ pub struct ToastSubject {
     /// The server did not tell a manager: its reason.
     #[serde(default)]
     pub unnotified: Option<String>,
+    /// For a restart that switched where the agent runs: headless, or in a terminal.
+    #[serde(default)]
+    pub headless: Option<bool>,
 }
 
 /// A toast's words and tone: `done`, `warning`, or `error`.
@@ -164,10 +167,18 @@ fn uncertain_note(action: &str, subject: &ToastSubject) -> Option<String> {
 fn done(action: &str, s: &ToastSubject) -> Option<AgentToast> {
     let name = &s.name;
     match action {
-        "restart" if !s.detail.is_empty() => {
-            toast(format!("Restarted {name}. {}", s.detail), "warning")
+        "restart" => {
+            let went = match s.headless {
+                Some(true) => format!("{name} goes on headless"),
+                Some(false) => format!("{name} goes on in a terminal"),
+                None => format!("Restarted {name}"),
+            };
+            if s.detail.is_empty() {
+                toast(went, "done")
+            } else {
+                toast(format!("{went}. {}", s.detail), "warning")
+            }
         }
-        "restart" => toast(format!("Restarted {name}"), "done"),
         "stop" if !s.detail.is_empty() => toast(s.detail.clone(), "warning"),
         "mute" => toast(
             format!("{} {name}", if s.on { "Muted" } else { "Unmuted" }),

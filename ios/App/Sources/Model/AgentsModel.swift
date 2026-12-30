@@ -568,7 +568,7 @@ extension AppModel {
         case .done(let value):
             Haptics.success()
             let why = value["continues"].string ?? ""
-            say("restart", "done", subject: .about(state.displayName(topic), detail: why))
+            say("restart", "done", subject: .about(state.displayName(topic), detail: why, headless: headless))
             return false
         case .failed(let message):
             if !force && restartOffersForce(message: message) { return true }
@@ -1309,8 +1309,9 @@ final class HarnessLogos {
 extension ToastSubject {
     /// What a toast is about; a part not named is empty.
     static func about(
-        _ name: String = "", count: UInt32 = 0, on: Bool = false, detail: String = "", unnotified: String? = nil
+        _ name: String = "", count: UInt32 = 0, on: Bool = false, detail: String = "", unnotified: String? = nil,
+        headless: Bool? = nil
     ) -> ToastSubject {
-        ToastSubject(name: name, count: count, on: on, detail: detail, unnotified: unnotified)
+        ToastSubject(name: name, count: count, on: on, detail: detail, unnotified: unnotified, headless: headless)
     }
 }
