@@ -2685,6 +2685,93 @@ test('a prompt being held as the conversation is cleared never lands in the next
   } finally { await harness.close(); }
 });
 
+// Claude's own queue, as `/clear` typed during a turn stands in it before what the Mod gives at the turn's end.
+const clearedMidTurn = async (commands = []) => {
+  let session = 'session';
+  const harness = await nativeHookHarness({ sessionId: async () => session });
+  const queue = [];
+  const ran = [];
+  const enters = (event, e, run) => new Promise((resolve, reject) => {
+    queue.push(() => harness.invoke(event, { ...e, origin: { kind: 'plugin', name: 'vendetta', asUser: true } },
+      async () => { ran.push([session, run]); return { text: '' }; }).then(resolve, reject));
+  });
+  harness.$.prompt.submit = ({ text }) => enters('prompt.submit', { text }, text);
+  harness.$.command = { list: async () => commands.map(name => ({ name })), run: ({ command, args }) => enters('command.run', { command, args }, `/${command}`) };
+  return {
+    ...harness, queue, ran, invoke: harness.invoke,
+    fates: () => harness.deliveries.map(({ id, state, session_id }) => [id[0], state, session_id]),
+    async starts(turnId) { await harness.invoke('turn.start', { turnId, text: turnId }, async () => ({ turnId })); },
+    async ends(turnId) { await harness.invoke('turn.complete', { turnId, reason: 'end_turn', isAborted: false }, async () => ({ text: '' })); await steps(); },
+    async clears() {
+      await harness.invoke('session.end', { reason: 'clear', sessionId: 'session' }, async () => { session = 'fresh'; harness.store.clear(); return {}; });
+      await steps();
+    },
+    async drains() { while (queue.length) { await queue.shift()(); await steps(); } },
+  };
+};
+
+test('a held prompt Claude queued behind /clear never runs in the next conversation, and is dropped', { timeout: 4000 }, async () => {
+  const claude = await clearedMidTurn();
+  try {
+    await claude.starts('turn');
+    claude.poll(submit(1, 'for the old conversation'));
+    await steps();
+    await claude.ends('turn');
+    assert.equal(claude.queue.length, 1);
+    await claude.clears();
+    await claude.drains();
+    assert.deepEqual(claude.ran, []);
+    assert.deepEqual(claude.fates().map(([id, state]) => [id, state]), [['1', 'dropped']]);
+    // The next conversation takes the same words as its own, and is not taken to be at work.
+    assert.notEqual(claude.states.at(-1).state, 'running');
+    await claude.starts('next');
+    claude.poll({ ...submit(2, 'for the old conversation'), session_id: 'fresh' });
+    await steps();
+    await claude.ends('next');
+    await claude.drains();
+    assert.deepEqual(claude.ran, [['fresh', 'for the old conversation']]);
+    assert.deepEqual(claude.fates().at(-1), ['2', 'read', 'fresh']);
+  } finally { await claude.close(); }
+});
+
+test('a held command Claude queued behind /clear never runs there, and what was held behind it is dropped with it', { timeout: 4000 }, async () => {
+  const claude = await clearedMidTurn(['compact']);
+  try {
+    await claude.starts('turn');
+    claude.poll(submit(1, '/compact'));
+    await steps();
+    claude.poll(submit(2, 'after it'));
+    await steps();
+    await claude.ends('turn');
+    assert.equal(claude.queue.length, 1);
+    await claude.clears();
+    // Told while the helper still knows the conversation it was for.
+    assert.deepEqual(claude.fates(), [['2', 'dropped', 'session']]);
+    await claude.drains();
+    assert.deepEqual(claude.ran, []);
+    assert.deepEqual(claude.fates().map(([id, state]) => [id, state]), [['2', 'dropped'], ['1', 'dropped']]);
+  } finally { await claude.close(); }
+});
+
+test('held prompts taken as the conversation is cleared are never given to Claude', { timeout: 4000 }, async () => {
+  const claude = await clearedMidTurn();
+  try {
+    await claude.starts('turn');
+    claude.poll(submit(1, 'for the old conversation'));
+    await steps();
+    const set = claude.$.state.set;
+    const gate = deferred();
+    claude.$.state.set = async (ref, ...rest) => { const wrote = await set(ref, ...rest); if (ref.key === 'held') await gate.promise; return wrote; };
+    void claude.ends('turn');
+    await steps();
+    await claude.clears();
+    gate.resolve();
+    await steps();
+    assert.deepEqual(claude.queue, []);
+    assert.deepEqual(claude.fates().map(([id, state]) => [id, state]), [['1', 'dropped']]);
+  } finally { await claude.close(); }
+});
+
 test('a prompt sent as a held one enters is held behind it, and more are taken during its turn', { timeout: 4000 }, async () => {
   const harness = await nativeHookHarness();
   const submitted = [];

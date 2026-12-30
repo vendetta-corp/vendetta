@@ -168,6 +168,8 @@ export const register = on => {
     bridge.invalidate();
     turn = null;
     void bridge.publish(api);
+    // Before Claude starts the session's state over.
+    if (e.reason === 'clear' || e.reason === 'resume') await bridge.leaves(api);
     try {
       const result = await next(e);
       if (e.reason === 'clear') readiness.start(readiness.interactive);
@@ -183,6 +185,8 @@ export const register = on => {
     }
   });
   on('prompt.submit', async ($, e, next) => {
+    const outlived = bridge.outlived(e);
+    if (outlived) return { drop: outlived };
     const api = nativeApi($);
     const before = { state: bridge.state, epoch: bridge.epoch, waiting: readiness.waiting };
     if (!isContinuation(e.origin)) { continuation.reset(); bridge.approved.leftOver(); }
@@ -321,6 +325,8 @@ export const register = on => {
     return next(e);
   });
   on('command.run', async ($, e, next) => {
+    const outlived = bridge.outlived(e);
+    if (outlived) return { text: outlived };
     const api = nativeApi($);
     const entered = bridge.takeTyped(e);
     bridge.typed(e);

@@ -9,6 +9,8 @@ receipt; it joins the tool result, or runs once the turn ends, exactly once,
 and leaves the band. Each prompt's delivery reads waiting until Claude has it
 in its input, then read. One sent while a tool call is still being checked
 is accepted too and joins that call's result. Nothing touches the terminal.
+One held as `/clear` is typed there never runs in the conversation after, and
+reads dropped.
 The message log then knows the row Claude stored each one as.
 """
 import contextlib
@@ -39,6 +41,8 @@ TOOL = 'SYNTHETIC TOOL PROMPT for a slow command'
 DURING = 'SYNTHETIC PROMPT SENT DURING A TOOL'
 CHECKED = 'SYNTHETIC CHECKED PROMPT for a command checked first'
 MEANWHILE = 'SYNTHETIC PROMPT SENT DURING A CHECK'
+CLEARING = 'SYNTHETIC CLEARED PROMPT for a long answer'
+LEFT = 'SYNTHETIC PROMPT SENT BEFORE A CLEAR'
 JOINED = 'The user sent a new message while you were working:\n'
 CHECKED_ID = 'toolu_owned_checked'
 CHECKED_COMMAND = 'python3 -c "print(12345)"'
@@ -59,10 +63,12 @@ GATE = Path(tempfile.gettempdir()) / f'vendetta-claude-held-{os.getpid()}.gate'
 SLEEP = (f'python3 -c "import os, time; any(os.path.exists(\'{GATE}\') or time.sleep(0.1) '
          f'for _ in range(600))"')
 STREAMED = threading.Event()
+CLEARED = threading.Event()
 TOOL_ID = 'toolu_owned_sleep'
 # The Mod's band above the prompt.
 SENT = 'Sent from Vendetta'
-MARKERS = (IDLE, SLOW, STREAMING, TOOL, DURING, TOOL_ID, CHECKED, MEANWHILE, CHECKED_ID)
+MARKERS = (IDLE, SLOW, STREAMING, TOOL, DURING, TOOL_ID, CHECKED, MEANWHILE, CHECKED_ID,
+           CLEARING, LEFT)
 # The markers each model request carried, with their counts, in order.
 requests = []
 lock = threading.Lock()
@@ -103,7 +109,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         text = body.decode()
         request = json.loads(text)
         tool = None
-        delay = 0
+        delay, answered = 0, STREAMED
         if 'Write a title' in text or 'Write the title' in text:
             answer = 'Synthetic held fixture'
         else:
@@ -116,6 +122,9 @@ class Model(http.server.BaseHTTPRequestHandler):
             elif newest == SLOW:
                 answer = 'SYNTHETIC LONG ANSWER ' + 'word ' * 40
                 delay = 8
+            elif newest == CLEARING:
+                answer = 'SYNTHETIC CLEARED ANSWER ' + 'word ' * 40
+                delay, answered = 8, CLEARED
             elif newest == TOOL:
                 tool = (TOOL_ID, 'Bash', {'command': SLEEP, 'description': 'Owned fixture wait'})
             elif newest == CHECKED:
@@ -152,7 +161,7 @@ class Model(http.server.BaseHTTPRequestHandler):
                                                         'delta': {'type': 'text_delta', 'text': word + ' '}}))
                 out.flush()
                 if delay:
-                    STREAMED.wait(delay / len(words))
+                    answered.wait(delay / len(words))
             stop = 'end_turn'
         out.write(event('content_block_stop', {'type': 'content_block_stop', 'index': 0}))
         out.write(event('message_delta', {'type': 'message_delta', 'delta': {'stop_reason': stop, 'stop_sequence': None},
@@ -352,6 +361,24 @@ def main():
                     {row[0]: row[2:4] for row in rows} == stored()
             wait(tied, lambda: f'The log does not know each message\'s row: {logged()}\n{stored()}', timeout=60, step=1)
             assert marked, 'No message joined a result'
+
+            wait(idle, lambda: f'Claude did not end its turn:\n{screen()}')
+            before = claude()['id']
+            send(CLEARING)
+            wait(lambda: 'SYNTHETIC CLEARED ANSWER' in screen(), lambda: f'The long answer did not start:\n{screen()}')
+            send(LEFT)
+            # Typed as a person does: Claude queues it until the turn ends, ahead of what was held.
+            tmux('send-keys', '-t', 'held', '-l', '/clear')
+            wait(lambda: '❯ /clear' in screen(), lambda: f'/clear was not typed:\n{screen()}')
+            tmux('send-keys', '-t', 'held', 'Enter')
+            wait(lambda: 'ueued' in screen(), lambda: f'/clear was not queued:\n{screen()}')
+            CLEARED.set()
+            wait(lambda: delivery(LEFT) == 'dropped',
+                 lambda: f'{LEFT} never read as dropped: {delivery(LEFT)}\n{screen()}', timeout=20)
+            wait(lambda: (agent := idle()) and agent['id'] != before,
+                 lambda: f'The new conversation never took prompts: {claude()}\n{screen()}')
+            with lock:
+                assert not any(LEFT in carried for carried in requests), f'Read after /clear: {requests}'
         print('PASS a prompt Vendetta sends a Claude session shows in its terminal within a second, '
               'reads waiting, then read, is read once, and has its row in the log')
     finally:
