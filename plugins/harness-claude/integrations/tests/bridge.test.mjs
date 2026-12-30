@@ -1147,6 +1147,14 @@ test('a turn that ends while background work runs names it for the worker and ta
       async () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b-serve' } }));
     await harness.invoke('tool.call', { tool: 'Monitor', tool_use_id: 'watch', description: 'until ready', timeout_ms: 60000, command: 'until x; do sleep 1; done' },
       async () => ({ result: { taskId: 'b-watch', timeoutMs: 60000 } }));
+    // They show while the turn still runs, too.
+    const during = harness.states.at(-1);
+    assert.equal(during.state, 'running');
+    assert.deepEqual(during.background, [
+      { id: 'b-build', kind: 'shell' },
+      { id: 'b-serve', kind: 'shell' },
+      { id: 'b-watch', kind: 'monitor' },
+    ]);
     // A background subagent Claude lists as working, outliving the turn.
     agents = [{ id: 'child', status: 'running', description: 'sheets', type: 'general-purpose' }];
     await harness.invoke('turn.start', { turnId: 'child-turn', text: 'sheets', agentId: 'child' }, async () => ({ turnId: 'child-turn' }));

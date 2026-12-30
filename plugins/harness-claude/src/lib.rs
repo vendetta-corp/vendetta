@@ -574,6 +574,35 @@ impl Plugin for Claude {
         background(value)
     }
 
+    fn tells_jobs(&self) -> bool {
+        true
+    }
+
+    fn job_output(
+        &self,
+        started: &Value,
+        id: &str,
+        session: &str,
+        transcript: &Path,
+    ) -> Option<PathBuf> {
+        let result = &started["toolUseResult"];
+        if let Some(path) = result["backgroundOutputPath"].as_str() {
+            return Some(path.into());
+        }
+        // A watcher's result doesn't name its file, which Claude keeps where a
+        // command's is.
+        result["timeoutMs"].as_u64()?;
+        let project = transcript.parent()?.file_name()?;
+        Some(
+            Path::new("/tmp")
+                .join(format!("claude-{}", vendetta_protocol_rt::process::uid()))
+                .join(project)
+                .join(session)
+                .join("tasks")
+                .join(format!("{id}.output")),
+        )
+    }
+
     fn is_final_record(&self, value: &Value) -> bool {
         is_final(value)
     }

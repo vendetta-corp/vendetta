@@ -5,6 +5,7 @@
 mod calls;
 mod central;
 mod fates;
+mod jobs;
 mod sessions;
 mod titles;
 mod tool_detail;
@@ -104,6 +105,8 @@ pub struct Served {
     indexes: Mutex<HashMap<PathBuf, TitleIndex>>,
     /// Where the conversations asked about by id alone were found.
     located: Mutex<HashMap<String, PathBuf>>,
+    /// Where the transcripts asked about lately tell of background jobs.
+    jobs: Mutex<jobs::Indexes>,
     /// The live agents whose transcripts say their status.
     watching: Arc<Mutex<watch::Watching>>,
 }
@@ -138,6 +141,7 @@ impl Served {
             },
             indexes: Mutex::default(),
             located: Mutex::default(),
+            jobs: Mutex::default(),
             watching: Arc::default(),
         }
     }
@@ -273,6 +277,15 @@ impl Harness for Served {
             read.session.hint.as_deref(),
             &read.key,
         )
+    }
+
+    fn jobs(&self, read: &JobsRead) -> Result<JobsTold> {
+        ensure!(
+            self.kit.plugin.tells_jobs(),
+            "unsupported: {} does not say what its background jobs are",
+            self.kit.id
+        );
+        jobs::read(self.transcripts()?, &self.jobs, read)
     }
 
     fn history(&self, read: &HistoryRead) -> Result<Option<Vec<HistoryEntry>>> {

@@ -197,6 +197,22 @@ pub fn read_progress(
     })
 }
 
+/// What the background jobs `ids` are, and `open` in full.
+pub fn jobs(
+    harness: &dyn Harness,
+    session_id: &str,
+    hint: Option<&Path>,
+    ids: &[&str],
+    open: Option<&str>,
+) -> Result<crate::wire::JobsTold> {
+    harness.jobs(&crate::wire::JobsRead {
+        session: session(session_id, hint),
+        conversation: "conversation".into(),
+        ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+        open: open.map(str::to_owned),
+    })
+}
+
 /// One tool call in full, as its line's key names it.
 pub fn tool_detail(
     harness: &dyn Harness,
@@ -408,6 +424,16 @@ macro_rules! support {
         ) -> $crate::testing::Result<Option<::vendetta_protocol::relayed::ToolDetail>> {
             provider_is(provider);
             $crate::testing::tool_detail(harness(), session_id, hint, key)
+        }
+
+        #[allow(dead_code)]
+        pub(super) fn jobs(
+            session_id: &str,
+            hint: Option<&::std::path::Path>,
+            ids: &[&str],
+            open: Option<&str>,
+        ) -> $crate::testing::Result<$crate::wire::JobsTold> {
+            $crate::testing::jobs(harness(), session_id, hint, ids, open)
         }
 
         #[allow(dead_code)]

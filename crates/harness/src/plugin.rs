@@ -703,6 +703,24 @@ pub trait Plugin: Send + Sync {
         Vec::new()
     }
 
+    /// Its transcripts say what the background work its status names is: which
+    /// call [started](Self::background) it, and when it [ended](Self::ended_work).
+    fn tells_jobs(&self) -> bool {
+        false
+    }
+
+    /// The file named `tasks/<id>.output` that background work `id` prints to:
+    /// `started` is the record that says it began, in `transcript`.
+    fn job_output(
+        &self,
+        _started: &Value,
+        _id: &str,
+        _session: &str,
+        _transcript: &Path,
+    ) -> Option<PathBuf> {
+        None
+    }
+
     /// The background jobs a record says its calls started, as a later
     /// [follow-up](HiddenInput::FollowUp) names them.
     fn jobs(&self, _value: &Value) -> Vec<String> {

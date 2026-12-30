@@ -637,6 +637,9 @@ export class NativeBridge {
     // The background tasks the main loop's last turn left running, as its
     // Stop named them.
     this.left = [];
+    // The commands and watchers it put in the background since: they count
+    // while a turn runs, and its Stop names those still there.
+    this.started = [];
     // Subagents that stopped working while the main loop was idle, by the
     // heartbeats left until the report they wake it with starts a turn, so
     // the gap between reads no turn end.
@@ -754,6 +757,7 @@ export class NativeBridge {
     this.calls.clear();
     this.lastCall = null;
     this.left = [];
+    this.started = [];
     this.seenWorking.clear();
     this.ending.clear();
     this.lastCalls.clear();
@@ -1008,16 +1012,26 @@ export class NativeBridge {
   // are read live from Claude's list instead.
   turnLeft(tasks) {
     if (!Array.isArray(tasks)) return;
+    this.started = [];
     this.left = tasks.filter(task => typeof task?.id === 'string' && task.id && typeof task.type === 'string' &&
       !/agent|teammate/i.test(task.type)).slice(0, MAX_BACKGROUND).map(task => ({ id: task.id.slice(0, 128), type: task.type }));
   }
-  // The work the session's turn left running in the background, for the worker
-  // to judge (vendetta_harness::status::Background): subagents Claude lists as
-  // working, and the tasks the last turn's end named.
+  // A main-loop call that ended with its command or watcher left running.
+  wentOn(e, result) {
+    const r = result?.isError ? null : result?.result;
+    const id = r?.backgroundTaskId ?? (e.tool === 'Monitor' ? r?.taskId : undefined);
+    if (typeof id !== 'string' || !id || this.started.length >= MAX_BACKGROUND) return;
+    this.started.push({ id: id.slice(0, 128), type: e.tool === 'Monitor' ? 'monitor' : 'shell' });
+  }
+  // The work the session has running in the background, for the worker to judge
+  // (vendetta_harness::status::Background): subagents Claude lists as working,
+  // the tasks the last turn's end named, and what the turn running now started.
   background() {
     const agents = new Set([...this.working, ...this.ending.keys()]);
     const work = [...agents].map(id => ({ id: id.slice(0, 128), kind: 'subagent' }));
-    for (const { id, type } of this.left) {
+    const started = this.currentTurn === null ? [] : this.started;
+    for (const { id, type } of [...this.left, ...started]) {
+      if (work.some(known => known.id === id)) continue;
       const kind = type === 'shell' || type === 'monitor' ? type : 'task';
       work.push({ id, kind });
     }
@@ -2637,6 +2651,7 @@ export class NativeBridge {
     if (failed) this.state = 'unknown';
     else {
       this.tasks.observe(e, result);
+      this.wentOn(e, result);
       // A call that ran to its end leaves its turn running, whatever its
       // permission check left (a dialog answered in the terminal).
       if (this.state === 'unknown' && this.currentTurn !== null) this.state = 'running';

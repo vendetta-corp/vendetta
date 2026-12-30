@@ -527,6 +527,12 @@ impl Host {
         for work in &mut background {
             work.serving = work.kind == BackgroundKind::Shell && serves(&work.id, work.serving);
         }
+        // Within a turn the Mod hears of no shell's end: one no longer running is over.
+        if !self.headless && matches!(state, State::Running | State::Approval) {
+            background.retain(|work| {
+                work.kind != BackgroundKind::Shell || self.shells.contains(&work.id)
+            });
+        }
         // A turn that ended with nothing the Mod names still working: each
         // background shell running under Claude is its work all the same, as a
         // Mod a deploy reloaded knows nothing of the turn that started it. While

@@ -8,7 +8,7 @@ use vendetta_protocol::{FinalReference, Profile};
 
 /// The version of these calls and their types. A harness speaking another is
 /// refused at `hello`.
-pub const CONTRACT: u32 = 20;
+pub const CONTRACT: u32 = 21;
 
 /// The error of a call a harness does not answer.
 fn unsupported<T>(call: &str) -> Result<T> {
@@ -53,6 +53,11 @@ pub trait Harness: Send + Sync {
         _read: &ToolRead,
     ) -> Result<Option<vendetta_protocol::relayed::ToolDetail>> {
         unsupported("tool_detail")
+    }
+    /// What the background jobs are that a conversation's status names, and one
+    /// of them in full: read as asked, kept and logged nowhere.
+    fn jobs(&self, _read: &JobsRead) -> Result<JobsTold> {
+        unsupported("jobs")
     }
     /// The newest prompts and replies, oldest first; `None` without a transcript.
     fn history(&self, _read: &HistoryRead) -> Result<Option<Vec<HistoryEntry>>> {

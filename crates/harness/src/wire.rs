@@ -108,6 +108,42 @@ pub struct ToolRead {
     pub key: String,
 }
 
+/// The background jobs to put in words, as the session's status names them.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobsRead {
+    pub session: SessionRef,
+    pub conversation: String,
+    pub ids: Vec<String>,
+    /// The one of `ids` to read in full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<String>,
+}
+
+/// What a harness's own records say of background jobs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobsTold {
+    pub jobs: Vec<JobTold>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<vendetta_protocol::relayed::JobDetail>,
+}
+
+/// One job, as its records tell of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobTold {
+    pub id: String,
+    /// On one line: its description, else its command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<i64>,
+    /// The records say it ended.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ended: bool,
+}
+
 /// The open turn's text and tool calls past a cursor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

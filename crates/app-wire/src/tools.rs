@@ -159,6 +159,104 @@ pub struct ToolDetailResult {
     pub detail: Option<ToolDetail>,
 }
 
+/// What a background job is.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentJobKind {
+    /// A shell command.
+    Command,
+    /// A command that listens, such as a dev server: the agent does not wait for it.
+    Server,
+    /// A command whose every line wakes the agent.
+    Watcher,
+    /// Another agent it started: `subagents` tells more of it.
+    Subagent,
+    /// Any other, such as a workflow.
+    Task,
+}
+
+/// One job an agent runs in the background now.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentJob {
+    /// Its harness's id, stable while it runs.
+    pub id: String,
+    pub kind: AgentJobKind,
+    /// What it is, on one line: its description, else its command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<Millis>,
+}
+
+/// The most lines of a job's output [`JobDetail`] keeps: its last ones.
+pub const JOB_OUTPUT_LINES: usize = 200;
+/// The most bytes of a job's output, and of its command, [`JobDetail`] keeps.
+pub const JOB_TEXT_BYTES: usize = 16 * 1024;
+
+/// One background job in full, bounded. Its text is the job's own, with no
+/// terminal escapes: plain text, never markdown.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JobDetail {
+    pub id: String,
+    /// Its command: the first [`JOB_TEXT_BYTES`]. Absent when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// `command` stops short of the whole.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub command_truncated: bool,
+    /// What it printed so far: the last [`JOB_OUTPUT_LINES`] lines and
+    /// [`JOB_TEXT_BYTES`], empty before it prints. Absent when it can't be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    /// `output` starts after the output's start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub output_truncated: bool,
+}
+
+/// The background jobs an agent has now, servers among them.
+#[typeshare]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentJobs {
+    pub jobs: Vec<AgentJob>,
+    /// Its harness, or its computer's worker, doesn't say what they are:
+    /// `jobs` has at most their kinds.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub untold: bool,
+    /// The job asked for; absent once it is not one of `jobs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<JobDetail>,
+}
+
+/// What a client asks for while it shows an agent's background jobs: all of
+/// them, and `job` in full. Read at that moment; the worker keeps nothing of it.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentJobsRequest {
+    pub request: String,
+    /// The agent's chat; absent for the root chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    /// The `id` of one of the jobs, at most 128 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+}
+
+/// The reply to `agent_jobs`, to that connection alone and without `seq`.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentJobsResult {
+    pub request: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    pub jobs: AgentJobs,
+}
+
 /// What a [`Part`] is.
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
