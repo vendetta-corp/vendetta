@@ -165,12 +165,18 @@ impl Control {
             !self.coordinator_link,
             "owner_only: {name} is not for another worker"
         );
-        // A socket peer with this worker's own PID is the worker, running a
-        // schedule; a link carries it too, but that is the owner's, checked below.
-        if self.scheduler_caller() || self.peer == Some(std::process::id()) && !self.sandbox_link {
+        if self.schedule_runs() {
             return Ok(());
         }
         self.require_owner_or_worker(name)
+    }
+
+    /// Whether a schedule's run calls: the schedule worker, or this worker
+    /// running one, a socket peer with its own PID. A link carries that PID
+    /// too, but is the owner's.
+    pub(crate) fn schedule_runs(&self) -> bool {
+        self.scheduler_caller()
+            || self.peer == Some(std::process::id()) && !self.sandbox_link && !self.coordinator_link
     }
 
     /// The owner, and over the coordinator's link only a worker the owner's:
