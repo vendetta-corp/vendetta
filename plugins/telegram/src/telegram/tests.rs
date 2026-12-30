@@ -809,6 +809,22 @@ fn edits_reject_unsafe_payloads_and_targets_before_network_mutation() {
     assert_eq!(server.requests().len(), 1);
 }
 
+/// A secret card that was hidden comes back with its buttons.
+#[test]
+fn an_edit_carries_buttons() {
+    let result = json!({"message_id": 8, "chat": {"id": 42}, "message_thread_id": 7});
+    let server = Server::new(vec![
+        identity(),
+        reply(200, json!({"ok": true, "result": result})),
+    ]);
+    let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+    let markup = json!({"inline_keyboard": [[{"text": "Deny", "callback_data": "sr:t:deny"}]]});
+    let mut card = bot.render_progress("card").unwrap();
+    card.payload["reply_markup"] = markup.clone();
+    bot.edit(&destination(), "8", &card).unwrap();
+    assert_eq!(server.requests()[1].1["reply_markup"], markup);
+}
+
 #[test]
 fn only_exact_not_modified_edit_responses_are_idempotent_success() {
     for description in [
