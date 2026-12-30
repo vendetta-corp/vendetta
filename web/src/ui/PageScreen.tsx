@@ -12,15 +12,15 @@ import { PageFrame, SaveAsApp, download, useMode, usePage, usePin } from "./Page
 
 export type Opening = { kind: "loading" } | { kind: "open"; page: OpenedPage } | { kind: "failed"; message: string };
 
-/** What `open` answers for the page, asked again whenever the link comes back before it opened; never while not `wanted`. */
-export function useOpened(name: string, wanted = true): Opening {
+/** What `open` answers for the page, asked again whenever the link comes back before it opened; never while not `wanted`. `topic`: the chat it opens from. */
+export function useOpened(name: string, wanted = true, topic?: string): Opening {
   const online = useApp((s) => s.link.kind === "online");
   const [opening, setOpening] = useState<Opening>({ kind: "loading" });
   const opened = opening.kind === "open";
   useEffect(() => {
     if (!online || opened || !wanted) return;
     let alive = true;
-    void store.call("page", "open", { page: name }, 20).then((outcome) => {
+    void store.call("page", "open", { page: name, ...(topic ? { topic } : {}) }, 20).then((outcome) => {
       if (!alive || outcome.kind === "uncertain") return;
       const page = outcome.kind === "done" ? parseOpened(name, outcome.value) : undefined;
       setOpening(page ? { kind: "open", page } : { kind: "failed", message: outcome.kind === "failed" ? outcome.message : "The server sent a page this client cannot open" });
@@ -28,16 +28,16 @@ export function useOpened(name: string, wanted = true): Opening {
     return () => {
       alive = false;
     };
-  }, [name, online, opened, wanted]);
+  }, [name, online, opened, wanted, topic]);
   return opening;
 }
 
-/** `chatHint`: the chat messaging named for the page (an app in use), for when `open` knows none. */
+/** `chatHint`: the chat messaging named for the page (an app in use), which it opens from. */
 export function PageScreen({ name, preview = false, chatHint, narrow }: { name: string; preview?: boolean; chatHint?: string; narrow: boolean }) {
-  const opening = useOpened(name);
+  const opening = useOpened(name, true, preview ? undefined : chatHint);
   const opened = opening.kind === "open" ? opening.page : undefined;
   // A preview has no chat; a page with none cannot send.
-  const topic = preview ? null : (opened?.topic ?? chatHint ?? null);
+  const topic = preview ? null : (opened?.topic ?? null);
   const known = useApp((s) => (topic ? !!s.state.topics[topic] : false));
   const chat = topic !== null && known ? topic : undefined;
   const [sheet, setSheet] = useState(false);

@@ -18,18 +18,27 @@ export class PagesSlice {
 
   /**
    * Opens a page by name full size, bound to the chat it was sent in, as a
-   * link in a message asks.
+   * link in a message asks. `from`: the chat the link is in; one the server says
+   * is to no page of that chat's opens as any other web link.
    */
-  async openPageLink(this: AppStore, name: string): Promise<boolean> {
+  async openPageLink(this: AppStore, name: string, from?: { topic?: string; href: string; preview?: boolean }): Promise<boolean> {
     if (this.openingLink) return false;
     this.openingLink = true;
-    const outcome = await this.call("page", "open", { page: name }, 20);
+    const outcome = await this.call("page", "open", { page: name, ...(from?.topic ? { topic: from.topic } : {}) }, 20);
     this.openingLink = false;
     if (outcome.kind === "uncertain") return false;
+    if (from && outcome.kind === "failed" && outcome.reason === "page_not_shown") {
+      window.open(from.href, "_blank", "noopener,noreferrer");
+      return false;
+    }
     const opened = outcome.kind === "done" ? parseOpened(name, outcome.value) : undefined;
     if (!opened) {
       this.showToast(outcome.kind === "failed" ? outcome.message : "The server sent a page this client cannot open", true);
       return false;
+    }
+    if (from?.preview) {
+      this.show({ kind: "page_view", page: name, preview: true });
+      return true;
     }
     this.linkedPage = opened;
     this.changed();
