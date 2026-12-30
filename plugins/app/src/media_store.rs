@@ -5,13 +5,13 @@
 //! bounds is gone: nothing ever takes its place.
 //!
 //! `index.json` keeps each copy's metadata, the chats it was shown in, and
-//! which file each reply exported, by chat, reply anchor, and path. It holds
-//! no message text.
+//! which file each reply exported, by chat, reply anchor, and path; the file of
+//! changes it names has what came since ([`changes`]). They hold no message text.
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashSet, VecDeque},
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
@@ -21,11 +21,19 @@ use std::{
 use crate::app_wire as wire;
 use vendetta_media::video::{self, Refusal};
 
+mod changes;
+mod rows;
+use changes::{Change, Changes};
+use rows::{Named, Rows};
+
 pub(crate) use crate::app_wire::PINNED_PREFIX as PREFIX;
 const MAX_TOTAL: u64 = 2 * 1024 * 1024 * 1024;
-/// The index is written whole with each new file: at this many a write takes a few milliseconds.
-const MAX_FILES: usize = 2048;
-const MAX_EXPORTS: usize = 4096;
+/// The room the smallest copy takes of it: its rows in the index cost memory too.
+const LEAST_ROOM: u64 = 64 * 1024;
+/// The newest removed copies still told from ones never kept, and as many of the messages all of
+/// whose copies were removed. What shows a copy still kept is never forgotten.
+const MAX_GONE: usize = 4096;
+const MAX_REFUSED: usize = 4096;
 /// The chats one copy remembers being shown in.
 const MAX_TOPICS: usize = 64;
 const INDEX: &str = "index.json";
@@ -56,6 +64,12 @@ pub(crate) struct Meta {
     pub pinned_ms: i64,
 }
 
+impl Meta {
+    fn room(&self) -> u64 {
+        self.size.max(LEAST_ROOM)
+    }
+}
+
 /// One file a reply exported: what history copies of the reply show.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Export {
@@ -80,6 +94,19 @@ struct Export {
     tracks: Vec<Track>,
 }
 
+/// By its reply.
+impl Named for Export {
+    fn name(&self) -> &str {
+        &self.anchor
+    }
+}
+
+impl Export {
+    fn is_of(&self, topic: &str, anchor: &str, path: &Path) -> bool {
+        self.topic == topic && self.anchor == anchor && self.path == path
+    }
+}
+
 /// What one of the owner's messages carried, by the row of the message log it became.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Sent {
@@ -91,7 +118,19 @@ struct Sent {
     spoken: Vec<(Option<u32>, Export)>,
 }
 
+/// By the row it became.
+impl Named for Sent {
+    fn name(&self) -> &str {
+        &self.source
+    }
+}
+
 impl Sent {
+    fn copies(&self) -> impl Iterator<Item = &Export> {
+        let spoken = self.spoken.iter().map(|(_, copy)| copy);
+        self.files.iter().chain(spoken)
+    }
+
     /// Adds what the row is `known` to have carried, as other messages did that became it too.
     fn beside(&mut self, known: &Self) {
         let lacks = |one: &Self, other: &Self| {
@@ -157,14 +196,17 @@ struct ReplyRefusal {
     reason: String,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Index {
+    /// The number of the file with the changes since.
+    #[serde(default)]
+    changes: u64,
     #[serde(default)]
     blobs: BTreeMap<String, Meta>,
     #[serde(default)]
-    exports: VecDeque<Export>,
+    exports: Rows<Export>,
     #[serde(default)]
-    sent: VecDeque<Sent>,
+    sent: Rows<Sent>,
     /// Files a history backfill could not keep, as they were then: not
     /// tried again while unchanged.
     #[serde(default)]
@@ -235,6 +277,8 @@ impl Drop for Staged {
 pub(crate) struct Store {
     directory: PathBuf,
     index: Index,
+    /// None until the index is written whole again, as after a change that could not be saved.
+    changes: Option<Changes>,
     /// The messages whose files were noted last, oldest first, each by its count.
     noted: VecDeque<(u64, Noted)>,
 }
@@ -313,13 +357,16 @@ pub(crate) fn hex(digest: &[u8]) -> String {
 impl Store {
     pub(crate) fn open(directory: PathBuf) -> Result<Self> {
         vendetta_protocol_rt::private_state_directory(&directory)?;
-        let index = fs::read(directory.join(INDEX))
-            .ok()
+        let mut index = read_or_none(&directory.join(INDEX))?
             .and_then(|bytes| serde_json::from_slice::<Index>(&bytes).ok())
             .unwrap_or_default();
+        for change in Changes::read(&directory, index.changes)? {
+            index.change(change);
+        }
         let mut store = Self {
             directory,
             index,
+            changes: None,
             noted: VecDeque::new(),
         };
         store.sweep();
@@ -333,6 +380,15 @@ impl Store {
         self.index
             .blobs
             .retain(|sha, meta| file_ok(&directory.join(file_name(sha, meta)), meta.size));
+        // As a crash before the removal was saved leaves it.
+        let shas = self.index.past_room("");
+        self.index.change(Change::Removed { shas });
+        self.index.forget_gone();
+        // Unsaved, the files there are still what the index on the disk needs.
+        if self.save().is_err() {
+            return;
+        }
+        let changes = changes::name(self.index.changes);
         for entry in fs::read_dir(&self.directory)
             .into_iter()
             .flatten()
@@ -340,7 +396,7 @@ impl Store {
         {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            if name == INDEX {
+            if name == INDEX || name == changes {
                 continue;
             }
             let known = name.split_once('.').is_some_and(|(sha, _)| {
@@ -353,77 +409,202 @@ impl Store {
                 let _ = fs::remove_file(entry.path());
             }
         }
-        let _ = self.save();
     }
 
-    fn save(&self) -> Result<()> {
-        save(&self.directory, &self.index)
-    }
-
-    /// Changes the index as a whole or not at all: the change and the
-    /// evictions it needs are saved before they take effect here, and only
-    /// then are evicted files removed.
-    fn apply(&mut self, keep: &str, change: impl FnOnce(&mut Index) -> Result<()>) -> Result<()> {
-        let mut next = self.index.clone();
-        change(&mut next)?;
-        let removed = evict(&mut next, keep);
-        save(&self.directory, &next)?;
-        self.index = next;
-        for (sha, meta) in removed {
-            let _ = fs::remove_file(self.directory.join(file_name(&sha, &meta)));
+    /// Writes the index whole, with a new file for the changes from here on. Until it is written,
+    /// the one before and its changes stay as they are.
+    fn save(&mut self) -> Result<()> {
+        let before = self.index.changes;
+        let mut changes = Changes::create(&self.directory, before + 1)?;
+        self.index.changes = before + 1;
+        match save(&self.directory, &self.index) {
+            Ok(whole) => changes.follow(whole),
+            Err(error) => {
+                self.index.changes = before;
+                let _ = fs::remove_file(self.directory.join(changes::name(before + 1)));
+                return Err(error);
+            }
+        }
+        self.changes = Some(changes);
+        // The index before may come back in a power cut until the folder is on the disk.
+        if File::open(&self.directory)
+            .and_then(|it| it.sync_all())
+            .is_ok()
+        {
+            let _ = fs::remove_file(self.directory.join(changes::name(before)));
         }
         Ok(())
     }
-}
 
-fn save(directory: &Path, index: &Index) -> Result<()> {
-    {
-        let temporary = directory.join(format!(".index-{}.tmp", std::process::id()));
-        let _ = fs::remove_file(&temporary);
-        let raw = serde_json::to_vec(index).context("Cannot save the media index")?;
-        vendetta_protocol_rt::write_atomic(
-            &temporary,
-            &directory.join(INDEX),
-            &raw,
-            vendetta_protocol_rt::Atomic {
-                sync_folder: false,
-                ..vendetta_protocol_rt::Atomic::PRIVATE
-            },
-        )
-        .context("Cannot save the media index")
+    /// Makes a change once it is saved, and only then removes the files it makes room with.
+    fn apply(&mut self, change: Change) -> Result<()> {
+        match &self.changes {
+            None => self.save()?,
+            Some(changes) if changes.long() => {
+                if let Err(error) = self.save() {
+                    eprintln!("The media index goes on in its changes: {error:#}");
+                }
+            }
+            Some(_) => {}
+        }
+        let about = change.about().to_owned();
+        self.add(&change)?;
+        self.index.change(change);
+        let shas = self.index.past_room(&about);
+        if shas.is_empty() {
+            return Ok(());
+        }
+        let removal = Change::Removed { shas };
+        if let Err(error) = self.add(&removal) {
+            // The change itself is saved; the next one makes the room.
+            eprintln!("No room was made for media: {error:#}");
+            return Ok(());
+        }
+        for (sha, meta) in self.index.change(removal) {
+            let _ = fs::remove_file(self.directory.join(file_name(&sha, &meta)));
+        }
+        self.index.forget_gone();
+        Ok(())
+    }
+
+    fn add(&mut self, change: &Change) -> Result<()> {
+        let changes = self.changes.as_mut().context("No media index")?;
+        let added = changes.add(change);
+        if added.is_err() {
+            // Its line may be there in part: nothing may follow it.
+            self.changes = None;
+        }
+        added
     }
 }
 
-/// Removes the oldest copies but `keep` past the bounds, returning them.
-fn evict(index: &mut Index, keep: &str) -> Vec<(String, Meta)> {
-    let mut removed = Vec::new();
-    loop {
-        let total: u64 = index.blobs.values().map(|meta| meta.size).sum();
-        if total <= MAX_TOTAL && index.blobs.len() <= MAX_FILES {
-            return removed;
+/// A file's bytes, none where there is no file. Any other failure is one: what is there and not
+/// read would be taken for nothing kept, and every copy removed.
+fn read_or_none(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).context("Cannot read the media index"),
+    }
+}
+
+/// Its size, once written.
+fn save(directory: &Path, index: &Index) -> Result<u64> {
+    let temporary = directory.join(format!(".index-{}.tmp", std::process::id()));
+    let _ = fs::remove_file(&temporary);
+    let raw = serde_json::to_vec(index).context("Cannot save the media index")?;
+    vendetta_protocol_rt::write_atomic(
+        &temporary,
+        &directory.join(INDEX),
+        &raw,
+        vendetta_protocol_rt::Atomic {
+            sync_folder: false,
+            ..vendetta_protocol_rt::Atomic::PRIVATE
+        },
+    )
+    .context("Cannot save the media index")?;
+    Ok(raw.len() as u64)
+}
+
+/// Adds the newest, and forgets the oldest past `most`.
+fn push_within<T>(list: &mut VecDeque<T>, new: T, most: usize) {
+    list.push_back(new);
+    while list.len() > most {
+        list.pop_front();
+    }
+}
+
+impl Index {
+    /// Makes a change, and returns the copies it removed.
+    fn change(&mut self, change: Change) -> Vec<(String, Meta)> {
+        match change {
+            Change::Kept { sha, meta } => {
+                self.blobs.insert(sha, meta);
+            }
+            Change::Shown { sha, topic, at_ms } => {
+                if let Some(meta) = self.blobs.get_mut(&sha) {
+                    meta.pinned_ms = at_ms;
+                    meta.topics.retain(|known| *known != topic);
+                    meta.topics.push(topic);
+                    if meta.topics.len() > MAX_TOPICS {
+                        meta.topics.remove(0);
+                    }
+                }
+            }
+            Change::Export(export) => self.exports.push(export),
+            Change::Track {
+                topic,
+                anchor,
+                video,
+                track,
+            } => {
+                let of = |export: &Export| export.is_of(&topic, &anchor, &video);
+                if let Some(export) = self.exports.newest_mut(&anchor, of) {
+                    export.tracks.push(track);
+                }
+            }
+            Change::Sent(sent) => {
+                self.sent.remove(&sent.source);
+                self.sent.push(sent);
+            }
+            Change::Refused(refused) => {
+                self.refused.retain(|known| known.path != refused.path);
+                push_within(&mut self.refused, refused, MAX_REFUSED);
+            }
+            Change::ReplyRefusal(refusal) => {
+                push_within(&mut self.reply_refusals, refusal, MAX_REFUSED);
+            }
+            Change::AwaitWords { message, shas } => {
+                self.awaited.insert(message, shas);
+            }
+            Change::HaveWords { message } => {
+                self.awaited.remove(&message);
+            }
+            Change::Removed { shas } => {
+                let mut removed = Vec::new();
+                for sha in shas {
+                    if let Some(meta) = self.blobs.remove(&sha) {
+                        push_within(&mut self.removed, blob_id(&sha), MAX_GONE);
+                        removed.push((sha, meta));
+                    }
+                }
+                return removed;
+            }
         }
-        let Some(oldest) = index
+        Vec::new()
+    }
+
+    /// The oldest copies but `keep` that must go for the rest to fit.
+    fn past_room(&self, keep: &str) -> Vec<String> {
+        let mut room: u64 = self.blobs.values().map(Meta::room).sum();
+        if room <= MAX_TOTAL {
+            return Vec::new();
+        }
+        let awaited: HashSet<&String> = self.awaited.values().flatten().collect();
+        let mut oldest: Vec<(i64, &String)> = self
             .blobs
             .iter()
-            .filter(|(sha, _)| sha.as_str() != keep)
-            .filter(|(sha, _)| {
-                !index
-                    .awaited
-                    .values()
-                    .flatten()
-                    .any(|awaited| awaited == *sha)
-            })
-            .min_by_key(|(_, meta)| meta.pinned_ms)
-            .map(|(sha, _)| sha.clone())
-        else {
-            return removed;
-        };
-        let meta = index.blobs.remove(&oldest).expect("found");
-        index.removed.push_back(blob_id(&oldest));
-        while index.removed.len() > MAX_EXPORTS {
-            index.removed.pop_front();
+            .filter(|(sha, _)| sha.as_str() != keep && !awaited.contains(sha))
+            .map(|(sha, meta)| (meta.pinned_ms, sha))
+            .collect();
+        oldest.sort_unstable();
+        let mut old = Vec::new();
+        for (_, sha) in oldest {
+            if room <= MAX_TOTAL {
+                break;
+            }
+            room -= self.blobs[sha].room();
+            old.push(sha.clone());
         }
-        removed.push((oldest, meta));
+        old
+    }
+
+    /// Of what shows no kept copy, leaves the newest.
+    fn forget_gone(&mut self) {
+        let gone = |copy: &Export| !self.blobs.contains_key(&copy.sha);
+        self.exports.keep_newest(MAX_GONE, gone);
+        self.sent
+            .keep_newest(MAX_GONE, |sent| sent.copies().all(gone));
     }
 }
 
@@ -531,9 +712,9 @@ impl Store {
         if shas.is_empty() || self.index.awaited.get(message) == Some(&shas) {
             return Ok(());
         }
-        self.apply("", |index| {
-            index.awaited.insert(message.to_owned(), shas);
-            Ok(())
+        self.apply(Change::AwaitWords {
+            message: message.to_owned(),
+            shas,
         })
     }
 
@@ -542,9 +723,8 @@ impl Store {
         if !self.index.awaited.contains_key(message) {
             return Ok(());
         }
-        self.apply("", |index| {
-            index.awaited.remove(message);
-            Ok(())
+        self.apply(Change::HaveWords {
+            message: message.to_owned(),
         })
     }
 
@@ -674,25 +854,20 @@ impl Store {
         track: Track,
     ) -> Result<()> {
         let topic = topic_key(topic);
-        let at = self
-            .index
-            .exports
-            .iter()
-            .rposition(|export| {
-                export.topic == topic && export.anchor == anchor && export.path == video
-            })
+        let exports = self.index.exports.named(anchor);
+        let export = exports
+            .rev()
+            .find(|export| export.is_of(&topic, anchor, video))
             .context("The video was not kept")?;
-        if self.index.exports[at]
-            .tracks
-            .iter()
-            .any(|known| known.file_name == track.file_name)
-        {
+        let mut known = export.tracks.iter();
+        if known.any(|known| known.file_name == track.file_name) {
             return Ok(());
         }
-        let sha = track.sha.clone();
-        self.apply(&sha, |index| {
-            index.exports[at].tracks.push(track);
-            Ok(())
+        self.apply(Change::Track {
+            topic,
+            anchor: anchor.to_owned(),
+            video: video.to_owned(),
+            track,
         })
     }
 
@@ -701,9 +876,9 @@ impl Store {
         let topic = topic_key(topic);
         self.index
             .exports
-            .iter()
+            .named(anchor)
             .rev()
-            .find(|export| export.topic == topic && export.anchor == anchor && export.path == video)
+            .find(|export| export.is_of(&topic, anchor, video))
             .map(|export| export.tracks.clone())
             .unwrap_or_default()
     }
@@ -1011,12 +1186,12 @@ impl Store {
             fs::rename(&staged.temporary, &target).context("Cannot keep the media copy")?;
             File::open(&self.directory)?.sync_all()?;
             let sha = staged.sha.clone();
-            let meta = std::mem::replace(&mut staged.meta, empty_meta());
-            self.apply(&sha, |index| {
-                index.blobs.insert(sha.clone(), meta);
-                note(index, &sha, topic)
-            })?;
-            Ok(blob_id(&sha))
+            let id = blob_id(&sha);
+            let mut meta = std::mem::replace(&mut staged.meta, empty_meta());
+            meta.pinned_ms = now_ms();
+            meta.topics.push(topic_key(topic));
+            self.apply(Change::Kept { sha, meta })?;
+            Ok(id)
         })();
         if result.is_err() {
             // The index never named it: no file is left behind.
@@ -1026,7 +1201,11 @@ impl Store {
     }
 
     fn commit_known(&mut self, sha: &str, topic: Option<&str>) -> Result<String> {
-        self.apply(sha, |index| note(index, sha, topic))?;
+        self.apply(Change::Shown {
+            sha: sha.to_owned(),
+            topic: topic_key(topic),
+            at_ms: now_ms(),
+        })?;
         Ok(blob_id(sha))
     }
 
@@ -1039,9 +1218,8 @@ impl Store {
         path: &Path,
     ) -> Option<Exported> {
         let topic = topic_key(topic);
-        let export = self.index.exports.iter().rev().find(|export| {
-            export.topic == topic && export.anchor == anchor && export.path == path
-        })?;
+        let mut exports = self.index.exports.named(anchor).rev();
+        let export = exports.find(|export| export.is_of(&topic, anchor, path))?;
         Some(match self.index.blobs.get(&export.sha) {
             Some(_) => Exported::Kept(blob_id(&export.sha)),
             None => Exported::Gone(gone(export)),
@@ -1057,9 +1235,9 @@ impl Store {
         names: impl FnOnce() -> Vec<PathBuf>,
     ) -> Vec<wire::BlobRef> {
         let key = topic_key(topic);
-        let exports = self.index.exports.iter();
+        let exports = self.index.exports.named(anchor);
         let mut paths: Vec<&Path> = Vec::new();
-        for export in exports.filter(|export| export.topic == key && export.anchor == anchor) {
+        for export in exports.filter(|export| export.topic == key) {
             if !paths.contains(&&*export.path) {
                 paths.push(&export.path);
             }
@@ -1105,29 +1283,21 @@ impl Store {
         if sent.files.is_empty() && sent.spoken.is_empty() {
             return Ok(());
         }
-        let known = self.index.sent.iter().find(|known| known.source == source);
+        let known = self.index.sent.named(source).next();
         if let Some(known) = known {
             sent.beside(known);
             if *known == sent {
                 return Ok(());
             }
         }
-        self.apply("", |index| {
-            index.sent.retain(|known| known.source != sent.source);
-            index.sent.push_back(sent);
-            while index.sent.len() > MAX_EXPORTS {
-                index.sent.pop_front();
-            }
-            Ok(())
-        })?;
+        self.apply(Change::Sent(sent))?;
         self.note(topic, FilesOf::Sent(source.to_owned()));
         Ok(())
     }
 
     /// What the owner's message carried that became the row `source`: a removed copy has `size: 0`.
     pub(crate) fn carried(&self, source: &str) -> Option<Carried> {
-        let sent = self.index.sent.iter().rev();
-        let sent = sent.into_iter().find(|sent| sent.source == source)?;
+        let sent = self.index.sent.named(source).next()?;
         let shown = |copy: &Export| {
             let clip = copy.path == Path::new(CLIP_PREFIX);
             let id = if clip { clip_id } else { blob_id }(&copy.sha);
@@ -1159,11 +1329,7 @@ impl Store {
                     .iter()
                     .any(|export| blob_id(&export.sha) == id))
             || self.find(id).is_none() && {
-                let sent = self.index.sent.iter();
-                let copies = sent.flat_map(|sent| {
-                    let spoken = sent.spoken.iter().map(|(_, copy)| copy);
-                    sent.files.iter().chain(spoken)
-                });
+                let copies = self.index.sent.iter().flat_map(Sent::copies);
                 copies
                     .map(|copy| &copy.sha)
                     .any(|sha| blob_id(sha) == id || clip_id(sha) == id)
@@ -1221,13 +1387,7 @@ impl Store {
             path: path.to_owned(),
             reason: refusal.code().to_owned(),
         };
-        self.apply("", |index| {
-            index.reply_refusals.push_back(refusal);
-            while index.reply_refusals.len() > MAX_EXPORTS {
-                index.reply_refusals.pop_front();
-            }
-            Ok(())
-        })
+        self.apply(Change::ReplyRefusal(refusal))
     }
 
     /// The bytes of the videos and audio files a reply kept so far.
@@ -1235,10 +1395,9 @@ impl Store {
         let topic = topic_key(topic);
         self.index
             .exports
-            .iter()
+            .named(anchor)
             .filter(|export| {
                 export.topic == topic
-                    && export.anchor == anchor
                     && (export.mime.starts_with("video/") || export.mime.starts_with("audio/"))
             })
             .map(|export| export.size)
@@ -1249,12 +1408,9 @@ impl Store {
     #[cfg(test)]
     pub(crate) fn remove(&mut self, id: &str) {
         let sha = self.find(id).expect("kept").0.clone();
-        self.apply("", |index| {
-            index.blobs.remove(&sha);
-            index.removed.push_back(blob_id(&sha));
-            Ok(())
-        })
-        .unwrap();
+        self.index.blobs.remove(&sha);
+        self.index.removed.push_back(blob_id(&sha));
+        self.save().unwrap();
     }
 
     /// Whether a history backfill already found this file, as it is now,
@@ -1276,14 +1432,7 @@ impl Store {
             size,
             modified_ns,
         };
-        self.apply("", |index| {
-            index.refused.retain(|known| known.path != refused.path);
-            index.refused.push_back(refused);
-            while index.refused.len() > MAX_EXPORTS {
-                index.refused.pop_front();
-            }
-            Ok(())
-        })
+        self.apply(Change::Refused(refused))
     }
 
     /// The file a copy was last exported from, in that chat if it was there.
@@ -1317,17 +1466,10 @@ impl Store {
                 ..known.clone()
             } == export
         };
-        if self.index.exports.iter().any(same) {
+        if self.index.exports.named(anchor).any(same) {
             return Ok(());
         }
-        let sha = export.sha.clone();
-        self.apply(&sha, |index| {
-            index.exports.push_back(export);
-            while index.exports.len() > MAX_EXPORTS {
-                index.exports.pop_front();
-            }
-            Ok(())
-        })?;
+        self.apply(Change::Export(export))?;
         self.note(topic, FilesOf::Reply(anchor.to_owned()));
         Ok(())
     }
@@ -1387,19 +1529,6 @@ fn gone(export: &Export) -> wire::BlobRef {
         duration_ms: export.duration_ms,
         frame_rate: export.frame_rate,
     }
-}
-
-/// Marks a copy pinned now and shown in `topic`.
-fn note(index: &mut Index, sha: &str, topic: Option<&str>) -> Result<()> {
-    let meta = index.blobs.get_mut(sha).context("Unknown media copy")?;
-    meta.pinned_ms = now_ms();
-    let topic = topic_key(topic);
-    meta.topics.retain(|known| *known != topic);
-    meta.topics.push(topic);
-    if meta.topics.len() > MAX_TOPICS {
-        meta.topics.remove(0);
-    }
-    Ok(())
 }
 
 fn empty_meta() -> Meta {
@@ -1575,7 +1704,7 @@ mod tests {
             Some(Refusal::Unreadable)
         );
         // Nothing staged is left behind.
-        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
     }
 
     #[test]
@@ -1622,7 +1751,8 @@ mod tests {
         let first = store
             .pin_image(&png(2, 2, 1), None, Some("7"), false)
             .unwrap();
-        // The index cannot be replaced: every change must fail whole.
+        // The index cannot be written: every change must fail whole.
+        store.changes = None;
         fs::remove_file(root.join(INDEX)).unwrap();
         fs::create_dir(root.join(INDEX)).unwrap();
         assert!(
@@ -1644,13 +1774,14 @@ mod tests {
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
             .collect();
-        assert_eq!(files.len(), 2, "a failed pin left its file: {files:?}");
+        // The index, the changes before, and the first picture.
+        assert_eq!(files.len(), 3, "a failed pin left its file: {files:?}");
         assert!(
             store
                 .record_export(Some("7"), "a", Path::new("/x.png"), &first)
                 .is_err()
         );
-        assert!(store.index.exports.is_empty());
+        assert!(store.index.exports.iter().next().is_none());
     }
 
     /// Whatever needs room, a recording stays until its message has its words, over a restart too.
@@ -1665,12 +1796,13 @@ mod tests {
         };
         let (kept, other) = (clip(&mut store, b"kept"), clip(&mut store, b"other"));
         store.await_words("7", std::slice::from_ref(&kept)).unwrap();
-        // Newer ones up to the file bound, then one more, which needs room.
+        // Newer ones up to the bound, then one more, which needs room.
         let fill = |store: &mut Store, last: &[u8]| {
             let blobs = &mut store.index.blobs;
             let mut newer = blobs.values().next().unwrap().clone();
             newer.pinned_ms += 60_000;
-            blobs.extend((0..MAX_FILES).map(|at| (format!("{at:064x}"), newer.clone())));
+            newer.size = MAX_TOTAL / 8;
+            blobs.extend((0..8).map(|at| (format!("{at:064x}"), newer.clone())));
             clip(store, last);
         };
         fill(&mut store, b"one");
@@ -1683,6 +1815,195 @@ mod tests {
         assert!(store.read_clip(&kept).is_none());
     }
 
+    /// Makes what is kept the oldest, and adds copies of `size` bytes no file has.
+    fn fill(store: &mut Store, named: std::ops::Range<u64>, size: u64) {
+        let blobs = &mut store.index.blobs;
+        blobs.values_mut().for_each(|meta| meta.pinned_ms = 0);
+        let mut later = blobs.values().next().unwrap().clone();
+        (later.pinned_ms, later.size) = (1, size);
+        blobs.extend(named.map(|at| (format!("{at:064x}"), later.clone())));
+    }
+
+    /// However many files there are, a reply's picture stays while they take less than the room, and
+    /// so does what says the reply showed it.
+    #[test]
+    fn the_size_decides_not_the_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path().join("media")).unwrap();
+        let first = store.pin_image(&png(2, 2, 1), None, Some("7"), false);
+        let first = first.unwrap();
+        let path = Path::new("/x/one.png");
+        store.record_export(Some("7"), "a1", path, &first).unwrap();
+        let sent = Sent {
+            source: "s1".into(),
+            kind: wire::Kind::Image,
+            files: store.index.exports.iter().cloned().collect(),
+            spoken: Vec::new(),
+        };
+        store.apply(Change::Sent(sent.clone())).unwrap();
+        let shows = |store: &Store| {
+            let sent = store.carried("s1").map(|sent| sent.blobs[0].size);
+            let reply = store.export_ref(Some("7"), "a1", path);
+            (reply.map(|blob| blob.size > 0), sent.map(|size| size > 0))
+        };
+        fill(&mut store, 1..10_000, 200 * 1024);
+        let shown = store.index.exports.iter().next().unwrap().clone();
+        for at in 1..10_000 {
+            let (sha, anchor) = (format!("{at:064x}"), format!("b{at}"));
+            let export = Export {
+                sha,
+                anchor,
+                ..shown.clone()
+            };
+            store.index.sent.push(Sent {
+                source: format!("t{at}"),
+                files: vec![export.clone()],
+                ..sent.clone()
+            });
+            store.index.exports.push(export);
+        }
+        let more = store.pin_image(&png(3, 3, 1), None, None, false).unwrap();
+        store.record_export(None, "c", path, &more).unwrap();
+        assert_eq!(shows(&store), (Some(true), Some(true)));
+
+        // Past the room it goes, and is listed gone; of what shows nothing kept, the newest stay.
+        fill(&mut store, 10_000..10_008, MAX_TOTAL / 8);
+        store.pin_image(&png(4, 3, 1), None, None, false).unwrap();
+        assert_eq!(store.index.exports.iter().count(), MAX_GONE);
+        assert_eq!(store.index.sent.iter().count(), MAX_GONE);
+        assert_eq!(shows(&store), (None, None));
+        let newest = store.exported(Some("7"), "b9999", path);
+        assert!(matches!(newest, Some(Exported::Gone(_))), "{newest:?}");
+    }
+
+    /// Room made, or not yet made when the app ended, is the same after a restart.
+    #[test]
+    fn what_made_room_stays_removed_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("media");
+        let mut store = Store::open(root.clone()).unwrap();
+        let pin = |store: &mut Store, shade| {
+            let id = store.pin_image(&png(2, 2, shade), None, Some("7"), false);
+            let id = id.unwrap();
+            let path = Path::new("/x/one.png");
+            store.record_export(Some("7"), &id, path, &id).unwrap();
+            id
+        };
+        let (first, second) = (pin(&mut store, 1), pin(&mut store, 2));
+        // Seven eighths, and the last but for the first two: the third needs the first one's room.
+        fill(&mut store, 1..8, MAX_TOTAL / 8);
+        let mut last = store.index.blobs[&format!("{:064x}", 1)].clone();
+        last.size = MAX_TOTAL / 8 - 2 * LEAST_ROOM;
+        store.index.blobs.insert(format!("{:064x}", 8), last);
+        let second_sha = store.sha(&second).unwrap();
+        store.index.blobs.get_mut(&second_sha).unwrap().pinned_ms = 1;
+        let third = pin(&mut store, 3);
+        assert!(store.meta(&first).is_none() && store.meta(&third).is_some());
+        assert!(store.meta(&second).is_some());
+        let number = store.index.changes;
+        drop(store);
+        let store = Store::open(root).unwrap();
+        assert_eq!(store.index.changes, number + 1);
+        assert!(store.was_removed(&first) && store.meta(&third).is_some());
+        let shown = store.export_ref(Some("7"), &first, Path::new("/x/one.png"));
+        assert_eq!(shown.map(|blob| blob.size), Some(0));
+    }
+
+    /// A change that cannot be written is not made, and the next one starts from a whole index; a
+    /// whole index that cannot be written leaves the changes going on.
+    #[test]
+    fn failed_writes_lose_nothing_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("media");
+        let mut store = Store::open(root.clone()).unwrap();
+        let mut kept = Vec::new();
+        kept.push(store.pin_image(&png(2, 2, 1), None, None, false).unwrap());
+        store.changes.as_mut().unwrap().file = File::open(root.join(INDEX)).unwrap();
+        assert!(store.pin_image(&png(2, 2, 2), None, None, false).is_err());
+        assert_eq!(store.index.blobs.len(), 1);
+        kept.push(store.pin_image(&png(2, 2, 3), None, None, false).unwrap());
+
+        // Nothing can take the place of a folder.
+        let number = store.index.changes;
+        let index = fs::read(root.join(INDEX)).unwrap();
+        fs::remove_file(root.join(INDEX)).unwrap();
+        fs::create_dir(root.join(INDEX)).unwrap();
+        store.changes.as_mut().unwrap().bytes = u64::MAX / 2;
+        kept.push(store.pin_image(&png(2, 2, 4), None, None, false).unwrap());
+        assert_eq!(store.index.changes, number);
+        drop(store);
+        // Unreadable is not empty: nothing is removed.
+        assert!(Store::open(root.clone()).is_err());
+        fs::remove_dir(root.join(INDEX)).unwrap();
+        fs::write(root.join(INDEX), index).unwrap();
+        let store = Store::open(root).unwrap();
+        assert!(kept.iter().all(|id| store.read_image(id).is_some()));
+        assert_eq!(store.index.blobs.len(), 3);
+    }
+
+    /// A change writes its own line; the index is written whole once the lines outgrow it. What was
+    /// cut short by a crash is dropped, with what a stale file of changes says.
+    #[test]
+    fn changes_are_written_alone_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("media");
+        let mut store = Store::open(root.clone()).unwrap();
+        let whole = fs::read(root.join(INDEX)).unwrap();
+        let path = Path::new("/x/one.png");
+        let id = store.pin_image(&png(2, 2, 1), None, Some("7"), false);
+        let id = id.unwrap();
+        store
+            .pin_image(&png(2, 2, 1), None, Some("8"), false)
+            .unwrap();
+        store.record_export(Some("7"), "a1", path, &id).unwrap();
+        store.record_refused(path, 1, 2).unwrap();
+        store
+            .record_reply_refusal(None, "a2", path, Refusal::TooLarge)
+            .unwrap();
+        let track = Track {
+            sha: "0".repeat(64),
+            file_name: "one.vtt".into(),
+            role: wire::SubtitleRole::Subtitles,
+            label: "One".into(),
+            language: None,
+            source: path.into(),
+        };
+        store.add_track(Some("7"), "a1", path, track).unwrap();
+        assert_eq!(fs::read(root.join(INDEX)).unwrap(), whole);
+        let written = root.join(changes::name(store.index.changes));
+        let mode = fs::metadata(&written).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let known = |store: &Store| {
+            let mut index = serde_json::to_value(&store.index).unwrap();
+            index["changes"] = 0.into();
+            index
+        };
+        let before = known(&store);
+        drop(store);
+        let mut torn = OpenOptions::new().append(true).open(&written).unwrap();
+        torn.write_all(b"{\"HaveWords\":{\"mess").unwrap();
+
+        let mut store = Store::open(root.clone()).unwrap();
+        assert_eq!(known(&store), before);
+        assert!(!written.exists(), "the changes the index holds stayed");
+        // An older file of changes is not read again.
+        fs::write(&written, b"{\"HaveWords\":{\"message\":\"1\"}}\n").unwrap();
+        store.await_words("1", &[]).unwrap();
+        let clip = store.pin_clip(b"clip", "audio/wav", None, None, None);
+        store.await_words("1", &[clip.unwrap()]).unwrap();
+        let number = store.index.changes;
+        let long = Path::new("/x").join("y".repeat(300_000));
+        for at in 0..5 {
+            store.record_refused(&long, at, 0).unwrap();
+        }
+        assert_eq!(store.index.changes, number + 1);
+        let before = known(&store);
+        drop(store);
+        let store = Store::open(root).unwrap();
+        assert_eq!(known(&store), before);
+        assert_eq!(store.awaiting_words(), ["1"]);
+    }
+
     #[test]
     fn removes_the_oldest_and_reports_them_gone() {
         let dir = tempfile::tempdir().unwrap();
@@ -1693,13 +2014,8 @@ mod tests {
         store
             .record_export(Some("7"), "a1", Path::new("/x/one.png"), &first)
             .unwrap();
-        // Make it the oldest by far, then fill the store up to its file bound, and past it.
-        let blobs = &mut store.index.blobs;
-        let oldest = blobs.values_mut().next().unwrap();
-        oldest.pinned_ms = 0;
-        let mut later = oldest.clone();
-        later.pinned_ms = 1;
-        blobs.extend((1..MAX_FILES).map(|at| (format!("{at:064x}"), later.clone())));
+        // Make it the oldest by far, then fill the store up to its bound, and past it.
+        fill(&mut store, 1..MAX_TOTAL / LEAST_ROOM, 1);
         let last = store
             .pin_image(&png(3, 2, 2), None, Some("7"), false)
             .unwrap();
@@ -1707,7 +2023,7 @@ mod tests {
         assert!(store.was_removed(&first) && !store.was_removed(&last));
         assert!(!store.was_removed("m-00000000000000000000000000000000"));
         assert!(store.meta(&last).is_some());
-        assert_eq!(store.index.blobs.len(), MAX_FILES);
+        assert_eq!(store.index.blobs.len() as u64, MAX_TOTAL / LEAST_ROOM);
         match store.exported(Some("7"), "a1", Path::new("/x/one.png")) {
             Some(Exported::Gone(reference)) => {
                 assert_eq!((reference.id, reference.size), (first, 0));

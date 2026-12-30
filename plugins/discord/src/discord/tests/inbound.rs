@@ -178,6 +178,52 @@ fn a_message_is_read_again_by_its_id() {
     assert!(client.input_lost(&destination(), "403", "").is_err());
 }
 
+/// One edited before it was first read is input with the words it has then; an edit of one already
+/// taken is none, also after a restart.
+#[test]
+fn a_message_edited_before_it_is_read_is_input_once() {
+    let server = Server::new(ordinary_reply);
+    let edited = |words: &str| {
+        let mut message = message("401", "300", "42", words);
+        message["edited_timestamp"] = json!("2026-09-20T00:00:00Z");
+        message
+    };
+    let mut client = server.connect();
+    server.push(&mut client, dispatch(edited("as edited")));
+    let taken = client.poll(None, &[destination()], &history()).unwrap();
+    assert_eq!(taken.len(), 1);
+    assert!(taken[0].authorized);
+    assert_eq!(taken[0].text.as_deref(), Some("as edited"));
+    assert_eq!(taken[0].request.as_deref(), Some("discord-401"));
+    let mut saved = history();
+    saved[1] = taken[0].history.clone().unwrap();
+    assert_eq!(saved[1].message_id, 401);
+
+    *server.messages.lock() = vec![edited("edited again")];
+    let mut update = dispatch(edited("edited again"));
+    update["t"] = json!("MESSAGE_UPDATE");
+    let next = Some(taken[0].sequence + 1);
+    for mut client in [client, server.connect()] {
+        server.requests();
+        client.push_event_for_test(update.clone());
+        // A hint makes the channel itself be read, not only the root.
+        client.push_event_for_test(dispatch(edited("edited again")));
+        for _ in 0..2 {
+            assert!(
+                client
+                    .poll(next, &[destination()], &saved)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        assert!(
+            (server.requests().iter())
+                .any(|request| request.path.starts_with("/channels/300/messages?")),
+            "the channel was not read"
+        );
+    }
+}
+
 #[test]
 fn history_missing_reference_is_fetched_and_edited_reference_does_not_edit_new_input() {
     let server = Server::new(|request| {
@@ -202,10 +248,7 @@ fn history_missing_reference_is_fetched_and_edited_reference_does_not_edit_new_i
     let incoming = client.poll(None, &[destination()], &history()).unwrap();
     assert_eq!(incoming[0].reply_to.as_deref(), Some("400"));
     assert_eq!(incoming[0].text.as_deref(), Some("new answer"));
-    assert!(
-        !incoming[1].authorized,
-        "edited top-level input remains rejected"
-    );
+    assert_eq!(incoming[1].reply_to.as_deref(), Some("400"));
     assert_eq!(incoming[1].history.as_ref().unwrap().message_id, 402);
     assert_eq!(
         server
@@ -213,7 +256,7 @@ fn history_missing_reference_is_fetched_and_edited_reference_does_not_edit_new_i
             .iter()
             .filter(|request| request.path == "/channels/300/messages/400")
             .count(),
-        1
+        2
     );
 }
 

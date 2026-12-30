@@ -1161,7 +1161,7 @@ escaped) that `media` grants and the URL serves as `text/vtt; charset=utf-8`;
 
 The server keeps every photo the app shows, the agent's and the owner's, every
 video, audio file, and document, and the owner's voice notes and spoken marks' clips, as a
-private copy named by its SHA-256 (2 GiB and 2,048 files in all,
+private copy named by its SHA-256 (2 GiB in all, a small file counted as 64 KiB,
 the oldest removed first). Their blob IDs, `m-` and 32 hex digits, survive
 restarts, and always show what the message first showed, whatever happens to
 the file later; the owner's voice recordings have `v-` IDs instead, so they stay
