@@ -238,15 +238,17 @@ fn a_form_and_the_end_of_planning_are_the_owners_wherever_the_agent_runs() {
                 false,
             ),
         ] {
-            // This one takes no command, whoever sends it: only why it was refused differs.
-            let sent = sent.unwrap();
-            assert_eq!(sent["submitted"], false, "{name}, {what}: {sent}");
-            let said = sent["message"].as_str().unwrap_or_default();
-            assert_eq!(
-                said.starts_with("owner_only: "),
-                owners,
-                "{name}, {what}: {sent}"
-            );
+            match sent {
+                Ok(sent) => assert!(
+                    !owners && sent["submitted"] == true,
+                    "{name}, {what}: {sent}"
+                ),
+                Err(error) => {
+                    let refused = format!("{error:#}");
+                    let said = refused.contains("owner_only: ");
+                    assert!(owners && said, "{name}, {what}: {refused}");
+                }
+            }
         }
     }
 }
