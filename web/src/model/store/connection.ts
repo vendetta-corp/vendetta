@@ -216,6 +216,7 @@ export class ConnectionSlice {
     this.forceStopping = new Set();
     this.restarting = new Set();
     this.interrupting = new Set();
+    this.queueing = new Set();
     this.endVoiceMode();
     this.speaker.stop();
     this.drafts = {};

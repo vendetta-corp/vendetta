@@ -942,7 +942,9 @@ const served = Bun.serve<J>({
       }
       // `log.earlier`: a page of the log before the newest one.
       const key = frame.type === "log" && frame.args?.before !== undefined && "log.earlier" in failures ? "log.earlier" : `${frame.type}.${frame.action}`;
+      // The server refuses a queue change with an error; its `queue_result` is always a yes.
       const respond = () =>
+        key in failures && frame.type === "queue" ? out(ws, JSON.stringify({ type: "error", code: "request", request: "queue", id: frame.request, message: failures[key].message })) :
         key in failures ? out(ws, JSON.stringify({ type: `${frame.type}_result`, request: frame.request, action: frame.action, ok: false, uncertain: false, message: failures[key].message, ...(failures[key].reason && { reason: failures[key].reason }) })) : handle(ws, frame);
       const lag = delays[key] ?? delays[frame.type] ?? 0;
       if (lag) return void later(respond, lag);

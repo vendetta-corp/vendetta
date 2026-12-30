@@ -158,10 +158,13 @@ export function Composer({
   replying.current = replyTo;
   // The chat whose draft attachments have been restored: until then, nothing is saved over them.
   const [restored, setRestored] = useState<string | null>(null);
-  // A draft put in from outside, such as a page's Save as app, shows at once.
+  // A draft put in from outside, such as a page's Save as app, shows at once; so does its end, once the queue took it.
   const put = useApp((s) => (s.draftPut?.key === chatKey(topic) ? s.draftPut.n : 0));
   useEffect(() => {
-    if (put) setText(store.draft(topic));
+    if (!put) return;
+    const draft = store.draft(topic);
+    setText(draft);
+    if (!draft) setMentioned([]);
   }, [put]);
   useEffect(() => {
     setText(store.draft(topic));
@@ -315,11 +318,14 @@ export function Composer({
   const starting = useApp((s) => !!topic && !!s.state.topics[topic]?.start);
   const queues = running && !starting && !!topic && !attachments.length && !!text.trim() && !noting;
   const interrupting = useApp((s) => !!topic && s.interrupting.has(topic));
+  /** The draft is on its way to the queue: it goes once. */
+  const queueing = useApp((s) => !!topic && s.queueing.has(topic));
   const stops = running && !!topic && !recording && !canSend;
   // The mic, while nothing is typed; it keeps its place through a recording.
   const speaks = recording || (voiceOn && !canSend);
 
   const send = () => {
+    if (topic && store.queueing.has(topic)) return;
     if (noting) return void writeNote();
     if (!canSend) return;
     store.send(text, topic, reply, attachments, [...mentionRefs(text, currentMentions(mentioned)), ...photoRefs(text, attachments)]);
@@ -329,14 +335,8 @@ export function Composer({
     setAttachments([]);
     clearReply();
   };
-  const enqueue = async () => {
-    if (!topic) return;
-    const typed = text.trim();
-    if (!typed) return;
-    const mentions = mentionRefs(typed, currentMentions(mentioned));
-    setText("");
-    setMentioned([]);
-    if (!(await store.queue("add", topic, { text: typed, mentions }))) setText((since) => (since.trim() ? `${typed}\n\n${since}` : typed));
+  const enqueue = () => {
+    if (topic) void store.queueDraft(topic, mentionRefs(text.trim(), currentMentions(mentioned)));
   };
 
   const label = replyTo?.replyPrompt || replyTo?.question ? "Your answer" : topic ? "Message" : "Message Vendetta";
@@ -524,7 +524,8 @@ export function Composer({
           <button
             type="button"
             className="stop-button queue-button"
-            onClick={() => void enqueue()}
+            onClick={enqueue}
+            disabled={queueing}
             aria-label="Queue for after this turn"
             title={`Queue for after this turn (${mod}+Enter)`}
           >
@@ -541,7 +542,7 @@ export function Composer({
             type="button"
             className="send-button"
             onClick={send}
-            disabled={noting && (!!noteHeld || writingNote)}
+            disabled={queueing || (noting && (!!noteHeld || writingNote))}
             aria-label={noting ? "Send note" : "Send"}
             title={noting ? (noteHeld ?? "Send to the people of this chat (Enter)") : topic && !attachments.length ? `Send (Enter). Queue for after the turn with ${mod}+Enter` : "Send (Enter)"}
           >
