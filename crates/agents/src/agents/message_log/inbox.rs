@@ -17,6 +17,7 @@ use std::{
     sync::{Arc, Condvar, Mutex, PoisonError, Weak},
     time::{Duration, Instant},
 };
+use vendetta_harness::Capabilities;
 use vendetta_message_log::{Chat, Content, Entry, Kind, Log, Message as Sent, Read, Row, Source};
 pub use vendetta_message_log::{Error, State};
 use vendetta_protocol::{InputBlockReason, rpc::chat_log::QueuedRow};
@@ -115,16 +116,15 @@ pub(super) fn log() -> Result<Arc<Mutex<Log>>, Error> {
     }
 }
 
-/// Whether this worker saves the messages of `provider`'s agents before it gives them: one whose
+/// Whether this worker saves messages before it gives them to agents that can do `its`: those whose
 /// harness says what became of each, where a log is kept that can be read, or may be in a moment.
-pub fn saves(provider: &str) -> bool {
-    crate::agents::harness::capabilities(provider).saves_messages && !never_opens()
+pub fn saves(its: Capabilities) -> bool {
+    its.saves_messages && !never_opens()
 }
 
 /// Whether, in a sandbox, its host may save them: they are given here under the host's ids.
-pub fn host_saves(provider: &str) -> bool {
-    vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_some()
-        && crate::agents::harness::capabilities(provider).has_mod
+pub fn host_saves(its: Capabilities) -> bool {
+    vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_some() && its.has_mod
 }
 
 /// Whether this process keeps a log.

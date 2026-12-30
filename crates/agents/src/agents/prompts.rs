@@ -173,10 +173,9 @@ impl Watch {
     /// the prompt is sent; none for a provider whose transcript is not read.
     pub fn transcript(target: &Target, text: &str) -> Option<Self> {
         // Its bridge tells what became of its prompts.
-        if !crate::agents::harness::capabilities(target.provider.as_str()).transcripts
-            || crate::agents::harness::capabilities(target.provider.as_str()).saves_messages
-            || target.session_id.is_empty()
-        {
+        let its =
+            crate::agents::harness::of_conversation(target.provider.as_str(), &target.session_id);
+        if !its.transcripts || its.saves_messages || target.session_id.is_empty() {
             return None;
         }
         let path = session_file(target);

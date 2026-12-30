@@ -11,8 +11,8 @@ apps, and the Master all use the same launcher, unless you ask for a
   (←/→ cycles the provider's suggestions, or type any), the
   [place](projects.md#starting-an-agent) it runs, and — when the chosen harness on the
   chosen computer supports it, outside a sandbox — **Regular** (in a terminal
-  you can open) or **Headless** (without a terminal, lighter, and all in the apps; the
-  web and iPhone apps offer the same choice). Codex, omp, Claude Code, OpenCode,
+  you can open) or **Headless** (Claude Code and Antigravity: without a terminal, lighter,
+  and all in the apps; the web and iPhone apps offer the same choice). Codex, omp, Claude Code, OpenCode,
   and Antigravity can be launched.
 - **`N`** creates an ordinary tmux session (a name and an existing folder) without an
   agent.
@@ -56,8 +56,8 @@ vendetta agent options   # each provider's models, efforts, and logins, the plac
 A `--prompt` is sent once the agent takes input; `create` waits for that up to 30
 seconds and holds the prompt meanwhile. In the apps, the first message waits in the new
 chat the same way. `--place` picks where it runs, `--ephemeral` makes it
-[ephemeral](#ephemeral-chats), `--headless` starts it headless (without a terminal, for
-harnesses that support it), `--regular` starts it regular (in a terminal, overriding any
+[ephemeral](#ephemeral-chats), `--headless` starts it headless (without a terminal; Claude
+Code and Antigravity 1.6.3 or newer), `--regular` starts it regular (in a terminal, overriding any
 headless default), and `--placement terminal` opens it in a new terminal window.
 
 Claude Code agents Vendetta launches skip the workspace trust prompt for their git root,
@@ -77,7 +77,7 @@ default = "claude"   # preselected for new agents; unset: the first launchable h
 
 [harnesses.claude]
 args = []
-# headless = true               # start new agents headless (without a terminal) by default
+# headless = true               # start new agents headless (without a terminal) by default; [harnesses.agy] takes it too
 # command = ["claude1"]         # the program this host runs; unset: claude on PATH
 # models = ["opus", "sonnet"]   # offered at creation; any other may be typed
 # env = { NAME = "value" }      # only for the launched process
@@ -199,7 +199,7 @@ the agent is mid-turn or has a question or approval open (`--force` from a shell
 agent on an older build reads "Claude 2.1.330 · update available" in the chooser and the
 apps. The agent keeps its chat, team, and project.
 
-For a harness that can run headless (and not the Master, a sandbox, a shared chat, or a
+For a Claude Code or Antigravity agent (and not the Master, a sandbox, a shared chat, or a
 declared agent), **Go on headless** or **Go on in a terminal** beside Restart in a chat's
 menu — or **H** in the chooser — switches a running agent between headless and a terminal
 while keeping its conversation.

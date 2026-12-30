@@ -665,7 +665,7 @@ impl Monitor {
             } else {
                 Vec::new()
             };
-            let detected = detect::harness(name, &command_line);
+            let detected = detect::agent(name, &command_line, pid);
             if runtime
                 && detected.is_none()
                 && vendetta_protocol_rt::process::started_ms(&start).is_some_and(|started| {
@@ -736,7 +736,9 @@ impl Monitor {
             else {
                 continue;
             };
-            if detect::is_service(harness, &command_line) {
+            // One a keeper holds is an agent, though its harness's command for that is a service.
+            let kept = detect::kept(name, pid).is_some();
+            if !kept && detect::is_service(harness, &command_line) {
                 continue;
             }
             let provider = harness.plugin.id();
@@ -775,7 +777,7 @@ impl Monitor {
                     unasked.push(discovered.len());
                 }
             }
-            if harness.capabilities.transcript_status {
+            if harness.capabilities.transcript_status && !kept {
                 watched.entry(harness.id().to_string()).or_default().extend(
                     transcripts.iter().map(|path| Watched {
                         pid: runs.pid,
@@ -850,6 +852,12 @@ impl Monitor {
                 }
             } else if tie == shared::Tie::Unsure {
                 signal.detail = shared::UNSURE.into();
+            } else if kept {
+                // Its record is gone. One that is noted nowhere is only being started.
+                let Some(noted) = vendetta_harness::native::Kept::of(pid, &start) else {
+                    continue;
+                };
+                session_id = noted.session;
             } else if harness.capabilities.idle_until_recorded {
                 signal.state = State::Idle;
                 signal.detail = "Ready for a prompt".into();
@@ -881,10 +889,7 @@ impl Monitor {
                 .unwrap_or_default();
             let terminal = has_terminal;
             // Listed, and stopped, also with its record gone.
-            let headless = signal.headless
-                || harness.capabilities.headless
-                    && !terminal
-                    && vendetta_harness::native::is_kept(pid);
+            let headless = signal.headless || kept && !terminal;
             let multiplexed = ancestry
                 .iter()
                 // Linux names tmux's server `tmux: server`; macOS keeps `tmux`.

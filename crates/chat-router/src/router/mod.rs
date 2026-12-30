@@ -944,6 +944,12 @@ impl Router {
         self.harnesses().has(provider, capability)
     }
 
+    /// The same of one agent, which may do more or less without a terminal.
+    pub(crate) fn can(&mut self, agent: &Agent, capability: Capability) -> bool {
+        self.harnesses()
+            .can(agent.provider.as_str(), agent.headless, capability)
+    }
+
     /// The worker's harnesses, read again after it says they changed; the
     /// last list while a read fails. An id it does not know has no capability
     /// and shows as itself.

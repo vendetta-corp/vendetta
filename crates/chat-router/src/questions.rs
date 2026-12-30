@@ -72,10 +72,6 @@ pub struct Draft {
 impl Draft {
     /// `harness` is the asking agent's.
     pub(crate) fn new(question: Question, harness: Option<&HarnessInfo>) -> Result<Self> {
-        ensure!(
-            harness.is_some_and(|harness| harness.has(Capability::NativeInteraction)),
-            "Provider has no native question UI"
-        );
         Self::built(question, harness)
     }
 
@@ -823,8 +819,6 @@ mod tests {
         let answers = submitted(press(&mut draft, "pick", Some(0)));
         assert_eq!(answers[0].selected_options, ["Alpha"]);
         assert_eq!(answers[0].note, None);
-        assert!(Draft::new(question(false, 1), fixture_harnesses().get("codex")).is_err());
-        assert!(Draft::new(question(false, 1), fixture_harnesses().get("zeta")).is_err());
     }
 
     #[test]

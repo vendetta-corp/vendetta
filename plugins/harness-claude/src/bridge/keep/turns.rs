@@ -4,17 +4,16 @@ use super::super::side::Told;
 use super::super::wire::transcript;
 use super::{Desk, Talk, answer};
 use serde_json::{Value, json};
-use std::collections::{HashSet, VecDeque};
-use std::time::{Duration, Instant};
+use std::collections::HashSet;
+use std::time::Duration;
 use vendetta_harness::native::{Delivery, ModelSwitch, StoredRow};
 use vendetta_harness::wire::{MAX_COMMANDS, MAX_DESCRIPTION_CHARS, Reported, valid_name};
 use vendetta_harness_claude::{Switch, only_in_terminal, switch_said};
 use vendetta_keeper::MAX_FATES;
+use vendetta_keeper::given::{Given, choice};
 use vendetta_keeper::wire::Settlement;
 use vendetta_protocol::prompt_lines::plan_command;
 
-/// The most ids of messages kept to know one that comes again.
-const MAX_GIVEN: usize = 512;
 /// How long one given at rest has to begin before it is told as waiting: Claude may just have
 /// begun a turn of its own.
 const BEGINS: Duration = Duration::from_millis(300);
@@ -42,7 +41,7 @@ pub(super) fn plain(uuid: &str) -> String {
 #[derive(Default)]
 pub(super) struct Turns {
     /// The messages given to this Claude, by command id, oldest first, and what became of each.
-    given: VecDeque<(String, Delivery)>,
+    given: Given,
     /// Those of them Claude has not said it has: given again when they come again, as Claude runs
     /// one it knows by its id only once.
     unsure: Vec<String>,
@@ -81,11 +80,7 @@ struct Slash {
 
 impl Slash {
     fn new(id: String, text: &str) -> Self {
-        let sets = ["model", "effort"].into_iter().find_map(|what| {
-            let to = text.strip_prefix('/')?.strip_prefix(what)?;
-            let to = to.strip_prefix(char::is_whitespace)?.trim();
-            (!to.is_empty()).then(|| (what, to.to_owned()))
-        });
+        let sets = choice(text).map(|(what, to)| (what, to.to_owned()));
         Self { id, sets }
     }
 
@@ -151,9 +146,7 @@ impl Turns {
 
     /// The messages given and not read.
     pub(super) fn unread(&self) -> Vec<String> {
-        let unread = self.given.iter();
-        let unread = unread.filter(|(_, fate)| *fate == Delivery::Waiting);
-        unread.map(|(id, _)| id.clone()).collect()
+        self.given.unread().map(str::to_owned).collect()
     }
 
     /// Whether Claude has a message it has not begun.
@@ -165,7 +158,7 @@ impl Turns {
         self.joined = noted["joined"] == true;
         self.named = noted["named"] == true;
         if let Some(id) = noted["now"]["id"].as_str() {
-            self.note(id.to_owned(), Delivery::Read);
+            self.given.note(id.to_owned(), Delivery::Read);
             let slash = Slash::restored(id.to_owned(), &noted["now"]["sets"]);
             self.carries_out(desk, slash);
         }
@@ -176,7 +169,7 @@ impl Turns {
             if message["sure"] != true {
                 self.unsure.push(id.clone());
             }
-            self.note(id.clone(), Delivery::Waiting);
+            self.given.note(id.clone(), Delivery::Waiting);
             if message["slash"] == true {
                 let slash = Slash::restored(id.clone(), &message["sets"]);
                 self.slashes.push(slash);
@@ -216,9 +209,7 @@ impl Turns {
 
     fn settled(&mut self, desk: &mut Desk, id: String, now: Delivery) {
         self.unsure.retain(|unsure| *unsure != id);
-        if let Some(fate) = self.fate(&id) {
-            *fate = now;
-        }
+        self.given.became(&id, now);
         desk.host.report(id, now);
     }
 
@@ -279,7 +270,7 @@ impl Turns {
             "user" if line["isReplay"] == true => {
                 let uuid = line["uuid"].as_str().unwrap_or_default();
                 let id = plain(uuid);
-                if self.fate(&id).is_none() {
+                if self.given.fate(&id).is_none() {
                     self.earlier.extend(u128::from_str_radix(&id, 16));
                     return None;
                 }
@@ -364,7 +355,7 @@ impl Turns {
                 switch.took = Some(model);
             }
         }
-        if self.now.is_some() && self.now == waiting(desk) {
+        if self.now.is_some() && self.now.as_deref() == desk.waiting() {
             let status = match kept || said.trim_end().ends_with(NOT_HERE) {
                 true => Settlement::Rejected,
                 false => Settlement::Accepted,
@@ -397,8 +388,9 @@ impl Turns {
             Ask::Withdraw { id, again } => {
                 let back = answer.map(|said| said["cancelled"] == true);
                 let waits = self
+                    .given
                     .fate(&id)
-                    .is_some_and(|fate| *fate == Delivery::Waiting);
+                    .is_some_and(|fate| fate == Delivery::Waiting);
                 // Asked twice, the first time may have got it back: only one it read is stored.
                 let back = back.map(|back| {
                     back || again && waits && {
@@ -430,7 +422,7 @@ impl Turns {
             }
         };
         // Late, another command waits by now, or none.
-        if asked.command.is_some() && asked.command == waiting(desk) {
+        if asked.command.is_some() && asked.command.as_deref() == desk.waiting() {
             desk.host.finish(status, None, None);
         }
     }
@@ -438,7 +430,8 @@ impl Turns {
     /// Asks Claude `request`, for the worker's command that waits unless it is for a title.
     fn ask(&mut self, desk: &mut Desk, request: Value, what: Ask) -> anyhow::Result<()> {
         let request = desk.ask(request)?;
-        let command = waiting(desk).filter(|_| !matches!(what, Ask::Title(_)));
+        let command = desk.waiting().filter(|_| !matches!(what, Ask::Title(_)));
+        let command = command.map(str::to_owned);
         self.asked.push(Asked {
             request,
             command,
@@ -452,20 +445,6 @@ impl Turns {
         self.ask(desk, request, Ask::Withdraw { id, again })
     }
 
-    fn fate(&mut self, id: &str) -> Option<&mut Delivery> {
-        self.given
-            .iter_mut()
-            .find(|(given, _)| given == id)
-            .map(|(_, fate)| fate)
-    }
-
-    fn note(&mut self, id: String, fate: Delivery) {
-        if self.given.len() >= MAX_GIVEN {
-            self.given.pop_front();
-        }
-        self.given.push_back((id, fate));
-    }
-
     /// What Claude says became of a message: `queued` is given, `started` read.
     fn became(&mut self, desk: &mut Desk, line: &Value) {
         let id = plain(line["command_uuid"].as_str().unwrap_or_default());
@@ -475,7 +454,7 @@ impl Turns {
             return;
         }
         self.unsure.retain(|unsure| *unsure != id);
-        let Some(fate) = self.fate(&id).map(|fate| *fate) else {
+        let Some(fate) = self.given.fate(&id) else {
             return;
         };
         match state {
@@ -483,9 +462,9 @@ impl Turns {
             "queued" if fate == Delivery::Waiting => {
                 desk.host.report(id.clone(), fate);
                 if self.at_once.as_ref() == Some(&id) {
-                    within(desk, &id, BEGINS);
+                    desk.within(&id, BEGINS);
                 } else {
-                    finish(desk, &id, fate);
+                    desk.settles(&id, fate);
                 }
             }
             "started" => self.began(desk, id),
@@ -499,8 +478,8 @@ impl Turns {
                 }
                 self.now.take_if(|now| *now == id);
                 self.slashes.retain(|slash| slash.id != id);
-                let fate = self.fate(&id).map_or(fate, |fate| *fate);
-                finish(desk, &id, fate);
+                let fate = self.given.fate(&id).unwrap_or(fate);
+                desk.settles(&id, fate);
             }
             _ => {}
         }
@@ -508,17 +487,21 @@ impl Turns {
 
     /// Claude has read the message, or carries out the command.
     fn began(&mut self, desk: &mut Desk, id: String) {
-        if self.fate(&id).is_none_or(|fate| *fate != Delivery::Waiting) {
+        if self
+            .given
+            .fate(&id)
+            .is_none_or(|fate| fate != Delivery::Waiting)
+        {
             return;
         }
         self.read(desk, id.clone());
         self.joined |= self.in_turn;
         if let Some(at) = self.slashes.iter().position(|slash| slash.id == id) {
-            within(desk, &id, ENDS);
+            desk.within(&id, ENDS);
             let slash = self.slashes.remove(at);
             self.carries_out(desk, slash);
         } else {
-            finish(desk, &id, Delivery::Read);
+            desk.settles(&id, Delivery::Read);
         }
     }
 
@@ -537,8 +520,9 @@ impl Turns {
 
     /// Settles a message whose time is up by what is known of it: whether anything is.
     pub(super) fn overdue(&mut self, desk: &mut Desk) -> bool {
-        let known = waiting(desk).filter(|id| !self.unsure.contains(id));
-        let fate = known.and_then(|id| self.fate(&id).map(|fate| *fate));
+        let known = desk.waiting().map(str::to_owned);
+        let known = known.filter(|id| !self.unsure.contains(id));
+        let fate = known.and_then(|id| self.given.fate(&id));
         if let Some(fate) = fate {
             desk.host.finish(Settlement::Accepted, Some(fate), None);
         }
@@ -582,7 +566,8 @@ impl Turns {
 
     /// Whether `command` is a message this Claude was given.
     pub(super) fn had(&mut self, command: &Value) -> bool {
-        self.fate(command["id"].as_str().unwrap_or_default())
+        self.given
+            .fate(command["id"].as_str().unwrap_or_default())
             .is_some()
     }
 
@@ -592,7 +577,7 @@ impl Turns {
             return self.submit(desk, command);
         }
         let id = command["id"].as_str().unwrap_or_default().to_owned();
-        self.note(id.clone(), Delivery::Read);
+        self.given.note(id.clone(), Delivery::Read);
         desk.host
             .finish(Settlement::Accepted, Some(Delivery::Read), None);
         desk.host.report(id, Delivery::Read);
@@ -602,11 +587,11 @@ impl Turns {
         let id = command["id"].as_str().unwrap_or_default().to_owned();
         let text = command["text"].as_str().unwrap_or_default();
         // One that comes again is told how it stands, never run.
-        let known = self.fate(&id).map(|fate| *fate);
+        let known = self.given.fate(&id);
         if let Some(fate) = known.filter(|_| !self.unsure.contains(&id)) {
             // Its answer is still to come.
             if self.now.as_ref() == Some(&id) {
-                return within(desk, &id, ENDS);
+                return desk.within(&id, ENDS);
             }
             return desk.host.finish(Settlement::Accepted, Some(fate), None);
         }
@@ -619,7 +604,7 @@ impl Turns {
         if self.in_transcript(&id) {
             match known {
                 Some(_) => self.read(desk, id),
-                None => self.note(id, Delivery::Read),
+                None => self.given.note(id, Delivery::Read),
             }
             return desk
                 .host
@@ -665,7 +650,7 @@ impl Turns {
         self.at_once = (!desk.running).then(|| id.clone());
         if known.is_none() {
             self.unsure.push(id.clone());
-            self.note(id, Delivery::Waiting);
+            self.given.note(id, Delivery::Waiting);
         }
     }
 
@@ -675,8 +660,8 @@ impl Turns {
         let prompt = command["prompt"].as_str().map(str::to_owned);
         if command["held"] == true {
             let waits = match &prompt {
-                Some(id) => self.fate(id).is_some_and(|fate| *fate == Delivery::Waiting),
-                None => self.given.iter().any(|(_, f)| *f == Delivery::Waiting),
+                Some(id) => self.given.waits(id),
+                None => self.given.unread().next().is_some(),
             };
             if !waits || self.joined {
                 let status = match waits {
@@ -696,25 +681,12 @@ impl Turns {
     pub(super) fn withdraw(&mut self, desk: &mut Desk, command: &Value) {
         let id = command["prompt"].as_str().unwrap_or_default().to_owned();
         let waits = self
+            .given
             .fate(&id)
-            .is_some_and(|fate| *fate == Delivery::Waiting);
+            .is_some_and(|fate| fate == Delivery::Waiting);
         if !waits || self.ask_back(desk, id, false).is_err() {
             desk.host.finish(Settlement::Rejected, None, None);
         }
-    }
-}
-
-/// Settles the command `id`, if it still waits, by what became of its message.
-fn finish(desk: &mut Desk, id: &str, fate: Delivery) {
-    if waiting(desk).as_deref() == Some(id) {
-        desk.host.finish(Settlement::Accepted, Some(fate), None);
-    }
-}
-
-/// Gives the command `id`, if it still waits, `time` from now.
-fn within(desk: &mut Desk, id: &str, time: Duration) {
-    if let Some(pending) = desk.host.pending.as_mut().filter(|p| p.id == id) {
-        pending.deadline = Instant::now() + time;
     }
 }
 
@@ -744,11 +716,6 @@ fn short_title(text: &str) -> String {
     }
     let cut: String = first.chars().take(49).collect();
     format!("{}…", cut.trim_end())
-}
-
-/// The id of the command that waits for its answer.
-pub(super) fn waiting(desk: &Desk) -> Option<String> {
-    desk.host.pending.as_ref().map(|pending| pending.id.clone())
 }
 
 /// Every id in the transcript of `session`, read once: a message's stands there whether it began a

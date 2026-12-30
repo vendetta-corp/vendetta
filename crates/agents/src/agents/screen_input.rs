@@ -48,7 +48,7 @@ const POLL: Duration = Duration::from_millis(100);
 const COMMAND_SETTLE: Duration = Duration::from_secs(2);
 
 fn harness(agent: &Agent) -> Option<crate::agents::harness_link::HarnessLink> {
-    crate::agents::harness::capabilities(agent.provider.as_str())
+    crate::agents::harness::of(agent)
         .screen_prompts
         .then(|| crate::agents::harness_link::link(agent.provider.as_str()).ok())
         .flatten()
@@ -735,7 +735,7 @@ pub fn stop_key(
     pane: &Pane,
     host: &dyn Terminal,
 ) -> std::result::Result<KeyPress, InputBlockReason> {
-    if !crate::agents::harness::capabilities(agent.provider.as_str()).terminal_holds {
+    if !crate::agents::harness::of(agent).terminal_holds {
         return Ok(KeyPress::ctrl('c'));
     }
     let holds = holds(agent, Some(pane), host, "").map_err(InputBlockReason::from_error)?;

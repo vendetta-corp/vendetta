@@ -1877,7 +1877,7 @@ pub fn live_entry(
     if process_start.is_empty() {
         return None;
     }
-    let capabilities = crate::agents::harness::capabilities(agent.provider.as_str());
+    let capabilities = crate::agents::harness::of(agent);
     let session_profile_id = capabilities
         .session_profiles
         .then(|| crate::agents::session_profiles::process_marker(agent.pid, process_start))

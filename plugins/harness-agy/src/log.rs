@@ -23,8 +23,15 @@ const MAX_STEPS: usize = 256;
 const CALL: &str = "vendetta_call";
 const CALLED: &str = "vendetta_called";
 
-/// The id of a reply's call, of which agy records none. A step's number alone names no call: after
-/// a `/rewind` agy goes on in the same file with the numbers from there again.
+/// The id of a reply, of which agy records none. A step's number alone names none: after a
+/// `/rewind` agy goes on in the same file with the numbers from there again.
+pub(crate) fn reply_id(reply: &Value) -> Option<String> {
+    let at = reply["created_at"].as_str()?;
+    let step = reply["step_index"].as_u64()?;
+    Some(format!("agy-{at}-{step}"))
+}
+
+/// The id of a reply's call, of which agy records none either: the reply's, and the call's place.
 pub(crate) fn call_id(reply: &Value, index: usize) -> String {
     let at = reply["created_at"].as_str().unwrap_or_default();
     let step = reply["step_index"].as_u64().unwrap_or_default();
