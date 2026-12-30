@@ -1114,8 +1114,10 @@ impl Control {
             None => Vec::new(),
         };
         stopping::begin(&stop, agent.provider.as_str(), &stopped, &*self.terminals);
+        stopping::set_rested(&stop, true);
         if let Err(error) = process.terminate() {
             stopping::forget(&stop);
+            stopping::set_rested(&stop, false);
             let _ = vendetta_agents::agents::bindings::idle_unstop(&marked);
             return Err(error);
         }

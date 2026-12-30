@@ -341,6 +341,12 @@ impl Speaker for Keeper {
     fn unread(&self) -> Vec<String> {
         self.turns.unread()
     }
+    /// It may have ended between a turn's result and the line that says it rests.
+    fn gone(&mut self) {
+        if self.turns.done() && !self.work.goes_on(&self.desk) {
+            self.desk.running = false;
+        }
+    }
     fn settle(&mut self) {
         self.settle();
     }

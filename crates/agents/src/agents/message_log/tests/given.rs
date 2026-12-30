@@ -2097,6 +2097,24 @@ fn a_message_its_agent_left_unread_waits_again_when_the_log_opens_last() {
     assert_eq!(state("left").0, State::Waiting);
 }
 
+#[test]
+fn a_chat_is_told_of_a_message_left_unread_though_no_turn_was_lost() {
+    let desk = Desk::new("log-left-rests");
+    desk.instance
+        .set_var("XDG_RUNTIME_DIR", desk.folder.path().join("run"));
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let noted = left_unread(&desk, &mut keeper);
+    let kept = fs::read(&noted).unwrap();
+    let mut kept: vendetta_harness::native::Kept = serde_json::from_slice(&kept).unwrap();
+    kept.running = false;
+    fs::write(&noted, serde_json::to_vec(&kept).unwrap()).unwrap();
+    crate::terminals::headless::tend();
+    assert!(!noted.exists());
+    let said = "claude ended. What waited for it goes with your next message.";
+    assert_eq!(said_of_lost(), [said]);
+}
+
 /// An agent without a terminal took two messages of the same words, and ended before the log read
 /// its transcript, whose records name none: the ids of the messages, and its keeper's note.
 fn left_stored(desk: &Desk, keeper: &mut Keeper) -> ([String; 2], PathBuf) {

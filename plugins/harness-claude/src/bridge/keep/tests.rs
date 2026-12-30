@@ -4335,3 +4335,35 @@ fn unknown_effort_name_marks_effort_unknown_instead_of_default() {
             .expect("valid header effort");
     assert_eq!(effort.running(None).effort, None);
 }
+
+#[test]
+fn a_turn_claude_ended_after_its_result_is_over_and_any_other_is_not() {
+    let result = r#"{"type":"result","subtype":"success","num_turns":1,"result":"Done"}"#;
+    let ends = |lines: &dyn Fn(&mut Keeper)| {
+        let (mut keeper, _folder) = keeper();
+        submit(&mut keeper, "hello");
+        runs(&mut keeper, "running");
+        lifecycle(&mut keeper, "started");
+        in_a_turn(&mut keeper);
+        lines(&mut keeper);
+        keeper.gone();
+        keeper.desk.running
+    };
+    assert!(ends(&|_| {}), "in the middle of it");
+    assert!(!ends(&|keeper| hears(keeper, result)));
+    // The next one began at once, with no rest between.
+    assert!(ends(&|keeper| {
+        hears(keeper, result);
+        in_a_turn(keeper);
+    }));
+    let next = "00000000-0000-0000-0000-000000000002";
+    assert!(ends(&|keeper| {
+        ask(
+            keeper,
+            json!({"op": "submit", "id": next.replace('-', ""), "text": "next"}),
+        );
+        hears(keeper, result);
+        keeper
+            .heard(&json!({"type": "command_lifecycle", "command_uuid": next, "state": "started"}));
+    }));
+}
