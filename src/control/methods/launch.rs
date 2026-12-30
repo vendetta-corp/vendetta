@@ -699,7 +699,10 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         name: &args.project,
     };
     let terminals = control.terminals.preferring(args.terminal.clone());
-    let without = vendetta_agents::terminals::headless::Headless(&terminals);
+    let without = vendetta_agents::terminals::headless::Headless {
+        terminals: &terminals,
+        provider,
+    };
     let host: &dyn Terminal = if headless { &without } else { &terminals };
     // In its team from its launch: no reader sees it without its manager
     // while its team and mute are saved.

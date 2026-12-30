@@ -275,7 +275,11 @@ impl Terminal for Terminals {
     fn restore(&self, entry: &Entry) -> Result<LaunchReceipt> {
         // Back in the kind of terminal it ran in, wherever new launches go now.
         if crate::agents::launch::is_headless(entry) {
-            return crate::agents::launch::restore(&super::headless::Headless(self), entry);
+            let without = super::headless::Headless {
+                terminals: self,
+                provider: &entry.provider,
+            };
+            return crate::agents::launch::restore(&without, entry);
         }
         let kind = vendetta_terminal::server_kind(&entry.server)
             .filter(|kind| *kind != super::headless::KIND)

@@ -1410,7 +1410,10 @@ fn dispatch_target(
             saved.as_deref().context("No exact master session file")?,
         )
     } else {
-        let without = vendetta_agents::terminals::headless::Headless(host);
+        let without = vendetta_agents::terminals::headless::Headless {
+            terminals: host,
+            provider,
+        };
         let terminal: &dyn Terminal = if headless { &without } else { &**host };
         let args: Vec<&str> = arguments.iter().map(String::as_str).collect();
         terminal.schedule_launch(

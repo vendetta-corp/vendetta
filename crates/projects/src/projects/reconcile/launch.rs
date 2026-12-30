@@ -333,7 +333,10 @@ impl Reconciler {
     ) -> std::result::Result<Started, Failed> {
         let (control, host) = self.control().map_err(Failed::Certain)?;
         let headless = vendetta_agents::agents::launch::ran_headless(&spec.provider, session);
-        let without = vendetta_agents::terminals::headless::Headless(&host);
+        let without = vendetta_agents::terminals::headless::Headless {
+            terminals: &host,
+            provider: &spec.provider,
+        };
         let terminal: &dyn vendetta_agents::terminals::terminal::Terminal =
             if headless { &without } else { &*host };
         let conversation = declared.conversation_key.clone().unwrap_or_else(|| {

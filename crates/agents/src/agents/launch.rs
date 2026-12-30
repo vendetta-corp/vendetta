@@ -508,7 +508,7 @@ pub fn check_headless(entry: &crate::agents::history::Entry) -> Result<()> {
     let profile = saved.validate_profile(crate::agents::session_profiles::restore(entry)?)?;
     let (command, _) = saved.repeated(&profile)?;
     let command: Vec<&str> = command.iter().map(String::as_str).collect();
-    crate::terminals::headless::check(&saved.cwd, &command)
+    crate::terminals::headless::check(&entry.provider, &saved.cwd, &command)
 }
 
 /// Has the conversation of `entry` start `headless`, or in a terminal, from now on.
@@ -1506,7 +1506,7 @@ fn place<H: Terminal + ?Sized>(
 
 /// The harness `command` starts: the one whose executable it runs, past any
 /// `env [--] NAME=value…` prefix.
-pub(crate) fn launches(command: &[&str]) -> Option<vendetta_protocol::ProviderId> {
+fn launches(command: &[&str]) -> Option<vendetta_protocol::ProviderId> {
     let executable = command.iter().find(|arg| {
         !arg.contains('=')
             && **arg != "--"
