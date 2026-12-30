@@ -255,11 +255,8 @@ impl Discord {
                 message_id: message_id.to_owned(),
             });
         } else {
-            if !data["id"].as_str().is_some_and(snowflake)
-                || data
-                    .get("edited_timestamp")
-                    .is_some_and(|value| !value.is_null())
-            {
+            // Edited or not: the history cursor keeps one taken before from being read here again.
+            if !data["id"].as_str().is_some_and(snowflake) {
                 return Ok(None);
             }
             let Some(content) = self.content(data, channel, false) else {
@@ -376,8 +373,6 @@ impl Discord {
         if message.get("guild_id").is_none() {
             message["guild_id"] = json!(self.guild);
         }
-        // Edited since, it is still the message that was taken.
-        message["edited_timestamp"] = Value::Null;
         let event = json!({"t": "MESSAGE_CREATE", "d": message});
         self.decode(&event, destination, false)
     }
