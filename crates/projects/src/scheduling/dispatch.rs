@@ -981,12 +981,14 @@ fn wake_declared(
         "provider": schedule.provider, "expected_session_id": session,
         "requested_tmux_session": schedule.tmux_session, "action": "resumed",
     });
-    // A refusal is certain; an ended connection may have resumed it.
+    // A refusal is certain; a connection lost once asked may have resumed it, one lost before
+    // that has not.
     let resumed = worker
         .call("resume_agent", json!({"id": entry["id"]}), WORKER_RESUMES)
         .map_err(|error| match vendetta_protocol_rt::may_have_run(&error) {
             true => uncertain(error, startup_receipt.clone()),
-            false => error,
+            false if error.is::<vendetta_protocol_rt::Answered>() => error,
+            false => not_yet(error),
         })?;
     let server = field(&resumed, "server_key")
         .map_err(|error| uncertain(error, startup_receipt.clone()))?

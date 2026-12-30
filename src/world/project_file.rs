@@ -900,6 +900,17 @@ fn closing_pauses_a_declared_agent_and_deleting_its_conversation_starts_it_fresh
             .unwrap_or(Value::Null);
         !entry.is_null()
     });
+    // A schedule's run, a socket peer with the worker's own PID, never ends the owner's pause.
+    let mut run = Control::new(shop.world.terminals.clone())
+        .peer(std::process::id())
+        .owner(vendetta_agents::agents::owner::Owner::Always);
+    let listed = run
+        .call("list_history", json!({"conversation_key": key}))
+        .unwrap();
+    let refused = run.call("resume_agent", json!({"id": listed["entries"][0]["id"]}));
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.starts_with("declared: "), "{refused}");
+    assert_eq!(shop.state("helper"), "paused");
     shop.as_bystander("resume_agent", json!({}), key).unwrap();
     let again = shop.wait_declared("helper", "an agent's resume", None);
     wait("an agent's resume runs it", || {
