@@ -203,8 +203,10 @@ extension MockSocket {
         if let changed = choiceMs[id], topic["state"] != "exited" { topic["choice_ms"] = .number(changed) }
         // This one asks before nothing.
         if id == "t-running" { topic["permission_mode"] = "bypassPermissions" }
+        let jobs = MockJobs.count(id)
+        if jobs > 0, topic["state"] != "exited" { topic["running_jobs"] = .number(Double(jobs)) }
         // MUX_BACKGROUND names a running chat whose turn ended twelve minutes ago with two
-        // background jobs still running.
+        // background jobs still running, and a server.
         if id == ProcessInfo.processInfo.environment["MUX_BACKGROUND"], topic["state"] == "running" {
             topic["background"] = ["jobs": 2, "since_ms": .number((Date().timeIntervalSince1970 * 1000).rounded() - 12 * 60_000)]
         }

@@ -257,7 +257,7 @@ extension AppModel {
                 (words.resetsMs, words.nowMs) = (topic.limitResetsMs, minute)
                 (strip.resetsMs, strip.nowMs) = (topic.limitResetsMs, minute)
             }
-            feed.say(.init(place: place, run: to?.host == nil ? runKind(topic) : to?.run, words: words, strip: strip))
+            feed.say(.init(place: place, run: to?.host == nil ? runKind(topic) : to?.run, words: words, strip: strip, jobs: topic.runningJobs))
         }
         // A card answered comes back at once for what its chat asks next.
         if asked { settleAnswers() }

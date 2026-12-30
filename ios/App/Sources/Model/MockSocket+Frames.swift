@@ -895,6 +895,8 @@ extension MockSocket {
             event(["type": "queue", "topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false])
         case "tool_detail":
             push(MockToolDetails.reply(frame))
+        case "agent_jobs":
+            MockJobs.asked(frame, push)
         case "get_message":
             // As the server: the message as it is now, to this connection alone and without `seq`.
             let id = frame["id"].string ?? ""

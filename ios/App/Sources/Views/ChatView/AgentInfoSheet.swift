@@ -25,6 +25,8 @@ struct AgentInfoSheet: View {
     @State private var typingModel = false
     @State private var typedModel = TypedModel()
     @State private var subagent: String?
+    @State private var jobs: JobsReader
+    @State private var job: KitJob?
     @State private var changes = false
     /// The computer picked from Details → Host, awaiting confirmation to move.
     @State private var moveTarget: KitHostOption?
@@ -44,6 +46,7 @@ struct AgentInfoSheet: View {
     init(topic: String, page: AgentInfoPage = .agent) {
         self.topic = topic
         _reader = State(initialValue: AgentInfoReader(topic: topic))
+        _jobs = State(initialValue: JobsReader(topic: topic))
         _path = State(initialValue: page == .usage ? [.usage] : [])
         var tall = page == .usage
         #if DEBUG
@@ -64,6 +67,7 @@ struct AgentInfoSheet: View {
                         place(info)
                         runs(info)
                         subagents
+                        backgroundJobs(info)
                         team(info)
                         notes(info)
                         InfoSource(reader: reader).padding(.horizontal, Quiet.Metrics.side).padding(.top, 10)
@@ -92,6 +96,8 @@ struct AgentInfoSheet: View {
         .sheet(item: Binding(get: { subagent.map(SubagentRef.init) }, set: { subagent = $0?.id })) { ref in
             SubagentSheet(feed: feed, id: ref.id)
         }
+        .sheet(item: $job) { JobSheet(topic: topic, job: $0) }
+        .modifier(ReadsJobs(reader: jobs, shows: job == nil && path.isEmpty))
         .fullScreenCover(isPresented: $changes) { ChangesScreen(topic: topic).environment(model) }
         .sheet(item: $moveTarget) { target in
             MoveChatSheet(topic: topic, target: target).environment(model)
@@ -477,6 +483,27 @@ struct AgentInfoSheet: View {
     }
 
     // MARK: Who works with it
+
+    @ViewBuilder private func backgroundJobs(_ info: Topic) -> some View {
+        if info.runningJobs > 0 {
+            InfoGroup(title: "Background jobs", note: Text("\(info.runningJobs)")) {
+                ForEach(jobs.list?.jobs ?? []) { item in
+                    if item.opens {
+                        Button {
+                            Haptics.select()
+                            job = item
+                        } label: {
+                            JobRow(job: item).padding(.vertical, 8).frame(minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        JobRow(job: item).padding(.vertical, 8).frame(minHeight: 44)
+                    }
+                }
+                JobsNote(list: jobs.list).padding(.vertical, 8)
+            }
+        }
+    }
 
     @ViewBuilder private var subagents: some View {
         let working = feed.subagents

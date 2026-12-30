@@ -188,7 +188,6 @@ struct ToolPartLine: View {
 /// A call's status, input and output, bounded as the worker sent them.
 struct ToolDetailCard: View {
     let entry: ToolDetails.Entry
-    private let scale = CodeScale()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -240,14 +239,26 @@ struct ToolDetailCard: View {
         if given { ToolInputBlock(fields: detail.input, cut: detail.input_truncated == true) }
         if let output = detail.output, !output.isEmpty {
             if given { Rectangle().fill(Quiet.rule).frame(height: Quiet.Metrics.hairline) }
-            self.output(output, cut: detail.output_truncated == true)
+            ToolOutputBlock(text: output, cut: detail.output_truncated == true)
         } else if detail.status == .running {
             if given { Rectangle().fill(Quiet.rule).frame(height: Quiet.Metrics.hairline) }
             Text("No output yet").font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint).padding(8)
         }
     }
 
-    private func output(_ text: String, cut: Bool) -> some View {
+}
+
+/// A call's or a job's output, plain: its last lines where it is long.
+struct ToolOutputBlock: View {
+    let text: String
+    let cut: Bool
+    /// How tall it stands where it is long.
+    var tall: CGFloat = 200
+    /// It opens at its end, and stays there as it grows.
+    var follows = false
+    private let scale = CodeScale()
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Output").font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint)
             if cut {
@@ -260,7 +271,7 @@ struct ToolDetailCard: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if text.split(separator: "\n", omittingEmptySubsequences: false).count > 14 {
-                ScrollView { body }.frame(height: 200)
+                ScrollView { body }.frame(height: tall).defaultScrollAnchor(follows ? .bottom : .top)
             } else {
                 body
             }
