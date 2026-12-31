@@ -382,7 +382,10 @@ impl Router {
             (Some(key), None, false) => {
                 let (id, _) =
                     worker_identity(key).with_context(|| format!("Not a worker's key: {key}"))?;
-                let own = ["hello", "proxy_call"].contains(&method) || method.starts_with("fleet_");
+                // A group's calls over a link are the coordinator's own word.
+                let own = ["hello", "proxy_call"].contains(&method)
+                    || method.starts_with("fleet_")
+                    || vendetta_protocol::rpc::groups::CALLS.contains(&method);
                 (id.to_owned(), !own)
             }
             (None, Some(worker), false) => {

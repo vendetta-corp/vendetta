@@ -218,8 +218,8 @@ def main():
             urgent = send('WORD URGENT')
             late = rpc.call('interrupt_agent', {'id': agent()['id'], 'held': taken['prompt']})
             assert late['interrupt_sent'] is False and late['reason'] == 'taken', late
-            sent = rpc.call('interrupt_agent', {'id': agent()['id'], 'held': urgent['prompt']})
-            assert sent['interrupt_sent'] is True, sent
+            # Refused while the message is on its way from the worker to the agent.
+            wait(lambda: rpc.call('interrupt_agent', {'id': agent()['id'], 'held': urgent['prompt']})['interrupt_sent'], now)
             wait(lambda: model.of('URGENT') and agent('idle'), now)
             assert not go.exists() and len(rows('URGENT')) == 1, rows('URGENT')
             print('PASS one goes after the turn, and one ends it to go now', flush=True)

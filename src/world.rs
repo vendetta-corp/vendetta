@@ -20,6 +20,7 @@ pub(crate) mod coordinator;
 mod create_interrupted;
 pub(crate) mod create_photos;
 mod ephemeral;
+mod group_members;
 mod held_restart;
 mod late_session;
 mod owner_agents;
@@ -1156,6 +1157,10 @@ pub(crate) fn agent_main() {
             Some("approve") => {
                 std::fs::remove_file(dir.join(format!("approvals-{pid}"))).unwrap();
                 response["submitted"] = json!(true);
+            }
+            // The turn just ends: it holds no message that could go now.
+            Some("interrupt") => {
+                response["submitted"] = json!(request["held"] != true);
             }
             Some(op @ ("text" | "image")) => {
                 let mut file = std::fs::OpenOptions::new()

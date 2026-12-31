@@ -1,6 +1,7 @@
 //! What the owner queued with "After this turn": rows of the inbox that wait for a turn of their
 //! own. A harness that says what became of each message is given it as any other; any other harness's
-//! goes the ordinary way, and nothing here gives that a second time.
+//! goes the ordinary way, and nothing here gives that a second time. A group's turn takes the same
+//! way, and is in no queue.
 
 use super::inbox::{self as giving, Now, as_its_sender, asked, tell_refused, why_not};
 use super::prompts::deliver;
@@ -117,7 +118,8 @@ pub(super) fn is_given(message: &Message) -> bool {
 
 /// Hands `message` to the way an owner's message takes to the agent `id`. It is out of the queue
 /// once that took it, and waits again, with the queue stopped, when that refused it for good. Where
-/// nobody can say, its owner decides.
+/// nobody can say, its owner decides. A group's stops no queue: it ends as refused, or as one that
+/// may have arrived.
 pub(super) fn hand_on(control: &mut Control, id: &str, message: &Message) {
     if !message.hands_on().unwrap_or(false) {
         return;
@@ -138,7 +140,17 @@ pub(super) fn hand_on(control: &mut Control, id: &str, message: &Message) {
     let reason = why_not(&sent);
     let done = match &sent {
         Ok(sent) if !sent.rejected => now.leaves_queue().map(drop),
+        _ if unknown && now.is_groups() => now.settle(State::MayHaveArrived, None).map(drop),
         _ if unknown => { now.settle(State::MayHaveArrived, None) }.and(now.pause_queue(true)),
+        Ok(_) if now.is_groups() && reason.is_none_or(giving::for_good) => {
+            let why = reason.map(inbox::code);
+            let refused = now.settle(State::Refused, why.as_deref().or(Some("refused")));
+            refused.map(drop)
+        }
+        _ if now.is_groups() => {
+            asked(&message.request, Now::Waits(reason));
+            { now.wait(reason.unwrap_or(InputBlockReason::Unavailable)) }.map(drop)
+        }
         _ => {
             asked(&message.request, Now::Waits(reason));
             let waits = now.wait(reason.unwrap_or(InputBlockReason::Unavailable));
@@ -150,6 +162,15 @@ pub(super) fn hand_on(control: &mut Control, id: &str, message: &Message) {
     };
     if let Err(error) = done {
         eprintln!("Message log: what came of a queued message could not be noted: {error}");
+    }
+    if now.is_groups() {
+        match inbox::find(&message.request) {
+            Ok(Some(now)) => giving::show(control, &now),
+            Ok(None) if let Some(prompts) = &control.prompts => {
+                prompts.lock().unwrap().forget(&message.request);
+            }
+            _ => {}
+        }
     }
     if let Ok(sent) = &sent
         && reason.is_none_or(giving::for_good)

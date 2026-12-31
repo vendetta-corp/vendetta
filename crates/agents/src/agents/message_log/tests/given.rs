@@ -677,6 +677,7 @@ pub(super) fn kept(command: bool) -> inbox::Kept {
         files: Vec::new(),
         recordings: Vec::new(),
         after_turn: None,
+        group: None,
     }
 }
 
@@ -806,6 +807,37 @@ fn a_queue_keeps_its_order_over_restarts_and_what_was_being_handed_on_is_not_giv
     assert!(inbox::is_over("three-again").unwrap());
     let left = keeper.log().sent("three-again").unwrap().unwrap();
     assert_eq!((left.text.as_str(), left.data), ("", None));
+}
+
+/// One that was being handed on as its worker ended may have arrived: nothing gives it again.
+#[test]
+fn a_groups_turn_that_was_being_handed_on_is_not_given_again_and_stops_no_queue() {
+    let desk = Desk::new("log-group-handed-on");
+    let _entered = desk.instance.enter();
+    let keeper = desk.giving();
+    let key = session_key(&agent(true).0);
+    let queued = inbox::Kept {
+        after_turn: Some(inbox::AfterTurn::default()),
+        ..kept(false)
+    };
+    let group = inbox::Kept {
+        group: Some(inbox::GroupTurn {
+            group: "g".into(),
+            no: 1,
+        }),
+        ..kept(false)
+    };
+    inbox::accept(&key, "queued", "words", &queued).unwrap();
+    let turn = inbox::accept(&key, "turn", "words", &group).unwrap();
+    inbox::accept(&key, "waits", "words", &group).unwrap();
+    assert!(turn.hands_on().unwrap());
+    drop(keeper);
+    let _keeper = desk.giving();
+    assert_eq!(state("turn").0, State::MayHaveArrived);
+    assert_eq!(state("waits").0, State::Waiting);
+    let queue = inbox::queue(&key).unwrap();
+    assert_eq!(queue.len(), 1);
+    assert!(!queue[0].kept.after_turn.as_ref().unwrap().paused);
 }
 
 #[test]
