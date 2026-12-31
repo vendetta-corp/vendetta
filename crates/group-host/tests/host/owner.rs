@@ -132,6 +132,7 @@ fn a_held_ask_is_told_once_and_goes_when_the_owner_lets_it() {
     life.ask(|groups| groups.ask_again(ID, held.row, held.member))
         .unwrap();
     life.asked("Web", 4);
+    life.until_group(|group| group.asks.last().unwrap().state == AskIs::Given);
     let cancelled = life.ask(|groups| groups.cancel_ask(ID, held.row, held.member));
     assert_eq!(cancelled.unwrap_err(), Error::NotNow);
 }
