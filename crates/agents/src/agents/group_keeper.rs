@@ -13,6 +13,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError},
     },
     time::Duration,
@@ -29,10 +30,23 @@ const LISTINGS_HELD: Duration = Duration::from_secs(10);
 vendetta_instance::instance_local! {
     static KEPT: OnceLock<Arc<Groups<Here>>> = const { OnceLock::new() };
 }
+vendetta_instance::instance_local! {
+    static BEGUN: AtomicBool = const { AtomicBool::new(false) };
+}
 
 /// The groups kept here; none while they are switched off.
 pub fn kept() -> Option<Arc<Groups<Here>>> {
     KEPT.get().cloned()
+}
+
+/// This worker keeps groups: until it does, whoever asks hears that it is starting.
+pub fn begin() {
+    BEGUN.store(true, Ordering::Release);
+}
+
+/// Whether the groups are switched on and not kept yet.
+pub fn is_starting() -> bool {
+    BEGUN.load(Ordering::Acquire) && KEPT.get().is_none()
 }
 
 /// Where the files of the groups kept here are.

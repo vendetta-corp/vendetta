@@ -207,6 +207,10 @@ pub struct Topic {
     /// worker knows them (the `diff` plugin's changes); live state, never history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git: Option<TopicGit>,
+    /// The chat is a group's: who is in it, and how what was asked of them stands. No agent has
+    /// this chat; it is drawn from its `log` alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_chat: Option<TopicGroup>,
 }
 
 /// Where a pull request stands.

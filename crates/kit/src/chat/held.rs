@@ -3,14 +3,18 @@
 //! in its chat, in the order written.
 use super::{
     Chat,
-    state::{UNKNOWN, sort_key},
+    state::{Effect, UNKNOWN, sort_key},
 };
-use crate::models::{Delivery, Message, Sender};
+use crate::models::{Delivery, Message, Sender, Topic};
 use serde_json::{Value, json};
 use vendetta_app_wire as wire;
 
 /// What a message waits for while its server, or its chat's computer, can't be reached.
 pub const AWAY: &str = "Its chat can't be reached. It goes by itself once it can.";
+/// What a message in a group waits for while who keeps the group can't be reached.
+pub const AWAY_GROUP: &str = "The group can't be reached. Messages go by themselves once it can.";
+/// How long one refused by a group that doesn't look away rests before it goes again.
+const REST_MS: u32 = 2_000;
 /// What one waits for in a chat whose agent has not started yet.
 pub const STARTING: &str = "Its agent is still starting. It goes by itself once that is ready.";
 /// What one waits for whose earlier ones go first.
@@ -35,6 +39,16 @@ const KNOWN_MS: i64 = 23 * 60 * 60 * 1000;
 const TRIES: u32 = 3;
 /// The `ago_ms` of one first written later than now: a clock was set back since, and nobody knows.
 const LONG_AGO_MS: i64 = 10 * 365 * 24 * 60 * 60 * 1000;
+
+impl Topic {
+    /// What a message waits for while the chat takes none: its agent starts, or who keeps the group
+    /// is away. Once this is none again, the app sends what waits ([`Chat::held`]).
+    pub fn waits_for(&self) -> Option<&'static str> {
+        let is_away = self.group_chat.as_ref().is_some_and(|group| group.away);
+        let start = self.start.is_some().then_some(STARTING);
+        start.or(is_away.then_some(AWAY_GROUP))
+    }
+}
 
 impl Message {
     /// Whether it waits on this device, on no server: Cancel discards it here.
@@ -264,31 +278,39 @@ impl Chat {
         true
     }
 
-    /// Whether a chat's agent is still starting, so that no message can go there.
-    fn is_starting(&self, topic: Option<&str>) -> bool {
-        let topic = topic.and_then(|topic| self.state.topics.get(topic));
-        topic.is_some_and(|topic| topic.start.is_some())
+    /// What a message to a chat that takes none yet waits for.
+    fn waits_for(&self, topic: Option<&str>) -> Option<&'static str> {
+        self.state.topics.get(topic?)?.waits_for()
     }
 
-    /// The server refused it as its chat's agent is still starting: it waits, as if never written.
-    pub(super) fn hold_for_start(&mut self, client_id: &str) -> bool {
+    /// The server refused it as its chat takes none yet: it waits, as if never written. `None` for
+    /// one that doesn't. No frame may follow that says its group is back, as that was heard before
+    /// the refusal or nothing ever was: it goes again by itself after a rest.
+    pub(super) fn hold_for_start(&mut self, client_id: &str) -> Option<Vec<Effect>> {
         let sent = self.find_send(client_id).filter(|m| m.keeps());
-        let waits = sent.is_some_and(|m| self.is_starting(m.topic.as_deref()));
-        if waits {
-            self.lost(&[json!({"client_id": client_id})]);
-            self.update_local(client_id, |m| m.wait(STARTING));
-        }
-        waits
+        let topic = sent.and_then(|m| self.state.topics.get(m.topic.as_deref()?));
+        // That a group is away may be heard only after this.
+        let group = topic.and_then(|topic| topic.group_chat.as_ref().map(|_| AWAY_GROUP));
+        let waits = topic.and_then(Topic::waits_for);
+        let why = waits.or(group)?;
+        let again = topic.filter(|_| waits.is_none());
+        let again = again.map(|topic| Effect::SendAgain {
+            topic: topic.id.clone(),
+            after_ms: REST_MS,
+        });
+        self.lost(&[json!({"client_id": client_id})]);
+        self.update_local(client_id, |m| m.wait(why));
+        Some(again.into_iter().collect())
     }
 
-    /// Whether a message waits for its chat's agent to start, or its turn behind an earlier one of
+    /// Whether a message waits for its chat to take one, or its turn behind an earlier one of
     /// its chat that waits; it then shows so.
     pub fn hold_behind(&mut self, client_id: &str) -> bool {
         let Some(message) = self.find_local(client_id).filter(|m| m.is_unsent()) else {
             return false;
         };
-        if self.is_starting(message.topic.as_deref()) {
-            self.update_local(client_id, |m| m.wait(STARTING));
+        if let Some(why) = self.waits_for(message.topic.as_deref()) {
+            self.update_local(client_id, |m| m.wait(why));
             return true;
         }
         let list = self.list(&super::key(message.topic.as_deref()));
@@ -314,7 +336,7 @@ impl Chat {
     /// the server doesn't list waits on, and shows in [`Self::unplaced`].
     pub fn held(&self) -> Vec<Held> {
         let mut waiting: Vec<&Message> = (self.state.messages.values().flatten())
-            .filter(|m| m.goes() && !self.is_starting(m.topic.as_deref()))
+            .filter(|m| m.goes() && self.waits_for(m.topic.as_deref()).is_none())
             .collect();
         waiting.sort_by_key(|m| sort_key(m));
         let held = waiting.into_iter().filter_map(|m| {

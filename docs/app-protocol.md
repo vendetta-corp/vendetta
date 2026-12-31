@@ -277,6 +277,7 @@ Events (`type`):
   of a project this person shares, lists who has it; clients show "Shared with …".
   `start` `{phase,reason?,since_ms,step?,steps?,place?,run?,retry?,manager?}`, only on a new agent's chat until the
   agent is ready (see [A new agent's start](#a-new-agents-start)).
+  `group_chat`, only on a group's chat: see [Group chats](#group-chats).
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
 - `progress` `{topic?, id, base, rev, from, responses, same, thinking?, links?, refs?,
@@ -302,7 +303,7 @@ spoken reply's seconds, `duration_ms` a video's or audio file's, `frame_rate` a 
 `routine` (with `quiet`, a manager's reply to a team update it did not flag while its updates are quiet; clients fold each run of them with the team updates that started them), `links` (web links in the text), `same`, content keys, by
 which the server and the kit know a message and its row for one, `alert`, `page`,
 `timer`, `anchor`, `refs`, `origin`, `marks`, `marked`, and `spoken` (see [Marks](#marks)), `page_marks` (see [Page marks](#page-marks)), `progress`, `progress_update`, and
-`progress_item` (see [Progress](#progress)), `secret` (see [Secret requests](#secret-requests)), and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
+`progress_item` (see [Progress](#progress)), `secret` (see [Secret requests](#secret-requests)), `in_group` (see [Group chats](#group-chats)), and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
 marks an agent's alert:
 clients play that sound when a live `message` or `edit` event first brings it,
 no more than a minute after the alert was due (`timer.ends_ms`, else `ts`),
@@ -1687,6 +1688,48 @@ text onto the screen per frame using the kit's `pace` (`pace::advance_with_conte
 boundaries: the initial block on a `reset` frame (opening mid-reply), history, Reduce Motion, and a tab or
 app returning from the background appear at once, while a reply whose `source` or log row arrives drains
 its remaining tail quickly without jumping.
+
+### Group chats
+
+A group of agents ([the worker's side](protocol.md#group-chats)) is one chat of the list, with
+`features.groups` on: off, no list, snapshot or event has one. Its topic has no project, no
+conversation of its own and `harness` absent; `log` names its messages, which come from the
+[log](#the-message-log) alone, and no `message` event ever does. `state` is `running` while a member
+answers, `question` or `approval` while one waits for the owner in its own chat.
+
+`group_chat` `{members, asks, sandbox?, away?, out_of_use?}` is the group as it is now:
+
+- `members` `[{no, name, topic?, harness, left?, busy?, waits_for?, resets_ms?}]`, also those that left. `no`
+  never becomes another's; the owner is 0. `topic` is the member's own chat, which has its picture, its
+  question and its approval: a client draws those in the group too and answers them there. `waits_for` is
+  `working` (on something else), `question`, `approval`, `limit` (until `resets_ms`), `exited`,
+  `cleared` or `no_input`.
+- `asks` `[{row, from, member, state, why?, again?}]`: `row` is the message that asks, by its
+  `in_group.n`. `state` is `waiting`, `held` (until the owner lets it answer), `given`, `answered`,
+  `own_chat`, `unanswered` (`why` it ended), `cancelled` or `may_have_arrived`. With `again` it can be asked
+  again. A word a client does not know draws nothing.
+- `away`: who keeps the group can't be reached. What the owner writes waits on the device; the rest is refused.
+- `out_of_use`: why nothing works in it but reading and Delete, as a sentence.
+
+A message has `in_group` `{n, by, to?, cut?}`: its place, who wrote it, whom it asks, and `cut` when the
+rest of it is in its writer's own chat. `reply_to` is what it answers. A `notice` row has its sentence in
+`line`.
+
+`send` to the chat takes `text`, `reply_to`, `mentions` and `attachments` as any does. It asks whom the text
+names with `@`, and whose message it answers. Sent again under its `client_id` it is the same message.
+`send_failed` with `reason` `starting` keeps it on the device until the group can be reached.
+
+`agents` actions, `topic` the group's chat and `no` a member:
+
+- `group_create {group, title, agents: [{topic, name?}]}` → `{topic}`: `group` is 16 lowercase hex digits
+  the client makes, so the same create sent twice is one group. 1 to 8 agents, by their chats.
+- `group_add {topic, agent, name?}`, `agent` its chat; `group_remove {topic, no}`;
+  `group_rename_member {topic, no, name}`.
+- `group_ask_again {topic, row, no}` lets a held ask go, or asks again; `group_cancel_ask {topic, row, no}`.
+- `interrupt {topic, no?}` ends what one member, or all, do for the group and cancels what waits there.
+- `rename`, `delete`, `mute`, `snooze` and `settle` work as in any chat; `rename` needs a name.
+
+The new state comes with the `topic` event.
 
 ### Providers
 

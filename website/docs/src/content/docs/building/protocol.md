@@ -2513,9 +2513,10 @@ to its audit with `person`, their agent's key wrapped as theirs
 One chat of the owner with several of their agents, kept with `[features] groups = true` by the coordinator (in its
 `coordinator.toml`) for every worker that joined it, or by a worker that joined none. A joined worker passes these calls
 on: agents have the keys that worker lists them by. They are the owner's alone, at their terminal or in their app: anyone
-else is refused `owner_only`. Then `group_off` says that groups are switched off, there or at the coordinator, and
-`group_away` that the coordinator is out of reach: whether it did what was asked is not known, and `group_create`,
-`group_send`, and all that takes something back can be asked again.
+else is refused `owner_only`. Then `worker_starting` says that the worker is not ready for them yet, to ask again,
+`group_off` that groups are switched off, there or at the coordinator, and `group_away` that the coordinator is out of
+reach: whether it did what was asked is not known, and `group_create`, `group_send`, and all that takes something back
+can be asked again.
 
 What was said is read as any chat's of the [message log](#message-log), under harness `group`, and worker `coordinator`
 where the coordinator keeps it: its `conversation` is the conversation key of the group's id. A row's

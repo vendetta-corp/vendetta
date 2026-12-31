@@ -131,7 +131,7 @@ impl KitLogBook {
         let (list, drawn, lines) = log_view::draw(worker, &rows, &options);
         let lines = json(&lines);
         let starts: Vec<i64> = day_starts.into_iter().map(|start| start as i64).collect();
-        let drawn = rows_json(&list, &starts, &drawn, &[]);
+        let drawn = rows_json(&list, &starts, &drawn, &[], None);
         format!(r#"{{"drawn":{drawn},"lines":{lines}}}"#)
     }
 

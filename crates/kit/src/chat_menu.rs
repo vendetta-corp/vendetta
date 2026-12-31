@@ -92,6 +92,12 @@ pub struct Chat {
     pub in_turn: bool,
     /// Its agent runs without a terminal.
     pub headless: bool,
+    /// A chat of several agents (`Topic.group_chat`), with none of its own.
+    pub group: bool,
+    /// Who keeps the group can't be reached: it is neither stopped nor changed.
+    pub group_away: bool,
+    /// The group takes nothing more (`TopicGroup.out_of_use`): it is only read or deleted.
+    pub group_closed: bool,
 }
 
 impl Chat {
@@ -133,6 +139,9 @@ impl Chat {
                     | AgentState::Starting
             ),
             headless: topic.headless,
+            group: topic.group_chat.is_some(),
+            group_away: topic.group_chat.as_ref().is_some_and(|group| group.away),
+            group_closed: (topic.group_chat.as_ref()).is_some_and(|g| g.out_of_use.is_some()),
         }
     }
 }
@@ -294,6 +303,51 @@ fn deletion(topic: &Chat) -> Option<&'static str> {
     }
 }
 
+/// Stop for a group's whole chat, where that is taken now.
+fn group_stop(topic: &Chat) -> Option<&'static str> {
+    (!topic.group_away && !topic.group_closed).then_some("interrupt")
+}
+
+/// Rename and Delete of a group, where they are taken now.
+fn group_changes(topic: &Chat) -> Vec<&'static str> {
+    match topic {
+        Chat {
+            group_away: true, ..
+        } => vec![],
+        Chat {
+            group_closed: true, ..
+        } => vec!["delete"],
+        _ => vec!["rename", "delete"],
+    }
+}
+
+/// [`actions`] of a group: what a chat has, and nothing an agent has.
+fn group_actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
+    let mut rest = if c.unread { vec!["read"] } else { vec![] };
+    rest.push(if topic.muted { "unmute" } else { "mute" });
+    rest.extend(lifecycle(topic));
+    rest.extend(group_changes(topic));
+    let first = if c.window { vec!["open"] } else { vec![] };
+    let stop = group_stop(topic).filter(|_| c.interrupt);
+    let mut sections = vec![first, stop.into_iter().collect(), rest];
+    sections.retain(|section| !section.is_empty());
+    sections
+}
+
+/// [`bar_actions`] of a group.
+fn group_bar(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
+    let mut reads: Vec<&'static str> = group_stop(topic).into_iter().collect();
+    reads.extend(["photos", "refresh", "search"]);
+    let mut own = lifecycle(topic);
+    own.push(if topic.muted { "unmute" } else { "mute" });
+    if c.unread {
+        own.push("read");
+    }
+    let mut sections = vec![reads, own, group_changes(topic)];
+    sections.retain(|section| !section.is_empty());
+    sections
+}
+
 /// The actions of a chat's menu in sections: Open chat and a voice note
 /// where nothing else opens it, Interrupt where the agent's terminal shows,
 /// then the rest. The Master is never renamed, kept, or deleted, and an
@@ -305,6 +359,9 @@ fn deletion(topic: &Chat) -> Option<&'static str> {
 /// on. While its agent is out of reach it keeps only opening it, its mute, and
 /// its read marker, and Delete while it is its computer that is away.
 pub fn actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
+    if topic.group {
+        return group_actions(topic, c);
+    }
     let drives = topic.shared.unwrap_or(true);
     let manages = topic.shared.is_none();
     let hears = drives && !topic.over;
@@ -464,6 +521,8 @@ fn item(
                 None => title(action).to_owned(),
             },
         },
+        "interrupt" if topic.group => "Stop".to_owned(),
+        "delete" if topic.group => "Delete group…".to_owned(),
         "restart" if update => "Restart · update available".to_owned(),
         _ => title(action).to_owned(),
     };
@@ -479,7 +538,7 @@ fn item(
 
 /// Whether an agent's chat can restart it: the owner's own, live, in reach, not starting.
 fn restartable(topic: &Chat, unreachable: bool) -> bool {
-    !topic.exited && !topic.starting && topic.shared.is_none() && !unreachable
+    !topic.group && !topic.exited && !topic.starting && topic.shared.is_none() && !unreachable
 }
 
 /// Whether a live agent's chat can switch between headless and a terminal:
@@ -522,6 +581,9 @@ pub fn login_offered(topic: &Chat, unreachable: bool, restart_login: bool) -> bo
 /// (`plugins`); then, for the owner's own chat in reach, what changes or
 /// ends it.
 pub fn bar_actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
+    if topic.group {
+        return group_bar(topic, c);
+    }
     let drives = topic.shared.unwrap_or(true);
     let manages = topic.shared.is_none();
     let away = c.unreachable;
@@ -627,7 +689,7 @@ pub fn bar(topic: &Chat, c: &Context) -> Vec<Vec<Item>> {
                     item.title = match action {
                         "pause" => "Pause agent".to_owned(),
                         "stop" => "Stop agent".to_owned(),
-                        "delete" => "Delete agent and chat…".to_owned(),
+                        "delete" if !topic.group => "Delete agent and chat…".to_owned(),
                         _ => item.title,
                     };
                     // Keeping and making ephemeral clear each other: one at a time.
@@ -653,10 +715,12 @@ pub fn swipes(topic: &Chat, c: &Context) -> [Vec<Item>; 2] {
     let away = c.unreachable;
     let leading = if c.unread { vec!["read"] } else { vec![] };
     let mut trailing = vec![];
-    if manages && !topic.master && (!away || c.host_away || topic.delete_waits) {
+    if topic.group {
+        trailing.extend(group_changes(topic).into_iter().filter(|a| *a == "delete"));
+    } else if manages && !topic.master && (!away || c.host_away || topic.delete_waits) {
         trailing.extend(deletion(topic));
     }
-    if !away {
+    if !away && !topic.group {
         if manages && !topic.exited && !topic.starting {
             trailing.push(if topic.declared { "pause" } else { "stop" });
         }
@@ -666,7 +730,7 @@ pub fn swipes(topic: &Chat, c: &Context) -> [Vec<Item>; 2] {
     }
     // Snooze and Settle follow, so a full swipe still deletes.
     trailing.extend(lifecycle(topic));
-    if !away && drives && c.voice && !topic.starting && !topic.over {
+    if !away && !topic.group && drives && c.voice && !topic.starting && !topic.over {
         trailing.push("voiceNote");
     }
     [leading, trailing].map(|side| {

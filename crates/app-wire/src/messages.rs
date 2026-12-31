@@ -186,6 +186,9 @@ pub struct Message {
     /// delivery, receipt, or Resend.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
+    /// Of a message in a group chat, which only the message log has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_group: Option<InGroup>,
 }
 
 /// A note between the people of a shared chat.
@@ -543,6 +546,7 @@ impl Message {
             spoken: Vec::new(),
             page_marks: Vec::new(),
             note: None,
+            in_group: None,
         }
     }
 

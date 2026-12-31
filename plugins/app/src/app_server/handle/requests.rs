@@ -85,6 +85,9 @@ pub(super) fn handle_send(
 ) -> Result<Option<Value>> {
     let send: wire::SendRequest = read_frame(value, "Invalid send")?;
     let client_id = short_field(send.client_id.as_deref(), "Missing client message ID")?.to_owned();
+    if let Some(group) = groups::written_to(shared, send.topic.as_deref()) {
+        return groups::send(shared, connection, device, (group, client_id), send);
+    }
     // The same send again, after a dropped link: its first result, run once.
     use crate::app::ledger::{Outcome, UNSURE};
     let known = shared.hub.lock().command(device, &client_id);

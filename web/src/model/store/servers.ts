@@ -180,6 +180,16 @@ export class ServersSlice {
     for (const topic of new Set(chat.held(this.state).map((held) => held.topic ?? undefined))) void this.sendWaiting(topic);
   }
 
+  /** A chat's waiting messages were refused: they go again after a rest, and none of them before. */
+  sendAgain(this: AppStore, topic: string, afterMs: number) {
+    if (this.restingChats.has(topic)) return;
+    const again = () => {
+      this.restingChats.delete(topic);
+      void this.sendWaiting(topic);
+    };
+    this.restingChats.set(topic, setTimeout(again, afterMs));
+  }
+
   /** Sends a chat's waiting messages one after another, in the order written, while its server answers. */
   async sendWaiting(this: AppStore, topic: string | undefined) {
     if (this.waitingChats.has(topic)) return;
@@ -187,7 +197,7 @@ export class ServersSlice {
     try {
       await this.marks.loaded;
       // A chat whose computer is away is gone on with once that is back (`onWorkers`).
-      while (this.isOnline && !this.leaving && !unreachableWorker(this.state.topics[topic ?? ""], this.endpoints)) {
+      while (this.isOnline && !this.leaving && !this.restingChats.has(topic ?? "") && !unreachableWorker(this.state.topics[topic ?? ""], this.endpoints)) {
         const next = chat.held(this.state).find((held) => (held.topic ?? undefined) === topic);
         if (!next) break;
         const id = next.clientId;

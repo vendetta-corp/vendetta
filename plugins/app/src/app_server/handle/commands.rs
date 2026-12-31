@@ -71,6 +71,12 @@ pub(super) fn command_request(
         request,
         action,
     } = call;
+    if kind == "agents"
+        && let Some(act) = groups::action(shared, &action, args)?
+    {
+        spawn_request_as(shared, connection, recorded, kind, request, action, act)?;
+        return Ok(None);
+    }
     if kind == "agents" && action == "restart" {
         let conversation = stop_args(shared, args, "restart")?;
         let force = args["force"] == true;

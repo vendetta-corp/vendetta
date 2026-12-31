@@ -651,6 +651,26 @@ fn a_reply_quote_names_its_sender_and_says_message_without_a_preview() {
     );
 }
 
+#[test]
+fn a_reply_quote_in_a_group_names_the_member_who_wrote_it() {
+    let said = message(
+        json!({"id": "1", "topic": "t1", "from": "agent", "ts": NOW - 60_000, "kind": "text",
+        "text": "Done", "format": "markdown", "in_group": {"n": 1, "by": 2, "to": []}}),
+    );
+    let mut reply = owner("2", "And this?", None);
+    reply.reply_to = Some("1".into());
+    let group = json!({"members": [{"no": 2, "name": "Tester", "harness": "codex"}]});
+    let view = TranscriptView {
+        group: serde_json::from_value(group).unwrap(),
+        ..Default::default()
+    };
+    let (_, lines) = draw(&[said, reply], &view, 60, false);
+    assert!(
+        lines.iter().any(|l| l.trim() == "↱ Tester: Done"),
+        "{lines:#?}"
+    );
+}
+
 fn live_edits_fixture() -> Value {
     let path = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
         .join("../../fixtures/kit/live_edits.json");

@@ -121,8 +121,13 @@ pub fn days(drawn: &ChatRows, day: impl Fn(i64) -> i64) -> Vec<bool> {
 
 /// Each shown message's row, in `drawn.shown`'s order. `list` is the chat's
 /// whole list, where replies find what they quote; `day` a time's calendar
-/// day in the reader's zone ([`day_of`]).
-pub fn looks(list: &[Message], drawn: &ChatRows, day: impl Fn(i64) -> i64) -> Vec<MessageLook> {
+/// day in the reader's zone ([`day_of`]); `group` is the group whose chat it is.
+pub fn looks(
+    list: &[Message],
+    drawn: &ChatRows,
+    day: impl Fn(i64) -> i64,
+    group: Option<&wire::TopicGroup>,
+) -> Vec<MessageLook> {
     let mut runs = vec![(false, false); drawn.shown.len()];
     // A folded routine run stands in its card's place: an open message beside
     // it is no part of its sender run.
@@ -150,7 +155,9 @@ pub fn looks(list: &[Message], drawn: &ChatRows, day: impl Fn(i64) -> i64) -> Ve
                     .get(id)
                     .copied()
             });
-            look(message, target, first, last)
+            let mut look = look(message, target, first, last);
+            look.quote_from = target.map(|target| sender_name(target, group));
+            look
         })
         .collect();
     looks
@@ -238,7 +245,7 @@ pub fn look(message: &Message, target: Option<&Message>, first: bool, last: bool
         first,
         last,
         quote: target.map(quote),
-        quote_from: target.map(sender_name),
+        quote_from: target.map(|target| sender_name(target, None)),
         collapse: match message.format {
             Format::Markdown => Some(Collapse::Start),
             Format::Progress => Some(Collapse::End),
@@ -316,8 +323,11 @@ pub fn quote(target: &Message) -> String {
     }
 }
 
-/// Who wrote a message, as a reply's quote names it.
-pub fn sender_name(message: &Message) -> String {
+/// Who wrote a message, as a reply's quote names it: in a group's chat by the group's name of it.
+pub fn sender_name(message: &Message, group: Option<&wire::TopicGroup>) -> String {
+    if let (Some(group), Some(message)) = (group, &message.in_group) {
+        return crate::group::name_of(group, message.by).to_owned();
+    }
     if message.from == Sender::Agent {
         return message
             .origin
@@ -371,7 +381,7 @@ mod tests {
 
     #[test]
     fn a_quote_names_who_wrote_it() {
-        let name = |fields| sender_name(&message(fields));
+        let name = |fields| sender_name(&message(fields), None);
         assert_eq!(name(json!({})), "You");
         assert_eq!(
             name(json!({"origin": {"kind": "agent", "name": "Review agent"}})),

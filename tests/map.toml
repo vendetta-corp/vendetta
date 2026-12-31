@@ -833,7 +833,7 @@ needs = "Docker or Podman"
 [[test]]
 run = "cd web && bun run check"
 tier = "deploy"
-paths = ["web/**", "crates/kit/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
+paths = ["web/**", "crates/kit/**", "crates/group-names/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 before = ["web"]
 
@@ -842,13 +842,13 @@ run = "cd web && bun run test"
 tier = "nightly"
 rerun = "cd web && bun run test --failed"
 parts = 4
-paths = ["web/**", "fixtures/app/**", "fixtures/kit/**", "fixtures/list-order/**", "crates/kit/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
+paths = ["web/**", "fixtures/app/**", "fixtures/kit/**", "fixtures/list-order/**", "crates/kit/**", "crates/group-names/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 before = ["web"]
 
 [[test]]
 run = "cd web && bun run check:gate"
-paths = ["web/src/**", "web/e2e/**", "web/mock/**", "web/tsconfig.json", "web/tsconfig.e2e.json", "web/tsconfig.mock.json", "web/package.json", "web/bun.lock", "web/scripts/kit.sh", "crates/kit/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
+paths = ["web/src/**", "web/e2e/**", "web/mock/**", "web/tsconfig.json", "web/tsconfig.e2e.json", "web/tsconfig.mock.json", "web/package.json", "web/bun.lock", "web/scripts/kit.sh", "crates/kit/**", "crates/group-names/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 within = "cd web && bun run check"
 before = ["web"]
@@ -863,7 +863,7 @@ note = "Both apps' colours are the same: iOS's Quiet.swift against the web's tok
 
 [[test]]
 run = "cd web && bun run test:related"
-paths = ["web/src/**", "fixtures/app/**", "fixtures/kit/**", "fixtures/list-order/**", "crates/kit/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
+paths = ["web/src/**", "fixtures/app/**", "fixtures/kit/**", "fixtures/list-order/**", "crates/kit/**", "crates/group-names/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 within = "cd web && bun run test"
 before = ["web"]
@@ -883,7 +883,7 @@ run = "cd web && bun run e2e"
 tier = "nightly"
 rerun = "cd web && bun run e2e --failed"
 timeout = 3600  # a runner's four cores take two shards at a time
-paths = ["web/**", "crates/kit/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
+paths = ["web/**", "crates/kit/**", "crates/group-names/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 before = ["web"]
 impact = true
@@ -894,7 +894,7 @@ note = "With paths, at most 10 impact-selected specs on Chrome; nightly every sp
 run = "cd web && E2E_SHARDS=2 bun run e2e e2e/chat.spec.ts e2e/chat-flow.spec.ts e2e/composer.spec.ts e2e/new-chat.spec.ts e2e/approval-card.spec.ts e2e/dialog-card.spec.ts e2e/pages.spec.ts e2e/page-scroll.spec.ts e2e/switcher.spec.ts e2e/reload.spec.ts e2e/centring.spec.ts"
 tier = "nightly"
 core = true
-paths = ["web/**", "crates/kit/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
+paths = ["web/**", "crates/kit/**", "crates/group-names/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 within = "cd web && bun run e2e"
 before = ["web"]
@@ -951,7 +951,7 @@ note = "Prints long tasks and frame times for a 50,000-line change; PERF_INLINE=
 run = "ios/scripts/kit.sh check"
 deploy = false  # every merged branch ran it in its gate, and main does
 # Cargo.lock: UniFFI's version, and main's run with a new one fills the web job's cache.
-paths = ["crates/kit/src/**", "crates/kit/Cargo.toml", "crates/kit/uniffi*", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**", "Cargo.lock", "ios/scripts/kit.sh", "ios/Packages/VendettaKit/Sources/VendettaKit/KitFFI.swift", "ios/Packages/VendettaKit/FFI/include/VendettaKitFFI.h"]
+paths = ["crates/kit/src/**", "crates/kit/Cargo.toml", "crates/kit/uniffi*", "crates/group-names/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**", "Cargo.lock", "ios/scripts/kit.sh", "ios/Packages/VendettaKit/Sources/VendettaKit/KitFFI.swift", "ios/Packages/VendettaKit/FFI/include/VendettaKitFFI.h"]
 except = ["crates/kit/src/wasm*.rs"]  # the web bindings
 note = "The kit compiles with its FFI feature, and the committed Swift bindings are what it generates: else run `ios/scripts/kit.sh bindings` and commit them."
 budget = 120  # builds the kit and UniFFI's generator: seconds warm, over a minute cold
@@ -960,7 +960,7 @@ budget = 120  # builds the kit and UniFFI's generator: seconds warm, over a minu
 run = "ios/scripts/kit-test.sh"
 deploy = false
 budget = 400  # builds the kit and the package
-paths = ["ios/Packages/**", "ios/scripts/kit-test.sh", "ios/scripts/kit.sh", "fixtures/app/**", "fixtures/kit/**", "fixtures/list-order/**", "crates/kit/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**", "tests/fixtures/resources-*.json"]
+paths = ["ios/Packages/**", "ios/scripts/kit-test.sh", "ios/scripts/kit.sh", "fixtures/app/**", "fixtures/kit/**", "fixtures/list-order/**", "crates/kit/**", "crates/group-names/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**", "tests/fixtures/resources-*.json"]
 except = ["crates/kit/src/wasm*.rs"]  # the web bindings
 needs = "Swift"
 note = "CI runs the app's tests and builds an unsigned IPA."
@@ -970,7 +970,7 @@ run = "ios/scripts/linux-check.sh"
 hosted = false  # the iOS SDK pieces and tools installed by hand (docs/dev/apps.md)
 tier = "deploy"
 deploy = "after"  # arch and the Pi never run the iOS app
-paths = ["ios/App/**", "ios/Share/**", "ios/Widgets/**", "ios/Packages/**", "ios/Vendetta.xcodeproj/**", "ios/project.yml", "ios/scripts/linux-check.sh", "ios/scripts/output-file-map.py", "crates/kit/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
+paths = ["ios/App/**", "ios/Share/**", "ios/Widgets/**", "ios/Packages/**", "ios/Vendetta.xcodeproj/**", "ios/project.yml", "ios/scripts/linux-check.sh", "ios/scripts/output-file-map.py", "crates/kit/**", "crates/group-names/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
 except = ["crates/kit/src/wasm*.rs"]  # the web bindings
 within = "ios/scripts/linux-check.sh --isim"  # which builds the same first
 needs = "Apple's iOS SDK pieces, the matching swift.org Swift, and LLVM 23's ld64.lld (docs/dev/apps.md)"
@@ -981,7 +981,7 @@ run = "ios/scripts/linux-check.sh --isim"
 hosted = false  # isim and the iOS tools installed by hand (docs/dev/apps.md)
 tier = "deploy"
 deploy = "after"
-paths = ["ios/App/**", "ios/Packages/**", "ios/Vendetta.xcodeproj/**", "ios/scripts/linux-check.sh", "ios/scripts/isim-tests.py", "ios/scripts/isim-build.sh", "ios/scripts/isim-incremental.py", "ios/scripts/isim-coverage*", "ios/scripts/isim-impact.py", "ios/scripts/output-file-map.py", "crates/kit/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
+paths = ["ios/App/**", "ios/Packages/**", "ios/Vendetta.xcodeproj/**", "ios/scripts/linux-check.sh", "ios/scripts/isim-tests.py", "ios/scripts/isim-build.sh", "ios/scripts/isim-incremental.py", "ios/scripts/isim-coverage*", "ios/scripts/isim-impact.py", "ios/scripts/output-file-map.py", "crates/kit/**", "crates/group-names/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
 impact = "isim"  # only the tests that ran what changed (ios/scripts/isim-impact.py)
 except = ["crates/kit/src/wasm*.rs"]  # the web bindings
 needs = "the above, isim, and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"

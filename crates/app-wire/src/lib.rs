@@ -21,6 +21,7 @@ pub use people::*;
 mod cards;
 mod common;
 mod declared;
+mod groups;
 mod launch;
 mod log;
 mod marks;
@@ -36,6 +37,7 @@ mod voice;
 pub use cards::*;
 pub use common::*;
 pub use declared::*;
+pub use groups::*;
 pub use launch::*;
 pub use log::*;
 pub use marks::*;
@@ -143,6 +145,7 @@ pub(crate) const WIRE_SOURCES: &[(&str, &str)] = &[
     ("launch.rs", include_str!("launch.rs")),
     ("overview.rs", include_str!("overview.rs")),
     ("log.rs", include_str!("log.rs")),
+    ("groups.rs", include_str!("groups.rs")),
 ];
 
 #[cfg(test)]
@@ -265,6 +268,24 @@ mod tests {
                     path.display()
                 );
             }
+        }
+    }
+
+    /// One left out would leave the clients types that name others they don't have.
+    #[test]
+    fn every_file_of_shared_types_is_generated_from() {
+        let root = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("src");
+        for file in std::fs::read_dir(root).unwrap() {
+            let path = file.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            let shares = path.extension().is_some_and(|end| end == "rs")
+                && std::fs::read_to_string(&path)
+                    .unwrap()
+                    .contains("\n#[typeshare]\n");
+            let listed = crate::WIRE_SOURCES
+                .iter()
+                .any(|(listed, _)| *listed == name);
+            assert!(listed || !shares, "{name} is not in WIRE_SOURCES");
         }
     }
 

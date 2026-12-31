@@ -1,0 +1,280 @@
+//! A group as the apps show it: the words of its members and asks, whom a message would ask, and
+//! which agents can join.
+use serde_json::{Value, json};
+use vendetta_app_wire::{Harness, TopicGroup};
+use vendetta_kit::group::{self, ASKS_NOBODY, AskAction, Joins};
+use vendetta_kit::models::{Message, Topic};
+use vendetta_kit::{row_look, rows};
+
+const NOW: i64 = 1_800_000_000_000;
+
+fn group(value: Value) -> TopicGroup {
+    let mut full = json!({"members": [
+        {"no": 1, "name": "Ana", "topic": "t1", "harness": "claude", "left": false, "busy": false},
+        {"no": 2, "name": "Bo", "topic": "t2", "harness": "codex", "left": false, "busy": false},
+        {"no": 3, "name": "Cy", "harness": "omp", "left": true, "busy": false},
+    ], "asks": [], "away": false});
+    for (key, value) in value.as_object().unwrap() {
+        full[key] = value.clone();
+    }
+    serde_json::from_value(full).unwrap()
+}
+
+fn ask(state: &str, from: u32, why: Option<&str>, again: bool) -> Value {
+    json!({"row": 7, "from": from, "member": 2, "state": state, "why": why, "again": again})
+}
+
+/// What the ask's line says, its press, and whether it can be cancelled.
+fn said(
+    state: &str,
+    from: u32,
+    why: Option<&str>,
+    again: bool,
+) -> (String, Option<AskAction>, bool) {
+    let group = group(json!({"asks": [ask(state, from, why, again)]}));
+    let mut asks = group::view(&group, NOW).asks;
+    let line = asks.remove(0);
+    assert_eq!((line.row, line.member), (7, 2));
+    (line.words, line.action, line.cancels)
+}
+
+#[test]
+fn each_ask_says_how_it_stands_and_offers_what_can_be_done() {
+    let resend = Some(AskAction::Resend);
+    let cases = [
+        (("waiting", 0, None, false), ("Bo is next", None, true)),
+        (("given", 0, None, false), ("Bo is answering", None, false)),
+        (
+            ("held", 0, None, false),
+            ("Bo waits for you", Some(AskAction::LetAnswer), true),
+        ),
+        (
+            ("held", 1, None, false),
+            ("Ana asks Bo", Some(AskAction::LetAnswer), true),
+        ),
+        (
+            ("own_chat", 0, None, false),
+            ("Bo answered in its own chat", None, false),
+        ),
+        (
+            ("may_have_arrived", 0, None, true),
+            ("Bo may not have got this", resend, false),
+        ),
+        (
+            ("unanswered", 0, Some("error"), true),
+            ("Bo stopped on an error", resend, false),
+        ),
+        (
+            ("unanswered", 0, Some("a new why"), true),
+            ("Bo didn't answer", resend, false),
+        ),
+        (
+            ("cancelled", 0, Some("owner"), false),
+            ("You took back what Bo was asked", None, false),
+        ),
+    ];
+    for ((state, from, why, again), (words, action, cancels)) in cases {
+        let want = (words.to_owned(), action, cancels);
+        assert_eq!(said(state, from, why, again), want, "{state} {why:?}");
+    }
+    // Answered here: the answer says it. One this app doesn't know says nothing.
+    for state in ["answered", "a new state"] {
+        let group = group(json!({"asks": [ask(state, 0, None, true)]}));
+        assert!(group::view(&group, NOW).asks.is_empty(), "{state}");
+    }
+}
+
+#[test]
+fn what_holds_a_member_up_is_said_at_its_ask_and_in_its_row() {
+    let words = |waits_for: &str, state: &str| {
+        let mut group = group(json!({"asks": [ask(state, 0, None, false)]}));
+        group.members[1].waits_for = Some(waits_for.into());
+        let view = group::view(&group, NOW);
+        (view.asks[0].words.clone(), view.members[1].words.clone())
+    };
+    let both = |words: &str| (words.to_owned(), words.to_owned());
+    assert_eq!(words("approval", "given"), both("Bo needs your approval"));
+    assert_eq!(
+        words("question", "given"),
+        both("Bo has a question for you")
+    );
+    assert_eq!(
+        words("working", "waiting"),
+        both("Bo is busy with something else")
+    );
+    assert_eq!(words("working", "given").0, "Bo is answering");
+    assert_eq!(words("limit", "waiting"), both("Bo is at its usage limit"));
+    assert_eq!(words("something new", "waiting").0, "Bo is next");
+}
+
+#[test]
+fn stop_shows_while_something_waits_or_runs_and_nothing_is_offered_while_the_group_is_away() {
+    assert!(!group::view(&group(json!({})), NOW).stops);
+    let held = json!({"asks": [ask("held", 1, None, false), ask("unanswered", 0, None, true)]});
+    let mut one = group(held);
+    let view = group::view(&one, NOW);
+    assert!(view.stops && view.note.is_none() && !view.closed);
+    assert_eq!(view.members.len(), 2, "who left has no row");
+    one.members[0].busy = true;
+    assert!(group::view(&one, NOW).members[0].stops);
+    one.away = true;
+    let away = group::view(&one, NOW);
+    assert!(!away.stops && !away.members[0].stops && !away.closed);
+    assert!(away.note.unwrap().contains("can't be reached"));
+    assert!(
+        away.asks
+            .iter()
+            .all(|ask| ask.action.is_none() && !ask.cancels)
+    );
+    one.away = false;
+    one.out_of_use = Some("Its messages are gone.".into());
+    let closed = group::view(&one, NOW);
+    assert!(closed.closed && !closed.stops);
+    assert_eq!(closed.note.as_deref(), Some("Its messages are gone."));
+}
+
+/// The `n`th message of the group's chat, written by `by`.
+fn message(n: u32, by: u32, reply_to: Option<u32>) -> Message {
+    let from = if by == 0 { "owner" } else { "agent" };
+    Message::from_json(
+        json!({"id": n.to_string(), "ts": NOW + i64::from(n), "from": from,
+        "kind": "text", "rev": 0, "format": "markdown", "topic": "g", "text": "words",
+        "reply_to": reply_to.map(|n| n.to_string()), "in_group": {"n": n, "by": by, "to": []}}),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_run_ends_where_another_member_writes_and_a_quote_names_who_wrote_it() {
+    let list = [
+        message(1, 1, None),
+        message(2, 1, None),
+        message(3, 2, Some(2)),
+        message(4, 1, Some(3)),
+    ];
+    let options = rows::RowsOptions {
+        rows: 60,
+        show_thinking: false,
+        show_tool_calls: true,
+        show_live_diffs: true,
+        running: false,
+        mode: vendetta_kit::transcript::ViewMode::All,
+    };
+    let drawn = rows::chat_rows(&list, &options);
+    let group = group(json!({}));
+    let looks = row_look::looks(&list, &drawn, |_| 0, Some(&group));
+    let runs: Vec<_> = looks.iter().map(|look| (look.first, look.last)).collect();
+    assert_eq!(
+        runs,
+        [(true, false), (false, true), (true, true), (true, true)]
+    );
+    let quoted: Vec<_> = looks
+        .iter()
+        .map(|look| look.quote_from.as_deref())
+        .collect();
+    assert_eq!(quoted, [None, None, Some("Ana"), Some("Bo")]);
+    let own = message(5, 0, None);
+    assert_eq!(row_look::sender_name(&own, Some(&group)), "You");
+}
+
+#[test]
+fn a_message_that_names_nobody_says_so_before_it_goes() {
+    assert!(ASKS_NOBODY.contains('@'));
+    let group = group(json!({}));
+    let nobody = |text: &str, replied: Option<u32>| {
+        let replied = replied.map(|by| message(1, by, None));
+        group::asks_nobody(&group, text, replied.as_ref())
+    };
+    assert!(nobody("what do you think?", None));
+    assert!(!nobody("@Bo what do you think?", None));
+    // Who left is asked nothing, nor is the owner, by name or by a reply.
+    assert!(nobody("@Cy and @owner", None));
+    assert!(!nobody("and why?", Some(2)));
+    assert!(nobody("and why?", Some(3)) && nobody("and why?", Some(0)));
+    assert!(!nobody("@Ana, and why?", Some(3)));
+}
+
+fn topic(id: &str, title: &str, more: Value) -> Topic {
+    let mut topic = Topic {
+        id: id.into(),
+        title: title.into(),
+        provider: Some("claude".into()),
+        ..Topic::default()
+    };
+    if let Some(name) = more["sandbox"].as_str() {
+        let sandbox = json!({"name": name, "state": "running"});
+        topic.sandbox = Some(serde_json::from_value(sandbox).unwrap());
+    }
+    if more["ended"].is_string() {
+        topic.ended = Some("over".into());
+    }
+    if let Some(provider) = more["provider"].as_str() {
+        topic.provider = Some(provider.into());
+    }
+    if more["group"].is_object() {
+        topic.group_chat = Some(group(more["group"].clone()));
+    }
+    topic
+}
+
+fn harnesses() -> Vec<Harness> {
+    let harness = |id: &str, capabilities: Value| {
+        serde_json::from_value(json!({"id": id, "name": id, "capabilities": capabilities,
+            "efforts": [], "launchable": true, "running": true}))
+        .unwrap()
+    };
+    vec![
+        harness("claude", json!(["transcripts"])),
+        harness("bare", json!([])),
+    ]
+}
+
+fn why<'a>(rows: &'a [Joins], topic: &str) -> Option<&'a str> {
+    let row = rows.iter().find(|row| row.topic == topic).unwrap();
+    row.why.as_deref()
+}
+
+#[test]
+fn an_agent_that_cannot_join_says_why_and_stands_last() {
+    let topics = [
+        topic("t9", "Zed", json!({})),
+        topic("t1", "Ana", json!({})),
+        topic("s", "Boxed", json!({"sandbox": "play"})),
+        topic("e", "Old", json!({"ended": "over"})),
+        topic("b", "Bare", json!({"provider": "bare"})),
+        topic("g", "A group", json!({"group": {}})),
+    ];
+    let known = harnesses();
+    // A new group: the first one picked says where all of them work.
+    let rows = group::joins(topics.iter(), None, &[], &known);
+    let order: Vec<&str> = rows.iter().map(|row| row.topic.as_str()).collect();
+    assert_eq!(order, ["t1", "s", "t9", "b", "e"], "a group is none");
+    assert_eq!(why(&rows, "b"), Some("Its messages aren't kept"));
+    assert_eq!(why(&rows, "e"), Some("Its conversation can't go on"));
+    let rows = group::joins(topics.iter(), None, &["t9"], &known);
+    assert_eq!(
+        why(&rows, "s"),
+        Some("It works in a sandbox, the others don't")
+    );
+    let rows = group::joins(topics.iter(), None, &["s"], &known);
+    assert_eq!(why(&rows, "s"), None, "one picked can be taken out");
+    assert_eq!(why(&rows, "t9"), Some("The others work in a sandbox"));
+    // One that is: its members, and its place.
+    let one = group(json!({}));
+    let rows = group::joins(topics.iter(), Some(&one), &[], &known);
+    assert_eq!(why(&rows, "t1"), Some("In the group already"));
+    assert_eq!(why(&rows, "t9"), None);
+}
+
+#[test]
+fn eight_agents_fill_a_group() {
+    let topics: Vec<Topic> = (0..9)
+        .map(|n| topic(&format!("t{n}"), &format!("Agent {n}"), json!({})))
+        .collect();
+    let picked = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"];
+    let rows = group::joins(topics.iter(), None, &picked, &harnesses());
+    assert_eq!(why(&rows, "t8"), Some("A group has 8 agents at most"));
+    assert_eq!(why(&rows, "t0"), None);
+    let rows = group::joins(topics.iter(), None, &picked[1..], &harnesses());
+    assert_eq!(why(&rows, "t8"), None);
+}

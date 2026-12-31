@@ -284,6 +284,9 @@ impl State {
                 }
             }
         }
+        if let Some(seen) = self.group_seen(topic) {
+            (event, reply) = seen;
+        }
         let unread = meta.unread.iter().any(|id| *id > meta.read);
         let same = before.is_some_and(|b| {
             b.state == state && b.event == event && b.reply == reply && b.unread == unread

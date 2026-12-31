@@ -110,6 +110,11 @@ impl Host for Step<'_> {
             if kind == log::Kind::Reply && !log.has_room()? {
                 return Err(log::Error::DiskFull);
             }
+            // What it answers, as every client of the log finds it.
+            let about = match row.data.re {
+                Some(re) => log.between(chat, &KINDS, (re - 1, re + 1), 1)?,
+                None => Vec::new(),
+            };
             let entry = Entry {
                 source: source.clone(),
                 kind,
@@ -118,6 +123,7 @@ impl Host for Step<'_> {
                     at_ms: row.at_ms,
                     text: row.text.0.clone(),
                     data: Some(data),
+                    about: about.first().map(|row| row.key),
                     files,
                     ..Content::default()
                 },

@@ -8992,7 +8992,7 @@ public func FfiConverterTypeKitDeletionNote_lower(_ value: KitDeletionNote) -> R
 /**
  * What a frame asks of the app: `pass` (the event at `index` of an `events`
  * batch, else the frame, carries no chat state: read it), `paired`,
- * `connected`, `resynced`, `sent`, `send_failed`, `incoming`, `alerted`,
+ * `connected`, `resynced`, `sent`, `send_failed`, `send_again`, `incoming`, `alerted`,
  * `get_message`, `unshared`, or `project_files` (read as `pass`).
  */
 public struct KitEffect {
@@ -9041,6 +9041,10 @@ public struct KitEffect {
      */
     public var part: UInt32?
     public var length: Double?
+    /**
+     * How long a `send_again`'s chat rests before what waits in it goes.
+     */
+    public var afterMs: UInt32?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9065,7 +9069,10 @@ public struct KitEffect {
          */value: String?, 
         /**
          * A `narration_part`'s place, and the whole reading's estimated seconds.
-         */part: UInt32?, length: Double?) {
+         */part: UInt32?, length: Double?, 
+        /**
+         * How long a `send_again`'s chat rests before what waits in it goes.
+         */afterMs: UInt32?) {
         self.kind = kind
         self.index = index
         self.topic = topic
@@ -9090,6 +9097,7 @@ public struct KitEffect {
         self.value = value
         self.part = part
         self.length = length
+        self.afterMs = afterMs
     }
 }
 
@@ -9172,6 +9180,9 @@ extension KitEffect: Equatable, Hashable {
         if lhs.length != rhs.length {
             return false
         }
+        if lhs.afterMs != rhs.afterMs {
+            return false
+        }
         return true
     }
 
@@ -9200,6 +9211,7 @@ extension KitEffect: Equatable, Hashable {
         hasher.combine(value)
         hasher.combine(part)
         hasher.combine(length)
+        hasher.combine(afterMs)
     }
 }
 
@@ -9235,7 +9247,8 @@ public struct FfiConverterTypeKitEffect: FfiConverterRustBuffer {
                 busy: FfiConverterBool.read(from: &buf), 
                 value: FfiConverterOptionString.read(from: &buf), 
                 part: FfiConverterOptionUInt32.read(from: &buf), 
-                length: FfiConverterOptionDouble.read(from: &buf)
+                length: FfiConverterOptionDouble.read(from: &buf), 
+                afterMs: FfiConverterOptionUInt32.read(from: &buf)
         )
     }
 
@@ -9264,6 +9277,7 @@ public struct FfiConverterTypeKitEffect: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.value, into: &buf)
         FfiConverterOptionUInt32.write(value.part, into: &buf)
         FfiConverterOptionDouble.write(value.length, into: &buf)
+        FfiConverterOptionUInt32.write(value.afterMs, into: &buf)
     }
 }
 

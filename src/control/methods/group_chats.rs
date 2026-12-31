@@ -37,6 +37,12 @@ fn asked(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
         may_ask(control),
         "owner_only: {name} is for the owner on this computer and their app"
     );
+    ensure!(
+        !group_keeper::is_starting(),
+        "{}: {}",
+        vendetta_protocol::WORKER_STARTING,
+        Refusal::Starting
+    );
     let groups =
         group_keeper::kept().context("group_off: Group chats are switched off on this computer")?;
     if group_link::is_used() {

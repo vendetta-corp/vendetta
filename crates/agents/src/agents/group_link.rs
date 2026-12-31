@@ -14,9 +14,11 @@ const CALL: Duration = Duration::from_secs(60);
 /// What is read waits on a phone, for the logs that can be read too.
 const READ: Duration = Duration::from_secs(8);
 
-/// Whether the owner's groups are the coordinator's: this worker is joined, and shows groups.
+/// Whether the owner's groups are the coordinator's: this worker is joined, and shows groups, or
+/// will once it has started.
 pub fn is_used() -> bool {
-    super::group_keeper::kept().is_some() && vendetta_base::enrollment::enrolled()
+    use super::group_keeper::{is_starting, kept};
+    (kept().is_some() || is_starting()) && vendetta_base::enrollment::enrolled()
 }
 
 /// One of the owner's calls, answered by the coordinator.

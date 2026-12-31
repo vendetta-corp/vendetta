@@ -1553,6 +1553,14 @@
     {"name": "bar: its computer away", "menu": "bar", "chat": {}, "context": {"unreachable": true, "hostAway": true}, "sections": [["photos", "refresh", "search", "usage"], ["snooze", "settle", "mute"], ["delete"]]},
     {"name": "bar: its deletion waits", "menu": "bar", "chat": {"deleteWaits": true}, "context": {"unreachable": true, "hostAway": true}, "sections": [["photos", "refresh", "search", "usage"], ["snooze", "settle", "mute"], ["takeBack"]]},
     {"name": "swipes: its computer away", "menu": "swipes", "chat": {}, "context": {"unreachable": true, "hostAway": true}, "sections": [[], ["delete", "snooze", "settle"]]},
-    {"name": "swipes: its deletion waits", "menu": "swipes", "chat": {"deleteWaits": true}, "context": {"unreachable": true, "hostAway": true}, "sections": [[], ["takeBack", "snooze", "settle"]], "items": {"takeBack": {"title": "Take back", "destructive": false}}}
+    {"name": "swipes: its deletion waits", "menu": "swipes", "chat": {"deleteWaits": true}, "context": {"unreachable": true, "hostAway": true}, "sections": [[], ["takeBack", "snooze", "settle"]], "items": {"takeBack": {"title": "Take back", "destructive": false}}},
+    {"name": "a group: what a chat has, nothing an agent has", "chat": {"group": true}, "context": {"voice": true, "voiceMode": true, "canMove": true}, "sections": [["mute", "snooze", "settle", "rename", "delete"]], "items": {"delete": {"title": "Delete group…", "destructive": true}}},
+    {"name": "a group on the board: Stop for all of it", "chat": {"group": true, "running": true}, "context": {"window": true, "interrupt": true, "unread": true, "voice": true}, "sections": [["open"], ["interrupt"], ["read", "mute", "snooze", "settle", "rename", "delete"]], "items": {"interrupt": {"title": "Stop", "enabled": true}}},
+    {"name": "a group whose keeper is away", "chat": {"group": true, "groupAway": true}, "context": {"window": true, "interrupt": true}, "sections": [["open"], ["mute", "snooze", "settle"]]},
+    {"name": "a group that takes nothing more", "chat": {"group": true, "groupClosed": true}, "context": {"interrupt": true}, "sections": [["mute", "snooze", "settle", "delete"]]},
+    {"name": "bar: a group", "menu": "bar", "chat": {"group": true}, "context": {"voiceMode": true, "unread": true}, "sections": [["interrupt", "photos", "refresh", "search"], ["snooze", "settle", "mute", "read"], ["rename", "delete"]], "items": {"interrupt": {"title": "Stop", "enabled": false}, "delete": {"title": "Delete group…"}}},
+    {"name": "bar: a group whose keeper is away", "menu": "bar", "chat": {"group": true, "groupAway": true}, "context": {}, "sections": [["photos", "refresh", "search"], ["snooze", "settle", "mute"]]},
+    {"name": "swipes: a group", "menu": "swipes", "chat": {"group": true}, "context": {"voice": true, "unread": true}, "sections": [["read"], ["delete", "snooze", "settle"]]},
+    {"name": "swipes: a group whose keeper is away", "menu": "swipes", "chat": {"group": true, "groupAway": true}, "context": {"voice": true}, "sections": [[], ["snooze", "settle"]]}
   ]
 }

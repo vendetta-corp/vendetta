@@ -31,6 +31,7 @@ pub mod fold;
 mod fold_tables;
 pub mod asked;
 pub mod excerpt;
+pub mod group;
 pub mod harnesses;
 pub mod highlight;
 pub mod keymap;
