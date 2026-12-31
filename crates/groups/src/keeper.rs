@@ -106,6 +106,8 @@ struct LiveTurn {
     asked: bool,
     /// So was the stop of one that is stopped.
     stop_asked: bool,
+    /// Its worker has that stop. Whether the turn goes on nevertheless is read before the next.
+    stop_heard: bool,
     have: Vec<String>,
 }
 
@@ -417,6 +419,7 @@ impl Keeper {
             let turn = self.live.turns.entry(turn.clone()).or_default();
             turn.asked = false;
             turn.stop_asked = false;
+            turn.stop_heard = false;
         }
     }
 
@@ -482,6 +485,7 @@ impl Keeper {
                     && let Some(turn) = self.live.turns.get_mut(turn)
                 {
                     turn.asked = false;
+                    turn.stop_heard = turn.stop_asked;
                 }
                 Ok(())
             }
@@ -953,8 +957,10 @@ impl LiveTurn {
     /// What is to be asked of a turn now.
     fn wants(&self, turn: &Turn) -> Option<Want> {
         let open = turn.is.is_open();
-        // The owner's Stop waits for no other answer.
-        if open && turn.stopped && !self.stop_asked {
+        // The owner's Stop waits for no other answer. One that was heard is made again only when a
+        // read says that the turn is still open: a stop may use up what tells that it is over.
+        let still_open = self.asked && self.flight.is_none();
+        if open && turn.stopped && !self.stop_asked && (!self.stop_heard || still_open) {
             return Some(Want::Stop {
                 only_waiting: false,
             });
