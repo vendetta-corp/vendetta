@@ -1,6 +1,7 @@
 //! Event hub, subscriber delivery, notifications, alerts, Live
 //! Activities, dictation, and desktop actions.
 
+use super::GROUP;
 use super::auth::Peer;
 use super::connection::Writer;
 use super::list_order;
@@ -247,6 +248,21 @@ impl Hub {
         self.notifications.truncate(NOTIFICATIONS);
         self.publish(&Event::Notifications);
         Some(self.notified)
+    }
+
+    /// [`Self::notify`], of something that is told of a group chat: `text`, after the group's `title`.
+    pub(super) fn notify_of_group(&mut self, title: &str, text: &str) {
+        let notice = self.notify(rpc_plugins::Notification {
+            agent: title.to_owned(),
+            event: "error".into(),
+            text: text.to_owned(),
+            ..rpc_plugins::Notification::default()
+        });
+        if let Some(id) = notice {
+            self.of_groups.insert(id);
+            let kept = &self.notifications;
+            (self.of_groups).retain(|id| kept.iter().any(|notice| notice.id == *id));
+        }
     }
 
     /// Whether any connection subscribes to `activity`.
@@ -630,7 +646,15 @@ pub(super) fn alert(
             })
         });
     }
+    // The coordinator's, of a group it keeps: told as a worker tells of its own.
+    let target = origin.target.as_ref();
+    let of_group =
+        target.is_some_and(|target| target.kind == GROUP) && control.is_coordinator_link();
     let mut hub = hub.lock().unwrap();
+    if of_group {
+        let title = text.split_once(": ").map_or("Vendetta", |(title, _)| title);
+        hub.notify_of_group(title, &text);
+    }
     let alert = hub.alerts.add(text, request.sound, at_ms, origin, now)?;
     hub.alerts.fire(now);
     hub.publish(&Event::Alerts);
