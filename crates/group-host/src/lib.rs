@@ -155,7 +155,9 @@ impl<H: Home> Groups<H> {
             .spawn(move || {
                 while !vendetta_instance::ended() {
                     it.wait();
-                    it.work();
+                    if !vendetta_instance::ended() {
+                        it.work();
+                    }
                 }
             })?;
         Ok(groups)
@@ -464,6 +466,9 @@ impl<H: Home> Groups<H> {
     }
 
     fn told_kept(&self, line: &str, well: bool) {
+        if vendetta_instance::ended() {
+            return;
+        }
         let mut state = self.state();
         if let Some(line) = state.lines.get_mut(line) {
             line.running -= 1;
@@ -478,6 +483,10 @@ impl<H: Home> Groups<H> {
     }
 
     fn came(&self, line: &str, group: &str, call: &Call, came: Result<Value, String>) {
+        // One that found the state of an ended worker gone says nothing of the member.
+        if vendetta_instance::ended() {
+            return;
+        }
         let answer = calls::answer(call, came);
         // It says nothing, or nothing that lets the member go on.
         let any = match &answer {
