@@ -132,6 +132,8 @@ const LINKED: &[&str] = &["list", "history", "team", "messages", "transcript"];
 /// What a command that prints the answer of `method` says of it in its --help.
 pub(super) fn answer_help(document: &Value, method: &str) -> Option<String> {
     let shape = vendetta_protocol::schema::reply_shape(document, method)?;
+    // In a help text clap reads `{n}` as a new line.
+    let shape = shape.replace("{n}", "{ n }");
     Some(match shape.is_empty() {
         true => format!("Prints the `{method}` answer as JSON."),
         false => format!("Prints the `{method}` answer as JSON:\n{shape}"),

@@ -410,6 +410,7 @@ mod tests {
         for command in clap(true).get_subcommands() {
             let help = command.clone().render_long_help().to_string();
             assert!(help.contains("Prints "), "{help}");
+            assert!(!help.trim_end().ends_with("JSON:"), "{help}");
         }
     }
 }
