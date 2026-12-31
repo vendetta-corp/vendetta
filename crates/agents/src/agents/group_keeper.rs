@@ -13,7 +13,7 @@ use std::{
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicUsize, Ordering},
-        mpsc::{self, Receiver},
+        mpsc::{self, Receiver, RecvTimeoutError},
     },
     time::Duration,
 };
@@ -25,6 +25,8 @@ use vendetta_protocol::Event;
 const CALLS: usize = 8;
 /// All members' calls go to one worker, this one.
 const LINE: &str = "";
+/// How long the agents' listings are still held after the last group waits, when none comes.
+const LISTINGS_HELD: Duration = Duration::from_secs(10);
 
 vendetta_instance::instance_local! {
     static KEPT: OnceLock<Arc<Groups<Here>>> = const { OnceLock::new() };
@@ -127,8 +129,12 @@ fn call(socket: PathBuf, scans: SharedScan, method: &str, params: Value) -> Resu
         .map_err(|error| format!("{error:#}"))
 }
 
-/// Has the groups go on; `listings` are the worker's own of its agents, as they change.
-pub fn start(here: Here, listings: Receiver<Arc<Vec<Value>>>) -> std::io::Result<()> {
+/// Has the groups go on; `watch` gives the worker's own listings of its agents, as they change. The
+/// worker looks for changes as long as they are held, so they are only while a group waits.
+pub fn start(
+    here: Here,
+    watch: impl Fn() -> Receiver<Arc<Vec<Value>>> + Send + 'static,
+) -> std::io::Result<()> {
     let folder = vendetta_protocol_rt::state_directory().join("groups");
     let groups = Groups::start(here, folder)?;
     let _ = KEPT.set(groups.clone());
@@ -138,9 +144,15 @@ pub fn start(here: Here, listings: Receiver<Arc<Vec<Value>>>) -> std::io::Result
     vendetta_instance::Builder::new()
         .name("group-listings".into())
         .spawn(move || {
-            while let Ok(listing) = listings.recv() {
-                if groups.waits() {
-                    groups.listed(LINE, &listing);
+            while !vendetta_instance::ended() {
+                groups.rest_until_waits();
+                let listings = watch();
+                while groups.waits() {
+                    match listings.recv_timeout(LISTINGS_HELD) {
+                        Ok(listing) => groups.listed(LINE, &listing),
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
                 }
             }
         })

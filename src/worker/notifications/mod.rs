@@ -348,7 +348,8 @@ pub(crate) fn run(
                 server.publisher(),
                 server.owner_group_alert(),
             );
-            group_keeper::start(here, server.watch_agents())?;
+            let watch = server.agent_watcher();
+            group_keeper::start(here, move || watch())?;
         }
     }
     let directory = history::directory();

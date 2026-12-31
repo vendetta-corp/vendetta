@@ -43,8 +43,7 @@ impl Desk {
             Box::new(|_| ()),
             Box::new(|_| ()),
         );
-        let (_, listings) = std::sync::mpsc::channel();
-        group_keeper::start(here, listings).unwrap();
+        group_keeper::start(here, || std::sync::mpsc::channel().1).unwrap();
     }
 
     fn owner(&self) -> Control {

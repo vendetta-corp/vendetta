@@ -97,6 +97,24 @@ fn an_idle_group_asks_nothing() {
 }
 
 #[test]
+fn who_looks_for_changes_rests_until_a_group_waits() {
+    let life = Life::group_of(&["Api"]);
+    life.until_group(|group| group.members.iter().all(|member| !member.busy));
+    let (woken, wakes) = std::sync::mpsc::channel();
+    let groups = life.groups.clone();
+    vendetta_instance::spawn(move || {
+        groups.rest_until_waits();
+        woken.send(groups.waits()).unwrap();
+    });
+    life.groups.log_opened();
+    life.send("Nobody is asked by this.");
+    assert!(wakes.try_recv().is_err());
+    life.send("@Api now");
+    let waits = wakes.recv_timeout(std::time::Duration::from_secs(20));
+    assert_eq!(waits, Ok(true));
+}
+
+#[test]
 fn a_turn_is_read_when_its_agent_changes_and_not_while_it_writes() {
     let life = Life::group_of(&["Api"]);
     life.send("@Api go");

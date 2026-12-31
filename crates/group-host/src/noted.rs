@@ -128,6 +128,18 @@ impl<H: Home> Groups<H> {
         !noted.watched.is_empty()
     }
 
+    /// Returns once any conversation is waited for, or this instance ends.
+    pub fn rest_until_waits(&self) {
+        let mut noted = self
+            .noted
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        while noted.watched.is_empty() && !vendetta_instance::ended() {
+            let woken = self.wake.wait(noted);
+            noted = woken.unwrap_or_else(|poison| poison.into_inner());
+        }
+    }
+
     /// The log has new rows of these conversations. What an agent writes while it works ends no
     /// turn.
     pub fn grew(&self, agents: &[String]) {
