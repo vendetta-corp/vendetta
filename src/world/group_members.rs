@@ -27,20 +27,35 @@ fn try_ask<R: Request>(worker: &Worker, request: &R) -> Result<R::Reply> {
     })
 }
 
-/// [`try_ask`], again while the log reads the chat first, as the keeper does.
-fn ask<R: Request>(worker: &Worker, request: &R) -> R::Reply {
+/// What a call says while the log is behind the chat. Any other error is its answer.
+const NOT_READ: [&str; 2] = [
+    "group_log: ",
+    "The log has not read what this agent was told last",
+];
+
+/// What came of `request` once the log has read the chat: asked again until then, as the keeper does.
+fn once_read<R: Request>(worker: &Worker, request: &R) -> Result<R::Reply, String> {
     let started = std::time::Instant::now();
     loop {
-        match try_ask(worker, request) {
-            Ok(reply) => return reply,
-            Err(error) => {
-                let reads = format!("{error:#}").contains("group_log: ");
-                let waits = reads && started.elapsed() < std::time::Duration::from_secs(15);
-                assert!(waits, "{}: {error:#}", R::METHOD);
-            }
+        let came = try_ask(worker, request).map_err(|error| format!("{error:#}"));
+        let behind = |error: &String| NOT_READ.iter().any(|said| error.contains(said));
+        let reads = came.as_ref().is_err_and(behind);
+        if !reads || started.elapsed() > std::time::Duration::from_secs(15) {
+            return came;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+}
+
+fn ask<R: Request>(worker: &Worker, request: &R) -> R::Reply {
+    once_read(worker, request).unwrap_or_else(|error| panic!("{}: {error}", R::METHOD))
+}
+
+/// Why `request` is refused.
+fn refused<R: Request>(worker: &Worker, request: &R) -> String {
+    let came = once_read(worker, request);
+    came.err()
+        .unwrap_or_else(|| panic!("{} was answered", R::METHOD))
 }
 
 fn joins(agent: &str, group: &str, no: u32) -> GroupMember {
@@ -137,6 +152,8 @@ fn team_with(toml: &str, names: &[&str]) -> Team {
         names,
         |worker, _| (worker.dir.join("work"), None),
         &[
+            // The tests are the keeper, so the worker's own does not run.
+            ("VENDETTA_TEST_GROUP_MEMBERS", "1"),
             ("VENDETTA_TEST_INBOX_AGAIN_MS", "100"),
             ("VENDETTA_TEST_INBOX_RARELY_MS", "100"),
             ("VENDETTA_TEST_GROUP_SETTLE_MS", "500"),
@@ -526,6 +543,46 @@ fn a_stop_ends_its_own_turn_for_good_and_no_other() {
     assert_eq!(team.agent("api").interrupts(), 1, "the owner's goes on");
 }
 
+/// A stop names its turn to a harness that knows its messages: what was typed there since goes on.
+#[test]
+fn a_stop_names_its_turn_to_the_harness() {
+    // SAFETY: before this test's process has any other thread.
+    unsafe { std::env::set_var(vendetta_layers_testing::fixture::SAVES_MESSAGES, "1") };
+    let team = team(&["api"]);
+    let key = team.key["api"].clone();
+    let api = team.agent("api");
+    ask(&team.worker, &joins(&key, "g", 1));
+    let runs = turn(&key, ("g", 1), 1, "Go");
+    ask(&team.worker, &runs);
+    wait("the turn arrives", || taken(api).contains(&runs.text));
+    let file = |name: &str| api.dir.join(format!("{name}-{}", api.pid));
+    let id = std::fs::read_to_string(file("last-id")).unwrap();
+    // Its record comes after the session's first line.
+    let rows = json!([{"id": id, "row": "u1", "part": 0}]);
+    std::fs::write(file("rows"), rows.to_string()).unwrap();
+    team.worker.prompt_record(api, &runs.text);
+    team.run("api");
+    reads(&team.worker, &runs, "it runs", |read| {
+        read.state == TurnState::Running
+    });
+    std::fs::write(api.dir.join("typed-over"), "").unwrap();
+    let stop = GroupStop {
+        agent: key.clone(),
+        group: "g".into(),
+        no: 1,
+        turn: runs.turn.clone(),
+        only_waiting: false,
+    };
+    // The keeper asks again.
+    let error = refused(&team.worker, &stop);
+    assert!(error.contains("does not run any more"), "{error}");
+    assert_eq!(api.interrupts(), 0);
+    std::fs::remove_file(api.dir.join("typed-over")).unwrap();
+    assert_eq!(stops(&team.worker, &runs, false), StopState::Given);
+    let ended = std::fs::read_to_string(api.dir.join(format!("interrupts-{}.log", api.pid)));
+    assert_eq!(ended.unwrap().trim(), id);
+}
+
 /// A stop of a turn that its harness took and has not begun: what runs is the owner's.
 #[test]
 fn a_stop_takes_back_a_turn_that_has_not_begun_and_ends_nothing_else() {
@@ -554,7 +611,7 @@ fn a_stop_takes_back_a_turn_that_has_not_begun_and_ends_nothing_else() {
         only_waiting: false,
     };
     // Its harness does not give it back: the keeper asks again.
-    let error = format!("{:#}", try_ask(&team.worker, &stop).unwrap_err());
+    let error = refused(&team.worker, &stop);
     assert!(error.contains("not begun yet"), "{error}");
     assert_eq!(api.interrupts(), 0, "the owner's goes on");
     std::fs::write(api.dir.join("holds"), "").unwrap();
@@ -598,6 +655,60 @@ fn a_turn_goes_with_its_files_or_not_at_all() {
     assert_eq!(read(&team.worker, &lost).state, TurnState::Refused);
     assert_eq!(stops(&team.worker, &lost, false), StopState::Cancelled);
     assert_eq!(taken(team.agent("api")), [&*whole.text]);
+}
+
+/// A turn takes the files staged for it, also after a restart, and no other of this computer's.
+#[test]
+fn a_turn_takes_only_its_own_files() {
+    let team = team(&["api", "web"]);
+    let (key, web) = (team.key["api"].clone(), team.key["web"].clone());
+    for (agent, group, no) in [(&key, "g", 1), (&key, "h", 1), (&web, "g", 2)] {
+        ask(&team.worker, &joins(agent, group, no));
+    }
+    let piece = json!({"id": "", "offset": 0, "size": 3, "data": "YWJj", "extension": "txt"});
+    let staged = |agent: &str, member: (&str, u32), n: u64| {
+        let file = GroupFile {
+            agent: agent.into(),
+            group: member.0.into(),
+            no: member.1,
+            turn: turn(agent, member, n, "").turn,
+            file: serde_json::from_value(piece.clone()).unwrap(),
+        };
+        let path = ask(&team.worker, &file).path.unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let names = |file: &str| {
+        let mut of = turn(&key, ("g", 1), 1, &format!("See {file}"));
+        of.files = vec![file.to_owned()];
+        of
+    };
+    let upload = |id: &str| {
+        let mut args = piece.clone();
+        args["id"] = json!(id);
+        let staged = team.worker.as_agent(&team.owner, "stage_agent_file", args);
+        staged.unwrap()["path"].as_str().unwrap().to_owned()
+    };
+    let others = [
+        ("the owner's", upload(&key)),
+        ("another turn's", staged(&key, ("g", 1), 2)),
+        ("another member's", staged(&web, ("g", 2), 1)),
+        ("another group's", staged(&key, ("h", 1), 1)),
+    ];
+    works_for_the_owner(&team, "api");
+    for (whose, file) in &others {
+        let refused = refused(&team.worker, &names(file));
+        assert!(refused.contains("group_files"), "{whose}: {refused}");
+    }
+    let own = staged(&key, ("g", 1), 1);
+    let of = names(&own);
+    let team = team.restarted();
+    assert_eq!(ask(&team.worker, &of).state, TurnState::Waiting);
+    assert_eq!(ask(&team.worker, &of).state, TurnState::Waiting);
+    assert_eq!(stops(&team.worker, &of, false), StopState::Cancelled);
+    assert!(!std::path::Path::new(&own).exists());
+    for (whose, file) in &others {
+        assert!(std::path::Path::new(file).exists(), "{whose}");
+    }
 }
 
 /// What waited for the old conversation goes into no other, and what ran in it is over.
@@ -695,8 +806,8 @@ fn a_member_that_left_takes_no_turn_and_its_replies_are_its_owners() {
     for of in &waiting {
         let row = team.worker.run(|| inbox::find(&of.turn)).unwrap().unwrap();
         assert_eq!(row.state, State::Cancelled);
-        let refused = try_ask(&team.worker, of).unwrap_err();
-        assert!(format!("{refused:#}").contains("not in the group"));
+        let refused = refused(&team.worker, of);
+        assert!(refused.contains("not in the group"), "{refused}");
     }
     answers(&team, "api", "FIRST_REPLY");
 

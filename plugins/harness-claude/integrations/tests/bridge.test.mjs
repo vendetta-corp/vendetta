@@ -3806,6 +3806,57 @@ test('an interrupt aborts only the running main turn, once, and settles by the a
   }
 });
 
+test('an interrupt that names its turn ends it only while that message alone has it', { timeout: 5000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    let aborts = 0;
+    let asked = 0;
+    harness.$.turn = { abort: async () => { aborts++; } };
+    const [one, two, three] = [1, 2, 3].map(n => held(n).id);
+    const ends = async turn => {
+      const before = aborts;
+      harness.poll({ id: String(++asked).padStart(32, '0'), session_id: 'session', op: 'interrupt', turn });
+      while (harness.settles.length < asked) await settle();
+      assert.equal(harness.settles.at(-1).status, aborts > before ? 'accepted' : 'other_turn');
+      return aborts > before;
+    };
+    const starts = turnId => harness.invoke('turn.start', { turnId, text: '' }, async () => ({ turnId }));
+    const over = turnId => harness.invoke('turn.complete', { turnId, reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
+    const holds = (...prompts) => harness.store.set('held', { value: prompts, version: (harness.store.get('held')?.version ?? 0) + 1 });
+    // What is held goes as the turn after `turnId`.
+    const gives = async (turnId, prompt, next) => {
+      holds(prompt);
+      await over(turnId);
+      await stores(harness, promptRow(`row-${next}`, prompt.text));
+      await starts(next);
+    };
+    await starts('t0');
+    assert.equal(await ends(one), false, 'one the Mod did not see begin');
+    await gives('t0', held(1, 'one'), 't1');
+    assert.equal(await ends(two), false);
+    assert.equal(await ends(one), true);
+    // A task that wakes Claude goes on with it; what was typed there does not.
+    await over('t1');
+    await stores(harness, promptRow('task', 'done', { kind: 'task-notification' }));
+    await starts('t2');
+    assert.equal(await ends(one), true);
+    await over('t2');
+    await stores(harness, promptRow('typed', 'mine', { kind: 'composer' }));
+    await starts('t3');
+    assert.equal(await ends(one), false);
+    // Typed into its turn, or held and joined to it: it is not that message's alone.
+    await gives('t3', held(2, 'two'), 't4');
+    assert.equal(await ends(two), true);
+    await harness.invoke('prompt.submit', { text: 'mine', origin: { kind: 'composer' } }, async e => e);
+    assert.equal(await ends(two), false);
+    await gives('t4', held(2, 'two'), 't5');
+    holds(held(3, 'three'));
+    await append(harness, toolRow());
+    assert.equal(await ends(two), false);
+    assert.equal(await ends(three), false);
+  } finally { await harness.close(); }
+});
+
 test('an interrupt refuses running tools and ends the turn at its next step, never aborting it', async () => {
   for (const ends of [true, false]) {
     const { bridge, $, calls } = fixture();

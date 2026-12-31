@@ -772,7 +772,7 @@ pub(in crate::control::methods) fn save_first(
     }
     let (mut text, mut files) = (text.to_owned(), files.to_vec());
     for image in images {
-        let path = super::super::uploads::keep_image(image)?;
+        let path = vendetta_agents::agents::staged::keep_image(image)?;
         text = vendetta_protocol::with_photo_file(&text, &path);
         files.push(path.to_string_lossy().into_owned());
     }
@@ -2697,16 +2697,18 @@ pub(super) mod tests {
 
     #[test]
     fn a_first_message_keeps_its_photo_beside_a_staged_file() {
-        use crate::control::methods::{decode_image, uploads};
+        use crate::control::methods::decode_image;
+        use vendetta_agents::agents::staged;
         let desk = Desk::new("first-photo");
         let _entered = desk.instance.enter();
         let args = vendetta_protocol::rpc::people::StageAgentFile {
             size: 5,
             extension: "txt".into(),
+            data: "bm90ZXM=".into(),
             ..Default::default()
         };
         let now = std::time::SystemTime::now();
-        let staged = uploads::stage(&uploads::folder(), &args, "7:11", b"notes", now).unwrap();
+        let staged = staged::stage(&staged::folder(), &args, "7:11", now).unwrap();
         let image = decode_image("image/png", crate::world::create_photos::PNG).unwrap();
         let first = ("Crop it", std::slice::from_ref(&image), &[][..]);
         assert!(save_first(&mut desk.begin(), BRIDGED, (CHAT, CHAT), first, true).unwrap());

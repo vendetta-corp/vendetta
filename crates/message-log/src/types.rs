@@ -335,6 +335,25 @@ pub struct Changes {
     pub more: bool,
 }
 
+impl Changes {
+    /// Leaves out what is of `harness`. The places stay, so whoever takes them goes on as with all.
+    pub fn leave_out(&mut self, harness: &str) {
+        let mut out = std::collections::BTreeSet::new();
+        self.chats.retain(|(_, chat)| {
+            let stays = chat.harness != harness;
+            if !stays {
+                out.insert(chat.id.clone());
+            }
+            stays
+        });
+        self.changes.retain(|change| match change {
+            Change::Chat { chat, .. } => chat.harness != harness,
+            Change::Row(row) => !out.contains(&row.chat),
+            Change::Gone(gone) => gone.harness.as_deref() != Some(harness),
+        });
+    }
+}
+
 #[derive(Debug)]
 pub enum Error {
     /// No such chat here.

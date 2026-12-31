@@ -177,6 +177,7 @@ impl Session {
         if let Err(error) = coordinator.homes.linked(id, moves) {
             eprintln!("Coordinator: {name}'s link: {error:#}");
         }
+        super::groups::linked(coordinator, id);
         // Every other worker rereads: this one's agents joined the fleet, and
         // its notes are news from here on.
         for event in [
@@ -401,6 +402,7 @@ impl At {
                 if coordinator.router.told(id, name, link, told) != super::agents::News::Nobody {
                     coordinator.subscribers.publish(&Event::Agents);
                 }
+                super::groups::listed(coordinator, id);
             }
             Own::List { list, told } => {
                 let before = (list == "plugin_offers").then(|| coordinator.joined.live_offers(id));

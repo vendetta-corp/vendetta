@@ -464,6 +464,30 @@ fn a_prompt_that_its_harness_holds_is_not_what_runs() {
 }
 
 #[test]
+fn what_runs_is_named_by_the_id_its_harness_has_it_under() {
+    let chat = Chat::new("turn-named");
+    let last = || turns::last(&conversation(), TURN).unwrap().unwrap().id;
+    let given = |id: &str, text: &str, request: &str| {
+        let mut row = message(id, text);
+        row.request = Some(request.into());
+        row
+    };
+    // One the log knows by its words alone.
+    chat.write(&[message("one", &prompt(TURN))]);
+    assert_eq!(last(), None);
+    let [first, second] = ["1", "2"].map(|n| n.repeat(32));
+    chat.write(&[given("again", &prompt(TURN), &first)]);
+    assert_eq!(last(), Some(first));
+    // Vendetta had it go on, and a command came into that.
+    let on = format!("{} go on", Own::UsageLimit.line());
+    let command = entry("in it", Kind::Message, "/model", json!({"command": true}));
+    chat.write(&[given("goes on", &on, &second), command]);
+    assert_eq!(last(), Some(second));
+    chat.write(&[reply("its"), message("typed", "words")]);
+    assert!(turns::last(&conversation(), TURN).unwrap().is_none());
+}
+
+#[test]
 fn a_command_ends_no_turn_that_it_comes_into() {
     let chat = Chat::new("turn-command");
     let command = |id: &str| entry(id, Kind::Message, "/model", json!({"command": true}));

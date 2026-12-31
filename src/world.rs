@@ -1149,6 +1149,10 @@ pub(crate) fn agent_main() {
                 let saves = std::env::var_os(vendetta_layers_testing::fixture::SAVES_MESSAGES);
                 response["keeps_ids"] = json!(saves.is_some());
                 response["takes_ids"] = json!(saves.is_some());
+                // The rows the test says its messages are.
+                if let Ok(rows) = std::fs::read_to_string(dir.join(format!("rows-{pid}"))) {
+                    response["rows"] = serde_json::from_str(&rows).unwrap();
+                }
                 // The dialogs the test opened in it.
                 if let Ok(open) = std::fs::read_to_string(dir.join(format!("approvals-{pid}"))) {
                     response["approvals"] = serde_json::from_str(&open).unwrap();
@@ -1168,6 +1172,12 @@ pub(crate) fn agent_main() {
                 std::fs::remove_file(dir.join(format!("approvals-{pid}"))).unwrap();
                 response["submitted"] = json!(true);
             }
+            // What was typed there began a turn just now.
+            Some("interrupt") if request["turn"].is_string() && dir.join("typed-over").exists() => {
+                response["ok"] = json!(false);
+                response["rejected"] = json!(true);
+                response["error"] = json!("other_turn");
+            }
             // The turn just ends: it holds no message that could go now.
             Some("interrupt") => {
                 let mut file = std::fs::OpenOptions::new()
@@ -1175,7 +1185,7 @@ pub(crate) fn agent_main() {
                     .append(true)
                     .open(dir.join(format!("interrupts-{pid}.log")))
                     .unwrap();
-                writeln!(file, "ended").unwrap();
+                writeln!(file, "{}", request["turn"].as_str().unwrap_or("ended")).unwrap();
                 response["submitted"] = json!(request["held"] != true);
             }
             // With `holds`, it holds what it took until the turn that runs is over.
@@ -1193,6 +1203,9 @@ pub(crate) fn agent_main() {
                 response["error"] = json!("unavailable");
             }
             Some(op @ ("text" | "image")) => {
+                if let Some(id) = request["request"].as_str() {
+                    std::fs::write(dir.join(format!("last-id-{pid}")), id).unwrap();
+                }
                 let mut file = std::fs::OpenOptions::new()
                     .create(true)
                     .append(true)

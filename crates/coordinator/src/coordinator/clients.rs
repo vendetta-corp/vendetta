@@ -39,8 +39,14 @@ const STALLED: Duration = Duration::from_secs(30);
 pub(super) struct Subscribers(Mutex<Vec<(Weak<Conduit>, Vec<Topic>)>>);
 
 impl Subscribers {
+    /// What a client here asks to be told of. Of groups only the owner's app is, which has
+    /// connections of its own (`app.rs`).
     fn add(&self, conduit: &Arc<Conduit>, params: Value) -> Result<Value> {
         let subscribe: Subscribe = serde_json::from_value(params)?;
+        ensure!(
+            !subscribe.topics.contains(&Topic::Groups),
+            "owner_only: the topic of groups is for the owner's app"
+        );
         self.follow(conduit, subscribe.topics);
         Ok(json!({}))
     }
@@ -408,6 +414,19 @@ fn owner_with_worker_plugins(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_client_is_told_of_no_group() {
+        let (stream, _peer) = UnixStream::pair().unwrap();
+        let conduit = Conduit::new(&stream, &Arc::new(Outgoing::default())).unwrap();
+        let subscribers = Subscribers::default();
+        let asks = |topics: &[Topic]| subscribers.add(&conduit, json!({"topics": topics}));
+        let refused = asks(&[Topic::Agents, Topic::Groups]).unwrap_err();
+        assert!(refused.to_string().starts_with("owner_only: "));
+        assert!(subscribers.0.lock().unwrap().is_empty());
+        asks(&[Topic::Agents]).unwrap();
+        assert_eq!(subscribers.0.lock().unwrap().len(), 1);
+    }
 
     #[test]
     fn of_its_plugins_only_one_that_speaks_for_the_owner_is_taken_for_them() {

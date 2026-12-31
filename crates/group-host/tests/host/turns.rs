@@ -58,6 +58,96 @@ fn what_is_asked_of_a_worker_that_is_down_goes_once_it_is_back() {
 }
 
 #[test]
+fn a_member_that_moved_is_asked_only_once_its_old_worker_can_do_nothing_late() {
+    let life = Life::group_of(&["ana", "ben"]);
+    life.instance.set_var("VENDETTA_TEST_GROUP_CALL_MS", "30");
+    life.shared.0.lock().unwrap().hangs = Some("group_turn");
+    life.send("@ana Build it");
+    life.until(|world| world.count("group_turn") == 1);
+    {
+        // The chat goes to another worker, whose calls are answered.
+        let mut world = life.shared.0.lock().unwrap();
+        for agent in world.agents.values_mut() {
+            agent.line = "new".into();
+        }
+    }
+    life.groups.connected("new");
+    life.send("@ben And you?");
+    let asked_at_new = |world: &crate::world::World, name: &str| {
+        let calls = world.calls.iter().zip(&world.asked_at);
+        let new = calls.filter(|(_, line)| *line == "new");
+        new.filter(|((_, params), _)| params["agent"] == format!("test:{name}"))
+            .count()
+    };
+    // Ana's was made first, and would be made again as often as ben's.
+    life.until(|world| asked_at_new(world, "ben") >= 3);
+    assert_eq!(asked_at_new(&life.shared.0.lock().unwrap(), "ana"), 0);
+
+    life.shared.0.lock().unwrap().hangs = None;
+    life.shared.1.notify_all();
+    assert!(life.asked("ana", 1).contains("Build it"));
+    assert!(asked_at_new(&life.shared.0.lock().unwrap(), "ana") > 0);
+}
+
+#[test]
+fn a_member_joins_only_once_no_older_list_can_put_it_out() {
+    let life = Life::of(&["Api", "Far"]);
+    life.instance.set_var("VENDETTA_TEST_GROUP_CALL_MS", "30");
+    life.until(|world| world.count("group_kept") == 1);
+    {
+        let mut world = life.shared.0.lock().unwrap();
+        world.agents.get_mut("test:Far").unwrap().line = "far".into();
+        (world.hangs, world.late) = (Some("group_kept"), true);
+    }
+    life.groups.connected("");
+    life.until(|world| world.count("group_kept") == 2);
+    life.create(&["Api", "Far"]).unwrap();
+    life.shared.0.lock().unwrap().down = true;
+    life.send("@Api @Far go");
+    // Nobody waits for that list any more by the time the other worker was tried so often.
+    let far = |world: &crate::world::World| {
+        let lines = world.asked_at.iter();
+        lines.filter(|line| *line == "far").count()
+    };
+    let before = far(&life.shared.0.lock().unwrap());
+    life.until(|world| far(world) >= before + 5);
+    let joined = |world: &crate::world::World| {
+        let mut calls = world.calls.iter().zip(&world.asked_at);
+        calls.any(|((_, params), line)| line.is_empty() && params.get("join").is_some())
+    };
+    assert!(!joined(&life.shared.0.lock().unwrap()));
+
+    // Its worker takes it up now, and it names no group.
+    {
+        let mut world = life.shared.0.lock().unwrap();
+        (world.hangs, world.down) = (None, false);
+    }
+    life.shared.1.notify_all();
+    assert!(life.asked("Api", 1).contains("go"));
+    let world = life.shared.0.lock().unwrap();
+    assert_eq!(world.agents["test:Api"].member, Some(1));
+}
+
+#[test]
+fn while_groups_are_kept_elsewhere_nothing_is_asked_or_due() {
+    let life = Life::group_of(&["Api"]);
+    let set = |elsewhere| life.shared.0.lock().unwrap().elsewhere = elsewhere;
+    set(true);
+    life.send("@Api go");
+    let before = life.calls();
+    assert!(!life.groups.waits());
+    for _ in 0..3 {
+        life.groups.log_opened();
+        life.listed("Api", "running");
+    }
+    assert_eq!(life.asks()[0].state, AskIs::Waiting);
+    assert_eq!(life.calls(), before);
+    set(false);
+    life.groups.connected("");
+    life.asked("Api", 1);
+}
+
+#[test]
 fn a_restart_goes_on_with_a_turn_and_copies_its_reply_once() {
     let mut life = Life::group_of(&["Api"]);
     life.send("@Api go");
@@ -135,7 +225,7 @@ fn a_member_whose_chat_is_deleted_leaves_and_what_it_said_stays() {
     life.asked("Api", 1);
     life.replies("Api", "Said.");
     life.until_group(|group| group.asks[0].state == AskIs::Answered);
-    life.groups.gone(&["test:Api".into()]);
+    life.groups.gone("", ["test:Api".to_owned()]);
     let group = life.until_group(|group| group.members[0].left);
     assert!(!group.members[1].left);
     assert_eq!(life.words(), ["@Api go", "Said."]);

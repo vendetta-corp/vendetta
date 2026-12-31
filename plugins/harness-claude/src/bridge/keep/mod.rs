@@ -222,6 +222,9 @@ impl Keeper {
         let desk = &mut self.desk;
         let op = command["op"].as_str().unwrap_or_default();
         let waiting_retry = self.work.continue_due().is_some();
+        if op == "interrupt" && self.turns.is_other(command, desk.running || waiting_retry) {
+            return desk.host.finish(Settlement::OtherTurn, None, None);
+        }
         if matches!(op, "submit" | "interrupt") {
             self.work.reset_continuation();
         }

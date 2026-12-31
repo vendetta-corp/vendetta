@@ -122,8 +122,9 @@ impl<H: Home> Groups<H> {
                 video: matches!(extension, "mp4" | "mov"),
                 extension: extension.to_owned(),
             });
+            let of = Some((asked.group.clone(), asked.no));
             let params: Value = serde_json::to_value(asked).map_err(|error| error.to_string())?;
-            let came = self.home.ask(line, GroupFile::METHOD, params, limit())?;
+            let came = self.ask(line, of, GroupFile::METHOD, params, limit())?;
             let came: StagedAgentFile =
                 serde_json::from_value(came).map_err(|error| error.to_string())?;
             if let Some(path) = came.path {

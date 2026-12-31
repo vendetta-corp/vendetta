@@ -213,6 +213,25 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
         ("credential_get", json!({"name": "fixture"})),
         ("credential_put", json!({"credential": {}})),
         ("credential_forget", json!({"name": "fixture"})),
+        // The owner's group chats, with an agent of its own too.
+        ("group_list", json!({})),
+        ("group_log", json!({})),
+        (
+            "group_create",
+            json!({"name": "x", "agents": [{"agent": key(&lab.id, "own")}]}),
+        ),
+        (
+            "group_add",
+            json!({"group": "x", "agent": key(&lab.id, "own")}),
+        ),
+        ("group_remove", json!({"group": "x", "no": 1})),
+        ("group_rename", json!({"group": "x", "name": "y"})),
+        ("group_attach", json!({"group": "x"})),
+        ("group_send", json!({"group": "x", "text": "x"})),
+        ("group_interrupt", json!({"group": "x"})),
+        ("group_ask_again", json!({"group": "x"})),
+        ("group_cancel_ask", json!({"group": "x"})),
+        ("group_delete", json!({"group": "x"})),
         (
             "home_move",
             json!({"chat": key(&a.id, "agent"), "to": lab.id, "term": 1}),

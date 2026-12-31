@@ -22,6 +22,10 @@ pub enum Error {
     NotNow,
     /// This agent can be no member, and why.
     NoMember(String, NoMember),
+    /// Groups are switched off where this agent runs.
+    Off(String),
+    /// The Vendetta there knows no groups.
+    Older(String),
     /// Its worker can't say now whether this agent can be a member.
     Unreachable(String),
 }
@@ -56,6 +60,12 @@ impl fmt::Display for Error {
                     NoMember::AlreadyIn => "already_in: It is in the group already",
                 };
                 return write!(out, "group_no_member: {agent}: {why}");
+            }
+            Self::Off(agent) => {
+                return write!(out, "group_no_member: {agent}: off: Groups are switched off there");
+            }
+            Self::Older(agent) => {
+                return write!(out, "group_no_member: {agent}: older: Its computer needs an update");
             }
             Self::Unreachable(agent) => {
                 return write!(out, "group_unreachable: {agent} can't be asked now");

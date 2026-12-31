@@ -3,7 +3,13 @@
 //! group is read as any chat's of the message log (`chat_log_page`), under harness [`HARNESS`] and
 //! the group's id as its conversation.
 
-use super::{Request, groups::Place, off, request};
+use super::{
+    Request,
+    groups::Place,
+    off,
+    people::{StageAgentFile, StagedAgentFile},
+    request,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -13,13 +19,14 @@ pub use super::groups::{TurnEnd, TurnWait};
 pub const HARNESS: &str = "group";
 
 /// The owner's calls: nobody but them, and the app for them, makes any.
-pub const OWNERS: [&str; 10] = [
+pub const OWNERS: [&str; 11] = [
     GroupList::METHOD,
     GroupCreate::METHOD,
     GroupDelete::METHOD,
     GroupAdd::METHOD,
     GroupRemove::METHOD,
     GroupRename::METHOD,
+    GroupAttach::METHOD,
     GroupSend::METHOD,
     GroupInterrupt::METHOD,
     GroupAskAgain::METHOD,
@@ -245,6 +252,17 @@ pub struct GroupRename {
 
 request!(GroupRename = "group_rename" => GroupChat);
 
+/// Writes a piece of a file for a message that is to come, as `stage_agent_file` does: the path it
+/// answers with the last piece goes into that message's `files`, and is kept a day.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupAttach {
+    /// The piece; its `id` says nothing here.
+    pub file: StageAgentFile,
+}
+
+request!(GroupAttach = "group_attach" => StagedAgentFile);
+
 /// The most files of one message, and those one turn is given.
 pub const MAX_FILES: usize = 20;
 
@@ -259,7 +277,7 @@ pub struct GroupSend {
     /// The number of the message it answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub re: Option<i64>,
-    /// Files on this computer that `stage_agent_file` wrote for it, 20 at most.
+    /// Files that `group_attach` wrote for it, 20 at most.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
 }

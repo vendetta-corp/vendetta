@@ -307,6 +307,8 @@ pub(crate) fn run(
         config.tmux_socket(),
         control.as_ref().map(Server::scans),
     )?;
+    let members = cfg!(test) && vendetta_instance::var_os("VENDETTA_TEST_GROUP_MEMBERS").is_some();
+    vendetta_agents::agents::group_members::switch(config.features.groups || members);
     // Messages saved before they are given.
     crate::control::methods::start_inbox(
         config.tmux_socket(),
@@ -342,12 +344,12 @@ pub(crate) fn run(
             && vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_none()
         {
             use vendetta_agents::agents::group_keeper;
-            let here = group_keeper::Here::new(
-                config.tmux_socket(),
-                server.scans(),
-                server.publisher(),
-                server.owner_group_alert(),
-            );
+            let here = group_keeper::Here {
+                tmux_socket: config.tmux_socket(),
+                scans: server.scans(),
+                publish: server.publisher(),
+                tell: server.owner_group_alert(),
+            };
             let watch = server.agent_watcher();
             group_keeper::start(here, move || watch())?;
         }

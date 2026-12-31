@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "`coordinator.toml`, read whole: `[coordinator]`, `[[shared]]`,\n`[[placement]]`, and `[plugins.*]` (the eight the coordinator's process\nruns itself, and any other plugin for the worker on the coordinator's\ncomputer). Any other top-level section is refused.",
+  "description": "`coordinator.toml`, read whole: `[coordinator]`, `[[shared]]`,\n`[[placement]]`, `[features]`, and `[plugins.*]` (the eight the\ncoordinator's process runs itself, and any other plugin for the worker on\nthe coordinator's computer). Any other top-level section is refused.",
   "properties": {
     "coordinator": {
       "additionalProperties": false,
@@ -37,6 +37,18 @@
           "default": "notify",
           "description": "`auto` starts a rollout when a release arrives; `notify` waits for you.",
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "features": {
+      "additionalProperties": false,
+      "description": "Parts that are not ready for everyone yet, each off unless set.",
+      "properties": {
+        "groups": {
+          "default": false,
+          "description": "Group chats: one chat with several agents. Not ready yet.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -228,7 +240,8 @@
     "coordinator",
     "plugins",
     "placement",
-    "shared"
+    "shared",
+    "features"
   ],
   "title": "Config",
   "type": "object"

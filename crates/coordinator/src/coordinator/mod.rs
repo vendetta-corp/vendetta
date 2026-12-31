@@ -15,6 +15,7 @@ mod clients;
 pub mod credentials;
 pub mod deleted_chats;
 pub mod enroll;
+pub mod groups;
 pub mod installs;
 pub mod joined;
 pub mod joins;

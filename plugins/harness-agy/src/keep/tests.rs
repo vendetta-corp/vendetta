@@ -1188,3 +1188,45 @@ fn a_turn_agy_ended_in_the_middle_of_stays_one() {
     talk.keeper.gone();
     assert!(talk.keeper.desk.running);
 }
+
+#[test]
+fn a_stop_that_names_its_turn_ends_no_other() {
+    let ends = |talk: &mut Talk, turn: &str| {
+        talk.sent();
+        talk.keeper.asked(&json!({"op": "interrupt", "turn": turn}));
+        talk.methods() == ["session/cancel"]
+    };
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "one");
+    talk.answers(FIRST, "end_turn", true);
+    assert!(!ends(&mut talk, FIRST), "it is over");
+    // Another runs, and the next keeper knows that too.
+    talk.submit(NEXT, "two");
+    talk.said(0, "two");
+    talk.chunk(2, "Two");
+    assert!(!ends(&mut talk, FIRST));
+    assert_eq!(talk.state(), State::Running);
+    let mut talk = talk.taken_over();
+    assert!(!ends(&mut talk, FIRST));
+    // One that took a second message is neither's alone, until it ended for that by itself.
+    let third = "00000000000000000000000000000003";
+    talk.submit(third, "three");
+    talk.step_ends();
+    assert!(!ends(&mut talk, third) && !ends(&mut talk, NEXT));
+    talk.answers(NEXT, "end_turn", true);
+    assert!(ends(&mut talk, third));
+}
+
+#[test]
+fn a_stop_that_names_another_turn_leaves_one_that_waits_to_go_on() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "one");
+    cut_off(&mut talk, FIRST);
+    talk.keeper.asked(&json!({"op": "interrupt", "turn": NEXT}));
+    assert!(talk.keeper.again.due().is_some());
+    // It goes on by words of our own, and is the same turn.
+    goes_on(&mut talk);
+    talk.keeper
+        .asked(&json!({"op": "interrupt", "turn": FIRST}));
+    assert_eq!(talk.methods(), ["session/cancel"]);
+}

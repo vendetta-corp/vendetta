@@ -932,7 +932,7 @@ A chat another person shares is read from [the sharer's log](#a-shared-chats-log
 
 | Method | Answer |
 |---|---|
-| `chat_log {people?}` | `{computers: [{worker, at?, as_of_ms?, failed?, earlier}]}`: whose logs can be read here (`worker` is empty for one with no coordinator), where each stands, and when one that is off was last there. `failed`: that one's can't be read now. `earlier`: how many logs it lost are read here with it. |
+| `chat_log {people?}` | `{computers: [{worker, at?, as_of_ms?, failed?, earlier}]}`: whose logs can be read here (`worker` is empty for one with no coordinator), where each stands, and when one that is off was last there. `failed`: that one's can't be read now. `earlier`: how many logs it lost are read here with it. `coordinator` is the log of the [group chats](#group-chats) the coordinator keeps, which a worker reads over its link. |
 | `chat_log_chats {worker, after?, limit?}` | `{chats: [{id, harness, conversation?, project?, title?, created_ms, n, at_ms, read_n, said?, queue?, queue_only?}], more}`, the last active first, 500 at most; `after` is the last one's `[at_ms, id]`. `said` is the row of its newest message or reply outside routine team updates, else the newest of those, 2,000 characters at most. `queue` is what waits for after the turn, in order: `[{prompt, text, state, paused}]`, `state` `waiting`, `given` (being handed on), or `may_have_arrived`; `queue_only: true` marks a log that holds nothing else of its chat. |
 | `chat_log_page {worker, chat, before?, limit?}` | `{rows, more, at}`: rows before the place `before`, or the newest, oldest first; 50, 200 at most, and fewer long ones. On the newest page the messages still waiting come last. |
 | `chat_log_row {worker, chat, key?, until_ms?}` | `{row?}`: the row `key`, or the last with a place that was said by `until_ms`; none in a chat that is gone. |
@@ -1218,7 +1218,9 @@ with `unread: true`, for an agent whose terminal could not be read.
 
 `interrupt_agent` ends a running turn, and is refused with `input_blocked_reason` `approval` while
 an approval is open. `approval: true`, the owner's alone, ends that turn too, the approval
-unanswered; only an agent whose approvals can be answered natively takes it.
+unanswered; only an agent whose approvals can be answered natively takes it. `turn` names the
+turn to end by the id its harness was given that message under: `not_running` where another runs, or
+one that took a second message. A harness that can't tell ends the turn that runs.
 
 Schedule tools that change one schedule (`update_schedule`, `delete_schedule`,
 `enable_schedule`, `disable_schedule`, `run_schedule`) take an optional
@@ -2508,13 +2510,15 @@ to its audit with `person`, their agent's key wrapped as theirs
 
 ## Group chats
 
-One chat of the owner with several of their agents. The worker keeps it with `[features] groups = true`, while it is joined
-to no coordinator. These calls are the owner's alone, at their terminal or in their app: anyone else is refused
-`owner_only`. Then `group_off` says that groups are switched off, and `group_elsewhere` that the worker is joined to a
-coordinator.
+One chat of the owner with several of their agents, kept with `[features] groups = true` by the coordinator (in its
+`coordinator.toml`) for every worker that joined it, or by a worker that joined none. A joined worker passes these calls
+on: agents have the keys that worker lists them by. They are the owner's alone, at their terminal or in their app: anyone
+else is refused `owner_only`. Then `group_off` says that groups are switched off, there or at the coordinator, and
+`group_away` that the coordinator is out of reach: whether it did what was asked is not known, and `group_create`,
+`group_send`, and all that takes something back can be asked again.
 
-What was said is read as any chat's of the [message log](#message-log), under harness `group`: its
-`conversation` is the conversation key of the group's id. A row's
+What was said is read as any chat's of the [message log](#message-log), under harness `group`, and worker `coordinator`
+where the coordinator keeps it: its `conversation` is the conversation key of the group's id. A row's
 `data` names who said it and whom it asks.
 
 | Method | Notes |
@@ -2524,12 +2528,13 @@ What was said is read as any chat's of the [message log](#message-log), under ha
 | `group_delete {group}` | Deletes the group and all that was said in it. Its members keep their own chats. |
 | `group_add {group, agent, name?}`, `group_remove {group, no}` | Adds an agent, or takes member `no` out. What it said stays. |
 | `group_rename {group, no?, name}` | Renames a member, or without `no` the group. |
-| `group_send {group, client_id, text, re?, files?}` | Writes the owner's message: `{n}`, its number in the group's chat, once it is saved. It asks the members it names as `@NAME` and whose message it answers (`re`, that message's number); with neither it asks nobody. `client_id` is 1 to 64 letters, digits, `-`, or `_`; sent again it is the same message. `files` are up to 20 paths `stage_agent_file` answered, 256 MB together. |
+| `group_attach {file}` | Writes a piece of a file for a message to come: `file` and the answer are those of `stage_agent_file`, with an empty `id`. |
+| `group_send {group, client_id, text, re?, files?}` | Writes the owner's message: `{n}`, its number in the group's chat, once it is saved. It asks the members it names as `@NAME` and whose message it answers (`re`, that message's number); with neither it asks nobody. `client_id` is 1 to 64 letters, digits, `-`, or `_`; sent again it is the same message. `files` are up to 20 paths `group_attach` answered, 256 MB together. |
 | `group_interrupt {group, no?}` | Stop: cancels what waits and ends what runs, of all or of one member. |
 | `group_ask_again {group, row, no}` | Lets member `no` answer message `row` that is held for the owner, or asks it again what it left without an answer. |
 | `group_cancel_ask {group, row, no}` | Takes back what waits or is held. |
 
-All but `group_list`, `group_delete`, and `group_send` answer the group as it is now, a `GROUP`: `{id, title, created_ms,
+All but `group_list`, `group_delete`, `group_attach`, and `group_send` answer the group as it is now, a `GROUP`: `{id, title, created_ms,
 place?, out_of_use?, members, asks}`. `out_of_use` is `damaged` or `newer` (its file), or `log` (the message log can't be
 read, or lacks what was said): it can only be deleted. A member is `{no, name, agent, harness, left?, busy?, waits_for?,
 resets_ms?}`; the owner is number 0. An ask is `{row, from, member, state, why?, again?}`, one member asked by one message:
@@ -2543,7 +2548,8 @@ group.
 Refusals: `group_none`, `group_invalid`, `group_unusable`, `group_deleted`, `group_failed` (nothing was saved),
 `group_no_room` (the disk is almost full), `group_too_long`, `group_files`, `group_full`, `group_already_in`,
 `group_other_place`, `group_not_in`, `group_no_message` (the one that `re` names), `group_not_now`,
-`group_no_member` (with `group_member`'s reason), and `group_unreachable`.
+`group_no_member` (with `group_member`'s reason, or `off` where groups are switched off and `older` where the computer needs an
+update), and `group_unreachable`.
 
 ## Group members
 
@@ -2558,7 +2564,7 @@ created_ms}`, one sandbox until it is made anew.
 |---|---|
 | `group_member {agent, join?}` | Whether the agent, by its conversation or process key, can be a member: `{ok, place?, name?, harness?, conversation?, asks_first?, shared_with?}`, `asks_first` when it asks the owner before it acts and `shared_with` the people who read its own chat; else `{ok: false, reason}`, `shared` (another person's), `gone`, `no_transcripts`, or `place` (not the group's). `join: {group, no, place}` makes it member `no` of that group, a number that no other agent gets; asked again it is the same member, and the answer has its conversation of now, also for one from before a `/clear`, and an agent that is in the group already under another number stays that: `{ok: false, is, conversation, place}`, `is` its number. A member is kept, not deleted once idle. |
 | `group_turn {agent, group, no, turn, text, files?, starts?}` | Gives member `no` the prompt `text` as the turn `turn`, 16 new random lowercase hex digits. It is saved before the answer, and once under that id: asked again it answers how that turn stands, as `group_read` does. It is given when the agent is idle and nothing else waits for it. With `starts` it starts an agent that has exited; else it waits for one. When the member has another conversation than `agent` now, a turn not known here is not taken: `unknown`, with the present `conversation`. While the message log has not read the whole transcript of a chat that came from another computer, or of any after the log was made anew, a turn not found is an error, not `unknown`: the same goes for `group_read` and `group_stop`. `files` are the paths `group_file` answered for it, each named in `text`; when one is not there any more the call is an error, and nothing is taken. |
-| `group_file {agent, group, no, turn, file}` | Writes a piece of a file for a turn that is to come: `file` and the answer are those of `stage_agent_file`. Refused `sandbox_unsupported` for a member in a sandbox. |
+| `group_file {agent, group, no, turn, file}` | Writes a piece of a file for a turn that is to come: `file` and the answer are those of `stage_agent_file`. It is that turn's alone: no other takes it. Refused `sandbox_unsupported` for a member in a sandbox. |
 | `group_read {agent, group, no, turn, have?}` | How that turn stands, and its final replies but for those named in `have`: `{state, why?, waits_for?, resets_ms?, conversation, replies?: [{part, at_ms, text, cut?, files?}], more?, own_chat?, closed?}`. |
 | `group_stop {agent, group, no, turn, only_waiting?}` | Takes a turn back for good: `{state}`, `cancelled` when it was not given and never will be, also when it comes only later, or `given`. One that was given is interrupted, unless `only_waiting`, and only while nothing else was said to its agent since. One its harness holds until the turn that runs is over is taken back; where the harness gives none back, the call is an error until the turn has begun. |
 | `group_leave {group, no}` | Ends that membership and cancels what waits for it; done also where there is none. |

@@ -165,6 +165,14 @@ test_code = true
 note = "Every call about an agent asked by an agent beside it and by one on another worker, in both directions: both may, or neither."
 
 [[test]]
+run = "cargo test -p vendetta --bin vendetta a_group_goes_on_over_a_cut_link_and_a_restart -- --ignored"
+tier = "nightly"
+takes = 30
+paths = ["src/fleet_tests/groups.rs", "crates/{groups,group-host}/src/**", "crates/coordinator/src/coordinator/groups.rs", "crates/agents/src/agents/{group_calls,group_keeper,group_link,group_members}.rs", "src/control/methods/{groups,group_chats}.rs", "src/worker/fleet.rs", "crates/people/src/people/sandboxes/route/{mod,groups}.rs"]
+test_code = true
+note = "A coordinator, two workers and a sandbox in one process: a group over both workers, links cut with a turn on its way, a coordinator restart; each reply once, no prompt twice, the sandbox's agent refused."
+
+[[test]]
 run = "cargo nextest run -p vendetta-agents a_line_of_very_many_blocks_never_keeps_the_log_from_others_for_long"
 paths = ["crates/agents/src/agents/message_log.rs", "crates/agents/src/agents/message_log/{part,sandboxes}.rs", "crates/agents/src/agents/message_log/tests/sandboxes.rs"]
 tier = "nightly"
