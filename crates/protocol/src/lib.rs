@@ -108,6 +108,9 @@ pub fn timer(name: &str, real: std::time::Duration) -> std::time::Duration {
 /// agents before it answers, and nothing was done yet.
 pub const WORKER_STARTING: &str = "worker_starting";
 
+/// The code of a read of the message log that waited too long for its turn: ask again.
+pub const LOG_BUSY: &str = "log_busy";
+
 /// Whether `said`, an error, passes by itself, nothing done yet: a sandbox that is not linked
 /// now, is being updated, or has every channel in use.
 pub fn sandbox_not_ready(said: &str) -> bool {

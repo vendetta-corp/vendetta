@@ -336,7 +336,7 @@ impl State {
         }
     }
 
-    fn log_line(&self, topic: &str) -> Option<wire::ChatLine> {
+    pub(super) fn log_line(&self, topic: &str) -> Option<wire::ChatLine> {
         let log = self.logs.named.get(topic)?;
         let kept = self.kept_of(topic).filter(|kept| kept.log == *log)?;
         let unread = self.unread_of(self.topic(topic)?);
@@ -392,7 +392,8 @@ impl State {
         u32::try_from(count).unwrap_or(u32::MAX)
     }
 
-    /// With nothing unread a chat is read up to its newest row.
+    /// With nothing unread a chat is read up to its newest row, a group up to the newest that was
+    /// looked at: what landed since may be unread.
     pub(super) fn place_all_read(&mut self, topic: &str) {
         let Some(meta) = self.topic(topic) else {
             return;
@@ -401,8 +402,11 @@ impl State {
             && !meta.unread.iter().any(|id| *id > meta.read)
             && let Some(kept) = self.kept_of(topic)
         {
-            let n = kept.n;
-            self.logs.read.insert(topic.to_owned(), n);
+            let counted = self.group_chat_of(topic).and_then(|it| it.counted);
+            let n = counted.map_or(kept.n, |counted| counted.min(kept.n));
+            // A device may have named one further on.
+            let read = self.logs.read.entry(topic.to_owned()).or_default();
+            *read = n.max(*read);
             self.logs.unplaced.remove(topic);
         }
     }

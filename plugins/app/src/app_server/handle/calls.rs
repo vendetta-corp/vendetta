@@ -1,6 +1,7 @@
 //! Bounded background worker threads for app requests, timers, tool details, and narration.
 use super::super::*;
 use super::short_field;
+use vendetta_protocol::{LOG_BUSY, rpc::coordinator::WORKER_UNCERTAIN};
 
 /// Whose changes run one after another, in the order they were made: a
 /// device's, or a part of them that nothing else of its depends on.
@@ -113,7 +114,7 @@ fn request_reply(
 /// told by its sentence alone.
 pub(in super::super) fn explain(error: &anyhow::Error) -> (Option<wire::Refusal>, String) {
     let text = error.to_string();
-    if let Some(sentence) = text.strip_prefix("worker_uncertain: ") {
+    if let Some((WORKER_UNCERTAIN | LOG_BUSY, sentence)) = text.split_once(": ") {
         return (None, sentence.to_owned());
     }
     match wire::Refusal::parse(&text) {

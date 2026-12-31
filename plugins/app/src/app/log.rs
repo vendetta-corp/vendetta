@@ -141,7 +141,7 @@ impl Hub {
             "anchor": log_anchor(row), "origin": origin,
         }))
         .ok()?;
-        let in_group = state.in_group(topic, row);
+        let in_group = in_group(row);
         if row.kind == "message" && in_group.is_none() {
             crate::router::read_sender_line(&mut entry, state.me.as_deref());
         }
@@ -202,26 +202,21 @@ pub(crate) fn request_of(row: &LogRow) -> Option<String> {
     row.request.clone().or_else(|| sent().map(str::to_owned))
 }
 
-/// What a group's row says of who wrote it.
-fn in_group(row: &LogRow) -> wire::InGroup {
+/// What a group's row says of who wrote it and whom it asks; no other chat's row says that. The
+/// log may have the row before the group is listed.
+pub(crate) fn in_group(row: &LogRow) -> Option<wire::InGroup> {
     let data = |name: &str| row.data.as_ref().map(|data| &data[name]);
     let no = |no: &serde_json::Value| no.as_u64().and_then(|no| u32::try_from(no).ok());
     let to = data("to").and_then(serde_json::Value::as_array);
-    wire::InGroup {
+    Some(wire::InGroup {
+        by: data("from").and_then(no)?,
         n: row.n.unwrap_or_default().cast_unsigned(),
-        by: data("from").and_then(no).unwrap_or(wire::GROUP_OWNER),
         to: to.into_iter().flatten().filter_map(no).collect(),
         cut: says(row, "cut"),
-    }
+    })
 }
 
 impl State {
-    /// Who wrote `row` and whom it asks, in a chat that is a group.
-    pub(crate) fn in_group(&self, topic: &Option<String>, row: &LogRow) -> Option<wire::InGroup> {
-        self.group_chat_of(topic.as_deref()?)?;
-        Some(in_group(row))
-    }
-
     /// The chat of a conversation of `worker`, as that worker names it.
     pub(crate) fn log_topic(&self, worker: &str, conversation: &str) -> Option<String> {
         let key = self.log_key(worker, conversation)?;
