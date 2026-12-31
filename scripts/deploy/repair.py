@@ -5,10 +5,10 @@
     repair.py --try     whether it runs here; changes nothing
     repair.py --look    whether going back is free, while all runs; changes nothing
 
-It takes out five things, each file copied beside itself first: of the chats' files `owed`, the ids of messages on
+It takes out six things, each file copied beside itself first: of the chats' files `owed`, the ids of messages on
 their way to their computer, the open cards that stand for several computers (a change to `agents_may` then waits for
-`vendetta owner confirm` on each, and shared launch settings are not known there), and `kept` of a stop or deletion under way, which the version before ends as asked without it; `unseen`, what asked something and may not have arrived, with what counts it as told, so that the version before asks it anew; and `removed` of computers
-the owner took from the coordinator. In the message log, which is too large to copy, a new chat's first message that
+`vendetta owner confirm` on each, and shared launch settings are not known there), and `kept` of a stop or deletion under way, which the version before ends as asked without it; `unseen`, what asked something and may not have arrived, with what counts it as told, so that the version before asks it anew; `removed` of computers
+the owner took from the coordinator; and, of the apps' files, the group chats (the groups themselves stay, unseen until the newer version is back). In the message log, which is too large to copy, a new chat's first message that
 its agent never got is marked as not sent: the version before would keep it waiting for ever. A chat that has no other trace of such a message is marked, so that the version
 before says there that it may not have arrived. A new field gets its rule here: only what it means tells whether it
 goes alone or with what holds it. What fails is named and the rest is done. It says which of the owner's chats, of a person's only how many, never what was
@@ -76,6 +76,18 @@ def chats_files():
     """The chats files of this machine."""
     folders = [*(worker / "notifications" for worker in workers()), COORDINATOR / "plugins/vendetta/notifications"]
     return sorted(path for folder in folders for path in folder.glob("messaging-*.json"))
+
+
+def app_files():
+    """What the apps of this machine keep of their chats."""
+    folders = [*(worker / "notifications" for worker in workers()), COORDINATOR / "plugins/vendetta/notifications"]
+    return [path for folder in folders if (path := folder / "app-topics.json").exists()]
+
+
+def group_chats(value):
+    """The chats of an app that are groups."""
+    topics = value.get("topics")
+    return [name for name, topic in topics.items() if isinstance(topic, dict) and "group_chat" in topic] if isinstance(topics, dict) else []
 
 
 def counted(names):
@@ -207,6 +219,20 @@ def repair_chats(path, stamp):
     replace(path, new, path)
 
 
+def repair_app(path, stamp):
+    value, _ = read(path)
+    if not value or not (groups := group_chats(value)) and "groups_shown" not in value:
+        return
+    print(f"from {short(path)} it takes out {len(groups)} group chats, which the version before doesn't know")
+    keep(path, stamp)
+    for name in groups:
+        del value["topics"][name]
+    value.pop("groups_shown", None)
+    if "saved_ms" in value:  # one much older than its file is taken for an old copy, which lacks the last sends
+        value["saved_ms"] = int(time.time() * 1000)
+    replace(path, written(value), path)
+
+
 def end_first(log):
     """Marks the first messages of new chats that wait in LOG as not sent, as the worker does; says how many."""
     if not log.exists():
@@ -230,7 +256,7 @@ def end_first(log):
 def repair():
     """Each file by itself, the coordinator's list first, without which it does not start; whether all went well."""
     stamp, well = time.strftime("%Y%m%d-%H%M%S"), True
-    for one, path in [(repair_workers, COORDINATOR / "workers.json"), *((repair_chats, path) for path in chats_files())]:
+    for one, path in [(repair_workers, COORDINATOR / "workers.json"), *((repair_chats, path) for path in chats_files()), *((repair_app, path) for path in app_files())]:
         try:
             one(path, stamp)
         except Exception as error:
@@ -353,6 +379,12 @@ def look():
     elif agents:
         print(f"first take agents out of [coordinator] in {short(CONFIG)}: the version before refuses it, and lets agents start on this computer unless a [[placement]] rule denies it")
     free = free and agents is False
+    features = features_table()
+    if features is None:
+        print(f"NOT KNOWN whether {short(CONFIG)} has [features], which the version before refuses: this Python reads no TOML")
+    elif features:
+        print(f"first take [features] out of {short(CONFIG)}, which the version before refuses whole")
+    free = free and features is False
     for path in chats_files():
         try:
             value, _ = read(path)
@@ -362,6 +394,9 @@ def look():
         except Exception as error:
             print(f"NOT KNOWN whether messages are on their way: {short(path)}: {why(error)}")
             free = False
+    for path in app_files():
+        if groups := group_chats(read(path)[0] or {}):
+            print(f"going back hides {len(groups)} group chats until this version is back, from {short(path)}")
     if removed := removed_workers()[1]:
         print(f"going back shows the chats of a removed computer again: {', '.join(str(former.get('name')) for former in removed)}")
     print("going back is free" if free else "going back is NOT free: see to the above, and look again")
@@ -500,6 +535,17 @@ def agents_setting():
         return None
     coordinator = tomllib.loads(CONFIG.read_text()).get("coordinator")
     return isinstance(coordinator, dict) and "agents" in coordinator
+
+
+def features_table():
+    """Whether coordinator.toml has [features], which the version before refuses; None when this Python reads no TOML."""
+    if not CONFIG.exists():
+        return False
+    try:
+        import tomllib  # not in macOS's Python
+    except ImportError:
+        return None
+    return "features" in tomllib.loads(CONFIG.read_text())
 
 
 def launch_settings():
