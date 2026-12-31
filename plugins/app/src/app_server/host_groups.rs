@@ -230,7 +230,7 @@ fn row(group: &PersonGroup, row: PersonRow) -> rpc::LogRow {
         key: row.n,
         n: Some(row.n),
         rev: row.n,
-        source: row.client_id.map(|id| format!("send:{id}")),
+        request: row.client_id,
         kind: match row.kind {
             PersonRowKind::Message => "message",
             PersonRowKind::Reply => "reply",
