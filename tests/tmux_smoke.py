@@ -253,8 +253,10 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             key("Tab")
             selected_hint("6")  # Project navigation never opens, in either mode.
             if hint_target is None:
-                tmux("new-window", "-d", "-t", "chooser-home:", "-n", "hint-one", "sleep 300")
-                hint_target = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "hint-two", "sleep 300")
+                # Each at an index of its own: an earlier chooser's window may close between the two, and
+                # the second would take its place, before the first.
+                tmux("new-window", "-d", "-t", "chooser-home:20", "-n", "hint-one", "sleep 300")
+                hint_target = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "chooser-home:21", "-n", "hint-two", "sleep 300")
             key("1")
             if confirm_jumps is not False:
                 selected_hint("1")

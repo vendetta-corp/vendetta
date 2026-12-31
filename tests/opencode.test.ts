@@ -51,7 +51,8 @@ async function terminal(dir: string, state: State, names: string[] = [], env: Re
     show: (next: State) => send({ state: next }),
     stop: async () => { child.send({ stop: true }); expect(await child.exited).toBe(0); },
     /** One request on its private channel, as the worker makes it. */
-    ask: (op: string, request: object = {}, as?: Partial<Identity>) => new Promise<Reply>((done, failed) => {
+    ask: async (op: string, request: object = {}, as?: Partial<Identity>) => {
+      const answer = await new Promise<Reply>((done, failed) => {
       const { provider, pid, process_start, session_id } = signal();
       const socket = createConnection(join(dir, "vendetta/interactive", `opencode-${pid}-${process_start}.sock`));
       let response = "";
@@ -64,7 +65,11 @@ async function terminal(dir: string, state: State, names: string[] = [], env: Re
       });
       socket.on("error", failed);
       socket.on("end", () => { if (!response.includes("\n")) failed(new Error("Incomplete RPC response")); });
-    }),
+      });
+      // What it called comes by another way than its answer: by now it is in `calls`.
+      await send({});
+      return answer;
+    },
   };
 }
 

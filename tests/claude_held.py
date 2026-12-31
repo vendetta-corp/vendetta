@@ -244,8 +244,15 @@ def main():
             receipts = {}
 
             def send(text):
-                start = time.monotonic()
-                receipt = control.call('send_message', {'id': claude()['id'], 'text': text})
+                # Refused, with nothing typed, while the bridge settles after a turn: a chat sends again too.
+                deadline = time.monotonic() + 10
+                while True:
+                    start = time.monotonic()
+                    receipt = control.call('send_message', {'id': claude()['id'], 'text': text})
+                    if receipt.get('reason') != 'native_inspection' or receipt.get('submitted') is not False \
+                            or start > deadline:
+                        break
+                    time.sleep(0.05)
                 assert receipt.get('submitted') is True, receipt
                 assert receipt.get('prompt') and receipt.get('delivery') in ('waiting', 'read'), receipt
                 receipts[text] = receipt

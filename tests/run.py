@@ -211,10 +211,17 @@ def matches(entry, path):
 
 def hub_checks(path, config):
     """The checks [hubs] limits a change to `path` to, or None."""
-    for glob, runs in config.get('hubs', {}).items():
-        if pattern(glob).match(path):
-            return runs
-    return None
+    hubs = config.get('hubs', {})
+    glob = most_exact((glob for glob in hubs if pattern(glob).match(path)), path)
+    return glob and hubs[glob]
+
+
+def most_exact(globs, path):
+    """The one of `globs`, all matching `path`, that names it most exactly: the file itself, else the
+    longest, so a file's before its module's. Of `{a,b}` the longer counts. None of none."""
+    def exact(glob):
+        return glob == path, len(re.sub(r'\{([^}]*)\}', lambda either: max(either[1].split(','), key=len), glob))
+    return max(globs, key=exact, default=None)
 
 
 def select(paths, config):
@@ -671,10 +678,14 @@ def summary(timings):
         print(f'  {timing["seconds"]:7.1f}s  {timing["command"]}{mark}')
 
 
-def matches_none(glob, listing):
-    """Whether `glob` matches none of the files in `listing`, one path per line."""
+def matching(glob, listing):
+    """The files in `listing`, one path per line, that `glob` matches."""
     source = pattern(glob).pattern.removesuffix(r'\Z')
-    return re.search(f'(?m)^(?:{source})$', listing) is None
+    return (found[0] for found in re.finditer(f'(?m)^(?:{source})$', listing))
+
+
+def matches_none(glob, listing):
+    return next(matching(glob, listing), None) is None
 
 
 def check(config):
@@ -722,12 +733,19 @@ def check(config):
             if not (ROOT / name).exists():
                 problems.append(f'{entry["run"]}: {name} does not exist')
     runs = {entry['run'] for entry in config['test']}
+    hubs = {}
+    for glob in config.get('hubs', {}):
+        for path in matching(glob, listing):
+            hubs.setdefault(path, []).append(glob)
+    reached = {most_exact(globs, path) for path, globs in hubs.items()}
     for glob, named in config.get('hubs', {}).items():
         if len(named) > 5:
             problems.append(f'[hubs] {glob} names more than five checks')
         problems += [f'[hubs] {glob}: {name} names no entry' for name in named if name not in runs]
         if matches_none(glob, listing):
             problems.append(f'[hubs] {glob} matches no file')
+        elif glob not in reached:
+            problems.append(f'[hubs] {glob}: a more exact entry names each of its files')
     for name in config.get('quarantine', {}):
         if name not in runs and not (name.endswith('.spec.ts') and (ROOT / name).exists()):
             problems.append(f'[quarantine] {name} names no entry or web e2e spec')

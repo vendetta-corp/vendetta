@@ -154,8 +154,13 @@ def main():
             waiting = subprocess.Popen(command(b, 'app'), cwd=b, env=env, stdout=subprocess.DEVNULL,
                                        stderr=subprocess.PIPE, text=True)
             deadline = time.monotonic() + 30
-            while not any(os.path.realpath(f'/proc/{waiting.pid}/fd/{fd}') == str(lock)
-                          for fd in os.listdir(f'/proc/{waiting.pid}/fd')):
+
+            def opened(fd):
+                try:
+                    return os.readlink(f'/proc/{waiting.pid}/fd/{fd}')
+                except FileNotFoundError:  # It closed since it was listed.
+                    return None
+            while not any(opened(fd) == str(lock) for fd in os.listdir(f'/proc/{waiting.pid}/fd')):
                 assert waiting.poll() is None and time.monotonic() < deadline, 'never waited'
                 time.sleep(0.02)
             compile(a, 'app', VENDETTA_CRATE_CACHE_WAIT='0')
