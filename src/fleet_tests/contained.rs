@@ -246,6 +246,20 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
         ("group_ask_again", json!({"group": "x"})),
         ("group_cancel_ask", json!({"group": "x"})),
         ("group_delete", json!({"group": "x"})),
+        // A group of its own, as a worker that joined brings it.
+        (
+            "group_bring",
+            json!({"worker": lab.id, "group": "7c1f09ab52e6d344", "title": "x", "created_ms": 1,
+                   "rows": [{"n": 1, "source": "send:one", "kind": "message", "at_ms": 1,
+                             "text": "x", "data": "{\"from\":0}"}]}),
+        ),
+        (
+            "group_hand_over",
+            json!({"worker": lab.id, "group": "7c1f09ab52e6d344",
+                   "file": {"version": 1, "id": "7c1f09ab52e6d344", "place": {"kind": "own"},
+                            "title": "x", "created_ms": 1, "taken": 1, "agent_asks": 0,
+                            "members": [], "asks": [], "turns": []}}),
+        ),
         (
             "home_move",
             json!({"chat": key(&a.id, "agent"), "to": lab.id, "term": 1}),
