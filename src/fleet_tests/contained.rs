@@ -224,6 +224,20 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
             "group_add",
             json!({"group": "x", "agent": key(&lab.id, "own")}),
         ),
+        ("group_add_person", json!({"group": "x", "person": "ana"})),
+        (
+            "group_for_person",
+            json!({"person": {"name": "ana", "created_ms": 1}, "method": "person_groups", "params": {}}),
+        ),
+        ("group_people", json!({"people": [], "as_of_ms": 1})),
+        (
+            "group_bring",
+            json!({"worker": a.id, "group": "x", "title": "x", "created_ms": 1, "rows": []}),
+        ),
+        (
+            "group_hand_over",
+            json!({"worker": a.id, "group": "x", "file": {}}),
+        ),
         ("group_remove", json!({"group": "x", "no": 1})),
         ("group_rename", json!({"group": "x", "name": "y"})),
         ("group_attach", json!({"group": "x"})),
