@@ -514,6 +514,104 @@ fn a_turn_whose_prompt_is_not_read_yet_is_no_groups() {
     is_alerted();
 }
 
+/// The log may be any time behind a turn that ended: whose it was is in its transcript.
+#[test]
+fn whose_a_turn_was_waits_for_no_log() {
+    vendetta_layers_testing::serve();
+    let desk = Desk::new("turn-behind");
+    let _entered = desk.instance.enter();
+    // A wait for the log would be over at once.
+    for limit in ["QUIET", "LISTING"] {
+        let limit = format!("VENDETTA_TEST_GROUP_{limit}_READS_MS");
+        desk.instance.set_var(&limit, "0");
+    }
+    let transcript = desk.listed();
+    let key = logged_key("fixture", "listed");
+    let mut keeper = anew();
+    inbox::opened(&keeper.log);
+    Desk::until_idle(&mut keeper);
+    group_members::update(|groups| {
+        groups.join(Membership {
+            group: "g".into(),
+            no: 1,
+            keeper: None,
+            place: Place::Own {},
+            conversation: key.clone(),
+            process: "p".into(),
+            stopped: None,
+        })
+    })
+    .unwrap();
+    let now = chrono::Utc::now().timestamp_millis();
+    let says = |id: &str, role: &str, text: &str, at_ms: i64| {
+        let at = chrono::DateTime::from_timestamp_millis(now + at_ms).unwrap();
+        let record = json!({"type": "message", "id": id, "timestamp": at.to_rfc3339(),
+            "message": {"role": role, "content": [{"type": "text", "text": text}],
+                "stopReason": "stop"}});
+        let mut file = fs::File::options().append(true).open(&transcript).unwrap();
+        writeln!(file, "{record}").unwrap();
+    };
+    // The alert, the listing that shows the turn over first, and the reply as the apps read it.
+    let quiet = |reply: &str, at_ms: i64| {
+        let ended_ms = now + at_ms;
+        let mut listed = [json!({
+            "conversation_key": key, "state": "idle", "updated_ms": ended_ms,
+        })];
+        turns::mark_quiet(&mut listed);
+        let reply = vendetta_protocol::relayed::Record {
+            ts_ms: ended_ms,
+            key: 0,
+            source: Some(format!("{reply}/0")),
+        };
+        let told = turns::are_replies_quiet(&key, &[Some(reply)]);
+        [
+            turns::was_quiet(&key, ended_ms),
+            listed[0]["quiet"] == true,
+            told[0] == Some(true),
+        ]
+    };
+    let gives = |turn: &str| {
+        let member = ("fixture".to_owned(), "listed".to_owned());
+        inbox::accept(&member, turn, &prompt(turn), &of("g", 1)).unwrap();
+        assert!(inbox::find(turn).unwrap().unwrap().hands_on().unwrap());
+    };
+
+    let is_read = || is_read(&("fixture".into(), "listed".into()));
+    let reads = |keeper: &mut Keeper| {
+        said("fixture", "listed");
+        let read = (0..20).any(|_| {
+            keeper.step().unwrap();
+            is_read()
+        });
+        assert!(read);
+    };
+
+    // The group's turn, of which the log has nothing, then its prompt, then all.
+    gives(TURN);
+    says("3", "user", &prompt(TURN), 10);
+    says("4", "assistant", "its", 20);
+    assert!(!is_read());
+    assert_eq!(quiet("4", 20), [true; 3]);
+    reads(&mut keeper);
+    assert_eq!(quiet("4", 20), [true; 3]);
+    says("5", "assistant", "its again", 30);
+    assert_eq!(quiet("5", 30), [true; 3]);
+
+    // The owner's next, as far behind: all the log has is the group's.
+    says("6", "user", "words", 40);
+    says("7", "assistant", "the owner's", 50);
+    assert!(turns::is_quiet(&key, now + 50), "the log says so");
+    assert_eq!(quiet("7", 50), [false; 3]);
+    assert_eq!(quiet("5", 30), [true; 3], "the one before stays so");
+    // A line that is still being written may be the owner's.
+    let whole = fs::read(&transcript).unwrap();
+    fs::write(&transcript, [&whole[..], b"{\"type\""].concat()).unwrap();
+    assert_eq!(quiet("5", 30), [false; 3]);
+    fs::write(&transcript, whole).unwrap();
+    reads(&mut keeper);
+    assert_eq!(quiet("7", 50), [false; 3]);
+}
+
 #[test]
 fn a_prompt_that_its_harness_holds_is_not_what_runs() {
     let chat = Chat::new("turn-held");
