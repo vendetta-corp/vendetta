@@ -155,6 +155,7 @@ pub(crate) enum Listed {
     },
 }
 
+#[cfg(test)]
 impl Listed {
     /// All of the owner's.
     pub(crate) fn owners(groups: Vec<GroupChat>) -> Self {
