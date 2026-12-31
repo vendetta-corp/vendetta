@@ -9,14 +9,17 @@ use super::{
     inbox::{self, Kept, kept_in, log},
 };
 use crate::agents::{
-    group_members::{self, Membership},
-    relay,
+    group_members::{self, Groups, Membership},
+    harness_link, relay,
 };
 use serde_json::Value;
 use std::{
     collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
+use vendetta_harness::wire::{LogRead, LogRecord, LogSaid, row_source};
 use vendetta_message_log::{Error, Kind, Log, Row, Source, State};
 use vendetta_protocol::{
     group_prompt, logged_identity, logged_key,
@@ -188,8 +191,12 @@ fn went(row: &Row) -> bool {
 }
 
 fn goes_on(row: &Row) -> bool {
-    let limit = Own::UsageLimit.origin();
-    was_moved(row) || prompt_lines::read(&row.text).is_some_and(|origin| origin == limit)
+    says_go_on(&row.text)
+}
+
+fn says_go_on(text: &str) -> bool {
+    let own = [Own::UsageLimit.origin(), Own::Moved.origin()];
+    prompt_lines::read(text).is_some_and(|origin| own.contains(&origin))
 }
 
 /// Whether it says that the chat came to another computer. The answer is that it is there, and no
@@ -296,7 +303,10 @@ pub fn mark_quiet(agents: &mut [Value]) {
             && let Some(key) = agent["conversation_key"].as_str()
             && match runs {
                 true => runs_quiet(key, updated_ms),
-                false => ended_quiet(key, updated_ms, left(LISTING_READS, updated_ms)),
+                false => {
+                    let left = left(LISTING_READS, updated_ms);
+                    ended_quiet(key, updated_ms, LISTING_READS, left)
+                }
             }
         {
             agent["quiet"] = true.into();
@@ -342,31 +352,130 @@ pub fn is_quiet(conversation: &str, updated_ms: i64) -> bool {
 
 /// The prompt of the turn that [`is_quiet`].
 fn groups_prompt(conversation: &str, until: Until) -> Option<Row> {
-    let groups = group_members::checked().ok()?;
-    let its = |member: &&Membership| member.conversation == conversation;
-    let mut its = groups.members.iter().filter(its).peekable();
-    its.peek()?;
+    let groups = members_of(conversation)?;
     let row = last_until(conversation, until).ok()??.row;
-    let is_its = match of_group(&row)? {
-        Some(of) => its.any(|member| member.group == of.group && member.no == of.no),
-        None => true,
-    };
-    is_its.then_some(row)
+    is_its(&groups, conversation, of_group(&row)?).then_some(row)
 }
 
-/// As [`is_quiet`], of a turn that has just ended, once the log has read it: what the owner typed in
-/// its terminal, or an app sent into its sandbox, may not be there before. Where that takes too long
-/// it is not.
+/// The groups, where the agent in `conversation` is a member of one.
+fn members_of(conversation: &str) -> Option<Arc<Groups>> {
+    let groups = group_members::checked().ok()?;
+    let is_member = |member: &Membership| member.conversation == conversation;
+    groups.members.iter().any(is_member).then_some(groups)
+}
+
+/// Whether the agent in `conversation` is the member `of`, as far as that is known.
+fn is_its(groups: &Groups, conversation: &str, of: Option<inbox::GroupTurn>) -> bool {
+    of.is_none_or(|of| {
+        let is = |member: &Membership| {
+            member.conversation == conversation && member.group == of.group && member.no == of.no
+        };
+        groups.members.iter().any(is)
+    })
+}
+
+/// What a conversation's transcript says past what the log has read of it, as its harness reads it.
+/// Whose a turn is then waits for no log, however far behind that is.
+struct Unread(Vec<LogRecord>);
+
+impl Unread {
+    /// None where nothing is unread, where it can't be told within `limit`, and for a sandbox, whose
+    /// transcript is not here.
+    fn of(conversation: &str, limit: Duration) -> Option<Self> {
+        let (harness, session) = logged_identity(conversation)?;
+        if vendetta_protocol::sandbox_identity(conversation).is_some() || is_read(conversation) {
+            return None;
+        }
+        let log = log().ok()?;
+        let mut files = lock(&log).session_files(harness, session).ok()?;
+        let key: Key = (harness.to_owned(), session.to_owned());
+        let known = super::ENDS.lock().unwrap().get(&key).cloned();
+        let known = known.map(|(path, _)| path.to_string_lossy().into_owned());
+        if files.len() > 1 {
+            files.retain(|(path, _)| Some(path) == known.as_ref());
+        }
+        // One the log has nothing of is found by its harness.
+        let (hint, to) = files.pop().unzip();
+        let (hint, to) = (hint.or(known).map(PathBuf::from), to.unwrap_or_default());
+        let size = |path: &Path| std::fs::metadata(path).ok().map(|file| file.len());
+        let before = hint.as_deref().and_then(size);
+        let read = LogRead {
+            session: super::session(&key, hint.as_deref()),
+            offset: to.offset.cast_unsigned(),
+            mark: to.mark.cast_unsigned(),
+        };
+        let harness = key.0;
+        // An alert's thread may call no harness itself.
+        let part = harness_link::within(limit, move || {
+            harness_link::link(&harness)?.get().log_part(&read)
+        });
+        let part = part?.ok()??;
+        // A line still being written may be the owner's.
+        let is_whole = !part.more && part.to >= before.or_else(|| size(&part.path))?;
+        is_whole.then_some(Self(part.records))
+    }
+
+    /// As [`is_quiet`], of what was said by `until`. None where that can't be told.
+    fn is_quiet(&self, conversation: &str, until: Until) -> Option<bool> {
+        let place = |reply: &Record| {
+            let is = |record: &LogRecord| {
+                let source = row_source(&record.source, record.part);
+                reply.source.as_ref() == Some(&source)
+            };
+            self.0.iter().position(is)
+        };
+        let is_by = |(at, record): (usize, &LogRecord)| match until {
+            Until::Ms(until_ms) => record.ts_ms <= until_ms,
+            Until::Reply(reply) => {
+                place(reply).map_or(record.ts_ms <= reply.ts_ms, |place| at < place)
+            }
+        };
+        let mut last = None;
+        for (at, record) in self.0.iter().enumerate() {
+            match &record.said {
+                LogSaid::Prompt { .. } if !is_by((at, record)) => {}
+                // It may be a turn of its own, or taken in the middle of one.
+                LogSaid::Prompt { command: true, .. } => return None,
+                LogSaid::Prompt { text, .. } if !says_go_on(text) => last = Some(text),
+                _ => {}
+            }
+        }
+        let groups = members_of(conversation)?;
+        let of = match last {
+            Some(text) => match turn_in(text) {
+                Some(turn) => {
+                    let log = log().ok()?;
+                    let row = lock(&log).sent(turn).ok()?;
+                    row.and_then(|row| kept_in(row.data.as_deref()))
+                        .and_then(|kept: Kept| kept.group)
+                }
+                None => return Some(false),
+            },
+            // Nobody said anything in it: the log has what was said last.
+            None => match last_among(conversation, until, false).ok()? {
+                Some(last) => match of_group(&last.row) {
+                    Some(of) => of,
+                    None => return Some(false),
+                },
+                None => return Some(false),
+            },
+        };
+        Some(is_its(&groups, conversation, of))
+    }
+}
+
+/// As [`is_quiet`], of a turn that has just ended, by its transcript to the end: what the owner typed
+/// in its terminal, or an app sent into its sandbox, may not be in the log yet. Where that can't be
+/// told it is not.
 pub fn was_quiet(conversation: &str, updated_ms: i64) -> bool {
     let limit = vendetta_protocol::timer("GROUP_QUIET_READS", QUIET_READS);
-    ended_quiet(conversation, updated_ms, limit)
+    ended_quiet(conversation, updated_ms, QUIET_READS, limit)
 }
 
 /// Whether each reply that a member of a group gave is quiet, whatever its agent does by now; none
 /// of an agent that is no member. The log is waited for once.
 pub fn are_replies_quiet(conversation: &str, replies: &[Option<Record>]) -> Vec<Option<bool>> {
-    let is_its = |member: &Membership| member.conversation == conversation;
-    if !group_members::checked().is_ok_and(|groups| groups.members.iter().any(is_its)) {
+    if members_of(conversation).is_none() {
         return vec![None; replies.len()];
     }
     let newest = replies.iter().flatten().map(|reply| reply.ts_ms).max();
@@ -374,46 +483,51 @@ pub fn are_replies_quiet(conversation: &str, replies: &[Option<Record>]) -> Vec<
         let limit = vendetta_protocol::timer("GROUP_LISTING_READS", LISTING_READS);
         is_read_until(conversation, newest.unwrap_or_default(), limit)
     });
+    let unread = std::cell::LazyCell::new(|| Unread::of(conversation, LISTING_READS));
     let its_quiet = |reply: &Record| {
         relay::quiet(conversation, chrono::Utc::now().timestamp_millis())
             && !relay::marked_after(conversation, reply.ts_ms)
-            || answers_group(conversation, reply) && *is_read && answers_group(conversation, reply)
+            || answers_group(conversation, reply)
+                && match unread.as_ref() {
+                    Some(unread) => unread.is_quiet(conversation, Until::Reply(reply)),
+                    None => None,
+                }
+                .unwrap_or_else(|| *is_read && answers_group(conversation, reply))
     };
     let replies = replies.iter();
     replies.map(|reply| reply.as_ref().map(its_quiet)).collect()
 }
 
-/// Whether what `reply` answers is a group's prompt. By its place in the log where that has it: a
-/// message that its harness held came before it by its time, and is answered after it.
+/// Whether what `reply` answers is a group's prompt.
 fn answers_group(conversation: &str, reply: &Record) -> bool {
-    let until = match place(conversation, reply) {
-        Ok(Some(n)) => Until::Place(n),
-        _ => Until::Ms(reply.ts_ms),
-    };
-    groups_prompt(conversation, until).is_some()
+    groups_prompt(conversation, Until::Reply(reply)).is_some()
 }
 
-fn place(conversation: &str, reply: &Record) -> Result<Option<i64>, Error> {
+/// The place of `reply` in `chat`, where the log has it.
+fn place(log: &Log, chat: &str, reply: &Record) -> Result<Option<i64>, Error> {
     let source = reply.source.as_deref().and_then(|of| of.rsplit_once('/'));
     let source = source.and_then(|(id, part)| {
         let (id, part) = (id.to_owned(), part.parse().ok()?);
         Some(Source { id, part })
     });
-    let (Some(source), Some((harness, session))) = (source, logged_identity(conversation)) else {
+    let Some(source) = source else {
         return Ok(None);
     };
-    let log = log()?;
-    let log = lock(&log);
-    let Some(chat) = log.chat_of(harness, session)? else {
-        return Ok(None);
-    };
-    Ok(log.find(&chat.id, &source)?.and_then(|row| row.n))
+    Ok(log.find(chat, &source)?.and_then(|row| row.n))
 }
 
-fn ended_quiet(conversation: &str, updated_ms: i64, limit: Duration) -> bool {
-    is_quiet(conversation, updated_ms)
-        && is_read_until(conversation, updated_ms, limit)
-        && is_quiet(conversation, updated_ms)
+/// Whether the turn that ended at `updated_ms` was a group's: by what the log lacks of it, which its
+/// harness has `reads` to read, else by the log once that has read it, which it waits `limit` for.
+fn ended_quiet(conversation: &str, updated_ms: i64, reads: Duration, limit: Duration) -> bool {
+    if !is_quiet(conversation, updated_ms) {
+        return false;
+    }
+    let unread = Unread::of(conversation, reads);
+    unread
+        .and_then(|unread| unread.is_quiet(conversation, Until::Ms(updated_ms)))
+        .unwrap_or_else(|| {
+            is_read_until(conversation, updated_ms, limit) && is_quiet(conversation, updated_ms)
+        })
 }
 
 /// What was said last.
@@ -424,21 +538,26 @@ pub struct Last {
     pub id: Option<String>,
 }
 
-/// Up to where the messages of a chat are looked at: a time, or before a place in its transcript.
+/// Up to where the messages of a chat are looked at: a time, or a reply. That is by its place, where
+/// it has one: a message that its harness held came before it by its time, and is answered after it.
 #[derive(Clone, Copy)]
-enum Until {
+enum Until<'a> {
     Ms(i64),
-    Place(i64),
+    Reply(&'a Record),
 }
 
 /// The last message the agent in `conversation` was given by `until`. One without a place in the
 /// transcript counts only while the log has not read all of that: its harness may hold it until the
 /// turn that runs is over.
 fn last_until(conversation: &str, until: Until) -> Result<Option<Last>, Error> {
+    last_among(conversation, until, !is_read(conversation))
+}
+
+/// As [`last_until`]: with `unplaced`, among those without a place too.
+fn last_among(conversation: &str, until: Until, unplaced: bool) -> Result<Option<Last>, Error> {
     let Some((harness, session)) = logged_identity(conversation) else {
         return Ok(None);
     };
-    let is_read = is_read(conversation);
     let log = log()?;
     let log = lock(&log);
     let Some(chat) = log.chat_of(harness, session)? else {
@@ -449,7 +568,11 @@ fn last_until(conversation: &str, until: Until) -> Result<Option<Last>, Error> {
         kept.and_then(|kept| kept.given_ms).unwrap_or(row.at_ms)
     };
     let mut rows = log.last_messages(&chat.id, LAST)?;
-    if !is_read && matches!(until, Until::Ms(_)) {
+    let place = match until {
+        Until::Ms(_) => None,
+        Until::Reply(reply) => place(&log, &chat.id, reply)?,
+    };
+    if unplaced && place.is_none() {
         let mut given = log.open_messages(&chat.id)?;
         given.retain(|row| row.n.is_none() && row.state == Some(State::Given));
         for row in given {
@@ -457,9 +580,13 @@ fn last_until(conversation: &str, until: Until) -> Result<Option<Last>, Error> {
             rows.insert(before.unwrap_or(rows.len()), row);
         }
     }
-    let is_by = |row: &Row| match until {
-        Until::Ms(until_ms) => at(row) <= until_ms,
-        Until::Place(place) => row.n.is_some_and(|n| n < place),
+    let until_ms = match until {
+        Until::Ms(until_ms) => until_ms,
+        Until::Reply(reply) => reply.ts_ms,
+    };
+    let is_by = |row: &Row| match place {
+        Some(place) => row.n.is_some_and(|n| n < place),
+        None => at(row) <= until_ms,
     };
     rows.retain(|row| !row.erased && went(row) && is_by(row));
     let is_command = |row: &Row| {
@@ -521,14 +648,14 @@ pub fn last(conversation: &str, turn: &str) -> Result<Option<Last>, Error> {
     reason = "a prompt known by its words alone is one too"
 )]
 fn of_group(row: &Row) -> Option<Option<inbox::GroupTurn>> {
-    let turn = row
-        .text
-        .trim()
-        .lines()
-        .next()
-        .and_then(group_prompt::turn_of)?;
-    let whole = group_prompt::is_whole(turn, &row.text);
-    whole.then(|| kept_in(row.data.as_deref()).and_then(|kept: Kept| kept.group))
+    turn_in(&row.text)?;
+    Some(kept_in(row.data.as_deref()).and_then(|kept: Kept| kept.group))
+}
+
+/// The turn that `text` is the prompt of, where it is nothing more.
+fn turn_in(text: &str) -> Option<&str> {
+    let turn = text.trim().lines().next().and_then(group_prompt::turn_of)?;
+    group_prompt::is_whole(turn, text).then_some(turn)
 }
 
 /// Whether the log has what the conversation's transcript said when that came here, or when the log
