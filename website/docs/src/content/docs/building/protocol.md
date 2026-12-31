@@ -1709,6 +1709,7 @@ read by:
 | `Vendetta command feed:` | `worker`, `Command feed` |
 | `Vendetta moved this chat:` | `worker`, `Moved chat`: the first message on the computer a chat moved to |
 | `Vendetta usage limit:` | `worker`, `Usage limit reset` |
+| `Vendetta group:` | `worker`, `Group`: a turn of a [group chat](#group-members) the agent is a member of |
 | `[vendetta-schedule ID]` | `schedule`, its id ([Plugin schedules](#plugin-schedules)) |
 
 In a shared conversation it is the first after the sender line.
