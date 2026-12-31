@@ -1,14 +1,12 @@
 # Terminals and keys
 
-Terminals (`crates/terminal`, `terminals::terminal`, `crates/tmux`,
-`plugins/terminal-tmux`, `plugins/terminal-kitty`), global keys (`plugins/shortcuts`,
-`src/chooser/shortcut.rs`), and tmux tab labels. Setups: `docs/terminals.md`; the wire
-protocol, which changes with `rpc.rs`: `docs/terminal-protocol.md`.
+Terminals (`crates/terminal`, `terminals::terminal`, `crates/tmux`, `plugins/terminal-*`), global
+keys (`plugins/shortcuts`, `src/chooser/shortcut.rs`), and tmux tab labels. Setups:
+`docs/terminals.md`; the wire protocol, which changes with `rpc.rs`: `docs/terminal-protocol.md`.
 
 ## Where things live
 
 - OSC 7501's programs become agents in `agents::programs`.
-- Kitty's in-terminal side: `plugins/terminal-kitty/src/kitten.py`.
 - Desktop keys on macOS: the app's `Shortcuts.swift`, protocol `ShortcutsProtocol.swift`.
 - `plugins/shortcuts` also serves the `desktop` service (`focus_window`, `focused_window`):
   no other process moves desktop focus.

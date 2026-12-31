@@ -11,8 +11,8 @@ The Master and Chats, their headers, and a new agent from either: [chats.md](cha
 - Opened from an agent's pane, select that agent's row, unfolding its project.
 - Ctrl+K ranks as the web does, through the kit: with nothing typed, the ones visited on this device last first (`switcher_visits` in `chooser.json`: the agent opened from and the one navigated to; a project only when chosen itself or a pane without an agent), the one shown now second, then by activity; with a query, names holding it first, most recently used first.
 - Every sandbox project from `list_sandboxes` is a project row (with or without agents) in both views and search, with its badge and state when not running. Enter on one with no host pane opens New agent in it.
-- Project headers are records ([projects.md](projects.md)): a pane is listed under its agent's record, else the record whose checkout here holds its folder, else its session's name. All of a project's rows sit beneath it, whatever checkout or worktree they run in, no row per checkout. The header opens the session named like the project, else the one it shows from. The wire's agent and history entries lack `project_id` and `checkout`: read them from `list_projects` (beside `list_agents`, kept in the snapshot; `Teams::read_projects`).
-- **Y** on a record's header edits name, colour, and default place via `project_set`, sending only what changed. **R** and **x** on a header act on the session it opens.
+- Project headers are records ([projects.md](projects.md)): a pane is listed under its agent's record, else the record whose checkout here holds its folder, else its session's name. All of a project's rows sit beneath it, whatever checkout or worktree they run in, no row per checkout. The header opens the session named like the project, else the one it shows from. `project_id` and `checkout` come from `list_projects` (`Teams::read_projects`).
+- **Y** on a record's header edits it, sending only what changed. **R** and **x** on a header act on the session it opens.
 
 ### New agent: Place, Login, Folder
 
@@ -28,4 +28,4 @@ The Master and Chats, their headers, and a new agent from either: [chats.md](cha
 
 ## Validation
 
-tmux fixtures give each project its own `git init` folder and start other sessions outside every repository, or they would join this checkout's record. `tests/tmux_jump.py` covers the snapshot (`VENDETTA_TEST_CHOOSER_READ_MS` holds back the first read), the selected row, and Ctrl+K. `VENDETTA_TEST_CHOOSER_AGENTS_MS` holds back each agents listing, as a loaded host answers (`tests/tmux_teams.py`).
+tmux fixtures give each project its own `git init` folder and start other sessions outside every repository, or they would join this checkout's record. `VENDETTA_TEST_CHOOSER_READ_MS` holds back the first read, `VENDETTA_TEST_CHOOSER_AGENTS_MS` each agents listing.

@@ -6,8 +6,7 @@
 
 - `apps/tui/src/server.rs`: the worker's control socket. The chooser uses only wire types (`vendetta-protocol`, `vendetta-schedule`, `vendetta-app-wire`) and shared crates, never the worker's modules: what it needs is a worker method.
 - Wording and order the apps also show (search folding, task order and labels, run labels, cron in words) live in `crates/kit`.
-- `[tui]` (`apps/tui/src/config.rs`) is the chooser's alone; the worker ignores it.
-- `apps/tui/src/plugin_page/` draws any [plugin page](plugin-ui.md); nothing one plugin's goes there.
+- `apps/tui/src/plugin_page/`: nothing one plugin's goes there.
 - The Master key where a chooser shows reaches it as `focus_master` (announced by `chooser_shown`, `src/chooser/choosers.rs`), so its own binding decides.
 
 ## Behavior to preserve
@@ -25,7 +24,7 @@
 ### By state, peek, approve
 
 - `U` shows every live agent by group (`ui/states.rs`; the Master first, then the kit's sections from `list_state::by_state`: Needs you, Review, Working, Snoozed and Settled folded), drawn in place of the lists with the tree untouched; it never makes a group a project row. Snoozed, settled and git come from the Chats model by conversation key; with Chats not connected every agent lists as awake. The right column is `chat_row::right`.
-- Snooze and Settle live in the Chats Alt+. menu (`chat/chat_actions.rs`, `chat/snooze.rs`): the kit's `snooze::choices` and a typed time; the worker's app plugin keeps them. Alt+. on a By state row opens the same menu for its chat (`ChatView::open_menu_for`); the entries that need the open chat are dimmed there, so no digit moves.
+- Snooze and Settle live in the Chats Alt+. menu (`chat/snooze.rs`); the worker's app plugin keeps them. Alt+. on a By state row opens the same menu for its chat (`ChatView::open_menu_for`); the entries that need the open chat are dimmed there, so no digit moves.
 - A peek reads the open question or approval, persists none of it, and answers only a single pick or an allow or deny; approvals are allowed together only from a list the owner confirms.
 
 ### Hints and keys

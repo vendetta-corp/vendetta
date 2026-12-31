@@ -1,9 +1,7 @@
 # Plugin UI: the dashboard
 
-`plugins/dashboard/src/page.rs`: page `overview`, subpage `projects`, and
-`nav` `overview` (`home`, `badge` agents needing you). Subscribes to `agents`,
-`project_files`, `tasks`, `projects`, `pins`, `ui_calls`; reads `overview`, `teams`, `list_projects`,
-`pins` (>=300ms, 1m poll).
+`plugins/dashboard/src/page.rs`: page `overview`, subpage `projects`, and `nav` `overview` (`home`,
+`badge` agents needing you).
 
 - **Lanes**: split by `vendetta_protocol::overview::lanes` and sorted by
   `vendetta_protocol::overview::json_order_key` (newest reply first, tie-break activity).

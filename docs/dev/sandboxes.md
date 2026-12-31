@@ -5,7 +5,7 @@
 ## Provisioners
 
 - Only `people::sandboxes::provisioner` in the core names Docker or Podman. The contract is `crates/provision` (docs/plugins.md, "Writing a provisioner").
-- `plugins/provision-fake` (`runtime = "fake"`) is tests only: only the `test-hooks` features take it, and only the itest build enables them. Its header says what only a real runtime checks.
+- `plugins/provision-fake` (`runtime = "fake"`) is tests only: only the `test-hooks` features take it, and only the itest build enables them.
 - `provision-ssh` writes nothing to `~/.ssh`: it uses the owner's agent and known hosts, its master connection in the runtime folder, opened by `Ssh::open`, never by a client.
 
 ## Mounts and images
@@ -26,7 +26,7 @@
 
 ## Attached sandboxes
 
-A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sandboxes, through its provisioner. Here an attached sandbox serves no sockets, copies nothing in, skips ownership labels, and never reaps (the host renames `VENDETTA_ATTACH` to `VENDETTA_ATTACHED` inside so its reaper leaves ours alone). Proxies, sharing, project files, and `update-all` leave it out; the CLI refuses what only its host does.
+A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sandboxes, through its provisioner. Here an attached sandbox serves no sockets, copies nothing in, skips ownership labels, and never reaps . Proxies, sharing, project files, and `update-all` leave it out; the CLI refuses what only its host does.
 
 ## Updates
 
@@ -41,8 +41,7 @@ A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sa
 - A relink's backoff resets only once its events are subscribed: a reporter that says hello and dies still backs off.
 - Its chats' transcripts are copied out by `sandboxes/chats.rs` into `agents::message_log::sandboxes`, whose headers hold the rules: every byte is untrusted.
 - The log files a sandbox's conversation by its whole wrapped key (`logged_identity`), so an id made inside never names another's chat. Its rows are written once: only a call without an end still gets one.
-- Messages to a sandbox's Claude are rows of the host's log (`route/saved.rs`, `control::methods::conversation::inbox`): given over the link as `send_message`'s `given`, under the same id for each try. The Mod inside answers for an id it has; a Claude that ended can't, so such a message is settled by the copy of its transcript, whole or after a minute (`may have arrived`).
+- Messages to a sandbox's Claude are rows of the host's log (`route/saved.rs`), given over the link under the same id for each try. The Mod inside answers for an id it has; one to a Claude that ended is settled by the copy of its transcript, whole or after a minute (`may have arrived`).
 - A sandbox's process is asked of the link (`saved::runs`, `has_ended`), never of `/proc`: a link that is down says nothing, so nothing is started or given up for it.
 - A sandbox its owner stopped (`cli::stopped_ms`, noted before its container stops) is started by no message sent before that; whatever starts or removes it drops the note.
 - Nothing said through its link deletes a chat from the log; only the owner's or its manager's Delete does, by the name it was asked with.
-- Nothing spins on a refused pipe: the reporter limits each socket's connections, and `vendetta mcp-bridge` drops a silently refused connection's token and backs off.

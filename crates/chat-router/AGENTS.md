@@ -4,7 +4,7 @@ Routing agents to one chat platform, its checkpoints, and the `Transport` trait.
 
 ## Files
 
-- `src/transport.rs`: platform differences are `Transport` methods or `Capabilities`, never platform names; checkpoints name their platform.
+- `src/transport.rs`: platform differences go here, never platform names.
 - `src/router.rs`: owner input runs `src/input.rs`'s stages in order, guards before submission; areas are `#[path]` files beside it.
 - `src/effects.rs`: when saves reach disk; read it before adding an effect.
 
@@ -26,9 +26,9 @@ Routing agents to one chat platform, its checkpoints, and the `Transport` trait.
 ### Prompts and receipts
 
 - Text, voice, and photo prompts use normal submission while idle, ready, or running, never an automatic interrupt. Keep question, approval, identity, and ambiguity guards through final submission. One sent while an approval is open, or refused for what passes by itself (`waiting::passing`), waits in memory, saying why; never a thread. `/stop` drops what waits.
-- A message with a `request` for an agent that `saves_messages` (`goes_saved`) goes to the worker whatever the agent does and waits there. An unanswered try is made again; after one, only the worker may say it was not taken. After a restart (`src/owed.rs`) its device sends what the worker never got.
-- Telegram's and Discord's `request` comes from the platform's own ids, so a message is one row whenever it comes. What the worker never got before a restart, the platform gives again (`Capabilities::gives_again`): Telegram by an offset kept at the oldest such message, for 50 updates at most, Discord by its id. Later messages of that chat alone wait behind it. Never a button, an answer or a command.
-- Input that comes while the agents can't be listed is not taken (`src/unlisted.rs`): the offset stays before it, so the next router takes it once, in order. Never refuse for a passing fault, or send the owner to a terminal for one.
+- A message with a `request` for an agent that `saves_messages` (`goes_saved`) goes to the worker whatever the agent does and waits there. An unanswered try is made again (`src/owed.rs`); after one, only the worker may say it was not taken.
+- Telegram's and Discord's `request` comes from the platform's own ids, so a message is one row whenever it comes. What the worker never got, the platform gives again (Telegram for 50 updates at most), later messages of that chat alone waiting behind it. Never a button, an answer or a command.
+- Input that comes while the agents can't be listed is not taken (`src/unlisted.rs`). Never refuse for a passing fault, or send the owner to a terminal for one.
 - An unconfirmed prompt or answer is never resent: its message says it may not have arrived; the next goes to the live agent. A dropped receipt is told, never resent; only the owner's Resend sends again.
 - A refusal for an open question shows its card; state changes sync at once. Any other refusal before sending is settled and never stops the router.
 - Never replay uncertain mutations or message creations. Approve a provider dialog only on the owner's press of its exact app buttons, forgotten before the answer goes out. A command lost with its link is asked once more under its `request_id`; the worker runs it once.
@@ -42,7 +42,7 @@ Routing agents to one chat platform, its checkpoints, and the `Transport` trait.
 - Never infer termination or deletion authority from Telegram errors, native topic deletion, or a process disappearing.
 - Keep tombstones and uncertain shutdown/delete intents across restarts; never recreate deleted topics or replay uncertain operations. A deleted conversation resumed by a new process (old one confirmed exited) gets a new topic in its binding's place.
 - A blocked request whose process is gone, history entry deleted, and agent unlisted deletes its chats as a ready one does.
-- Our own unconfirmed send (`src/notices.rs`) holds nothing up. A plain notice is never repeated; what asks the owner is shown again, marked, until confirmed or closed, and a press never reaches another question, approval or secret request.
+- What asks the owner, shown again (`src/notices.rs`), is marked, and a press never reaches another question, approval or secret request.
 
 ### Voice, replies, and images in
 
@@ -58,7 +58,7 @@ Routing agents to one chat platform, its checkpoints, and the `Transport` trait.
 - Across OMP transcript rewrites, resume only after an unchanged, unambiguous consumed record within the bounded scan, never a header alone or a partially delivered final.
 - Progress edits the exact running-message receipt with commentary and reasoning (`[messaging.progress]`, both on by default). The app always gets readable reasoning, marked thinking.
 - Eligible reasoning: OMP/Claude thinking text, readable Codex summaries. Never export encrypted/redacted reasoning, signatures, or tool output. Tool calls only with opt-in `tool_calls` (the app always gets them), one shortened `⏺ Tool(summary)` line each; no tool start/finish/failure notices.
-- At a stop, a request that sends nothing is left (`vendetta_http::cut`), and a send not begun answers `Refused` with a `retry_after`; notices and cards still count as unconfirmed.
+- At a stop, a request that sends nothing is left, and a send not begun answers `Refused` with a `retry_after`; notices and cards still count as unconfirmed.
 - Final answers stay separate. Progress text stays in memory; failed progress retries with backoff, blocking nothing.
 
 ### Questions, bridges, and interrupts
@@ -74,4 +74,4 @@ Routing agents to one chat platform, its checkpoints, and the `Transport` trait.
 - Export only final-answer images/links, OMP/Claude tool-result images (no tool text, arguments, or paths; never replacing the final answer's reference), and `/photo` files the owner asks for. Never export user attachments or scan terminal output for references. Keep Markdown context across chunks, private cache bounds, and uncertain image receipts.
 - The app keeps a private copy, named by hash, of each photo and video it shows: a message always shows what it first showed; a removed copy is never replaced. A media URL serves one device one copy for an hour, ended when the device is revoked.
 - Marks reach the agent only through a send's normal guards, checked whole first against media the chat showed; history reads them back from the prompt or shows plain text.
-- Spoken notes are transcribed off the router thread, a few at a time within one deadline, the agent rechecked after; any failure sends nothing. With `saves_voice` it is a row first (`src/hearing.rs`). Voice notes and clips are kept media (the one exception to not persisting messages).
+- Spoken notes are transcribed off the router thread, a few at a time within one deadline, the agent rechecked after; any failure sends nothing. Voice notes and clips are kept media (the one exception to not persisting messages).

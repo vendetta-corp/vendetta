@@ -17,7 +17,7 @@ The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the a
 
 ### Drafts (privacy)
 
-- The owner's own unsent drafts are the one exception to never persisting prompts or messages: `tui-drafts.json` (`tui-drafts-ID.json` for another computer: apps number chats on their own), state directory, 0600, with the reply target and @-names. Written while typing (at most every 2 s), on leaving a chat, and on close; a send drops it. So are their messages the server never had: `tui-waiting/` (`waiting.rs`), one 0600 file each, gone as it is written, its clipboard images a day later; its lock keeps a second chooser from sending it. Nothing else goes there.
+- The owner's own unsent drafts are the one exception to never persisting prompts or messages: `tui-drafts.json` (`tui-drafts-ID.json` for another computer: apps number chats on their own), state directory, 0600, with the reply target and @-names. Written while typing (at most every 2 s), on leaving a chat, and on close; a send drops it. So are their messages the server never had: `tui-waiting/` (`waiting.rs`), one 0600 file each, gone once its message arrives, its clipboard images a day later. Nothing else goes there.
 - The Alt+Shift+E and attachment temp files (clipboard images, opened media) are 0600 under the runtime folder, removed once read or when the chooser leaves. `event_loop` runs the editor with the event stream dropped (its reader thread would steal the editor's keys).
 - A draft shows on its chat's row as "Draft: …", unless that waits on a question or approval.
 
@@ -48,8 +48,8 @@ The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the a
 
 ### Group chats
 
-- Behind `features.groups` as the server says it: off, no row, key, choice or help names one. Who is asked, what an ask says and what can be done about it, and who can join are the kit's (`crates/kit/src/group.rs`); `chat/group.rs` draws and takes the keys.
-- No key is a group's own: `.` on a message (with none selected, on the newest ask something can be done about) lets an agent answer, resends, or takes an ask back; Ctrl+X stops the group and never asks to end an agent; Alt+. → Agents and people adds, names, stops and takes out, or for a person only shows; Leave group… is theirs in the same menu; New agent's Type makes one (`n`).
+- Behind `features.groups` as the server says it: off, no row, key, choice or help names one. What asks say and offer, and who can join, are the kit's (`crates/kit/src/group.rs`).
+- No key is a group's own: `.` on a message (else on the newest ask something can be done about) lets an agent answer, resends, or takes an ask back; Ctrl+X stops the group and never asks to end an agent; Alt+. → Agents and people changes who is in it, for a person only shows it, beside their Leave group…; New agent's Type makes one.
 - A member's question or approval is its own chat's card, drawn under the message that asked it and pressed there. A choice answered in words opens that chat.
 - While several members' cards wait, digits and Always allow answer only the selected card, and only that one shows its keys: the newest may stand above the one just read.
 - A group has no queue, terminal, slash commands, jobs or usage, and no "Working" line: what it is at stands over the message box.
@@ -60,7 +60,7 @@ The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the a
 - A row ends with its age; its last words (`row_preview`) take a second line when every row fits, else follow the title; none while it needs the owner or shows a draft.
 - The top line counts chats needing the owner and others' unread replies.
 - A group's row says who in it asks the owner, else, at rest, who is in it.
-- All chats (`saved.rs`) reads the same `LogBook`, in memory only, and lays out only what shows.
+- All chats (`saved.rs`) reads the same `LogBook`, in memory only.
 
 ## Validation
 

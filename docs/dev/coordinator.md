@@ -16,7 +16,13 @@ Wire types:
   (`message_logs.rs`), each written by its worker; the owner's app alone reads the logs (`log_sums` counts
   and hashes ids for their worker), and the owner's own workers alone get a chat's files (`giving.rs`).
   Below 4 GB free it takes no session files, below 2 GB only deletions. A chat deleted while its worker is off waits (`deletion.md`).
-- Group chats are the one thing it writes and reads itself: their words stand in a message log of its own alone, and it reads them to find names and write prompts (`plans/groups.md`). `coordinator/groups.rs` is what `crates/group-host` needs of it. A person's calls (`group_for_person`) come from their own worker alone, whose name the link gives and never the call. Only the owner's workers hear of them (`is_told`); a made host is called for its own agents' groups alone. A joining worker's own come over in calls that can each be made again (`group-host`'s `taking.rs`); it keeps one only from its file on, and takes none while a list of the groups is on its way to that worker. Nothing in a link's loop waits for a group.
+- Group chats are the one thing it writes and reads itself (`plans/groups.md`): their words stand in
+  a message log of its own alone, read to find names and write prompts. A person's calls
+  (`group_for_person`) come from their own worker alone, whose name the link gives and never the
+  call. Only the owner's workers hear of groups (`is_told`); a made host is called for its own
+  agents' groups alone. A joining worker's group is kept here only from its file on, and none is
+  taken while a list of the groups is on its way to that worker. Nothing in a link's loop waits for
+  a group.
 - A worker joins with a single-use code and keeps an Ed25519 identity key and an X25519
   sealing key; the coordinator keeps public keys and token digests only. The same identity
   key may redeem its code again for 60 s until it first links, so a lost answer costs no new code.
@@ -63,9 +69,9 @@ Wire types:
   agent makes in the owner's place (`agents_may`) goes with `for_agent`: nobody is the owner there.
   An origin relayed over the coordinator's or a sandbox's link is kept (`relays_decided_origins`).
 - Coordinator owner methods take rule 1 of the owner check only (no viewports here), and of plugins only one that `approves_secrets`.
-- Auto (`auto.rs`) picks by what workers told (`harnesses`), never by asking them. Only a refusal in
-  `launch::asks_the_next` passes a launch on: one that may have run ends it. A client that checks
-  first or waits for a clone goes on with the `place` answered, never with `auto` again.
+- Auto (`auto.rs`): only a refusal in `launch::asks_the_next` passes a launch on: one that may have
+  run ends it. A client that checks first or waits for a clone goes on with the `place` answered,
+  never with `auto` again.
 - Every enrolled worker is a place of every project, except the coordinator's own while `[coordinator] agents` is off (`joins::leave_out_closed`); an unreachable one is refused `worker_unreachable`. `list_workers` keeps naming it (`no_agents`), and `fleet_places` keeps it: chats already there stay found.
 
 ## The link's loop
@@ -80,25 +86,28 @@ reading for the peer's write deadline is dropped and every call in flight turns 
 
 - `enrolled` closes every gate before any plugin starts on a joined worker.
 - Leases are in memory: a worker restarted while the coordinator is down holds nothing.
-- `fence` answers a plugin's `lease_fence` before a write its lease guards.
-- A leased plugin configured in `coordinator.toml` belongs on the coordinator's own computer's worker (`coordinator::local_worker`): when that worker is linked and wants it, a present holder's renewal is refused `lease_handover` without extending or dropping the grant; the holder stops its plugin first and calls `lease_release` only after the plugin process has exited (or the old grant expires), so two never run at once.
+- A leased plugin configured in `coordinator.toml` belongs on the coordinator's own computer's
+  worker (`coordinator::local_worker`): when that worker is linked and wants it, a present holder's
+  renewal is refused `lease_handover`, the grant left as it is; the holder calls `lease_release`
+  only after its plugin's process has exited, so two never run at once.
 
 ## Where things live
 
-- `coordinator.toml` takes `[coordinator]`, `[[shared]]`, `[[placement]]`, and `[plugins.NAME]` for any plugin: the eight (`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`) run in the coordinator's process; every other plugin table is read by the worker on the coordinator's own computer (`config.toml` > `coordinator.toml` `[plugins.*]` > `shared.toml` > defaults). `places` is the owner's own program (`auto.rs`).
-- `coordinator::local_worker(&registry)` alone says which enrolled worker is on the coordinator's own computer, however it joined.
-- `own_worker.rs` alone brings that worker up, on its own thread: it joins it in-process (no invite code) and starts its services when they are not *enabled*, never asking whether they run: a deploy stops them while the coordinator is up. The service manager supervises them, never the coordinator.
-- The coordinator asks no worker for a list it joins (`joined.rs`): each tells its own as they
-  change (`base::link::lists`), whole only after a gap. A new list is a line in `LISTS`, with the
-  events that may change it. The other workers read these copies, and hear of a change after.
+- `coordinator.toml` takes `[coordinator]`, `[[shared]]`, `[[placement]]`, and `[plugins.NAME]` for
+  any plugin: eight (`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`,
+  `webhooks`, `places`) run in the coordinator's process; the rest are read by the worker on the
+  coordinator's own computer, which `coordinator::local_worker` alone names (`config.toml` >
+  `coordinator.toml` `[plugins.*]` > `shared.toml` > defaults).
+- The coordinator asks no worker for a list it joins (`joined.rs`). A new list is a line in `LISTS`,
+  with the events that may change it.
 - Harnesses are the worker's own but for who asks `harnesses {fleet: true}` (the chat router): those
   of a computer that is off, or while the coordinator is, stay as last told. A chat whose agent is
   listed with a harness not known here never ends, and what is sent there waits (`unknown_harness`).
 - An action that decides by such a list waits for one on its way (`fleet.rs` `listed_to_act`,
   `Joined::wait`), and what it refuses after says whose list is missing. What only shows a list or
   a picture never waits, nor do the calls beside a waiting one on the app's connection (`app.rs` `cancel_later`).
-- `src/worker/coordinator.rs` rereads the table and enrollment every `COORDINATOR_POLL`, so join
-  and leave need no restart. It keeps the Master's worker in `master.json`.
+- `src/worker/coordinator.rs` rereads the table and enrollment every `COORDINATOR_POLL`: join and
+  leave need no restart.
 
 ## Validation
 

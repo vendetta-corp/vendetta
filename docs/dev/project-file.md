@@ -4,11 +4,10 @@ The worker's side of `vendetta.toml` (`projects::file`, `projects::reconcile`). 
 
 ## Teams
 
-All team calls go through `project_reconcile::place_in_team`, the worker's own `assign_agents` and `mute_agents`; a refused placement shows as the agent's `reason`. Members are created in their team (`Control::create_for`), muted from the start. Agents cannot reach it. The reconciler releases pairings the file dropped and never touches undeclared agents' teams. A sandbox project's go through the worker's routing and are read from the sandbox's reported teams.
+All team calls go through `project_reconcile::place_in_team`. Members are created in their team (`Control::create_for`), muted from the start. Agents cannot reach it. The reconciler releases pairings the file dropped and never touches undeclared agents' teams. A sandbox project's go through the worker's routing and are read from the sandbox's reported teams.
 
 ## State
 
-- Trust is by [project id](projects.md#what-makes-one-project); with a coordinator it is the coordinator's copy.
 - A valid file that drops an id drops its approval.
 - A superseded binding (provider or cwd changed, or id left the file) stays until its conversation is deleted, so an id back with the same provider and folder takes back that conversation.
 - `spec` keeps the last checked file's, so an invalid file or a restart resumes as before. No prompt or brief text is stored.
