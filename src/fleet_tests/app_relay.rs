@@ -15,8 +15,8 @@ fn relayed_to(client: &Client) -> Option<String> {
 fn a_worker_whose_link_drops_flaps_or_hangs_ends_no_plugin_of_the_coordinators() {
     timers(&[
         ("RELAY_HELLO", "300"),
-        ("RELAY_BACK", "100"),
-        ("CONTROL_AGAIN", "50"),
+        // The test asks where it is all the time: thirty of these pass before it goes back all the same.
+        ("RELAY_BACK", "10"),
         ("COORDINATOR_POLL", "200"),
         ("ADOPT_DEVICES", "0"),
     ]);

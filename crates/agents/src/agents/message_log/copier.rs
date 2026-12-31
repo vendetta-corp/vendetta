@@ -161,7 +161,10 @@ impl Turn {
             Err(Stop::Failed(_)) if closed => (None, String::new()),
             Err(Stop::Failed(error)) => {
                 let last = self.again.map(|(_, last)| last);
-                let next = last.map_or(AGAIN, |last| last.saturating_mul(2).min(LONGEST));
+                let next = last.map_or(
+                    vendetta_protocol::timer("MESSAGE_LOG_COPY_AGAIN", AGAIN),
+                    |last| last.saturating_mul(2).min(LONGEST),
+                );
                 (Some(next), format!("copying to the coordinator: {error:#}"))
             }
         };
