@@ -41,7 +41,7 @@ wire_types! {
     VoiceCallStop, Harness, HarnessLogo, Harnesses, Snapshot, ChatList, ListSection, ListRow,
     ListBand, Pinned, WorkerAddress, WorkerState, Older, OlderResult, Welcome, LinkedChat, HistoryEntry,
     ProjectChoices, RunKind, ProjectChoice, ProjectPlace, PlaceKind, ProjectRefusal, ProjectCheckout,
-    StaleBuild, TopicCheckout, LaunchChoice, LaunchProvider, LaunchModel, AgentChoiceChange,
+    StaleBuild, TopicCheckout, LaunchChoice, LaunchProvider, LaunchModel, StartDefault, AgentChoiceChange,
     TeamChoices, TeamUpdates, UploadKind, Upload, UploadStart, UploadChunk, UploadCancel, UploadStatus,
     CreatedAgent, RetriedStart, StartPhase, Start, LaunchOptions, OverviewAgent, OverviewMessage,
     OverviewTask, ProjectColors, ProjectColor, TodoProgress,

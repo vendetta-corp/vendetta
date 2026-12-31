@@ -231,6 +231,21 @@ impl Plugin for Fixture {
     fn effort_argument(&self, effort: &str) -> Option<String> {
         Some(format!("--thinking={effort}"))
     }
+    /// `big@high` names its effort itself, and `solo` takes none.
+    fn choice_arguments(&self, model: Option<&str>, effort: Option<&str>) -> Result<Vec<String>> {
+        let (model, named) = match model.and_then(|model| model.split_once('@')) {
+            Some((model, named)) => (Some(model), Some(named)),
+            None => (model, None),
+        };
+        anyhow::ensure!(
+            effort.is_none() || (named.is_none() && model != Some("solo")),
+            "no such effort for the model"
+        );
+        let model = model.map(|model| self.model_argument(model));
+        let effort = effort.or(named);
+        let effort = effort.and_then(|effort| self.effort_argument(effort));
+        Ok(model.into_iter().chain(effort).collect())
+    }
     fn model_command(&self, model: &str) -> String {
         format!("/switch {model}")
     }

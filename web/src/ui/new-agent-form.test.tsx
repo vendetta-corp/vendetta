@@ -153,11 +153,59 @@ test("a model and effort stay with the harness they were picked for when the pla
   await user.type(form().getByRole("textbox", { name: "Model name" }), "gpt-special");
   await pickHost(user, "shop", /^shop/);
   expect(button("Harness: Claude")).toBeInTheDocument();
-  expect(button("Model: Default model")).toBeInTheDocument();
+  // What its sandbox starts it with is not known here.
+  expect(button("Model: Chosen by Claude")).toBeInTheDocument();
   await user.type(form().getByRole("textbox", { name: "First message" }), "Hello");
   await user.click(button("Start the agent in shop"));
   await waitFor(() => expect(sent()).toMatchObject({ provider: "claude", place: "vm/shop" }));
   expect(sent()).not.toHaveProperty("model");
+});
+
+test("each model's own efforts are offered, and what its harness starts with is chosen from the start", async () => {
+  const { user, store, sent } = await world(record("shop", "vm", host("vm")));
+  const [neon, helium, conductor] = [
+    { id: "neon", name: "Neon", efforts: ["low", "high"] },
+    { id: "helium", name: "Helium", efforts: ["low", "medium"] },
+    { id: "conductor", name: "Conductor", efforts: [] },
+  ];
+  const efforts = ["low", "medium", "high"];
+  store.harnesses = [...store.harnesses.filter((h) => h.id !== "agy"), { id: "agy", name: "Antigravity", capabilities: ["launch"], efforts, launchable: true, running: true }];
+  store.launchOptions = {
+    ...store.launchOptions!,
+    providers: [...store.launchOptions!.providers, { provider: "agy", models: [neon, helium, conductor], efforts, team: {} }],
+    defaults: { vm: { agy: [{ model: "neon", efforts: { neon: "high", helium: "medium" } }] } },
+  };
+  store.changed();
+  await newAgent(user);
+  await pickProject(user, "shop");
+  await user.type(form().getByRole("textbox", { name: "First message" }), "Hello");
+  const pick = async (menu: RegExp, name: string) => {
+    await user.click(button(menu));
+    await user.click(await screen.findByRole("menuitemradio", { name }));
+  };
+  const offered = async (menu: RegExp) => {
+    await user.click(button(menu));
+    const names = (await screen.findAllByRole("menuitemradio")).map((item) => item.textContent);
+    await user.keyboard("{Escape}");
+    return names;
+  };
+  await pick(/^Harness: /, "Antigravity");
+  expect(await offered(/^Model: Neon$/)).toEqual(["Neon", "Helium", "Conductor", "Other…"]);
+  expect(await offered(/^Effort: high$/)).toEqual(["low", "high"]);
+  await user.click(button("Start the agent in shop"));
+  await waitFor(() => expect(sent()).toMatchObject({ provider: "agy", place: "vm", shown: { model: "neon", effort: "high" } }));
+  // One it does not take goes with the model it was picked for.
+  await pick(/^Effort: /, "high");
+  await pick(/^Model: /, "Helium");
+  expect(await offered(/^Effort: medium$/)).toEqual(["low", "medium"]);
+  await user.click(button("Start the agent in shop"));
+  await waitFor(() => expect(sent()).toMatchObject({ model: "helium", shown: { effort: "medium" } }));
+  expect(sent()).not.toHaveProperty("effort");
+  await pick(/^Model: /, "Conductor");
+  expect(form().queryByRole("button", { name: /^Effort: / })).toBeNull();
+  await user.click(button("Start the agent in shop"));
+  await waitFor(() => expect(sent()).toMatchObject({ model: "conductor" }));
+  expect(sent()).not.toHaveProperty("shown");
 });
 
 test("a project the picked harness runs nowhere in is grey, and says why", async () => {

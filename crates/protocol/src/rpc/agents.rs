@@ -101,6 +101,12 @@ pub struct LaunchChoices {
     /// offered there.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub headless: BTreeMap<String, BTreeMap<String, bool>>,
+    /// Per place (`host`, or another worker `WORKER`), per harness, what an
+    /// agent there runs with when nobody picks: for each login and project
+    /// folder that makes it differ. Absent for a place or harness: not known
+    /// (yet); an entry without a model: its harness doesn't say.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub defaults: BTreeMap<String, BTreeMap<String, Vec<crate::relayed::StartDefault>>>,
 }
 
 /// One provider a new agent can run.

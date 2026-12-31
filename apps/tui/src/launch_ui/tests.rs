@@ -156,7 +156,7 @@ fn model_and_effort_follow_the_provider() {
     assert_eq!(dialog.provider, "codex");
     assert!(dialog.arguments().unwrap().get("effort").is_none());
     dialog.seed_provider("omp");
-    dialog.effort = 5;
+    dialog.effort = "high".into();
     dialog.field = 0;
     press(&mut dialog, KeyCode::Left);
     assert_eq!(dialog.arguments().unwrap()["effort"], "high");
@@ -170,6 +170,72 @@ fn model_and_effort_follow_the_provider() {
     dialog.profile = 1;
     dialog.model = "opus".into();
     assert!(dialog.arguments().is_err());
+}
+
+/// The worker says what Claude starts with here, and what each model takes.
+#[test]
+fn the_model_and_effort_it_starts_with_are_chosen_from_the_start() {
+    crate::launch_options::tests::placed(serde_json::json!({
+        "providers": [{"provider": "claude", "models": [
+            {"id": "haiku", "name": "Haiku", "efforts": []},
+            {"id": "opus", "name": "Opus 5.5", "efforts": ["low", "medium", "high"]},
+            {"id": "fable", "name": "Fable 5", "efforts": ["low", "high", "max"]},
+        ]}],
+        "defaults": {"host": {"claude": [
+            {"model": "opus", "effort": "medium", "efforts": {"fable": "high"}},
+        ]}},
+    }));
+    let profile: Profile = serde_json::from_value(
+        serde_json::json!({"name": "fast", "model": "haiku", "provider": "claude"}),
+    )
+    .unwrap();
+    let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![profile]);
+    dialog.seed_provider("claude");
+    let shows = |dialog: &Dialog, field: &str, value: &str| {
+        let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
+        let mut rows = screen.lines();
+        let row = rows.find(|row| row.contains(field)).unwrap_or_default();
+        assert!(row.contains(value), "{field} is not {value}: {screen}");
+    };
+    shows(&dialog, "Model  ", "Opus 5.5");
+    shows(&dialog, "Effort  ", "medium");
+    // Untouched, it is left out, and what was shown is said beside it.
+    let args = dialog.arguments().unwrap();
+    assert!(args.get("model").is_none() && args.get("effort").is_none());
+    assert_eq!(
+        args["shown"],
+        serde_json::json!({"model": "opus", "effort": "medium"})
+    );
+    // Its keys go on from there, and back on it nothing is picked.
+    dialog.field = at(&dialog, Input::Effort);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.arguments().unwrap()["effort"], "high");
+    press(&mut dialog, KeyCode::Left);
+    assert_eq!(dialog.effort, "");
+    // Another model starts at its own effort, and takes its own.
+    dialog.field = at(&dialog, Input::Model);
+    press(&mut dialog, KeyCode::Right);
+    shows(&dialog, "Model  ", "Fable 5");
+    shows(&dialog, "Effort  ", "high");
+    dialog.field = at(&dialog, Input::Effort);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.effort, "max");
+    // Back on the first, which has no such effort, none is sent.
+    dialog.field = at(&dialog, Input::Model);
+    press(&mut dialog, KeyCode::Left);
+    assert_eq!(dialog.model, "");
+    shows(&dialog, "Effort  ", "medium");
+    assert!(dialog.arguments().unwrap().get("effort").is_none());
+    // One that takes no effort shows none.
+    press(&mut dialog, KeyCode::Left);
+    assert_eq!(dialog.model, "haiku");
+    assert!(!dialog.inputs().contains(&Input::Effort));
+    // A profile's model is the one it starts with.
+    press(&mut dialog, KeyCode::Right);
+    dialog.profile = 1;
+    dialog.field = 0;
+    shows(&dialog, "Model  ", "Haiku");
+    assert!(!dialog.inputs().contains(&Input::Effort));
 }
 
 fn at(dialog: &Dialog, wanted: Input) -> usize {
@@ -301,8 +367,9 @@ fn a_new_manager_takes_its_teams_model_and_effort() {
     let mut window = Dialog::new(String::new(), "/tmp".into(), vec![]).in_window();
     window.manager = true;
     assert!(!window.inputs().contains(&Input::TeamModel));
-    assert_eq!(team_default(Some("high")), "Default (high)");
-    assert_eq!(team_default(None), "Default");
+    let known = Some("high".to_owned());
+    assert_eq!(team_default(known.as_ref(), "high"), "Default (high)");
+    assert_eq!(team_default(None, "Chosen by Claude"), "Default");
 }
 
 #[test]
@@ -356,7 +423,10 @@ fn a_managers_team_dialog_shows_and_saves_each_providers_choice() {
         "claude": {"model": "opus", "effort": "high"},
         "omp": {"effort": "low"},
     }));
-    assert_eq!((dialog.model.as_str(), dialog.effort), ("opus", 3));
+    assert_eq!(
+        (dialog.model.as_str(), dialog.effort.as_str()),
+        ("opus", "high")
+    );
     assert_eq!(
         dialog.arguments().unwrap(),
         serde_json::json!({"manager": "k-1", "provider": "claude", "model": "opus", "effort": "high"})
@@ -364,7 +434,7 @@ fn a_managers_team_dialog_shows_and_saves_each_providers_choice() {
     // Another provider shows its own choice; one with none, the defaults.
     press_team(&mut dialog, KeyCode::Left);
     assert_eq!(dialog.provider(), "omp");
-    assert_eq!((dialog.model.as_str(), dialog.effort), ("", 3));
+    assert_eq!((dialog.model.as_str(), dialog.effort.as_str()), ("", "low"));
     assert_eq!(
         dialog.arguments().unwrap(),
         serde_json::json!({"manager": "k-1", "provider": "omp", "effort": "low"})
@@ -393,7 +463,7 @@ fn a_managers_team_dialog_shows_and_saves_each_providers_choice() {
     for _ in 0..3 {
         press_team(&mut dialog, KeyCode::Left);
     }
-    assert_eq!(dialog.effort, 0);
+    assert_eq!(dialog.effort, "");
     let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(screen.contains("Default"), "{screen}");
     assert_eq!(

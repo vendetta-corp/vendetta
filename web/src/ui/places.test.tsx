@@ -268,7 +268,7 @@ test("a place's rules gray a denied harness and login with the reason, and a pla
   expect(logins.every((l) => !(l as HTMLButtonElement).disabled)).toBe(true);
   await user.click(screen.getByRole("menuitemradio", { name: "Codex on gpu-rig" }));
   await user.click(chat.getByRole("button", { name: /^Model: / }));
-  expect((await screen.findAllByRole("menuitemradio")).map((r) => r.textContent)).toEqual(["Default", "openai-codex/gpt-5.5", "Other…"]);
+  expect((await screen.findAllByRole("menuitemradio")).map((r) => r.textContent)).toEqual(["Chosen by OMP", "openai-codex/gpt-5.5", "Other…"]);
   await user.keyboard("{Escape}");
   await user.click(chat.getByRole("button", { name: "Login: Codex on gpu-rig" }));
   await user.click(await screen.findByRole("menuitemradio", { name: "Claude on gpu-rig" }));

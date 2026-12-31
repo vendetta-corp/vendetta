@@ -109,7 +109,7 @@ impl Dialog {
             })?;
             anyhow::ensure!(
                 profile.model.is_none() || self.model.trim().is_empty(),
-                "The profile {} names its model; leave Model on the default",
+                "The profile {} names its model; clear Model",
                 profile.name
             );
             value["session_profile"] = serde_json::to_value(profile)?;
@@ -325,17 +325,32 @@ impl Dialog {
                     Input::Login => self.cycle_login(backwards),
                     Input::Headless => self.toggle_headless(),
                     Input::Model => {
-                        self.model = cycled_model(&self.models(), &self.model, backwards);
+                        let default = self.form().default.model;
+                        let models = self.models();
+                        self.model =
+                            cycled_pick(ids(&models), default.as_deref(), &self.model, backwards);
                     }
                     Input::TeamModel => {
-                        self.team_model = cycled_model(&self.models(), &self.team_model, backwards);
+                        self.team_model =
+                            cycled_pick(ids(&self.models()), None, &self.team_model, backwards);
                     }
                     Input::Effort => {
-                        self.effort = cycled(self.effort, self.efforts().len() + 1, backwards);
+                        let started = self.started();
+                        self.effort = cycled_pick(
+                            &started.efforts,
+                            started.default.effort.as_deref(),
+                            &started.pick.effort.unwrap_or_default(),
+                            backwards,
+                        );
                     }
                     Input::TeamEffort => {
-                        self.team_effort =
-                            cycled(self.team_effort, self.efforts().len() + 1, backwards);
+                        let form = self.form();
+                        self.team_effort = cycled_pick(
+                            &form.team_efforts,
+                            None,
+                            &form.team.effort.unwrap_or_default(),
+                            backwards,
+                        );
                     }
                     Input::Profile => {
                         self.profile = cycled(self.profile, self.profiles().count() + 1, backwards);

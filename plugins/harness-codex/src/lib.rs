@@ -3,6 +3,7 @@
 
 mod commands;
 mod composer;
+mod defaults;
 mod field;
 mod hooks;
 mod models;
@@ -293,6 +294,13 @@ impl Plugin for Codex {
             .into_iter()
             .map(vendetta_harness::wire::OfferedModel::named_by_id)
             .collect()
+    }
+
+    fn start_defaults(
+        &self,
+        request: &vendetta_harness::wire::DefaultsRequest,
+    ) -> Vec<vendetta_harness::wire::StartDefault> {
+        defaults::of(request)
     }
 
     fn sign_in(

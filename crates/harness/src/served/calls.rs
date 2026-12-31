@@ -52,7 +52,7 @@ pub(super) fn launch(kit: &Kit, launch: &LaunchRequest) -> Result<Arguments> {
         arguments.extend(kit.instructions_arguments(text));
     }
     let choice = &launch.choice;
-    arguments.extend(kit.choice_arguments(choice.model.as_deref(), choice.effort.as_deref()));
+    arguments.extend(kit.choice_arguments(choice.model.as_deref(), choice.effort.as_deref())?);
     if let Some(profile) = &launch.profile {
         check_profile(kit, profile)?;
         arguments
@@ -292,7 +292,17 @@ mod tests {
                 name: format!("Model {}", request.environment.len()),
                 login: None,
                 source: None,
+                efforts: None,
             }]
+        }
+        fn start_defaults(
+            &self,
+            request: &crate::wire::DefaultsRequest,
+        ) -> Vec<crate::wire::StartDefault> {
+            request.answered(|folder| crate::wire::StartDefault {
+                model: folder.map(|folder| folder.display().to_string()),
+                ..Default::default()
+            })
         }
         fn prepare(&self, cwd: &Path) -> Result<()> {
             std::fs::write(cwd.join("prepared"), "")?;
@@ -491,8 +501,16 @@ mod tests {
                     name: "Model 2".into(),
                     login: None,
                     source: None,
+                    efforts: None,
                 }]
             );
+            let asked = crate::wire::DefaultsRequest {
+                folders: vec!["/shop".into()],
+                ..Default::default()
+            };
+            let defaults = harness.start_defaults(&asked).unwrap();
+            assert_eq!(defaults[0], crate::wire::StartDefault::default());
+            assert_eq!(defaults[1].model.as_deref(), Some("/shop"));
             let request = |reported: Option<Vec<Reported>>| CommandsRequest {
                 reported,
                 terminal: true,

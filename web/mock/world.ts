@@ -688,7 +688,7 @@ const login = (provider: string, source: string, label: string) => ({ provider, 
 
 /**
  * `agents options`, as the worker's defaults list them, with a team model and effort configured for Claude: each harness's logins,
- * coordinator ones too as a joined worker's, and the fleet's `mac` (`/fleet-places`) denying Claude and omp's own Codex login.
+ * coordinator ones too as a joined worker's, what a start picks nothing of runs, and the fleet's `mac` (`/fleet-places`) denying Claude and omp's own Codex login.
  */
 export const LAUNCH_OPTIONS = {
   default_provider: "claude",
@@ -733,6 +733,10 @@ export const LAUNCH_OPTIONS = {
     },
     { provider: "opencode", models: [], team: {}, logins: [login("native", "own", "opencode's own login")], default_login: { provider: "native", source: "own" } },
   ],
+  // Only Claude says what it starts with.
+  defaults: {
+    host: { claude: [{ model: "claude-opus-5-5", effort: "high", efforts: { "claude-opus-5-5": "medium", "claude-fable-5-2": "high" } }] },
+  },
   placement: {
     mac: {
       claude: { reason: "Claude stays off the Mac" },

@@ -259,7 +259,7 @@ pub(super) fn create(
         let teams = vendetta_agents::agents::teams::current();
         let choice = vendetta_agents::agents::harnesses::team_choice(
             provider,
-            chosen,
+            &[chosen],
             teams.choice(manager, provider),
             forwarded["project"].as_str().filter(|p| !p.is_empty()),
         );

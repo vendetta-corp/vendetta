@@ -13,9 +13,9 @@ impl Dialog {
             profiles,
             profile: 0,
             model: String::new(),
-            effort: 0,
+            effort: String::new(),
             team_model: String::new(),
-            team_effort: 0,
+            team_effort: String::new(),
             login: None,
             headless: None,
             field: 0,
@@ -461,12 +461,17 @@ impl Dialog {
     /// The kit's form with `provider` picked, the other picks those made for
     /// the provider shown. With `keep`, a denied pick stands, refusing the start.
     fn form_with(&self, provider: &str, keep: bool) -> KitNewAgent {
-        let pick = |model: &str, effort| KitLaunchPick {
-            model: (!model.is_empty()).then(|| model.to_owned()),
-            effort: effort_name(&self.provider, effort),
+        crate::launch_options::form(&self.ask(provider, keep))
+    }
+
+    fn ask(&self, provider: &str, keep: bool) -> NewAgentAsk {
+        let picked = |value: &str| Some(value.to_owned()).filter(|value| !value.is_empty());
+        let pick = |model: &str, effort: &str| KitLaunchPick {
+            model: picked(model),
+            effort: picked(effort),
         };
         let picked = self.picked_place();
-        crate::launch_options::form(&NewAgentAsk {
+        NewAgentAsk {
             project: Some(on_hosts(self.launch_project(), &self.sandboxes)),
             place: picked.map(|picked| picked.seen.place.clone()),
             seen: picked.map(|picked| picked.seen.clone()),
@@ -475,13 +480,26 @@ impl Dialog {
             provider: provider.to_owned(),
             picked_for: self.provider.clone(),
             login: self.login,
-            pick: pick(&self.model, self.effort),
-            team: pick(&self.team_model, self.team_effort),
+            pick: pick(&self.model, &self.effort),
+            team: pick(&self.team_model, &self.team_effort),
             manager: self.asks_team(),
             headless: (!self.window).then_some(self.headless).flatten(),
             keep,
             ..NewAgentAsk::default()
-        })
+        }
+    }
+
+    /// The model the profile picked names, which an unpicked one leaves to it.
+    pub(super) fn profile_model(&self) -> Option<String> {
+        let profile = self.profiles().nth(self.profile.checked_sub(1)?)?;
+        profile.model.clone().filter(|_| self.model.is_empty())
+    }
+
+    /// The form with what its profile starts it on, for the model and effort shown.
+    pub(super) fn started(&self) -> KitNewAgent {
+        let mut ask = self.ask(&self.provider, true);
+        ask.pick.model = self.profile_model().or(ask.pick.model);
+        crate::launch_options::form(&ask)
     }
 
     /// The form as picked: what it shows, refuses, and starts.
@@ -500,9 +518,9 @@ impl Dialog {
             self.login = None;
         }
         self.model = form.pick.model.unwrap_or_default();
-        self.effort = effort_index(&self.provider, form.pick.effort.as_deref());
+        self.effort = form.pick.effort.unwrap_or_default();
         self.team_model = form.team.model.unwrap_or_default();
-        self.team_effort = effort_index(&self.provider, form.team.effort.as_deref());
+        self.team_effort = form.team.effort.unwrap_or_default();
         if !form.sandbox {
             self.picked = self.provider.clone();
         }
@@ -774,9 +792,9 @@ impl Dialog {
         self.picked = self.provider.clone();
         self.profile = 0;
         self.model.clear();
-        self.effort = 0;
+        self.effort.clear();
         self.team_model.clear();
-        self.team_effort = 0;
+        self.team_effort.clear();
         self.login = None;
         self.settle_place();
         self.hold(input);
@@ -801,10 +819,6 @@ impl Dialog {
             crate::launch_options::generation(),
             crate::harnesses::generation(),
         )
-    }
-
-    pub(super) fn efforts(&self) -> Vec<String> {
-        crate::harnesses::efforts(&self.provider)
     }
 
     /// The place placement reads a start by: the place picked, a sandbox
@@ -892,11 +906,12 @@ impl Dialog {
     pub(super) fn inputs(&self) -> Vec<Input> {
         if self.shared.is_some() {
             let mut inputs = vec![Input::Provider, Input::Project, Input::Model];
-            if !self.efforts().is_empty() {
+            if !self.started().efforts.is_empty() {
                 inputs.push(Input::Effort);
             }
             return inputs;
         }
+        let started = self.started();
         let mut inputs = vec![Input::Provider];
         if !self.form().logins.is_empty() {
             inputs.push(Input::Login);
@@ -909,7 +924,7 @@ impl Dialog {
             }
         }
         inputs.extend([Input::Folder, Input::Profile, Input::Model]);
-        if !self.efforts().is_empty() {
+        if !started.efforts.is_empty() {
             inputs.push(Input::Effort);
         }
         if !self.window && self.form().headless.is_some() {
@@ -920,7 +935,7 @@ impl Dialog {
         }
         if self.asks_team() {
             inputs.push(Input::TeamModel);
-            if !self.efforts().is_empty() {
+            if !started.team_efforts.is_empty() {
                 inputs.push(Input::TeamEffort);
             }
         }

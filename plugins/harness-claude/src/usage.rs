@@ -402,21 +402,21 @@ pub fn config_root(transcript: &Path) -> Option<PathBuf> {
 }
 
 /// One model of Claude Code's cached catalog.
-struct Listed {
-    id: String,
-    name: String,
+pub(crate) struct Listed {
+    pub(crate) id: String,
+    pub(crate) name: String,
     window: Option<u64>,
     /// Its default effort, and those it takes.
     effort: Option<String>,
     efforts: Vec<String>,
     /// Of the catalog Claude publishes, not the account's own.
-    published: bool,
+    pub(crate) published: bool,
     fetched: i64,
 }
 
 /// The models Claude Code's cached catalogs list: the account's own first, which may
 /// hold its organization's defaults and levels, then the published; the newest of each first.
-fn catalog(config: &Path) -> Vec<Listed> {
+pub(crate) fn catalog(config: &Path) -> Vec<Listed> {
     let Ok(entries) = fs::read_dir(config.join("cache/model-catalog")) else {
         return Vec::new();
     };
@@ -486,6 +486,11 @@ pub fn effort_of(
     let entry = catalog(config)
         .into_iter()
         .find(|entry| entry.name == name)?;
+    settled(&entry, wanted, cap)
+}
+
+/// [`effort_of`] of the model `entry` lists.
+pub(crate) fn settled(entry: &Listed, wanted: Option<&str>, cap: Option<&str>) -> Option<String> {
     let rank = |level: &str| EFFORTS.iter().position(|known| *known == level);
     let most = rank(wanted.or(entry.effort.as_deref())?)?;
     let most = cap.and_then(rank).map_or(most, |cap| most.min(cap));

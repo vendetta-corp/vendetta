@@ -233,6 +233,12 @@ struct NewChatScreen: View {
             if model.launchOptions == nil { await model.refreshLaunchOptions() }
             await model.refreshProjects()
         }
+        .task(id: [inTeam, model.isOnline ? "" : nil]) {
+            guard let inTeam else { return form.joins = nil }
+            form.joins = form.joins ?? TeamChoices()
+            guard model.isOnline, case .success(let choices) = await model.teamChoices(topic: inTeam) else { return }
+            form.joins = choices
+        }
     }
 
     // MARK: Draft
@@ -427,14 +433,13 @@ struct NewChatScreen: View {
                         ChoiceChip(label: "Login", value: value, id: "new-chat-login") { items }
                     }
                 }
-                if let choices = form.choices { runs(choices, $form.agentPick, team: false) }
+                if let choices = form.choices { runs(choices, $form.agentPick) }
             }
             HeadlessChoice(form: $form).disabled(starting)
             if managing, let choices = form.choices {
                 FlowLayout(spacing: 16, lineSpacing: 0) {
                     Text("Its team runs on").secondLine().frame(minHeight: choiceHeight).accessibilityHidden(true)
-                    // The project's workflows decide Default.
-                    runs(choices, $form.teamPick, team: true, fallback: form.teamDefault)
+                    runs(choices, $form.teamPick, team: true)
                 }
             }
         }
@@ -442,17 +447,12 @@ struct NewChatScreen: View {
 
     /// A model and an effort of `choices`, the agent's or its team's.
     @ViewBuilder
-    private func runs(_ choices: LaunchChoices, _ pick: Binding<LaunchPick>, team: Bool, fallback: WireLaunchChoice? = nil) -> some View {
+    private func runs(_ choices: LaunchChoices, _ pick: Binding<LaunchPick>, team: Bool = false) -> some View {
         let id = team ? "new-chat-team" : "new-chat"
-        let unset = LaunchPick.defaultLabel(fallback?.model)
-        ChoiceChip(
-            label: team ? "Team model" : "Model",
-            value: pick.wrappedValue.model.map(choices.name) ?? (fallback?.model == nil ? "Default model" : unset), id: "\(id)-model"
-        ) {
-            Picker("Model", selection: pick.model) {
-                Text(unset).tag(String?.none)
-                ForEach(choices.models, id: \.id) { Text($0.name).tag(Optional($0.id)) }
-                if let typed = pick.wrappedValue.model, !choices.suggests(typed) { Text(choices.name(typed)).tag(Optional(typed)) }
+        let models = form.models(choices, team: team)
+        ChoiceChip(label: team ? "Team model" : "Model", value: models.value, id: "\(id)-model") {
+            Picker("Model", selection: Binding { models.selected } set: { pick.wrappedValue.model = $0 }) {
+                ForEach(models.items, id: \.self) { Text($0.name).tag($0.id) }
             }
             Button {
                 typedModel.text = pick.wrappedValue.model.flatMap { choices.suggests($0) ? nil : $0 } ?? ""
@@ -462,15 +462,10 @@ struct NewChatScreen: View {
                 Label("Other…", systemImage: "keyboard")
             }
         }
-        if !choices.efforts.isEmpty {
-            let unset = LaunchPick.defaultLabel(fallback?.effort)
-            ChoiceChip(
-                label: team ? "Team effort" : "Effort",
-                value: pick.wrappedValue.effort ?? (fallback?.effort == nil ? "Default effort" : unset), id: "\(id)-effort"
-            ) {
-                Picker("Effort", selection: pick.effort) {
-                    Text(unset).tag(String?.none)
-                    ForEach(choices.efforts, id: \.self) { Text($0).tag(Optional($0)) }
+        if let efforts = form.efforts(team: team) {
+            ChoiceChip(label: team ? "Team effort" : "Effort", value: efforts.value, id: "\(id)-effort") {
+                Picker("Effort", selection: Binding { efforts.selected } set: { pick.wrappedValue.effort = $0 }) {
+                    ForEach(efforts.items, id: \.self) { Text($0.name).tag($0.id) }
                 }
             }
         }

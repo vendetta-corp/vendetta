@@ -367,13 +367,13 @@ pub trait Plugin: Send + Sync {
     }
 
     /// The flags that start a launch on `model` and `effort`: each one's own
-    /// by default; a harness whose model ids name their effort folds them.
-    fn choice_arguments(&self, model: Option<&str>, effort: Option<&str>) -> Vec<String> {
-        model
+    /// by default. A harness that lists each model's efforts refuses others.
+    fn choice_arguments(&self, model: Option<&str>, effort: Option<&str>) -> Result<Vec<String>> {
+        Ok(model
             .map(|model| self.model_argument(model))
             .into_iter()
             .chain(effort.and_then(|effort| self.effort_argument(effort)))
-            .collect()
+            .collect())
     }
 
     /// The command that moves a running agent to `model`.
@@ -490,6 +490,17 @@ pub trait Plugin: Send + Sync {
     /// once, or renewed first when stale (`listing::Keeper`) if it says so.
     fn models(&self, _request: &crate::wire::ModelsRequest) -> Vec<crate::wire::OfferedModel> {
         Vec::new()
+    }
+
+    /// What an agent started as `_request` says runs with when nobody picks:
+    /// what the configured arguments name, else its environment, else the
+    /// harness's own settings, else its list's default. Read at once, and never
+    /// guessed: what the harness doesn't say stays absent.
+    fn start_defaults(
+        &self,
+        _request: &crate::wire::DefaultsRequest,
+    ) -> Vec<crate::wire::StartDefault> {
+        vec![crate::wire::StartDefault::default()]
     }
 
     /// Whether an agent started as `_request` says has a login, by the

@@ -320,9 +320,13 @@ fn meter(percent: u64, width: usize) -> Span<'static> {
     )
 }
 
-/// What the agent's provider offers a running agent: its models and efforts,
-/// when it changes them live and the chat is its owner's own, running here.
-pub(crate) fn choices(provider: &str, topic: &vendetta_kit::models::Topic) -> Option<Choices> {
+/// What the agent's provider offers a running agent: its models and the
+/// efforts of the one it runs on, when it changes them live and the chat is its owner's own, running here.
+pub(crate) fn choices(
+    provider: &str,
+    model: &str,
+    topic: &vendetta_kit::models::Topic,
+) -> Option<Choices> {
     let live = crate::harnesses::get(provider).is_some_and(|h| {
         h.capabilities
             .contains(&vendetta_protocol::Capability::ChangesModelLive)
@@ -336,7 +340,7 @@ pub(crate) fn choices(provider: &str, topic: &vendetta_kit::models::Topic) -> Op
             .into_iter()
             .map(|m| (m.id, m.name))
             .collect(),
-        efforts: crate::harnesses::efforts(provider),
+        efforts: crate::launch_options::efforts(provider, model),
     })
 }
 
@@ -504,8 +508,12 @@ impl UsageDialog {
                         *at = at.saturating_sub(1)
                     }
                     KeyCode::Enter => {
-                        let effort = choices.efforts[*at].clone();
+                        // Its model may have changed to one with fewer.
+                        let effort = choices.efforts.get(*at).cloned().unwrap_or_default();
                         self.picking = None;
+                        if effort.is_empty() {
+                            return Asked::Stay;
+                        }
                         return Asked::Choose {
                             model: String::new(),
                             effort,

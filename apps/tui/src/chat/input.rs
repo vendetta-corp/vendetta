@@ -181,16 +181,10 @@ impl ChatView {
     /// What Usage & context's chat's agent can switch to, and its provider:
     /// none until its provider is read, or where it can't switch live.
     pub(super) fn usage_choices(&self, topic: &str) -> Option<(usage::Choices, String)> {
-        let provider = self
-            .model
-            .infos
-            .get(topic)?
-            .read
-            .as_ref()?
-            .0
-            .provider
-            .clone();
-        let choices = usage::choices(&provider, self.model.topic(topic)?)?;
+        let info = &self.model.infos.get(topic)?.read.as_ref()?.0;
+        let provider = info.provider.clone();
+        let model = info.model.as_ref().map_or("", |model| &model.id);
+        let choices = usage::choices(&provider, model, self.model.topic(topic)?)?;
         Some((choices, provider))
     }
 

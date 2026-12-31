@@ -449,6 +449,13 @@ impl Harness for Served {
         Ok(self.kit.models(request))
     }
 
+    fn start_defaults(
+        &self,
+        request: &crate::wire::DefaultsRequest,
+    ) -> Result<Vec<crate::wire::StartDefault>> {
+        Ok(self.kit.start_defaults(request))
+    }
+
     fn sign_in(&self, request: &crate::wire::ModelsRequest) -> Result<crate::wire::SignIn> {
         Ok(self.kit.sign_in(request))
     }
