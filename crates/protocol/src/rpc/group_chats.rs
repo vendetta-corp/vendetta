@@ -1,0 +1,314 @@
+//! Group chats, the owner's side (docs/protocol.md, "Group chats"): what their apps ask of whoever
+//! keeps the groups. That is the worker while it is joined to no coordinator. What was said in a
+//! group is read as any chat's of the message log (`chat_log_page`), under harness [`HARNESS`] and
+//! the group's id as its conversation.
+
+use super::{Request, groups::Place, off, request};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+pub use super::groups::{TurnEnd, TurnWait};
+
+/// The harness of a group's chat in the message log. No plugin can have this name.
+pub const HARNESS: &str = "group";
+
+/// The owner's calls: nobody but them, and the app for them, makes any.
+pub const OWNERS: [&str; 10] = [
+    GroupList::METHOD,
+    GroupCreate::METHOD,
+    GroupDelete::METHOD,
+    GroupAdd::METHOD,
+    GroupRemove::METHOD,
+    GroupRename::METHOD,
+    GroupSend::METHOD,
+    GroupInterrupt::METHOD,
+    GroupAskAgain::METHOD,
+    GroupCancelAsk::METHOD,
+];
+
+/// Whether `id` can be a group's: 16 lowercase hex digits.
+pub fn is_group_id(id: &str) -> bool {
+    id.len() == 16
+        && id
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Every group kept here.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupList {}
+
+request!(GroupList = "group_list" => GroupChats);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GroupChats {
+    pub groups: Vec<GroupChat>,
+}
+
+/// A group as it is now.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GroupChat {
+    pub id: String,
+    pub title: String,
+    pub created_ms: i64,
+    /// Where all its agents work; none while it is out of use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+    /// Why nothing can be done with it but deleting it. What was said stays readable while the
+    /// message log is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_of_use: Option<OutOfUse>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<GroupMemberIs>,
+    /// Who was asked in its newest messages, and in any older one all that waits, runs or is held.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<GroupAsk>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OutOfUse {
+    /// Its file cannot be read.
+    Damaged,
+    /// A later Vendetta wrote its file.
+    Newer,
+    /// The message log cannot be read now, or lacks what the group's file says was said.
+    Log,
+}
+
+/// A member, also one that left: what it said stays, and so does its name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GroupMemberIs {
+    /// Its number, never another's in this group. The owner is 0.
+    pub no: u32,
+    pub name: String,
+    /// Its conversation_key, or its process_key while it has none.
+    pub agent: String,
+    pub harness: String,
+    #[serde(default, skip_serializing_if = "off")]
+    pub left: bool,
+    /// Something asked of it waits or runs.
+    #[serde(default, skip_serializing_if = "off")]
+    pub busy: bool,
+    /// What holds that up: with `question` and `approval` the member's own card can be answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<TurnWait>,
+    /// When the usage limit it waits for ends, where known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_ms: Option<i64>,
+}
+
+/// One member asked by one message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GroupAsk {
+    /// The number of the message in the group's chat.
+    pub row: i64,
+    /// Who asks: 0 is the owner.
+    pub from: u32,
+    pub member: u32,
+    pub state: AskIs,
+    /// Why it ended without an answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<AskEnd>,
+    /// It can be asked again: `group_ask_again`.
+    #[serde(default, skip_serializing_if = "off")]
+    pub again: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AskIs {
+    /// Not given to the member yet: `group_cancel_ask` takes it back.
+    Waiting,
+    /// An agent's that waits for the owner: `group_ask_again` lets it answer.
+    Held,
+    /// The member has it.
+    Given,
+    Answered,
+    /// It answered in its own chat alone.
+    OwnChat,
+    /// It is over, and nothing was said.
+    Unanswered,
+    Cancelled,
+    /// Nobody can say whether it arrived. It is given to nobody again by itself.
+    MayHaveArrived,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AskEnd {
+    /// The owner cancelled it.
+    Owner,
+    /// The owner stopped the group or the member.
+    Stopped,
+    /// The owner wrote something new.
+    Outdated,
+    Left,
+    /// Its message is gone from the log.
+    Lost,
+    Interrupted,
+    Error,
+    Exited,
+    /// The owner began another conversation in its agent.
+    Cleared,
+    /// Its agent could not be started.
+    NotStarted,
+    Moved,
+    /// Its chat was deleted.
+    Deleted,
+}
+
+impl From<TurnEnd> for AskEnd {
+    fn from(end: TurnEnd) -> Self {
+        match end {
+            TurnEnd::Interrupted => Self::Interrupted,
+            TurnEnd::Error => Self::Error,
+            TurnEnd::Exited => Self::Exited,
+            TurnEnd::Cleared => Self::Cleared,
+            TurnEnd::NotStarted => Self::NotStarted,
+            TurnEnd::Moved => Self::Moved,
+            TurnEnd::Deleted => Self::Deleted,
+        }
+    }
+}
+
+/// An agent to be a member, and what the group calls it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupAgent {
+    /// Its conversation_key, or its process_key while it has none.
+    pub agent: String,
+    /// Its title when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// Makes a group, in the place of its first agent. Nothing is made when one of `agents` can't be a
+/// member.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupCreate {
+    /// The new group's id, made by its app: 16 random lowercase hex digits. Asked again it is the
+    /// same group.
+    pub group: String,
+    pub title: String,
+    /// 1 to 8 agents.
+    pub agents: Vec<GroupAgent>,
+}
+
+request!(GroupCreate = "group_create" => GroupChat);
+
+/// Deletes a group and all that was said in it. Its members keep their own chats.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupDelete {
+    pub group: String,
+}
+
+request!(GroupDelete = "group_delete" => super::plugins::Done);
+
+/// Adds an agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupAdd {
+    pub group: String,
+    /// Its conversation_key, or its process_key while it has none.
+    pub agent: String,
+    /// Its title when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+request!(GroupAdd = "group_add" => GroupChat);
+
+/// Takes a member out. What it said stays.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupRemove {
+    pub group: String,
+    pub no: u32,
+}
+
+request!(GroupRemove = "group_remove" => GroupChat);
+
+/// Renames a member, or the group itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupRename {
+    pub group: String,
+    /// The member; the group when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no: Option<u32>,
+    pub name: String,
+}
+
+request!(GroupRename = "group_rename" => GroupChat);
+
+/// Writes a message of the owner's to a group. It asks whom it names, and whose message it answers.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupSend {
+    pub group: String,
+    /// The app's id of it: 1 to 64 letters, digits, `-` or `_`. Sent again it is the same message.
+    pub client_id: String,
+    pub text: String,
+    /// The number of the message it answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub re: Option<i64>,
+    /// Files on this computer that `stage_agent_file` wrote for it, 20 at most.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+}
+
+impl std::fmt::Debug for GroupSend {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("GroupSend")
+            .field("group", &self.group)
+            .field("client_id", &self.client_id)
+            .field("text_bytes", &self.text.len())
+            .field("files", &self.files.len())
+            .finish_non_exhaustive()
+    }
+}
+
+request!(GroupSend = "group_send" => GroupSent);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GroupSent {
+    /// The message's number in the group's chat. It is saved.
+    pub n: i64,
+}
+
+/// Stop: cancels all that waits in a group and ends what runs, or what one member has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupInterrupt {
+    pub group: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no: Option<u32>,
+}
+
+request!(GroupInterrupt = "group_interrupt" => GroupChat);
+
+/// Lets a member answer what is held, or asks it again what it left without an answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupAskAgain {
+    pub group: String,
+    pub row: i64,
+    pub no: u32,
+}
+
+request!(GroupAskAgain = "group_ask_again" => GroupChat);
+
+/// Cancels one ask that waits or is held.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupCancelAsk {
+    pub group: String,
+    pub row: i64,
+    pub no: u32,
+}
+
+request!(GroupCancelAsk = "group_cancel_ask" => GroupChat);

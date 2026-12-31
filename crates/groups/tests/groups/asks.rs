@@ -398,6 +398,36 @@ fn a_stop_goes_out_until_the_members_worker_has_it() {
 }
 
 #[test]
+fn a_stop_that_was_heard_is_made_again_only_after_a_read() {
+    let mut desk = Desk::of(&["Ann"]);
+    let n = desk.send("@Ann go");
+    // What each look asks while the turn goes on whatever its worker is told, and then once it is over.
+    let asked = |desk: &mut Desk, state: TurnState| {
+        let mut asked = Vec::new();
+        while let Some(call) = desk.disk.calls.front() {
+            asked.push(match call.what {
+                What::Stop { .. } => "stop",
+                What::Read { .. } => "read",
+                _ => "other",
+            });
+            let answer = desk.carry().unwrap();
+            desk.agents[0].turns[0].state = state;
+            desk.hear(answer);
+        }
+        asked
+    };
+    desk.keeper.stop(&mut desk.disk, None).unwrap();
+    assert_eq!(asked(&mut desk, TurnState::Running), ["stop", "read"]);
+    desk.keeper.look(&mut desk.disk, None).unwrap();
+    let again = asked(&mut desk, TurnState::Running);
+    assert_eq!(again, ["read", "stop", "read"]);
+    desk.agents[0].turns[0].state = TurnState::Over;
+    desk.keeper.look(&mut desk.disk, None).unwrap();
+    assert_eq!(asked(&mut desk, TurnState::Over), ["read"]);
+    assert!(!desk.turn(n, ANN).is.is_open());
+}
+
+#[test]
 fn one_member_is_stopped_alone() {
     let mut desk = Desk::of(&["Ann", "Bob"]);
     let one = desk.send("@Ann @Bob one");

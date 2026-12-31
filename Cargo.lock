@@ -5115,6 +5115,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-group-host"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde_json",
+ "tempfile",
+ "vendetta-groups",
+ "vendetta-instance",
+ "vendetta-message-log",
+ "vendetta-protocol",
+ "vendetta-protocol-rt",
+ "vendetta-safe-fs",
+]
+
+[[package]]
 name = "vendetta-groups"
 version = "0.1.0"
 dependencies = [

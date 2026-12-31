@@ -6,6 +6,7 @@ use crate::{
     row::Words,
 };
 use serde::{Deserialize, Serialize};
+pub use vendetta_protocol::rpc::groups::{TurnEnd, TurnState, TurnWait};
 
 #[derive(Clone, Debug)]
 pub struct Call {
@@ -113,46 +114,6 @@ pub struct TurnRead {
     pub own_chat: bool,
     /// No reply of this turn can come any more.
     pub closed: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TurnState {
-    /// It has not arrived, and the chat's transcript, read whole, has it not either.
-    Unknown,
-    Waiting,
-    Given,
-    Running,
-    Over,
-    Cancelled,
-    Refused,
-    /// Handed over, and nobody can say what became of it.
-    MayHaveArrived,
-}
-
-/// Why a turn ended without a reply, or never went.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TurnEnd {
-    Interrupted,
-    Error,
-    Exited,
-    Cleared,
-    NotStarted,
-    /// Its chat went on to another computer before it was given.
-    Moved,
-    Deleted,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TurnWait {
-    Working,
-    Question,
-    Approval,
-    Limit,
-    Exited,
-    /// Its agent is in another conversation now.
-    Cleared,
-    NoInput,
 }
 
 #[derive(Clone, Debug)]
