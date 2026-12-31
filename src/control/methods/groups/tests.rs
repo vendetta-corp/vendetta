@@ -584,6 +584,7 @@ fn stands(came: turns::Came, standing: Option<Standing>, went_on: bool) -> TurnR
         why: None,
         of: None,
         unnamed: false,
+        begun: true,
         came,
     };
     came_of(&mut read, TURN, &found, standing, went_on, SESSION);

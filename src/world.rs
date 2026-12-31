@@ -1146,6 +1146,9 @@ pub(crate) fn agent_main() {
         match request["op"].as_str() {
             Some("inspect") => {
                 response["can_submit"] = json!(true);
+                let saves = std::env::var_os(vendetta_layers_testing::fixture::SAVES_MESSAGES);
+                response["keeps_ids"] = json!(saves.is_some());
+                response["takes_ids"] = json!(saves.is_some());
                 // The dialogs the test opened in it.
                 if let Ok(open) = std::fs::read_to_string(dir.join(format!("approvals-{pid}"))) {
                     response["approvals"] = serde_json::from_str(&open).unwrap();
@@ -1174,6 +1177,20 @@ pub(crate) fn agent_main() {
                     .unwrap();
                 writeln!(file, "ended").unwrap();
                 response["submitted"] = json!(request["held"] != true);
+            }
+            // With `holds`, it holds what it took until the turn that runs is over.
+            Some("withdraw") if dir.join("holds").exists() => {
+                std::fs::write(
+                    dir.join(format!("withdrawn-{pid}")),
+                    request["prompt"].to_string(),
+                )
+                .unwrap();
+                response["submitted"] = json!(true);
+            }
+            Some("withdraw") => {
+                response["ok"] = json!(false);
+                response["rejected"] = json!(true);
+                response["error"] = json!("unavailable");
             }
             Some(op @ ("text" | "image")) => {
                 let mut file = std::fs::OpenOptions::new()

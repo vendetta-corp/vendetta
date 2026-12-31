@@ -76,7 +76,7 @@ fn notice(id: &str, what: &str) -> Entry {
 struct Chat {
     keeper: Keeper,
     id: String,
-    _desk: Desk,
+    desk: Desk,
     _entered: vendetta_instance::Entered,
 }
 
@@ -92,7 +92,7 @@ impl Chat {
         Self {
             keeper,
             id,
-            _desk: desk,
+            desk,
             _entered: entered,
         }
     }
@@ -364,6 +364,45 @@ fn a_groups_turn_is_quiet_until_the_next_message_while_its_agent_is_a_member() {
     })
     .unwrap();
     assert!(!quiet(later + 1));
+}
+
+#[test]
+fn a_prompt_that_its_harness_holds_is_not_what_runs() {
+    let chat = Chat::new("turn-held");
+    group_members::update(|groups| {
+        groups.join(Membership {
+            group: "g".into(),
+            no: 1,
+            keeper: None,
+            place: Place::Own {},
+            conversation: conversation(),
+            process: "p".into(),
+            stopped: None,
+        })
+    })
+    .unwrap();
+    let later = chrono::Utc::now().timestamp_millis() + 60_000;
+    let quiet = |until| turns::is_quiet(&conversation(), until);
+    let is_last = || turns::is_last(&conversation(), TURN).unwrap();
+    chat.write(&[message("own", "words")]);
+    chat.gives(TURN);
+    // Its transcript may have it, and the log not yet.
+    assert!(quiet(later) && !is_last());
+    let mut typed = message("typed", "words");
+    typed.content.at_ms = later;
+    chat.write(&[typed]);
+    assert!(quiet(later - 1) && !quiet(later));
+    // It does not: what runs is the owner's, though that came before.
+    let transcript = chat.desk.folder.path().join("transcript");
+    std::fs::write(&transcript, "").unwrap();
+    let stamp = stamp(&transcript).unwrap();
+    ENDS.lock().unwrap().insert(key(), (transcript, stamp));
+    assert!(!quiet(later - 1) && !is_last());
+    let mut stored = message("stored", "words");
+    stored.request = Some(TURN.into());
+    stored.content.at_ms = later + 1;
+    chat.write(&[stored]);
+    assert!(quiet(later + 1) && is_last());
 }
 
 #[test]
