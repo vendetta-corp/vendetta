@@ -447,10 +447,10 @@ with tempfile.TemporaryDirectory(prefix='vt-cs-', dir='/tmp') as temporary:
     tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'hold', '-x', '120', '-y', '30', 'cat')
     tmux_socket = tmux('display-message', '-p', '#{socket_path}')
     config = temp / 'worker.toml'
-    # Codex's plugin starts only while `linked` is there, as one that is slow to start.
+    # Codex's plugin runs only while `linked` is there: without it, it is down, as while a worker stops or starts.
     linked, plugin = temp / 'linked', scripts / 'harness-codex'
     linked.touch()
-    plugin.write_text(f'#!/bin/sh\nwhile [ ! -e "{linked}" ]; do sleep .05; done\nexec "{HOOK}" "$@"\n')
+    plugin.write_text(f'#!/bin/sh\n[ -e "{linked}" ] || exit 1\nexec "{HOOK}" "$@"\n')
     plugin.chmod(0o755)
     config.write_text(f'[plugins.terminal-tmux]\nsocket = "{tmux_socket}"\n'
                       f'[plugins.harness-codex]\ncommand = ["{plugin}"]\n'
@@ -646,8 +646,10 @@ with tempfile.TemporaryDirectory(prefix='vt-cs-', dir='/tmp') as temporary:
                 worker.enter_context(owned_worker.worker(BINARY, tmux_socket, config, ENV, temp / 'worker.log'))
                 control = owned_worker.Control(ENV, 'codex-server-test')
                 wait_for(listed, 'the worker started again lists no Codex terminal')
-                # sleep-ok: a window in which no run may end while Codex's plugin is not linked.
-                time.sleep(1.5)
+                # A list that is not whole yet makes a run wait by itself.
+                wait_for(lambda: not control.call('list_agents').get('partial'), 'the list of agents did not become whole')
+                # sleep-ok: a window in which no run may end while Codex's plugin is down.
+                time.sleep(3)
                 assert not any((runs(text) or {}).get('finished_ms') for text in due), [runs(text) for text in due]
                 linked.touch()
                 for text, title in due.items():

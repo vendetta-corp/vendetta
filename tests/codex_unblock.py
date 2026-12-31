@@ -24,6 +24,8 @@ given and every key a view gets, once in each form Codex draws its composer in
   Sent on by Esc as one message, each is read; a stop over a draft stops their turn too.
 - The path of an image: sent as the text it is.
 - A pane its owner scrolled back: a message goes all the same, its lines as one.
+- A schedule due while the worker is away: the worker just started lists the chat while Codex's plugin, which
+  reads the screen, is still down, and refuses messages; the run goes on asking, and its prompt goes once.
 - A draft: refused `terminal_draft`, neither sent nor added to.
 
 After cargo build --profile itest --locked:
@@ -37,6 +39,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack
+from datetime import datetime, timedelta, timezone
 
 import owned_worker
 from fixtures import build, codex_screen  # noqa: E402
@@ -252,7 +256,13 @@ with tempfile.TemporaryDirectory(prefix='vt-cu-', dir='/tmp') as temporary:
     codex_screen.start(tmux, SERVER, 'codex', str(project), [str(codex)], ENV)
     socket = tmux('display-message', '-p', '#{socket_path}')
     config = temp / 'worker.toml'
-    config.write_text(f'[plugins.terminal-tmux]\nsocket = "{socket}"\n')
+    # Codex's plugin runs only while `linked` is there: without it, it is down, as while a worker stops or starts.
+    linked, plugin = temp / 'linked', fake_bin / 'harness-codex'
+    linked.touch()
+    plugin.write_text(f'#!/bin/sh\n[ -e "{linked}" ] || exit 1\nexec "{HOOK}" "$@"\n')
+    plugin.chmod(0o755)
+    config.write_text(f'[plugins.terminal-tmux]\nsocket = "{socket}"\n'
+                      f'[plugins.harness-codex]\ncommand = ["{plugin}"]\n')
 
     def screen():
         return tmux('capture-pane', '-p', '-t', 'codex')
@@ -261,7 +271,8 @@ with tempfile.TemporaryDirectory(prefix='vt-cu-', dir='/tmp') as temporary:
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
     try:
-        with owned_worker.worker(BINARY, socket, config, ENV, temp / 'worker.log'):
+        with ExitStack() as worker:
+            worker.enter_context(owned_worker.worker(BINARY, socket, config, ENV, temp / 'worker.log'))
             control = owned_worker.Control(ENV, 'codex-unblock-test')
 
             def agent():
@@ -327,6 +338,52 @@ with tempfile.TemporaryDirectory(prefix='vt-cu-', dir='/tmp') as temporary:
             tmux('copy-mode', '-t', 'codex')
             goes('SENT WHILE\nSCROLLED BACK')
             print('PASS a message reaches a terminal its owner scrolled back')
+
+            cli = [str(BINARY), '--socket', socket, '--config', str(config), 'schedule']
+
+            def schedule(*args):
+                done = subprocess.run([*cli, *args], env=ENV, capture_output=True, text=True, timeout=60)
+                assert done.returncode == 0, (args, done.stdout, done.stderr)
+                return json.loads(done.stdout)
+
+            def due():
+                """The one run of the schedule, none before it began."""
+                runs = owned_worker.kept_runs(ENV, 'due')
+                assert len(runs) < 2, runs
+                return runs and runs[0]
+
+            wait_for(lambda: agent()['session_id'] == 'unblock-session', lambda: f'its chat is not known: {agent()}')
+            with (temp / 'scheduler.log').open('wb') as said:
+                scheduler = subprocess.Popen([*cli, 'run'], env=owned_worker.guarded(ENV), stdout=said, stderr=said)
+            try:
+                wait_for(lambda: schedule('status', '--json')['running'], 'the scheduler did not start')
+                control.close()
+                worker.close()
+                linked.unlink()
+                at = (datetime.now(timezone.utc) + timedelta(seconds=4)).strftime('%Y-%m-%dT%H:%M:%SZ')
+                schedule('add', '--id', 'due', '--provider', 'codex', '--session-id', 'unblock-session',
+                         '--cwd', str(project), '--tmux-session', 'codex', '--prompt', 'DUE', '--at', at)
+                wait_for(due, 'no run began while the worker was away')
+                worker.enter_context(owned_worker.worker(BINARY, socket, config, ENV, temp / 'worker.log'))
+                control = owned_worker.Control(ENV, 'codex-unblock-test')
+                wait_for(lambda: (agent() or {}).get('session_id') == 'unblock-session',
+                         lambda: f'the worker started again does not list the chat: {agent()}')
+                # A list that is not whole yet makes the run wait by itself; a whole one is all it asks for.
+                wait_for(lambda: not control.call('list_agents').get('partial'), 'the list of agents did not become whole')
+                refused = send('REFUSED')
+                assert refused.get('rejected') is True and refused.get('reason') == 'harness_unavailable', refused
+                # sleep-ok: a window in which the run, refused the same, may not end.
+                time.sleep(3)
+                assert not due()['finished_ms'], due()
+                linked.touch()
+                wait_for(lambda: due()['finished_ms'], lambda: f'the run did not end: {due()}\n{screen()}', timeout=90)
+                assert due()['status'] == 'succeeded' and due()['receipt']['action'] == 'live', due()
+                reached('DUE')
+                assert logged().count({'prompt': 'DUE'}) == 1, logged()
+            finally:
+                scheduler.terminate()
+                scheduler.wait(timeout=30)
+            print('PASS a run due as the worker restarts waits for it and for the plugin, and goes once')
 
             open_screen('/model', 'Select Model and Effort')
             refused = send('SENT AFTER THE PICK')
