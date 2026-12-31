@@ -1,7 +1,7 @@
 //! The owner's messages that wait on the device while their server is away.
 use serde_json::{Value, json};
 use vendetta_app_wire as wire;
-use vendetta_kit::chat::{Chat, MAX_MESSAGES};
+use vendetta_kit::chat::{Chat, Effect, MAX_MESSAGES};
 use vendetta_kit::models::{Delivery, Message};
 
 const NOW: i64 = 1_800_000_000_000;
@@ -575,4 +575,106 @@ fn the_state_is_saved_current_to_what_the_copy_beside_it_has() {
     assert_eq!((state.epoch.as_str(), state.seq), ("e0", 0));
     assert!(state.messages.is_empty());
     assert_eq!(held(&chat), ["a"]);
+}
+
+/// The chat t1 as a group's, while its keeper is away or there.
+fn group_topic(away: bool) -> Value {
+    json!({"id": "t1", "title": "t1", "state": "idle", "fleet_key": "one", "master": false,
+        "manager": false, "read": "0", "created_ms": 1, "muted": false, "kept": false,
+        "ephemeral": false, "reload_pending": false,
+        "group_chat": {"members": [], "asks": [], "away": away}})
+}
+
+fn group_is(chat: &mut Chat, seq: u64, away: bool) {
+    let topic = group_topic(away);
+    chat.apply(&json!({"type": "topic", "seq": seq, "topic": topic}));
+    let group = chat.state.topics["t1"].group_chat.as_ref();
+    assert_eq!(group.map(|group| group.away), Some(away));
+}
+
+#[test]
+fn what_is_written_to_a_group_waits_while_who_keeps_it_is_away() {
+    let mut chat = online();
+    group_is(&mut chat, 2, true);
+    write(&mut chat, "a", "t1", 10);
+    write(&mut chat, "b", "t1", 11);
+    write(&mut chat, "c", "t2", 12);
+    assert_eq!(held(&chat), ["c"], "another chat's goes");
+    let mut chat = restarted(&chat);
+    group_is(&mut chat, 2, true);
+    assert!(held(&chat).iter().all(|id| id == "c"));
+    group_is(&mut chat, 3, false);
+    let ids = held(&chat);
+    let group: Vec<_> = ids.iter().filter(|id| *id != "c").collect();
+    assert_eq!(group, ["a", "b"], "in the order written, once each");
+}
+
+#[test]
+fn a_message_the_group_could_not_take_waits_again_and_says_why() {
+    let mut chat = online();
+    group_is(&mut chat, 2, false);
+    write(&mut chat, "a", "t1", 10);
+    assert_eq!(held(&chat), ["a"]);
+    group_is(&mut chat, 3, true);
+    let refused = json!({"type": "send_failed", "client_id": "a", "reason": "starting",
+        "message": "The group can't be reached"});
+    chat.apply(&refused);
+    let a = of(&chat, "a");
+    assert!(a.is_held() && a.error.is_none(), "{a:?}");
+    assert!(
+        a.reason
+            .as_deref()
+            .unwrap()
+            .contains("The group can't be reached")
+    );
+    assert!(held(&chat).is_empty());
+    group_is(&mut chat, 5, false);
+    assert_eq!(held(&chat), ["a"]);
+}
+
+/// The server refuses `id` as nobody who keeps the group was reached; what goes again after a rest.
+fn refused_as_away(chat: &mut Chat, id: &str) -> Vec<String> {
+    let frame = json!({"type": "send_failed", "client_id": id, "reason": "starting",
+        "message": "The group can't be reached"});
+    let effects = chat.apply(&frame).into_iter();
+    effects
+        .filter_map(|effect| match effect {
+            Effect::SendAgain { topic, after_ms } => {
+                assert!((1_000..=5_000).contains(&after_ms), "{after_ms}");
+                Some(topic)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_message_refused_by_a_group_that_never_looked_away_goes_again_after_a_rest() {
+    let mut chat = online();
+    group_is(&mut chat, 2, false);
+    write(&mut chat, "a", "t1", 10);
+    write(&mut chat, "b", "t1", 11);
+    chat.go("a", NOW);
+    chat.go("b", NOW);
+    assert_eq!(refused_as_away(&mut chat, "a"), ["t1"]);
+    assert_eq!(refused_as_away(&mut chat, "b"), ["t1"]);
+    assert_eq!(held(&chat), ["a", "b"], "in the order written");
+}
+
+#[test]
+fn a_message_refused_only_after_its_group_is_back_goes_again_after_a_rest() {
+    let mut chat = online();
+    group_is(&mut chat, 2, false);
+    write(&mut chat, "a", "t1", 10);
+    chat.go("a", NOW);
+    group_is(&mut chat, 3, true);
+    group_is(&mut chat, 4, false);
+    assert!(held(&chat).is_empty(), "it is still on its way");
+    assert_eq!(refused_as_away(&mut chat, "a"), ["t1"]);
+    assert_eq!(held(&chat), ["a"]);
+    // One heard to be away again waits for it to be back.
+    chat.go("a", NOW);
+    group_is(&mut chat, 5, true);
+    assert!(refused_as_away(&mut chat, "a").is_empty());
+    assert!(held(&chat).is_empty());
 }

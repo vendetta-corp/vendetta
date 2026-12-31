@@ -205,7 +205,8 @@ impl<H: Home> Groups<H> {
         state.read = true;
         state.read_again = None;
         for (id, worker) in noted {
-            state.groups.insert(id, moving::over(worker));
+            let slot = self.over(&id, worker);
+            state.groups.insert(id, slot);
         }
         for id in ids {
             let slot = self.read_group(&id, now);
@@ -261,7 +262,9 @@ impl<H: Home> Groups<H> {
             let Some(keeper) = &slot.keeper else {
                 // Out of use whatever the log says: only its title is asked for.
                 let chat = log.chat_of(HARNESS, id)?;
-                slot.shown.title = chat.and_then(|chat| chat.title).unwrap_or_default();
+                if let Some(title) = chat.and_then(|chat| chat.title) {
+                    slot.shown.title = title;
+                }
                 return Ok(Some((String::new(), false)));
             };
             fit_chat(&mut log, keeper).map(Some)

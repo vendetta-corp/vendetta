@@ -36,6 +36,7 @@ use vendetta_protocol::{
 };
 
 const OFF: &str = "group_off: Group chats are switched off on the coordinator";
+const STARTING: &str = "group_failed: The coordinator is still starting. Try again";
 /// A call is over when it is answered or its link is; this only bounds it.
 const EVER: Duration = Duration::from_secs(24 * 60 * 60);
 /// The most characters that a worker takes for an alert.
@@ -76,8 +77,7 @@ impl Kept {
     /// The groups, or why there are none.
     fn asked(&self) -> Result<&Arc<Groups<Fleet>>> {
         ensure!(self.on, OFF);
-        self.now()
-            .context("group_failed: The coordinator is still starting. Try again")
+        self.now().context(STARTING)
     }
 
     /// Opens the log, unless it is open; false while another process has it. Once open it stays so
@@ -509,7 +509,7 @@ pub(super) fn log(coordinator: &Coordinator) -> Option<LogComputer> {
 pub(super) fn read(coordinator: &Coordinator, method: &str, params: Value) -> Result<Value> {
     ensure!(coordinator.groups.on, OFF);
     let log = coordinator.groups.log.get();
-    let log = reading::wait(log.context("The coordinator's message log is not open")?)?;
+    let log = reading::wait(log.context(STARTING)?)?;
     reading::answer(&Source::Keeper(&log), method, params)
 }
 

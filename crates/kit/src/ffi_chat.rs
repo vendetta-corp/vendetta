@@ -553,7 +553,7 @@ pub struct KitChatChange {
 
 /// What a frame asks of the app: `pass` (the event at `index` of an `events`
 /// batch, else the frame, carries no chat state: read it), `paired`,
-/// `connected`, `resynced`, `sent`, `send_failed`, `incoming`, `alerted`,
+/// `connected`, `resynced`, `sent`, `send_failed`, `send_again`, `incoming`, `alerted`,
 /// `get_message`, `unshared`, or `project_files` (read as `pass`).
 #[derive(uniffi::Record)]
 pub struct KitEffect {
@@ -588,6 +588,8 @@ pub struct KitEffect {
     /// A `narration_part`'s place, and the whole reading's estimated seconds.
     pub part: Option<u32>,
     pub length: Option<f64>,
+    /// How long a `send_again`'s chat rests before what waits in it goes.
+    pub after_ms: Option<u32>,
 }
 
 fn effect(effect: Effect) -> KitEffect {
@@ -616,6 +618,7 @@ fn effect(effect: Effect) -> KitEffect {
         value: None,
         part: None,
         length: None,
+        after_ms: None,
     };
     e.kind = match effect {
         Effect::Pass(index) => {
@@ -639,6 +642,10 @@ fn effect(effect: Effect) -> KitEffect {
         Effect::SendFailed { client_id, message } => {
             (e.client_id, e.message) = (Some(client_id), Some(message));
             "send_failed"
+        }
+        Effect::SendAgain { topic, after_ms } => {
+            (e.topic, e.after_ms) = (Some(topic), Some(after_ms));
+            "send_again"
         }
         Effect::Incoming { topic, id } => {
             (e.topic, e.id) = (topic, Some(id));
@@ -1490,10 +1497,11 @@ pub(crate) fn kit_rows(
     day_starts: &[i64],
     drawn: rows::ChatRows,
     lines: Vec<LogLine>,
+    group: Option<&wire::TopicGroup>,
 ) -> KitChatRows {
     let day = crate::row_look::day_of(day_starts);
     let days = crate::row_look::days(&drawn, &day);
-    let looks = crate::row_look::looks(list, &drawn, &day);
+    let looks = crate::row_look::looks(list, &drawn, &day, group);
     KitChatRows {
         start: drawn.start as u32,
         earlier: drawn.earlier,
@@ -1573,7 +1581,7 @@ impl ChatEngine {
             let drawn = rows::chat_rows(list, &options);
             let logged = chat.logged(topic.as_deref());
             let lines = logged.map_or_else(Vec::new, |logged| logged.lines(&drawn));
-            kit_rows(list, &starts, drawn, lines)
+            kit_rows(list, &starts, drawn, lines, chat.group_of(topic.as_deref()))
         })
     }
 
@@ -1736,6 +1744,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         page_marks: parsed(&m.page_marks),
         mentions: parsed(&m.mentions),
         note: parsed(&m.note),
+        in_group: None,
         edits: Vec::new(),
         edit_lines: Vec::new(),
         parts: Vec::new(),
@@ -1793,6 +1802,7 @@ impl ChatEngine {
                     message.sources = held.sources.clone();
                     message.said_ms = held.said_ms.clone();
                     message.log_chat = held.log_chat.clone();
+                    message.in_group = held.in_group.clone();
                     message.call = held.call.clone();
                 }
             }

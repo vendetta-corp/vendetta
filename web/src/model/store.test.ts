@@ -1038,6 +1038,50 @@ describe("the owner's sends", () => {
     }
   });
 
+  it("written to a group whose keeper is away go in order as soon as it is back", async () => {
+    const { store, checked } = sending("written");
+    const group = (seq: number, away: boolean) =>
+      receive(store, { type: "topic", seq, topic: { ...snapshot.topics[0], group_chat: { members: [], asks: [], away } } });
+    group(2, true);
+    const ids = [store.send("First", "t1")!, store.send("Second", "t1")!];
+    await settled();
+    for (const id of ids) expect(mine(store, id)).toMatchObject({ receipt: "waiting", cancellable: true });
+    expect(mine(store, ids[0]).reason).toContain("The group can't be reached");
+    expect(sends(checked)).toEqual([]);
+    group(3, false);
+    await vi.waitFor(() => expect(sends(checked)).toHaveLength(2));
+    expect(sends(checked).map((frame) => frame.client_id)).toEqual(ids);
+  });
+
+  it.each([
+    ["never looked away", []],
+    ["was away and back before the refusal came", [true, false]],
+  ])("refused by a group that %s go again after a rest, once and in order", async (_, looks) => {
+    const { store, checked } = sending("written");
+    let seq = 2;
+    const group = (away: boolean) =>
+      receive(store, { type: "topic", seq: seq++, topic: { ...snapshot.topics[0], group_chat: { members: [], asks: [], away } } });
+    group(false);
+    const ids = [store.send("First", "t1")!, store.send("Second", "t1")!];
+    await vi.waitFor(() => expect(sends(checked)).toHaveLength(2));
+    vi.useFakeTimers();
+    try {
+      for (const away of looks) group(away);
+      for (const id of ids) receive(store, { type: "send_failed", client_id: id, reason: "starting", message: "The group can't be reached" });
+      for (const id of ids) expect(mine(store, id)).toMatchObject({ receipt: "waiting", cancellable: true });
+      // Nothing else that comes has them go earlier.
+      group(false);
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(sends(checked)).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sends(checked).map((frame) => frame.client_id)).toEqual([...ids, ...ids]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sends(checked)).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("written as the link dies go in the order written, though the next link is there before the last is given up", async () => {
     const { store, checked } = sending("written");
     let giveUp = (_: string) => {};

@@ -14,7 +14,7 @@ use vendetta_protocol::{
     rpc::{
         chat_log::COORDINATOR,
         coordinator::{GROUP_LOG, GROUPS_PROTOCOL},
-        group_chats::{AskIs, GroupChat, GroupChats, HARNESS, OWNERS},
+        group_chats::{AskIs, GroupChat, GroupChats, HARNESS, OWNERS, OutOfUse},
     },
     worker_key,
 };
@@ -707,6 +707,42 @@ fn a_computer_that_joins_brings_its_group_along_while_a_turn_runs() {
         },
     );
     assert_eq!(keeper.said(), all);
+}
+
+#[test]
+fn a_group_that_cannot_go_is_still_shown_on_its_computer_and_takes_nothing() {
+    timers(QUICK);
+    let coordinator = Coordinator::start("");
+    let mut a = Place::alone("a");
+    let members = json!([{"agent": a.own, "name": "api"}]);
+    let new = json!({"group": GROUP, "title": "Launch", "agents": members});
+    a.does("group_create", new);
+    a.id = a.worker.join(&coordinator, "a");
+    wait(
+        || "the owner is told".into(),
+        || {
+            // Others don't hear of groups.
+            let alerts = a.does("alerts", json!({})).to_string();
+            alerts
+                .contains("switched off on the coordinator")
+                .then_some(())
+        },
+    );
+    let group = a.group();
+    assert_eq!(group.out_of_use, Some(OutOfUse::Joining));
+    assert_eq!((group.title.as_str(), group.members.len()), ("Launch", 1));
+    let send = json!({"group": GROUP, "client_id": "first", "text": "Hello"});
+    refused("on its way", a.ask("group_send", send), "group_failed");
+    a.worker.0.leave_coordinator().unwrap();
+    wait(
+        || "it goes on here".into(),
+        || {
+            let listed = a.ask("group_list", json!({})).ok()?;
+            let group = &listed["groups"][0];
+            (group["id"] == GROUP && group.get("out_of_use").is_none()).then_some(())
+        },
+    );
+    a.send("first", "Hello");
 }
 
 /// All of it in one run, a sandbox beside the group, which one computer had before it joined.

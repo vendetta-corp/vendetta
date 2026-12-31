@@ -1,5 +1,6 @@
 //! Timers, alerts, and person notes the router delivers to the app.
 use super::*;
+use vendetta_protocol::rpc::group_chats::HARNESS as GROUP;
 
 impl App {
     /// A countdown to alert `id`, posted quietly: no push, and not unread
@@ -78,19 +79,31 @@ impl App {
             self.hub.changed.notify_all();
             return Ok(());
         }
+        // A group's is of a row its chat has already: it only sounds, and opens that.
+        let group = notice
+            .and_then(|notice| notice.target.as_ref())
+            .and_then(|target| {
+                (target.kind == GROUP).then(|| state.group_topic(target.name.as_deref()?))?
+            });
         let topic = destination
             .and_then(|destination| Self::check(&state, destination).ok())
             .flatten();
         let message_id = state.next_id().to_string();
         let mut message = wire::Message::new(
             message_id,
-            topic,
+            group.clone().or(topic),
             Sender::Agent,
             crate::app_devices::now_ms(),
             Kind::Text,
             text.into(),
         );
         message.alert = Some(sound);
+        if group.is_some() {
+            notify(&mut state, &message);
+            drop(state);
+            self.hub.changed.notify_all();
+            return Ok(());
+        }
         // Only the root chat names its source: an agent's chat is the agent.
         message.origin = origin.filter(|_| message.topic.is_none()).cloned();
         message.notice = notice.filter(|_| message.topic.is_none()).cloned();

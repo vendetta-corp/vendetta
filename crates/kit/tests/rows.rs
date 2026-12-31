@@ -228,7 +228,7 @@ fn routine_team_updates_fold_into_runs_that_never_cut_at_the_window() {
         assert_eq!(actual, case["expect"], "{case}");
         if case["chat"] == "routine" && case["rows"].as_u64() == Some(60) {
             // The open card after a folded run begins a run of its own.
-            let looks = vendetta_kit::row_look::looks(list, &drawn, |ts| ts / 86_400_000);
+            let looks = vendetta_kit::row_look::looks(list, &drawn, |ts| ts / 86_400_000, None);
             let at = drawn.shown.iter().position(|m| m.id == "1006").unwrap();
             assert!(looks[at].first, "1006 joined the folded run before it");
             let folded = drawn.shown.iter().position(|m| m.id == "1001").unwrap();

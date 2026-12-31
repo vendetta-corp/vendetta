@@ -1067,6 +1067,25 @@ public struct WireNote: Codable, Equatable, Sendable {
 	}
 }
 
+/// What a message of a group says beside its words.
+public struct WireInGroup: Codable, Equatable, Sendable {
+	/// Its place in the group's chat, by which an ask names it.
+	public let n: UInt64
+	/// Who wrote it.
+	public let by: UInt32
+	/// Whom it names or answers.
+	public let to: [UInt32]?
+	/// It was longer: the rest is in its writer's own chat.
+	public let cut: Bool?
+
+	public init(n: UInt64, by: UInt32, to: [UInt32]?, cut: Bool?) {
+		self.n = n
+		self.by = by
+		self.to = to
+		self.cut = cut
+	}
+}
+
 public struct WireMessage: Codable, Equatable, Sendable {
 	public let id: String
 	/// Absent for the root chat.
@@ -1198,8 +1217,10 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// wrote it and whom it mentions. Its message is `from` `owner`, with no
 	/// delivery, receipt, or Resend.
 	public let note: WireNote?
+	/// Of a message in a group chat, which only the message log has.
+	public let in_group: WireInGroup?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, sources: [String]?, said: [Int64]?, log_chat: String?, edits: [WireLiveEdit]?, edits_link: String?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, call: String?, always: WireAlwaysAllow?, deny_words: Bool?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, quiet: Bool?, routine: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, notice: WireNotice?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, sources: [String]?, said: [Int64]?, log_chat: String?, edits: [WireLiveEdit]?, edits_link: String?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, call: String?, always: WireAlwaysAllow?, deny_words: Bool?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, quiet: Bool?, routine: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, notice: WireNotice?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?, in_group: WireInGroup?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -1255,6 +1276,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.spoken = spoken
 		self.page_marks = page_marks
 		self.note = note
+		self.in_group = in_group
 	}
 }
 
@@ -2064,6 +2086,85 @@ public struct WireTopicGit: Codable, Equatable, Sendable {
 	}
 }
 
+/// A group's member, also one that left.
+public struct WireGroupMember: Codable, Equatable, Sendable {
+	/// Never another's in this group.
+	public let no: UInt32
+	/// What the group calls it.
+	public let name: String
+	/// Its own chat; absent while there is none.
+	public let topic: String?
+	public let harness: String
+	public let left: Bool?
+	/// Something asked of it waits or runs.
+	public let busy: Bool?
+	/// What holds that up: `working` (on something else), `question` and `approval` (its own chat
+	/// has the card), `limit`, `exited`, `cleared` or `no_input`.
+	public let waits_for: String?
+	/// When the usage limit it waits for ends, where known.
+	public let resets_ms: Int64?
+
+	public init(no: UInt32, name: String, topic: String?, harness: String, left: Bool?, busy: Bool?, waits_for: String?, resets_ms: Int64?) {
+		self.no = no
+		self.name = name
+		self.topic = topic
+		self.harness = harness
+		self.left = left
+		self.busy = busy
+		self.waits_for = waits_for
+		self.resets_ms = resets_ms
+	}
+}
+
+/// One member asked by one message.
+public struct WireGroupAsk: Codable, Equatable, Sendable {
+	/// The place of the message in the group's chat (`InGroup::n`).
+	public let row: UInt64
+	/// Who asks.
+	public let from: UInt32
+	public let member: UInt32
+	/// `waiting`, `held` (the owner lets it answer), `given`, `answered`, `own_chat` (it answered in
+	/// its own chat alone), `unanswered`, `cancelled` or `may_have_arrived`.
+	public let state: String
+	/// Why it ended without an answer: `owner`, `stopped`, `outdated`, `left`, `lost`,
+	/// `interrupted`, `error`, `exited`, `cleared`, `not_started`, `moved` or `deleted`.
+	public let why: String?
+	/// It can be asked again.
+	public let again: Bool?
+
+	public init(row: UInt64, from: UInt32, member: UInt32, state: String, why: String?, again: Bool?) {
+		self.row = row
+		self.from = from
+		self.member = member
+		self.state = state
+		self.why = why
+		self.again = again
+	}
+}
+
+/// A group as it is now.
+public struct WireTopicGroup: Codable, Equatable, Sendable {
+	/// Also those that left, by which their messages are named.
+	public let members: [WireGroupMember]?
+	/// Who was asked in its newest messages, and in any older one all that waits, runs or is held.
+	public let asks: [WireGroupAsk]?
+	/// The sandbox its agents work in; absent for one of agents outside every sandbox.
+	public let sandbox: String?
+	/// Who keeps the group can't be reached: a message waits on the device, and nothing else can
+	/// be done with it.
+	public let away: Bool?
+	/// Why nothing can be done with it but deleting it, as a sentence.
+	public let out_of_use: String?
+
+	public init(members: [WireGroupMember]?, asks: [WireGroupAsk]?, sandbox: String?, away: Bool?, out_of_use: String?) {
+		self.members = members
+		self.asks = asks
+		self.sandbox = sandbox
+		self.away = away
+		self.out_of_use = out_of_use
+	}
+}
+
 /// An agent chat.
 public struct WireTopic: Codable, Equatable, Sendable {
 	public let id: String
@@ -2211,8 +2312,11 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// What its agent's changes add up to and its pull request, where the
 	/// worker knows them (the `diff` plugin's changes); live state, never history.
 	public let git: WireTopicGit?
+	/// The chat is a group's: who is in it, and how what was asked of them stands. No agent has
+	/// this chat; it is drawn from its `log` alone.
+	public let group_chat: WireTopicGroup?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, team_member: WireTopicMember?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, running_jobs: UInt32?, turn_started_ms: Int64?, permission_mode: String?, headless: Bool?, choice_ms: Int64?, compacting_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, shared_log: WireChatInLog?, lacks: WireTopicLacks?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, team_member: WireTopicMember?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, running_jobs: UInt32?, turn_started_ms: Int64?, permission_mode: String?, headless: Bool?, choice_ms: Int64?, compacting_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, shared_log: WireChatInLog?, lacks: WireTopicLacks?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?, group_chat: WireTopicGroup?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2262,6 +2366,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.snoozed_until_ms = snoozed_until_ms
 		self.settled = settled
 		self.git = git
+		self.group_chat = group_chat
 	}
 }
 
@@ -2634,8 +2739,10 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	public let restart_headless: Bool?
 	/// `agents` `restart` takes `login`.
 	public let restart_login: Bool?
+	/// Group chats can be made here: absent, an app shows nothing of them.
+	public let groups: Bool?
 
-	public init(personal_hub: Bool, narration: Bool, narration_away: String?, narration_rewrite: Bool, transcription: Bool?, transcription_away: String?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?, send_age: Bool?, live_text: Bool?, restart_headless: Bool?, restart_login: Bool?) {
+	public init(personal_hub: Bool, narration: Bool, narration_away: String?, narration_rewrite: Bool, transcription: Bool?, transcription_away: String?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?, send_age: Bool?, live_text: Bool?, restart_headless: Bool?, restart_login: Bool?, groups: Bool?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_away = narration_away
@@ -2653,6 +2760,7 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 		self.live_text = live_text
 		self.restart_headless = restart_headless
 		self.restart_login = restart_login
+		self.groups = groups
 	}
 }
 
@@ -3913,7 +4021,8 @@ public struct WireLogRow: Codable, Equatable, Sendable {
 	/// The tool's name, or what a notice says.
 	public let name: String?
 	/// A tool call's whole line, `⏺ Bash(cargo test)`, as a running turn shows it but without its
-	/// key, which is the row's `source`. Absent where only the tool's name is known.
+	/// key, which is the row's `source`. Absent where only the tool's name is known. Of a group's
+	/// notice: what it says, as a sentence.
 	public let line: String?
 	/// How a tool call ended; absent while it runs.
 	public let failed: Bool?

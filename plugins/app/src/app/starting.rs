@@ -375,6 +375,7 @@ impl State {
             pr_settled: None,
             woke_at_ms: None,
             last_active_ms: None,
+            group_chat: None,
         };
         self.persisted.topics.insert(id.clone(), topic.clone());
         self.save()?;

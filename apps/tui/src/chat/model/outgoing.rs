@@ -10,6 +10,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
+use std::time::Instant;
 use vendetta_kit::models::{self, Blob};
 
 /// A send waiting on its uploads.
@@ -519,6 +520,13 @@ impl Model {
         }
         for held in self.chat.held() {
             let id = held.client_id;
+            let resting = held
+                .topic
+                .as_ref()
+                .is_some_and(|topic| self.resting.contains_key(topic));
+            if resting {
+                continue;
+            }
             let topic = held.topic.as_deref().and_then(|topic| self.topic(topic));
             if topic.is_some_and(|topic| self.unreachable(topic).is_some()) {
                 continue;
@@ -540,6 +548,17 @@ impl Model {
                 self.fail_sending(&id, &why);
             }
         }
+    }
+
+    /// What was refused goes again once its rest is over.
+    pub(crate) fn send_rested(&mut self) -> Changed {
+        let resting = self.resting.len();
+        self.resting.retain(|_, due| *due > Instant::now());
+        if self.resting.len() == resting {
+            return Changed::default();
+        }
+        self.send_waiting();
+        self.changes()
     }
 
     /// The owner's messages not confirmed in the chats `events` delete, each with its chat's title.

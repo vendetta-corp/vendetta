@@ -29,7 +29,7 @@ fn every_row_looks_as_listed() {
         let day = row_look::day_of(&starts);
         let name = &case["name"];
         assert_eq!(json!(row_look::days(&drawn, &day)), case["days"], "{name}");
-        let looks: Vec<Value> = row_look::looks(list, &drawn, &day)
+        let looks: Vec<Value> = row_look::looks(list, &drawn, &day, None)
             .iter()
             .zip(&drawn.shown)
             .map(|(look, m)| {

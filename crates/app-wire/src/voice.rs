@@ -61,6 +61,9 @@ pub struct Features {
     /// `agents` `restart` takes `login`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restart_login: bool,
+    /// Group chats can be made here: absent, an app shows nothing of them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub groups: bool,
 }
 
 /// Where a voice call is.

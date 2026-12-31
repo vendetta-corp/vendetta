@@ -178,6 +178,8 @@ export class ConnectionSlice {
     this.session = undefined;
     clearTimeout(this.askAgainTimer);
     this.askAgainTimer = undefined;
+    for (const timer of this.restingChats.values()) clearTimeout(timer);
+    this.restingChats.clear();
     // Nothing more is saved here, whatever still ends meanwhile.
     this.over = true;
     credentials.clear();
@@ -511,8 +513,13 @@ export class ConnectionSlice {
     if (frame.type === "welcome") attempt("fetches", () => this.fetchAgain());
     attempt("waiting messages", () => {
       const named = events.some((event) => event.type === "topic" && !!(event.topic as Wire.Topic).fleet_key && !stateBefore.topics[(event.topic as Wire.Topic).id]?.fleetKey);
-      // What was written to a starting chat waited here for its agent.
-      const ready = events.some((event) => event.type === "topic" && !(event.topic as Wire.Topic).start && !!stateBefore.topics[(event.topic as Wire.Topic).id]?.start);
+      // What was written to a starting chat waited here for its agent, to a group for who keeps it.
+      const ready = events.some((event) => {
+        if (event.type !== "topic") return false;
+        const topic = event.topic as Wire.Topic;
+        const before = stateBefore.topics[topic.id];
+        return (!!before?.start && !topic.start) || (!!before?.groupChat?.away && !topic.group_chat?.away);
+      });
       const lost = events.some((event) => event.type === "lost");
       if (frame.type === "welcome" || frame.type === "snapshot" || named || ready || lost) this.sendAllWaiting();
     });
@@ -535,6 +542,9 @@ export class ConnectionSlice {
         case "connected":
           // Each connection names this browser's subscription again, as the iPhone app sends its token.
           void this.syncPush();
+          break;
+        case "sendAgain":
+          this.sendAgain(effect.topic, effect.afterMs);
           break;
         case "resynced":
           for (const done of this.refreshing.splice(0)) done(true);

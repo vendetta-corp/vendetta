@@ -5,6 +5,7 @@
 
 use super::{log::is_shared, *};
 use crate::media_store::{FilesOf, Noted};
+use std::borrow::Cow;
 use vendetta_kit::models::{AgentState, Message};
 use vendetta_protocol::rpc::chat_log::{LogRow, QueuedRow};
 
@@ -50,6 +51,8 @@ pub(crate) struct KeptChat {
     pub created_ms: i64,
     /// Its newest message: when it was said, and that in one line.
     pub said: Option<(i64, String)>,
+    /// Who of a group wrote that.
+    pub by: Option<u32>,
     pub queue: Vec<QueuedRow>,
     /// Its messages are in another log.
     pub queue_only: bool,
@@ -131,8 +134,10 @@ impl State {
     pub(super) fn sync_logs(&mut self, of: impl Fn(&str) -> bool) {
         let launched = self.persisted.topics.keys();
         let launched = launched.filter(|topic| self.launch_of(topic).is_some());
-        let mut topics: Vec<String> = (self.conversation_keys.keys().chain(launched))
-            .filter(|topic| self.conversation_now(topic).is_some_and(|key| of(key)))
+        let groups = self.persisted.topics.keys();
+        let groups = groups.filter(|topic| self.group_chat_of(topic).is_some());
+        let mut topics: Vec<String> = (self.conversation_keys.keys().chain(launched).chain(groups))
+            .filter(|topic| self.conversation_now(topic).is_some_and(|key| of(&key)))
             .cloned()
             .collect();
         let unbound = self.logs.named.keys();
@@ -179,12 +184,12 @@ impl State {
     }
 
     /// The kept chat of the conversation a chat has now.
-    fn kept_of(&self, topic: &str) -> Option<&KeptChat> {
+    pub(super) fn kept_of(&self, topic: &str) -> Option<&KeptChat> {
         self.kept_with_queue(topic).filter(|kept| !kept.queue_only)
     }
 
     pub(super) fn kept_with_queue(&self, topic: &str) -> Option<&KeptChat> {
-        self.logs.kept.get(self.conversation_now(topic)?)
+        self.logs.kept.get(&*self.conversation_now(topic)?)
     }
 
     /// Tells the apps a chat's queue, when it is not what they know.
@@ -200,10 +205,13 @@ impl State {
         }
     }
 
-    /// The conversation a chat has: the one the router bound, else the one its launch begins.
-    fn conversation_now(&self, topic: &str) -> Option<&String> {
+    /// The conversation a chat has: the one the router bound, else the one its launch begins, or
+    /// that a group's rows are kept under.
+    fn conversation_now(&self, topic: &str) -> Option<Cow<'_, str>> {
         let launched = || self.launch_of(topic)?.conversation_key.as_ref();
-        self.conversation_keys.get(topic).or_else(launched)
+        let bound = self.conversation_keys.get(topic).or_else(launched);
+        let bound = bound.map(|key| Cow::Borrowed(key.as_str()));
+        bound.or_else(|| self.group_key(topic))
     }
 
     /// The chat of the log a chat is drawn from now.
@@ -333,7 +341,10 @@ impl State {
         let kept = self.kept_of(topic).filter(|kept| kept.log == *log)?;
         let unread = self.unread_of(self.topic(topic)?);
         let (mut active_ms, mut preview) = match &kept.said {
-            Some((at_ms, said)) => (*at_ms, Some(said.clone())),
+            Some((at_ms, said)) => {
+                let said = self.group_said(topic, kept, said).unwrap_or(said.clone());
+                (*at_ms, Some(said))
+            }
             None => (kept.created_ms, None),
         };
         if let Some(newest) = self.logs.newest.get(topic)
@@ -396,6 +407,11 @@ impl State {
         }
     }
 
+    /// Up to which row a chat was read, as far as that is known.
+    pub(super) fn row_read_of(&self, topic: &str) -> u64 {
+        self.logs.read.get(topic).copied().unwrap_or(0)
+    }
+
     /// The chats whose read row is to be found, with when what was read last landed: those of
     /// computers, or of people.
     pub(crate) fn unplaced_reads(&mut self, people: bool) -> Vec<(String, wire::ChatInLog, i64)> {
@@ -448,6 +464,12 @@ impl State {
         let read = self.logs.read.entry(topic.to_owned()).or_default();
         *read = row.n.min(newest_n).max(*read);
         self.logs.unplaced.remove(topic);
+        // A group's are counted from its rows, by when each was said.
+        let lands_ms = if self.group_chat_of(topic).is_some() {
+            0
+        } else {
+            LANDS_MS
+        };
         let meta = self.topic(topic)?;
         let key = Some(topic.to_owned());
         let is_read = |id: &u64| match self.message(&key, &id.to_string()) {
@@ -459,7 +481,7 @@ impl State {
             // From before a restart, so its row came long ago.
             None => {
                 let landed_ms = (id / 1000).cast_signed();
-                row.n >= newest_n || landed_ms <= row.at_ms + LANDS_MS
+                row.n >= newest_n || landed_ms <= row.at_ms + lands_ms
             }
         };
         meta.unread.iter().copied().filter(is_read).max()

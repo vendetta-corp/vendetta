@@ -4,7 +4,7 @@ use super::{Hub, State, transport::entry_message};
 use crate::{app_wire as wire, media_store::Carried};
 use serde_json::json;
 use std::path::Path;
-use vendetta_protocol::rpc::chat_log::LogRow;
+use vendetta_protocol::rpc::chat_log::{COORDINATOR, LogRow};
 
 /// Whether `worker` is a person who shares chats, whose log is read at theirs.
 pub(crate) fn is_shared(worker: &str) -> bool {
@@ -141,7 +141,8 @@ impl Hub {
             "anchor": log_anchor(row), "origin": origin,
         }))
         .ok()?;
-        if row.kind == "message" {
+        let in_group = state.in_group(topic, row);
+        if row.kind == "message" && in_group.is_none() {
             crate::router::read_sender_line(&mut entry, state.me.as_deref());
         }
         // With no chat here none is known: no topic would be the root chat.
@@ -182,7 +183,8 @@ impl Hub {
         message.id = format!("{}.{}", row.chat, row.key);
         message.history = true;
         message.reply_to = row.about.map(|key| format!("{}.{key}", row.chat));
-        message.client_id = row.request.clone();
+        message.client_id = request_of(row);
+        message.in_group = in_group;
         message.receipt = match row.state.as_deref() {
             Some("waiting" | "given") => Some(wire::Receipt::Waiting),
             Some("read") => Some(wire::Receipt::Read),
@@ -194,18 +196,45 @@ impl Hub {
     }
 }
 
+/// What an app sent the owner's row as. A group's keeper names that as the row's source.
+pub(crate) fn request_of(row: &LogRow) -> Option<String> {
+    let sent = || row.source.as_deref()?.strip_prefix("send:");
+    row.request.clone().or_else(|| sent().map(str::to_owned))
+}
+
+/// What a group's row says of who wrote it.
+fn in_group(row: &LogRow) -> wire::InGroup {
+    let data = |name: &str| row.data.as_ref().map(|data| &data[name]);
+    let no = |no: &serde_json::Value| no.as_u64().and_then(|no| u32::try_from(no).ok());
+    let to = data("to").and_then(serde_json::Value::as_array);
+    wire::InGroup {
+        n: row.n.unwrap_or_default().cast_unsigned(),
+        by: data("from").and_then(no).unwrap_or(wire::GROUP_OWNER),
+        to: to.into_iter().flatten().filter_map(no).collect(),
+        cut: says(row, "cut"),
+    }
+}
+
 impl State {
+    /// Who wrote `row` and whom it asks, in a chat that is a group.
+    pub(crate) fn in_group(&self, topic: &Option<String>, row: &LogRow) -> Option<wire::InGroup> {
+        self.group_chat_of(topic.as_deref()?)?;
+        Some(in_group(row))
+    }
+
     /// The chat of a conversation of `worker`, as that worker names it.
     pub(crate) fn log_topic(&self, worker: &str, conversation: &str) -> Option<String> {
-        self.chats
-            .get(&self.log_key(worker, conversation)?)
-            .cloned()
+        let key = self.log_key(worker, conversation)?;
+        let bound = self.chats.get(&key).cloned();
+        bound.or_else(|| self.topic_of_group_key(&key))
     }
 
     /// A conversation of `worker`, as this endpoint names it.
     pub(crate) fn log_key(&self, worker: &str, conversation: &str) -> Option<String> {
         // One a person shares has theirs in it, and on the coordinator the worker they share with.
-        match worker.is_empty() || self.own_id() == Some(worker) || is_shared(worker) {
+        // The coordinator's own log has the groups alone, which no worker's id is around.
+        let is_own = worker.is_empty() || self.own_id() == Some(worker);
+        match is_own || is_shared(worker) || worker == COORDINATOR {
             true => Some(conversation.to_owned()),
             false => vendetta_protocol::worker_key(worker, conversation),
         }

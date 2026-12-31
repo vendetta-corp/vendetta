@@ -4,7 +4,7 @@
 //! over nothing of it runs here any more, so that it never has two keepers.
 
 use crate::{
-    Alert, Groups, HARNESS, Home, OutOfUse, Retry, Slot,
+    Alert, Error, Groups, HARNESS, Home, OutOfUse, Retry, Slot,
     step::{KINDS, lock},
     taking::{kind_name, last_row},
 };
@@ -16,10 +16,11 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+use vendetta_groups::Group;
 use vendetta_message_log::File;
 use vendetta_protocol::rpc::{
     Request,
-    group_chats::{GroupAttach, is_group_id},
+    group_chats::{GroupAttach, GroupChat, is_group_id},
     group_joining::*,
     people::{MAX_STAGED_PIECE, StageAgentFile, StagedAgentFile},
 };
@@ -303,12 +304,29 @@ impl<H: Home> Groups<H> {
             self.read_folder(&mut state);
         }
         let ids = state.read.then(|| {
-            let here = |slot: &Slot| slot.over.as_deref().is_none_or(|over| over == worker);
-            let here = state.groups.iter().filter(|(_, slot)| here(slot));
+            let here = state.groups.iter().filter(|(_, slot)| slot.goes(worker));
             here.map(|(id, _)| id.clone()).collect()
         });
         self.done(state);
         ids
+    }
+
+    /// The groups that are here still while this worker is joined as `worker`: they can only be
+    /// read until the coordinator has them.
+    pub fn on_their_way(&self, worker: &str) -> Result<Vec<GroupChat>, Error> {
+        let state = self.state();
+        if !state.read {
+            return Err(Error::Failed);
+        }
+        let here = state.groups.values().filter(|slot| slot.goes(worker));
+        let shown = here.map(|slot| {
+            let mut group = slot.shown.clone();
+            if matches!(group.out_of_use, None | Some(OutOfUse::HandedOver)) {
+                group.out_of_use = Some(OutOfUse::Joining);
+            }
+            group
+        });
+        Ok(shown.collect())
     }
 
     fn here(&self, worker: &str, id: &str) -> Result<Here, Why> {
@@ -362,12 +380,13 @@ impl<H: Home> Groups<H> {
                 // It may be renamed for all that.
                 let slot = match self.file(id).exists() {
                     true => self.read_group(id, Instant::now()),
-                    false => over(worker.to_owned()),
+                    false => self.over(id, worker.to_owned()),
                 };
                 state.groups.insert(id.to_owned(), slot);
                 return Err(Why::Failed);
             }
-            state.groups.insert(id.to_owned(), over(worker.to_owned()));
+            let noted = self.over(id, worker.to_owned());
+            state.groups.insert(id.to_owned(), noted);
             for line in state.lines.values_mut() {
                 line.waiting.retain(|(group, _)| group != id);
             }
@@ -418,19 +437,34 @@ impl<H: Home> Groups<H> {
         self.folder.join(format!("{id}.told"))
     }
 
+    /// A group whose file is noted as handed over by this worker as `worker`: its title is left.
+    pub(crate) fn over(&self, id: &str, worker: String) -> Slot {
+        let file =
+            vendetta_safe_fs::read_regular_bytes(&self.note_of(id, &worker), crate::MAX_FILE);
+        let group = file.ok().and_then(|file| Group::read(&file).ok());
+        Slot {
+            out_of_use: Some(OutOfUse::HandedOver),
+            over: Some(worker),
+            again: Some(Instant::now()),
+            shown: GroupChat {
+                title: group.map(|group| group.title).unwrap_or_default(),
+                ..GroupChat::default()
+            },
+            ..Slot::default()
+        }
+    }
+
     /// Where the file is of a group that was handed over by this worker as `worker`.
     pub(crate) fn note_of(&self, id: &str, worker: &str) -> PathBuf {
         self.folder.join(format!("{id}.{worker}.over"))
     }
 }
 
-/// A group whose file is noted as handed over by this worker as `worker`.
-pub(crate) fn over(worker: String) -> Slot {
-    Slot {
-        out_of_use: Some(OutOfUse::HandedOver),
-        over: Some(worker),
-        again: Some(Instant::now()),
-        ..Slot::default()
+impl Slot {
+    /// Whether it goes to the coordinator that knows this worker as `worker`: one that was handed
+    /// over to another stays.
+    fn goes(&self, worker: &str) -> bool {
+        self.over.as_deref().is_none_or(|over| over == worker)
     }
 }
 

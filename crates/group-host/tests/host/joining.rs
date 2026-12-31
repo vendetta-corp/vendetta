@@ -272,7 +272,10 @@ impl Pair {
 }
 
 /// What a row is, but for the keys of agents in it.
-fn plain(rows: Vec<Row>) -> Vec<(Option<i64>, String, String, Vec<String>)> {
+type Plain = (Option<i64>, String, String, Vec<String>, Option<i64>);
+
+fn plain(rows: Vec<Row>) -> Vec<Plain> {
+    let numbers: HashMap<_, _> = rows.iter().map(|row| (row.key, row.n)).collect();
     let rows = rows.into_iter().map(|row| {
         let mut data = row.data.unwrap_or_default();
         for agent in ["Api", "Web"].map(key) {
@@ -286,6 +289,7 @@ fn plain(rows: Vec<Row>) -> Vec<(Option<i64>, String, String, Vec<String>)> {
             source,
             format!("{:?} {} {data}", row.kind, row.text),
             files,
+            row.about.and_then(|about| numbers[&about]),
         )
     });
     rows.collect()
@@ -298,6 +302,7 @@ fn a_group_goes_over_whole_whatever_stops_it_on_either_side() {
             let at = format!("{stop:?}, {restarts} restarts");
             let mut pair = Pair::new();
             let before = plain(pair.worker.rows());
+            assert!(before.iter().any(|row| row.4.is_some()), "one answers");
             assert!(pair.links(Some(stop)).1, "{at}");
             match restarts {
                 "worker" => pair.worker.restarts(),
@@ -307,6 +312,17 @@ fn a_group_goes_over_whole_whatever_stops_it_on_either_side() {
             // A list that lacks the group, or has it, ends no membership.
             pair.lists_its_groups();
             assert_eq!(pair.members(), [Some(1), Some(2)], "{at}");
+            // Until it is over it is shown here, as on its way.
+            let is_over = pair.worker.rows().is_empty();
+            let here = pair.worker.groups.on_their_way(WORKER).unwrap();
+            assert_eq!(here.len(), usize::from(!is_over), "{at}");
+            for group in here {
+                assert_eq!(group.title, "Release", "{at}");
+                assert!(
+                    matches!(group.out_of_use, Some(OutOfUse::Joining | OutOfUse::Log)),
+                    "{at}"
+                );
+            }
             assert!(!pair.links(None).1);
             pair.lists_its_groups();
             assert_eq!(pair.members(), [Some(1), Some(2)], "{at}");

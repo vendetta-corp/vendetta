@@ -2506,9 +2506,10 @@ to its audit with `person`, their agent's key wrapped as theirs
 One chat of the owner with several of their agents, kept with `[features] groups = true` by the coordinator (in its
 `coordinator.toml`) for every worker that joined it, or by a worker that joined none. A joined worker passes these calls
 on: agents have the keys that worker lists them by. They are the owner's alone, at their terminal or in their app: anyone
-else is refused `owner_only`. Then `group_off` says that groups are switched off, there or at the coordinator, and
-`group_away` that the coordinator is out of reach: whether it did what was asked is not known, and `group_create`,
-`group_send`, and all that takes something back can be asked again.
+else is refused `owner_only`. Then `worker_starting` says that the worker is not ready for them yet, to ask again,
+`group_off` that groups are switched off, there or at the coordinator, and `group_away` that the coordinator is out of
+reach: whether it did what was asked is not known, and `group_create`, `group_send`, and all that takes something back
+can be asked again.
 
 What was said is read as any chat's of the [message log](#message-log), under harness `group`, and worker `coordinator`
 where the coordinator keeps it: its `conversation` is the conversation key of the group's id. A row's
@@ -2530,7 +2531,7 @@ where the coordinator keeps it: its `conversation` is the conversation key of th
 All but `group_list`, `group_delete`, `group_attach`, and `group_send` answer the group as it is now, a `GROUP`: `{id, title, created_ms,
 place?, out_of_use?, members, asks}`. `out_of_use` is `damaged` or `newer` (its file), `log` (the message log can't be
 read, or lacks what was said), or `handed_over` (the worker left the coordinator just as it handed the group over): it can
-only be deleted. A member is `{no, name, agent, harness, left?, busy?, waits_for?,
+only be deleted. While it is `joining` (on its way to the coordinator) it can only be read. A member is `{no, name, agent, harness, left?, busy?, waits_for?,
 resets_ms?}`; the owner is number 0. An ask is `{row, from, member, state, why?, again?}`, one member asked by one message:
 `waiting`, `held` (an agent's, until the owner lets it be answered), `given`, `answered`, `own_chat` (in its own chat
 alone), `unanswered`, `cancelled`, or `may_have_arrived`; with `again` it can be asked again.
@@ -2584,7 +2585,8 @@ conversation its agent left is not given. A chat that goes to another computer i
 
 A worker that kept groups itself brings them to the coordinator it joins, one by one, each time it links until none is left.
 It makes these calls over its link (from link protocol 21), the owner's workers alone, and each can be made again. Until a group
-is over, `group_list` lacks it, and nothing of it runs.
+is over nothing of it runs: that worker's `group_list` has it as `joining`, the coordinator's lacks it, and any other call for it
+there is `group_failed`, to be made again later.
 
 | Method | Notes |
 |---|---|

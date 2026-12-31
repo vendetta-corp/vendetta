@@ -1,12 +1,15 @@
 //! The group chats of a worker that is joined to a coordinator: that one keeps them, and answers
 //! this worker's owner and their app over the link. It checks who may ask for itself.
 
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Error, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use std::time::Duration;
+use vendetta_group_host::{Groups, Home};
 use vendetta_protocol::rpc::{
+    Request,
     chat_log::{COORDINATOR, LogComputer},
     coordinator::{GROUP_LOG, GROUPS_PROTOCOL, JOINING_PROTOCOL},
+    group_chats::{GroupChats, GroupList},
 };
 
 /// A call may wait there for every member's worker in turn.
@@ -14,14 +17,32 @@ const CALL: Duration = Duration::from_secs(60);
 /// What is read waits on a phone, for the logs that can be read too.
 const READ: Duration = Duration::from_secs(8);
 
-/// Whether the owner's groups are the coordinator's: this worker is joined, and shows groups.
+/// Whether the owner's groups are the coordinator's: this worker is joined, and shows groups, or
+/// will once it has started.
 pub fn is_used() -> bool {
-    super::group_keeper::kept().is_some() && vendetta_base::enrollment::enrolled()
+    use super::group_keeper::{is_starting, kept};
+    (kept().is_some() || is_starting()) && vendetta_base::enrollment::enrolled()
 }
 
-/// One of the owner's calls, answered by the coordinator.
-pub fn call(method: &str, params: Value) -> Result<Value> {
-    ask(method, params, CALL, GROUPS_PROTOCOL)
+/// One of the owner's calls, answered by the coordinator; for the groups that it lacks still, from
+/// what is here of them. Those are looked at first: one that is here no more by then is there.
+pub fn answer<H: Home>(groups: &Groups<H>, method: &str, params: Value) -> Result<Value> {
+    let worker = vendetta_base::enrollment::enrolled_id().ok_or_else(away)?;
+    let mut own = groups.on_their_way(&worker)?;
+    if own.iter().any(|group| params["group"] == *group.id) {
+        bail!("group_failed: The group is on its way to the coordinator. Try again later");
+    }
+    let there = ask(method, params, CALL, GROUPS_PROTOCOL);
+    if method != GroupList::METHOD || own.is_empty() {
+        return there;
+    }
+    let mut all: GroupChats = match there {
+        Err(error) if error.to_string().starts_with("group_off:") => GroupChats::default(),
+        there => serde_json::from_value(there?)?,
+    };
+    own.retain(|own| all.groups.iter().all(|group| group.id != own.id));
+    all.groups.append(&mut own);
+    Ok(serde_json::to_value(all)?)
 }
 
 /// What brings it a group that was kept here.
@@ -49,8 +70,11 @@ pub fn log() -> Option<LogComputer> {
     }
 }
 
+fn away() -> Error {
+    anyhow!("group_away: The coordinator keeps the group chats, and is out of reach")
+}
+
 fn ask(method: &str, params: Value, within: Duration, speaks: u32) -> Result<Value> {
-    let away = || anyhow!("group_away: The coordinator keeps the group chats, and is out of reach");
     let link = vendetta_base::link::link().ok_or_else(away)?;
     ensure!(
         link.protocol() >= speaks,

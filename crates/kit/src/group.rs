@@ -1,0 +1,306 @@
+//! A group chat as the apps show it: its members and what each is at, how each ask of a message
+//! stands and what can be done about it, whom a message would ask, and which agents can join. The
+//! server says how things are (`Topic::group_chat`); the words are here.
+use crate::fold::fold;
+use crate::models::{Message, Topic};
+use crate::words::limit_resets;
+use serde::Serialize;
+use vendetta_app_wire::{GROUP_MOST, GROUP_OWNER, GroupAsk, GroupMember, Harness, TopicGroup};
+
+/// What the sheet that adds an agent says of it.
+pub const ADDING: &str = "Each agent keeps its own chat and answers from all it knows.";
+/// What the composer says, before it is sent, of a message that asks nobody.
+pub const ASKS_NOBODY: &str = "This asks nobody. Name an agent with @, or reply to one.";
+/// Why an agent more can't be added.
+const FULL: &str = "A group has 8 agents at most";
+/// What a message's `@` reads as the owner, beside the members' names.
+const OWNER_NAMES: [&str; 2] = ["owner", "the owner"];
+
+/// A member's row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberRow {
+    pub no: u32,
+    pub name: String,
+    /// Its own chat, which has its picture and which a tap opens.
+    pub topic: Option<String>,
+    pub harness: String,
+    /// What it is at for the group; empty while that is nothing.
+    pub words: String,
+    /// Stop for it alone.
+    pub stops: bool,
+}
+
+/// What one press does about an ask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AskAction {
+    /// `group_ask_again`, titled "Let it answer".
+    LetAnswer,
+    /// `group_ask_again`, titled "Resend".
+    Resend,
+}
+
+impl AskAction {
+    pub fn title(self) -> &'static str {
+        match self {
+            AskAction::LetAnswer => "Let it answer",
+            AskAction::Resend => "Resend",
+        }
+    }
+}
+
+/// The line under a message for one agent it asks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskLine {
+    /// The message, by its `in_group.n`, and the member, as the actions name them.
+    pub row: u64,
+    pub member: u32,
+    pub words: String,
+    pub action: Option<AskAction>,
+    /// What that press is called.
+    pub title: Option<&'static str>,
+    /// Cancel: it waits, and can be taken back alone.
+    pub cancels: bool,
+}
+
+/// A group as its chat shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupView {
+    /// Those in it.
+    pub members: Vec<MemberRow>,
+    pub asks: Vec<AskLine>,
+    /// Stop for all: something waits or runs.
+    pub stops: bool,
+    /// Why nothing but reading works now.
+    pub note: Option<String>,
+    /// Nothing can be written in it, not even to wait.
+    pub closed: bool,
+    /// Why no agent can be added; none where one can.
+    pub full: Option<&'static str>,
+}
+
+/// An agent the picker lists.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Joins {
+    pub topic: String,
+    /// Why it can't join, which its greyed row says.
+    pub why: Option<String>,
+}
+
+/// The group's name of who wrote or was asked.
+pub fn name_of(group: &TopicGroup, no: u32) -> &str {
+    if no == GROUP_OWNER {
+        return "You";
+    }
+    let member = group.members.iter().find(|member| member.no == no);
+    member.map_or("Agent", |member| member.name.as_str())
+}
+
+fn is_waiting(ask: &GroupAsk) -> bool {
+    matches!(ask.state.as_str(), "waiting" | "held")
+}
+
+/// What keeps a member from what it is asked, as a sentence; none where nothing does.
+fn held_up(member: &GroupMember, now_ms: i64) -> Option<String> {
+    let name = &member.name;
+    Some(match member.waits_for.as_deref()? {
+        "working" => format!("{name} is busy with something else"),
+        "question" => format!("{name} has a question for you"),
+        "approval" => format!("{name} needs your approval"),
+        "limit" => match limit_resets(member.resets_ms, now_ms) {
+            resets if resets.is_empty() => format!("{name} is at its usage limit"),
+            resets => format!("{name} is at its usage limit. {resets}"),
+        },
+        "exited" => format!("{name} is starting"),
+        "no_input" => format!("{name} takes no messages now"),
+        _ => return None,
+    })
+}
+
+/// Why an ask ended without an answer.
+fn ended(name: &str, why: Option<&str>) -> String {
+    match why {
+        Some("owner") => format!("You took back what {name} was asked"),
+        Some("stopped") => format!("You stopped {name}"),
+        Some("outdated") => format!("{name} wasn't asked: you wrote again first"),
+        Some("left") => format!("{name} left before it answered"),
+        Some("lost") => format!("{name} wasn't asked: the message is gone"),
+        Some("interrupted") => format!("{name} was interrupted"),
+        Some("error") => format!("{name} stopped on an error"),
+        Some("exited") => format!("{name} ended before it answered"),
+        Some("cleared") => format!("{name} began a new conversation before it answered"),
+        Some("not_started") => format!("{name} couldn't be started"),
+        Some("moved") => format!("{name} moved to another computer"),
+        Some("deleted") => format!("{name}'s chat was deleted"),
+        _ => format!("{name} didn't answer"),
+    }
+}
+
+/// An ask's line; none for one that was answered here, or of a kind this app doesn't know.
+fn line(group: &TopicGroup, ask: &GroupAsk, now_ms: i64) -> Option<AskLine> {
+    let member = group.members.iter().find(|one| one.no == ask.member)?;
+    let name = &member.name;
+    let words = match ask.state.as_str() {
+        "waiting" => held_up(member, now_ms).unwrap_or_else(|| format!("{name} is next")),
+        "given" => held_up(member, now_ms)
+            .filter(|_| member.waits_for.as_deref() != Some("working"))
+            .unwrap_or_else(|| format!("{name} is answering")),
+        "held" if ask.from == GROUP_OWNER => format!("{name} waits for you"),
+        "held" => format!("{} asks {name}", name_of(group, ask.from)),
+        "own_chat" => format!("{name} answered in its own chat"),
+        "may_have_arrived" => format!("{name} may not have got this"),
+        "unanswered" | "cancelled" => ended(name, ask.why.as_deref()),
+        _ => return None,
+    };
+    let works = !group.away && group.out_of_use.is_none();
+    let action = match ask.state.as_str() {
+        "held" => Some(AskAction::LetAnswer),
+        _ if ask.again => Some(AskAction::Resend),
+        _ => None,
+    }
+    .filter(|_| works && !member.left);
+    Some(AskLine {
+        row: ask.row,
+        member: ask.member,
+        words,
+        action,
+        title: action.map(AskAction::title),
+        cancels: works && is_waiting(ask),
+    })
+}
+
+fn row(member: &GroupMember, works: bool, now_ms: i64) -> MemberRow {
+    let words = match held_up(member, now_ms) {
+        Some(words) => words,
+        None if member.busy => format!("{} is answering", member.name),
+        None => String::new(),
+    };
+    MemberRow {
+        no: member.no,
+        name: member.name.clone(),
+        topic: member.topic.clone(),
+        harness: member.harness.clone(),
+        words,
+        stops: works && member.busy,
+    }
+}
+
+/// The group as its chat shows it now.
+pub fn view(group: &TopicGroup, now_ms: i64) -> GroupView {
+    let works = !group.away && group.out_of_use.is_none();
+    let is_in = |member: &&GroupMember| !member.left;
+    let members: Vec<MemberRow> = (group.members.iter().filter(is_in))
+        .map(|member| row(member, works, now_ms))
+        .collect();
+    let open = |ask: &GroupAsk| is_waiting(ask) || ask.state == "given";
+    let away = || group.away.then(|| crate::chat::held::AWAY_GROUP.to_owned());
+    GroupView {
+        asks: (group.asks.iter())
+            .filter_map(|ask| line(group, ask, now_ms))
+            .collect(),
+        stops: works && (group.asks.iter().any(open) || members.iter().any(|row| row.stops)),
+        note: group.out_of_use.clone().or_else(away),
+        closed: group.out_of_use.is_some(),
+        full: (members.len() >= GROUP_MOST as usize).then_some(FULL),
+        members,
+    }
+}
+
+/// Whether what is written now, an answer to `replied` or to nothing, would ask no agent, which the
+/// composer says before it goes. The group's keeper reads the names by the same code.
+pub fn asks_nobody(group: &TopicGroup, text: &str, replied: Option<&Message>) -> bool {
+    let is_in = |no: u32| (group.members.iter()).any(|member| member.no == no && !member.left);
+    let by = replied.and_then(|message| message.in_group.as_ref());
+    if by.is_some_and(|message| is_in(message.by)) {
+        return false;
+    }
+    let members = group.members.iter().filter(|member| !member.left);
+    let names: Vec<(&str, u32)> = members
+        .map(|member| (member.name.as_str(), member.no))
+        .chain(OWNER_NAMES.map(|name| (name, GROUP_OWNER)))
+        .collect();
+    let named = vendetta_group_names::find(text, &names);
+    !named.into_iter().any(is_in)
+}
+
+/// The sandbox a chat's agent works in; none outside every sandbox.
+fn sandbox(topic: &Topic) -> Option<&str> {
+    topic.sandbox.as_ref().map(|sandbox| sandbox.name.as_str())
+}
+
+/// Why `topic`'s agent can't be in a group of the place `place`, that of its first agent; none
+/// before there is one. What only its computer knows it refuses itself, as the agent is added.
+fn why_not(
+    topic: &Topic,
+    harnesses: &[Harness],
+    place: Option<Option<&str>>,
+) -> Option<&'static str> {
+    let keeps = topic.provider.as_deref().is_none_or(|provider| {
+        let harness = harnesses.iter().find(|harness| harness.id == provider);
+        harness.is_none_or(|harness| harness.capabilities.iter().any(|c| c == "transcripts"))
+    });
+    if topic.shared.is_some() || !topic.shares.is_empty() {
+        Some("Another person shares it")
+    } else if topic.start.is_some() {
+        Some("It is still starting")
+    } else if topic.ended.is_some() {
+        Some("Its conversation can't go on")
+    } else if !keeps {
+        Some("Its messages aren't kept")
+    } else {
+        match (place?, sandbox(topic)) {
+            (place, own) if place == own => None,
+            (None, _) => Some("It works in a sandbox, the others don't"),
+            (_, None) => Some("The others work in a sandbox"),
+            _ => Some("It works in another sandbox"),
+        }
+    }
+}
+
+/// The agents of `topics` for the picker, those that can join first, each part by name. `group` is
+/// the one they would join, none for a new one, and `picked` the chats picked so far, the first of
+/// which gives a new one its place; one picked already stays free to be taken out again.
+pub fn joins<'a>(
+    topics: impl Iterator<Item = &'a Topic> + Clone,
+    group: Option<&TopicGroup>,
+    picked: &[&str],
+    harnesses: &[Harness],
+) -> Vec<Joins> {
+    let first = picked.first().and_then(|id| {
+        let topic = topics.clone().find(|topic| topic.id == *id);
+        topic.map(sandbox)
+    });
+    let place = group.map(|group| group.sandbox.as_deref()).or(first);
+    let members: Vec<&GroupMember> = group
+        .iter()
+        .flat_map(|group| group.members.iter().filter(|member| !member.left))
+        .collect();
+    let is_full = members.len() + picked.len() >= GROUP_MOST as usize;
+    let mut rows: Vec<(Joins, String)> = topics
+        .filter(|topic| topic.group_chat.is_none())
+        .map(|topic| {
+            let is_in = |member: &&GroupMember| member.topic.as_deref() == Some(topic.id.as_str());
+            let why = if picked.contains(&topic.id.as_str()) {
+                None
+            } else if members.iter().any(is_in) {
+                Some("In the group already")
+            } else {
+                why_not(topic, harnesses, place).or(is_full.then_some(FULL))
+            };
+            let joins = Joins {
+                topic: topic.id.clone(),
+                why: why.map(str::to_owned),
+            };
+            (joins, fold(&topic.title))
+        })
+        .collect();
+    rows.sort_by(|(a, name), (b, other)| {
+        let key = |row: &Joins| row.why.is_some();
+        (key(a), name, &a.topic).cmp(&(key(b), other, &b.topic))
+    });
+    rows.into_iter().map(|(joins, _)| joins).collect()
+}

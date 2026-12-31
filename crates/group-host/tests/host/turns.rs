@@ -234,6 +234,26 @@ fn a_member_whose_chat_is_deleted_leaves_and_what_it_said_stays() {
     assert_eq!(life.words(), ["@Api go", "Said."]);
 }
 
+#[test]
+fn a_row_names_the_row_it_answers() {
+    let life = Life::group_of(&["Api"]);
+    life.send("@Api go");
+    life.asked("Api", 1);
+    life.replies("Api", "Done.");
+    life.until_group(|group| group.asks[0].state == AskIs::Answered);
+    let reply = life.rows()[2].n;
+    let message = Message {
+        client_id: "back".into(),
+        text: "Thanks".into(),
+        re: reply,
+        files: Vec::new(),
+    };
+    life.ask(|groups| groups.send(ID, message)).unwrap();
+    let rows = life.rows();
+    let about: Vec<_> = rows.iter().map(|row| row.about).collect();
+    assert_eq!(about, [None, None, Some(rows[1].key), Some(rows[2].key)]);
+}
+
 fn with_files(life: &Life, files: &[(&str, usize)]) {
     let files = files.iter().map(|(media_type, size)| NewFile {
         bytes: vec![b'x'; *size],

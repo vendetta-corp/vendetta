@@ -7,6 +7,7 @@ use super::transcript::{ToolDetailState, TranscriptView};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use vendetta_app_wire::{ToolDetailResult, ToolStatus};
 use vendetta_kit::agent_toasts::ToastSubject;
 use vendetta_kit::chat::{Chat, Effect, RequestResult};
@@ -58,7 +59,7 @@ impl Changed {
         self.list || self.open || self.link || self.log || self.log_open
     }
 
-    fn merge(&mut self, other: Changed) {
+    pub(crate) fn merge(&mut self, other: Changed) {
         self.list |= other.list;
         self.open |= other.open;
         self.link |= other.link;
@@ -244,6 +245,8 @@ pub(crate) struct Model {
     /// How many messages wait for chats not listed in files no chooser shows, and how many were said.
     others: usize,
     others_told: usize,
+    /// The chats whose waiting messages were just refused, until they go again.
+    resting: HashMap<String, Instant>,
     /// Images whose preview was asked for.
     previews_asked: HashSet<String>,
     /// What arrived for the view to open or preview, taken by it.
@@ -306,6 +309,7 @@ impl Model {
             waiting: super::waiting::Waiting::default(),
             others: 0,
             others_told: 0,
+            resting: HashMap::new(),
             previews_asked: HashSet::new(),
             arrived: Vec::new(),
             open_folder: crate::chat::attach::folder("open"),
@@ -752,6 +756,10 @@ impl Model {
                     return Changed::default();
                 }
                 self.toast = Some((message, true));
+            }
+            Effect::SendAgain { topic, after_ms } => {
+                let due = Instant::now() + Duration::from_millis(after_ms.into());
+                self.resting.entry(topic).or_insert(due);
             }
             Effect::GetMessage { topic, id } => {
                 self.outbox

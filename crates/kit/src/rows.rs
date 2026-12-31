@@ -97,6 +97,8 @@ pub fn same_run(a: &Message, b: &Message, day: impl Fn(i64) -> i64) -> bool {
         // note apart from both, and from notes by someone else.
         && a.origin.as_ref().map(|o| (o.kind, &o.name)) == b.origin.as_ref().map(|o| (o.kind, &o.name))
         && a.note.as_ref().map(|n| &n.by) == b.note.as_ref().map(|n| &n.by)
+        // Two members of a group are two senders.
+        && a.in_group.as_ref().map(|m| m.by) == b.in_group.as_ref().map(|m| m.by)
         && (b.ts - a.ts).abs() < RUN_GAP_MS
         && day(a.ts) == day(b.ts)
         && a.format != Format::Progress

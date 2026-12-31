@@ -38,6 +38,7 @@ vendetta-http = { path = "../../crates/http" }
 vendetta-kit = { path = "../../crates/kit" }
 vendetta-list-order = { path = "../../crates/list-order" }
 vendetta-media = { path = "../../crates/media" }
+vendetta-groups = { path = "../../crates/groups" }
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-protocol-rt = { path = "../../crates/protocol-rt" }
 vendetta-transcription = { path = "../../crates/transcription" }

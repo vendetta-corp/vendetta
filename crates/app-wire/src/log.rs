@@ -140,7 +140,8 @@ pub struct LogRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// A tool call's whole line, `⏺ Bash(cargo test)`, as a running turn shows it but without its
-    /// key, which is the row's `source`. Absent where only the tool's name is known.
+    /// key, which is the row's `source`. Absent where only the tool's name is known. Of a group's
+    /// notice: what it says, as a sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
     /// How a tool call ended; absent while it runs.

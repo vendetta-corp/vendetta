@@ -263,6 +263,7 @@ impl Shared {
             live_text: true,
             restart_headless: true,
             restart_login: true,
+            groups: self.hub.groups.load(Ordering::Relaxed),
         }
     }
 }
@@ -395,6 +396,7 @@ pub(crate) fn start(
         ui::watch(shared.clone())?;
         watch_harnesses(shared.clone())?;
         live_log::watch(shared.clone())?;
+        groups::watch(shared.clone())?;
     }
     #[cfg(not(test))]
     coordinator::watch_coordinator(shared.clone())?;
@@ -425,6 +427,7 @@ mod agents;
 mod connections;
 pub(crate) mod coordinator;
 mod fleet_pages;
+mod groups;
 mod handle;
 mod harnesses;
 mod live_log;

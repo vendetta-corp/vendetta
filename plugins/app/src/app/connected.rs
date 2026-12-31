@@ -73,7 +73,10 @@ impl State {
         let mut waiting = HashMap::new();
         let mut changed = Vec::new();
         for meta in self.persisted.topics.values() {
-            if meta.deleted || meta.start.is_some() || self.conversation_keys.contains_key(&meta.id)
+            if meta.deleted
+                || meta.start.is_some()
+                || meta.group_chat.is_some()
+                || self.conversation_keys.contains_key(&meta.id)
             {
                 continue;
             }

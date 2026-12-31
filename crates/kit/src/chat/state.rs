@@ -47,6 +47,8 @@ pub struct Features {
     /// `agents` `restart` takes `headless` (`true` without a terminal, `false` in one).
     pub restart_headless: bool,
     pub restart_login: bool,
+    /// The owner can make group chats.
+    pub groups: bool,
 }
 
 impl Features {
@@ -66,6 +68,7 @@ impl Features {
         self.live_text = features.live_text;
         self.restart_headless = features.restart_headless;
         self.restart_login = features.restart_login;
+        self.groups = features.groups;
     }
 }
 
@@ -298,6 +301,11 @@ pub enum Effect {
     SendFailed {
         client_id: String,
         message: String,
+    },
+    /// What waits in this chat goes again after a rest, and nothing of it before.
+    SendAgain {
+        topic: String,
+        after_ms: u32,
     },
     /// A new agent message, live.
     Incoming {

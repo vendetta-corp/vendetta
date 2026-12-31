@@ -4,7 +4,7 @@
 
 use crate::{
     Error, Groups, HARNESS, Home, Retry, State,
-    step::{KINDS, lock},
+    step::{KINDS, answered, lock},
 };
 use std::time::Instant;
 use vendetta_groups::{Data, Group, Place};
@@ -104,6 +104,9 @@ impl<H: Home> Groups<H> {
         if row.n != n + 1 {
             return Err(Error::Invalid("the rows come in order"));
         }
+        let data = row.data.as_deref();
+        let read = data.and_then(|data| serde_json::from_str::<Data>(data).ok());
+        let about = answered(&log, &chat, read.as_ref().and_then(|data| data.re))?;
         let entry = Entry {
             source: log::Source {
                 id: row.source.clone(),
@@ -114,10 +117,8 @@ impl<H: Home> Groups<H> {
             content: Content {
                 at_ms: row.at_ms,
                 text: row.text.clone(),
-                data: row
-                    .data
-                    .as_deref()
-                    .map(|data| data_from(&asked.worker, data)),
+                data: data.map(|data| data_from(&asked.worker, data, read)),
+                about,
                 files,
                 ..Content::default()
             },
@@ -238,8 +239,7 @@ pub(crate) fn kind_name(kind: log::Kind) -> &'static str {
 }
 
 /// A row's data with the agents of `worker` by their keys here.
-fn data_from(worker: &str, data: &str) -> String {
-    let read = serde_json::from_str::<Data>(data).ok();
+fn data_from(worker: &str, data: &str, read: Option<Data>) -> String {
     let named = read.and_then(|mut data| {
         let who = data.who.as_mut()?;
         who.agent = worker_key(worker, &who.agent)?;
