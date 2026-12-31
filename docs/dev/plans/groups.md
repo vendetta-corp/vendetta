@@ -38,12 +38,23 @@ Vendetta made. The keeper checks it as an agent is added; the member's worker ch
 
 ## Who keeps it, and where
 
-One worker, for the group's life: the Master's, else the one the app speaks to; never a host Vendetta made. While it is out of reach the
-group is read-only, from the coordinator's copy as any chat.
+The coordinator, in its own process; without one, the worker the app speaks to, for its own agents and sandboxes. Both run the crate `groups`: one engine behind
+one small interface (the log, calls to members, the clock, news and alerts).
 
-**The words** are in its message log: a chat of harness `group`, with the group's id as conversation. No harness plugin may have that name. Pages, unread, mute, the
-coordinator's copy, offline reading and deletion are the log's. Every row is written settled, by `append` under a source of its own. A group's row is never
-accepted as a waiting message: the inbox would look for an agent to give it to.
+**The words** are in the keeper's message log: a chat of harness `group`, with the group's id as conversation. No harness plugin may have that name. Pages, files
+and deletion are the log's; unread and mute the app's, as of any chat. Every row is written settled, by `append` under a source of its own, never accepted as a
+waiting message: the inbox would look for an agent to give it to.
+
+**The coordinator's log** is its own, in a folder beside the workers' copies, and has no copy.
+
+- **Name:** `worker: "coordinator"` in `chat_log*` and the apps' `log`, which no worker's id can be.
+- **Room:** below 2 GB free (on a worker, its log's own limit) a message is refused, saying so; a reply stays in its member's log and is copied in later; deletion
+  goes on. Below 4 GB the owner is told, as for the copies.
+- **Checks:** the log's daily one. The hourly comparison and the copier pass over groups.
+- **Delete** goes to the keeper, never through `delete_agent`.
+
+**Apps:** the coordinator's shows every group; a joined computer's, those with an agent or person of that computer. Its worker passes the app's `group_*` calls and
+reads on over its link, and the coordinator checks them. `fleet_key` is of the group's id alone, so what is read on one app is read on the other.
 
 | Row | Source | `data` |
 |---|---|---|
@@ -58,7 +69,29 @@ accepted as a waiting message: the inbox would look for an agent to give it to.
 - `members` `{no, agent, harness, name, read_n, left?}`, `people` (their plan); numbers are never used again, the owner is 0;
 - `asks` `{row, member, state, turn?, why?}`; `turns` `{id, member, state, upto, why?}`, `upto` the last row its prompt carried. The newest 500, and all that are open.
 
-A file that is damaged or of a newer build stays as it is and puts only its own group out of use. A log that cannot be opened makes groups read-only.
+A file that is damaged or of a newer build stays as it is and puts only its own group out of use. A log that cannot be opened puts all of the keeper's out of use, and they say so.
+
+### Joining and leaving a coordinator
+
+A joined computer keeps no group. Its own go over at each link, one by one, until none is left; until then they can be read there and nothing of them runs.
+
+1. Rows and files go up in order, appended under their sources: each keeps its number, and one sent again is the same.
+2. The memberships, all on this computer, take the coordinator for their keeper.
+3. The file is noted as handed over, then sent. One the coordinator has, or has deleted since, is not taken again.
+4. The computer deletes its rows and file.
+
+Turns keep their ids, so the inbox gives each once. A computer that leaves before 3 has the group back, and the coordinator drops its rows; after 3, only to read and delete.
+
+**On leaving,** or being removed, groups stay with the coordinator; the computer's agents and people leave them, and what waits for them is cancelled.
+`vendetta coordinator leave` says so. Joining again adds none of them by itself.
+
+### While something is out of reach
+
+- **A member's computer:** the message is saved; its ask waits for the link.
+- **The keeper:** the message waits on the device (kit `chat/held.rs`) and goes at each connection under its `client_id`, in order, until its row is there; `send:ID` makes
+  that one row, however late. A joined computer's app, and a person's, is told that the group is `away` while a link to the
+  keeper is down: the composer stays, and the kit holds.
+- Nothing between them keeps a message or calls it saved. Buttons and `vendetta group` are refused. What can be read is what the device has.
 
 ## The life of a turn
 
@@ -71,24 +104,23 @@ turn: made ─▶ waits ─▶ given ─▶ running ─▶ over (why)
 
 | Step | On disk before it |
 |---|---|
-| 1. A message comes | nothing |
-| 2. Its row is appended, with whom it asks | the row: from here on it is never lost, and the same send is the same row |
-| 3. The sender hears that it is saved | the row |
-| 4. Its asks are made, or held by the count | group file, one write: `asks`, `agent_asks`, `taken`. After a crash the rows behind `taken` are gone through again |
-| 5. A turn is made of all that waits for one member | group file: the turn's id, its asks, `upto` |
-| 6. `group_turn` hands it to the member's worker | that worker's inbox has the row, with the turn's id as its request, before it answers |
-| 7. The agent is given it, at rest | that row says `given` |
-| 8. `group_read` tells what became of it | the member's log |
-| 9. A reply is copied in | the group's row, then 4 again for whom it asks |
-| 10. The turn is over | group file: turn and asks |
+| 1. Its row is appended, with whom it asks | nothing |
+| 2. The sender hears that it is saved | the row, never lost from here on; the same send is the same row |
+| 3. Its asks are made, or held by the count | group file, one write: `asks`, `agent_asks`, `taken`. After a crash the rows behind `taken` are gone through again |
+| 4. A turn is made of all that waits for one member | group file: the turn's id, its asks, `upto` |
+| 5. `group_turn` hands it to the member's worker | that worker's inbox has the row, with the turn's id as its request, before it answers |
+| 6. The agent is given it, at rest | that row says `given` |
+| 7. `group_read` tells what became of it | the member's log |
+| 8. A reply is copied in | the group's row, then 3 again for whom it asks |
+| 9. The turn is over | group file: turn and asks |
 
 - **An id stands for one text.** Asking again is a new turn. A call without an answer is made again under the same id, any time later.
 - **An ask that comes while a turn waits** cancels that turn and makes a new one of both. If the cancel says that the turn was given, the ask waits for the
   next. A turn whose cancel is not answered yet is asked again; nothing is made in its stead before.
-- **One open turn a member and group.** Two groups that ask one agent have their rows given one after the other.
+- **One open turn a member and group.** Two groups that ask one agent take turns.
 - **When it is given:** at rest, as a message queued with "After this turn": idle, no question, not compacting, not at a limit. The owner's own
   messages go first. The group's rows are not of the owner's queue: its pause, order, limits and Clear say nothing of them, it does not
-  show them, and what becomes of them never pauses it. Closing the agent cancels them, as any message that waits; the group says so, with Resend.
+  show them, and they never pause it. Closing the agent cancels them; the group says so, with Resend.
 - **An exited member** is started by an ask of the owner's or a person's, never by an agent's.
 - **May have arrived:** where a harness cannot say whether it took the prompt, it is not given again. The turn's line in the transcript settles it, also later;
   until then the ask says so, with Resend.
@@ -154,15 +186,15 @@ Fix the server side first.
 | A person in the group | what was said from when they were added; no member's own chat, tools, project or computer |
 | A person a member's project is shared with | that member's own chat, the group's prompts in it included. The group says so in one line while it is true |
 | A member | its prompts |
-| The keeper | of a member's chat: the final replies of its own turns, and how they stand |
-| The coordinator | its copy of the keeper's log, as of any |
+| The keeper, so the coordinator | all words of its groups, to find names and write prompts; of a member's chat, the final replies of its own turns and how they stand |
+| A joined computer | groups with an agent or person of its own, for its app or that person |
 | Agents, plugins but the app, hosts Vendetta made | nothing, by any `group_*` method |
 
-Deleting a member's chat leaves its replies in the group; deleting the group deletes them there and in the copy.
+Deleting a member's chat leaves its replies in the group; deleting the group deletes them there.
 
 ## Failures
 
-One row, one test. **M** member's side, **K** keeping worker, **A** app and clients.
+One row, one test. **M** member's side, **K** keeper, **A** app and clients.
 
 | # | What happens | Outcome | Carried by | Test |
 |---|---|---|---|---|
@@ -172,9 +204,9 @@ One row, one test. **M** member's side, **K** keeping worker, **A** app and clie
 | 4 | Keeper restarts during a turn, or stops between a reply's row and its note | Read on; each reply once, its asks once | log source; `taken` | K |
 | 5 | Member's worker restarts while the prompt is handed over | A harness with message ids is asked; any other: may have arrived, given to nobody again | inbox states | M, both kinds |
 | 6 | Member's worker restarts during the turn | Read on, still quiet, managers told nothing | log; quiet mark | M |
-| 7 | A link drops during a call; coordinator restarts | Asked again, never taken for a refusal | uncertain errors of `fleet_call` | K |
+| 7 | A link drops during a call | Asked again, never taken for a refusal | uncertain errors of `fleet_call` | K |
 | 8 | Member's computer out of reach | Waits, says so, goes when it is back | link up | K |
-| 9 | Keeper out of reach | Read-only from the copy; nothing runs twice after | coordinator's copy | A |
+| 9 | Keeper out of reach while turns wait and run | They go on; replies are copied in after, once; nothing runs twice | `group_read` | K |
 | 10 | Member busy, asking, compacting, at a limit or about to go on from it | Waits, says for what; its own continuation first | "After this turn" check | M |
 | 11 | The owner paused or cleared their own queue, or has messages in it | Theirs go first; a paused queue holds up no group; Clear leaves the group's | rows of their own | M |
 | 12 | A group's prompt may have arrived | The owner's queue goes on | rows of their own | M |
@@ -190,7 +222,7 @@ One row, one test. **M** member's side, **K** keeping worker, **A** app and clie
 | 22 | Its chat moves to another computer, with a turn waiting or running | Joined there; the waiting row goes along under its id, and `handed_on` is no cancel; replies read there | chats' homes | M, K |
 | 23 | Its chat is deleted | Leaves, says so; what it said stays | deletion | M, K |
 | 24 | Removed during a turn, and added again | Later replies stay in its own chat, no longer quiet; a new number, nothing old asked | membership | M, K |
-| 25 | Group deleted during turns; keeper taken off the coordinator | Waiting turns cancelled, memberships end | `group_leave`, `group_kept` | M, K |
+| 25 | Group deleted during turns; a member's computer off just then | Waiting turns cancelled, memberships end, there at its next link | `group_leave`, `group_kept` | M, K |
 | 26 | A turn, read or stop of another keeper, group, number or place | Refused, one test a method | membership | M |
 | 27 | An agent, plugin, person, app or made host calls a member's method | Refused, one test a method | reach table, coordinator policy | M |
 | 28 | Agents of two places: created with, added, two at once | Refused with the reason | place check | K |
@@ -204,40 +236,36 @@ One row, one test. **M** member's side, **K** keeping worker, **A** app and clie
 | 36 | Renamed in the group while an ask waits; the agent's title changes | The ask stands; nothing | `to` in the row | K |
 | 37 | Two groups ask one agent | One turn after the other, each reply in its group | inbox order, turn id | M |
 | 38 | A member never asked yet, or whose keeper is away, comes up for auto-delete; the file is damaged | Stays | auto-delete reason | M |
-| 39 | Disk full; log damaged; group file damaged or newer | Not taken, says so; read-only; that group alone | log's own check | M, K |
+| 39 | Disk full; log damaged; group file damaged or newer | Not taken, says so, a reply copied in later; all out of use; that group alone | log's own check | M, K |
 | 40 | The keeper's clock steps back | Order kept | row number | K |
-| 41 | Log checks, the app's check of its chats, a deletion heard from the coordinator | A group is no missing conversation; its file goes with its rows | constant check, tombstones | K, A |
+| 41 | Log checks, the copier, the app's check of its chats | A group is no missing conversation; its file goes with its rows | constant check | K, A |
 | 42 | A reply attaches a path of its computer; a sandbox's names one of the host's | The file of where it ran, or none | the log's own files | M |
 | 43 | A member asks or needs approval while only Telegram or Discord is at hand | Alerts there in its own chat, once | alerts as today | A |
 | 44 | The switch is off | No method makes a group, no client shows one | `features.groups` | K, A |
+| 45 | Joining breaks off at each step, a turn waiting, one running; the group is deleted at the coordinator in between | Goes on at the next link; no row doubled, no turn given twice; stays deleted | log source, inbox request | K, each step |
+| 46 | It leaves again halfway | Has the group back, or only to read: never two that run it | `handed over` | K |
+| 47 | A computer leaves or is removed during turns; joins again, or another | Its members and people have left, waiting turns cancelled; the groups stay | `group_kept`, registry | M, K |
+| 48 | The owner writes while the keeper is away, at each kind of app; the answer is lost; a day passes | Held, then sent in order, one row each | held messages, `send:ID` | A |
+| 49 | Coordinator restarts, or hands over to a new build, at each step of a turn | The new one opens log and groups once the old let go; read on, each thing once | the log's lock; `taken` | K |
+| 50 | Apps at the coordinator and at a joined computer write, stop and read at once | One order, one row each, the same shown and read on both | one keeper, `fleet_key` | K, A |
+| 51 | A joined computer asks for a group with nobody of its own, or a worker's copy; an agent, another plugin or a made host asks | Refused | coordinator policy | K |
 
 ## Code of the two earlier branches
 
-`group-member` and `group-engine` are read, never merged.
-
-| Files | |
-|---|---|
-| `protocol/group_prompt.rs` | carried over with its tests; new first line; reading a message back out of a prompt goes |
-| `protocol/rpc/groups.rs` | rewritten to the seven calls |
-| `agents/group_members.rs` | the memberships and place check stay; turn records, claims, cursors and following go |
-| `agents/relay/quiet.rs`, its tests | carried over by behaviour: a third mark, no records |
-| `control/methods/groups/{mod,stops}.rs` | rewritten on inbox and log |
-| `control/methods/groups/turns.rs` | dropped: the inbox gives |
-| `people/sandboxes/route/groups.rs`, `sandboxes/link/*`, `world/group_sandbox.rs` | dropped: the host's log and inbox do it |
-| `world/group_members.rs`, `fleet_tests/group_members.rs` | tests carried over by what they check |
-| edits in `auto_delete`, `limit_resume`, coordinator `route` | made anew, small |
-| `groups/names.rs`, `model.rs`, `act.rs`, their tests | names carried over; the others rewritten without entries |
-| `groups/{event,hear,saved,shown,keeper,prompt}.rs` | dropped or rewritten: words, order, paging and references are the log's |
-| app, kit, web, iPhone, chooser parts | read for looks and tests, written on today's log rows |
+`group-member` and `group-engine` are read, never merged. Carried over: the prompt, names, memberships and place check, and by what they check the tests of
+quiet, members, asks, count and Stop. Dropped, as the inbox and the log do it: turn records, claims, cursors, the sandbox's own route, the store of words, order and paging.
 
 ## Pull requests, in order
 
 `main` can be released after each. Until the last no client shows anything, and `group_create` refuses.
 
-1. **Members' side.** The seven calls, the prompt line, the group's own rows in the inbox, membership, quiet, auto-delete, limit. Rows M. Nothing calls it yet.
-2. **Keeping worker.** Crate `groups`, the log chat, places, count, Stop, alerts, `group_*` of the owner, the switch. Rows K, with a nightly test of two workers, a coordinator and a sandbox.
-3. **People.** Their calls and limits; rows P.
-4. **Web,** with the app plugin, wire and kit it needs. Rows A.
-5. **iPhone.** Built on this commit before the merge.
-6. **Terminal:** the chooser and `vendetta group`.
-7. **Switch on:** `features.groups` by default, user docs, README, skill, pictures.
+- **1a. Members: the turn.** The prompt and its line, the group's own rows in the inbox. Nothing calls it yet.
+- **1b. Members: the calls.** The seven calls, membership, quiet, auto-delete, limit. Rows M.
+- **2a. The engine.** Crate `groups` with its tests on a made-up desk: nothing runs it yet. Rows K that need no link.
+- **2b. The keeper.** The engine in the worker and in the coordinator, its log, the owner's `group_*`, joining and leaving, alerts, the switch. The other rows K, with a nightly test
+  of a coordinator, two workers and a sandbox.
+- **3. People.** Their calls and limits; rows P.
+- **4. Web,** with the app plugin, wire and kit it needs, the held messages too. Rows A.
+- **5. iPhone.** Built on this commit before the merge.
+- **6. Terminal:** the chooser and `vendetta group`.
+- **7. Switch on:** `features.groups` by default, user docs, README, skill, pictures.
