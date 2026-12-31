@@ -864,6 +864,37 @@ fn a_person_of_a_joined_computer_writes_through_it_and_leaves_with_it() {
     assert_eq!(of_bob, json!({"groups": []}));
 }
 
+/// Their link carries their chats and agents too: its `subscribe`, which their worker gives 10 s,
+/// never waits for a coordinator whose link is up and which answers no hello.
+#[test]
+fn a_persons_link_comes_up_while_the_coordinator_answers_no_hello() {
+    timers(QUICK);
+    timers(&[("PEER_GROUPS", "1000")]);
+    let keeper = Keeper::start("");
+    let a = Place::join(&keeper.coordinator, "a");
+    keeper.serves();
+    a.linked();
+    people::registry(&a.worker.state(), &[("ana", "Ana")]);
+    let mut ana = people::Linked::to_admin(&a.worker.0, "ana", "ana");
+    wait(
+        || "she is answered".into(),
+        || ana.call("person_groups", json!({})).ok(),
+    );
+    keeper.coordinator.hold(true);
+    let began = Instant::now();
+    ana.call("subscribe", json!({"topics": ["groups", "people"]}))
+        .unwrap();
+    let waited = began.elapsed();
+    keeper.coordinator.hold(false);
+    assert!(waited >= Duration::from_secs(1), "it asked: {waited:?}");
+    assert!(waited < Duration::from_secs(9), "{waited:?}");
+    // What stood was not reached, so a change is news even though the group is not hers.
+    let members = json!([{"agent": a.own, "name": "api"}]);
+    let new = json!({"group": GROUP, "title": "Launch", "agents": members});
+    a.does("group_create", new);
+    ana.events_until("groups");
+}
+
 #[test]
 fn a_group_that_cannot_go_is_still_shown_on_its_computer_and_takes_nothing() {
     timers(QUICK);
