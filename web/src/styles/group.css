@@ -104,6 +104,14 @@ a.writer:hover {
   flex: 1;
   min-width: 0;
 }
+/* The page of a phone is all its height: the list fills it. */
+@media (max-width: 640px) {
+  .new-group__body {
+    max-height: none;
+    padding-inline: 16px;
+  }
+}
 .new-group__foot {
+  padding-top: 10px;
   border-top: 1px solid var(--line);
 }

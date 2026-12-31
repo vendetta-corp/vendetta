@@ -91,8 +91,6 @@ pub struct GroupView {
     /// Those in it.
     pub members: Vec<MemberRow>,
     pub asks: Vec<AskLine>,
-    /// Its members' names, under its title; empty once all left.
-    pub names: String,
     /// What it is at, in one line over the composer; none while nothing waits or runs.
     pub says: Option<String>,
     /// Stop for all: something waits or runs.
@@ -142,20 +140,38 @@ fn is_waiting(ask: &GroupAsk) -> bool {
     matches!(ask.state.as_str(), "waiting" | "held")
 }
 
-/// What keeps a member from what it is asked, as a sentence; none where nothing does.
+/// What keeps a member from what it is asked, as it reads after its name; none where nothing does.
 fn held_up(member: &GroupMember, now_ms: i64) -> Option<String> {
-    let name = &member.name;
     Some(match member.waits_for.as_deref()? {
-        "working" => format!("{name} is busy with something else"),
-        "question" => format!("{name} has a question for you"),
-        "approval" => format!("{name} needs your approval"),
+        "working" => "is busy with something else".into(),
+        "question" => "has a question for you".into(),
+        "approval" => "needs your approval".into(),
         "limit" => match limit_resets(member.resets_ms, now_ms) {
-            resets if resets.is_empty() => format!("{name} is at its usage limit"),
-            resets => format!("{name} is at its usage limit. {resets}"),
+            resets if resets.is_empty() => "is at its usage limit".into(),
+            resets => format!("is at its usage limit. {resets}"),
         },
-        "exited" => format!("{name} is starting"),
-        "no_input" => format!("{name} takes no messages now"),
+        "exited" => "is starting".into(),
+        "no_input" => "takes no messages now".into(),
         _ => return None,
+    })
+}
+
+/// The same under its name in its own row: "At its usage limit".
+fn alone(words: &str) -> String {
+    let words = words.strip_prefix("is ").unwrap_or(words);
+    let mut letters = words.chars();
+    let first = letters.next().map(|letter| letter.to_ascii_uppercase());
+    first.into_iter().chain(letters).collect()
+}
+
+/// What a member asks the owner, as the group's row says it: "Bo has a question for you".
+pub(crate) fn asking(group: &TopicGroup) -> Option<String> {
+    let mut asks = (group.members.iter()).filter(|member| !member.left && asks_owner(member));
+    let first = asks.next()?;
+    let words = format!("{} {}", first.name, held_up(first, 0)?);
+    Some(match asks.count() {
+        0 => words,
+        more => format!("{words} · {more} more"),
     })
 }
 
@@ -211,9 +227,10 @@ fn ended(name: &str, why: Option<&str>) -> String {
 fn line(group: &TopicGroup, ask: &GroupAsk, now_ms: i64) -> Option<AskLine> {
     let member = group.members.iter().find(|one| one.no == ask.member)?;
     let name = &member.name;
+    let held = held_up(member, now_ms).map(|words| format!("{name} {words}"));
     let words = match ask.state.as_str() {
-        "waiting" => held_up(member, now_ms).unwrap_or_else(|| format!("{name} is next")),
-        "given" => held_up(member, now_ms)
+        "waiting" => held.unwrap_or_else(|| format!("{name} is next")),
+        "given" => held
             .filter(|_| member.waits_for.as_deref() != Some("working"))
             .unwrap_or_else(|| format!("{name} is answering")),
         "held" if ask.from == GROUP_OWNER => format!("{name} waits for you"),
@@ -246,8 +263,8 @@ fn line(group: &TopicGroup, ask: &GroupAsk, now_ms: i64) -> Option<AskLine> {
 
 fn row(member: &GroupMember, works: bool, now_ms: i64) -> MemberRow {
     let words = match held_up(member, now_ms) {
-        Some(words) => words,
-        None if member.busy => format!("{} is answering", member.name),
+        Some(words) => alone(&words),
+        None if member.busy => "Answering".into(),
         None => String::new(),
     };
     MemberRow {
@@ -284,12 +301,6 @@ pub fn view(group: &TopicGroup, now_ms: i64) -> GroupView {
     }
     let away = || group.away.then(|| crate::chat::held::AWAY_GROUP.to_owned());
     GroupView {
-        names: title_of(
-            &members
-                .iter()
-                .map(|row| row.name.as_str())
-                .collect::<Vec<_>>(),
-        ),
         says: says(group, &asks),
         asks,
         stops: works && (group.asks.iter().any(open) || members.iter().any(|row| row.stops)),

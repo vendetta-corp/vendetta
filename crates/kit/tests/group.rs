@@ -92,18 +92,24 @@ fn what_holds_a_member_up_is_said_at_its_ask_and_in_its_row() {
         let view = group::view(&group, NOW);
         (view.asks[0].words.clone(), view.members[1].words.clone())
     };
-    let both = |words: &str| (words.to_owned(), words.to_owned());
-    assert_eq!(words("approval", "given"), both("Bo needs your approval"));
+    let both = |ask: &str, row: &str| (ask.to_owned(), row.to_owned());
+    assert_eq!(
+        words("approval", "given"),
+        both("Bo needs your approval", "Needs your approval")
+    );
     assert_eq!(
         words("question", "given"),
-        both("Bo has a question for you")
+        both("Bo has a question for you", "Has a question for you")
     );
     assert_eq!(
         words("working", "waiting"),
-        both("Bo is busy with something else")
+        both("Bo is busy with something else", "Busy with something else")
     );
     assert_eq!(words("working", "given").0, "Bo is answering");
-    assert_eq!(words("limit", "waiting"), both("Bo is at its usage limit"));
+    assert_eq!(
+        words("limit", "waiting"),
+        both("Bo is at its usage limit", "At its usage limit")
+    );
     assert_eq!(words("something new", "waiting").0, "Bo is next");
 }
 
@@ -315,6 +321,4 @@ fn a_group_says_first_what_waits_for_the_owner() {
         says(json!([ask(1, "given"), ask(2, "held")])).unwrap(),
         "Bo waits for you · 1 more"
     );
-    let view = group::view(&group(json!({})), NOW);
-    assert_eq!(view.names, "Ana, Bo", "who left isn't named");
 }

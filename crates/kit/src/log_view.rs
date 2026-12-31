@@ -180,7 +180,7 @@ pub fn lines(rows: &[&LogRow], drawn: &ChatRows, tools: bool) -> Vec<LogLine> {
         if row.erased && last.is_some_and(|l| l.lead == lead && l.after.as_deref() == after) {
             continue;
         }
-        lines.push(line(row, after, kind, lead, &what));
+        lines.push(line(row, after, kind, &lead, &what));
     }
     end(&mut calls, after, &mut lines);
     lines
@@ -194,14 +194,14 @@ pub(crate) const DELETED: &str = "Deleted";
 pub(crate) fn noted_of(
     row: &LogRow,
     about: Option<&LogRow>,
-) -> Option<(LogLineKind, &'static str, String)> {
+) -> Option<(LogLineKind, String, String)> {
     let name = row.name.clone().unwrap_or_default();
     Some(match row.kind.as_str() {
         // Nobody deleted it: it left the queue, or became the row its harness wrote.
         "message" if row.erased && row.state.as_deref() == Some("cancelled") => return None,
-        _ if row.erased => (LogLineKind::Note, DELETED, String::new()),
-        "question" => (LogLineKind::Question, "Question", name),
-        "approval" => (LogLineKind::Approval, "Approval", name),
+        _ if row.erased => (LogLineKind::Note, DELETED.into(), String::new()),
+        "question" => (LogLineKind::Question, "Question".into(), name),
+        "approval" => (LogLineKind::Approval, "Approval".into(), name),
         "decision" => {
             let decision = row.decision.as_ref()?;
             let is_rule = decision.by == "rule";
@@ -223,13 +223,17 @@ pub(crate) fn noted_of(
             });
             (
                 LogLineKind::Approval,
-                lead,
+                lead.into(),
                 call.map_or(name, str::to_owned),
             )
         }
         // It was saved on after all.
         "notice" if name == "saved_on" => return None,
-        "notice" => (LogLineKind::Note, noted(&name), String::new()),
+        // A group's says itself what happened: who joined, left, was renamed or stopped.
+        "notice" => {
+            let says = row.line.clone().unwrap_or_else(|| noted(&name).into());
+            (LogLineKind::Note, says, String::new())
+        }
         _ => return None,
     })
 }
@@ -387,6 +391,18 @@ mod tests {
                 "c.8|Deleted|"
             ]
         );
+    }
+
+    #[test]
+    fn a_groups_notice_reads_as_the_sentence_it_came_with() {
+        let joined = LogRow {
+            line: Some("Ana joined".into()),
+            ..row(1, "notice", "joined")
+        };
+        let rows = [&joined];
+        let lines = lines(&rows, &drawn(&rows), true);
+        let says: Vec<_> = lines.iter().map(|line| line.lead.as_str()).collect();
+        assert_eq!(says, ["Ana joined"]);
     }
 
     #[test]

@@ -43,8 +43,6 @@ export interface AskLine {
 export interface GroupView {
   members: MemberRow[];
   asks: AskLine[];
-  /** Its members' names; empty once all left. */
-  names: string;
   /** What it is at, over the message box; none while nothing waits or runs. */
   says: string | null;
   /** Stop for all. */

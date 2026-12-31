@@ -60,6 +60,8 @@ pub struct StateChat {
     /// The owner muted it, or its manager did: By state leaves it out unless
     /// it waits on an approval.
     pub muted: bool,
+    /// It is a group chat: what a member asks waits in that member's own chat, and counts there.
+    pub group_chat: bool,
 }
 
 /// Whether By state lists a chat: a muted one only while an approval waits on
@@ -144,6 +146,7 @@ fn own(chat: &StateChat, now_ms: i64) -> Kind {
         return Kind::Snoozed;
     }
     match chat.state.unwrap_or_default() {
+        AgentState::Question | AgentState::Approval if chat.group_chat => Kind::Working,
         AgentState::Question | AgentState::Approval | AgentState::Limited => Kind::NeedsYou,
         AgentState::Idle => Kind::Review,
         AgentState::Exited if chat.unread => Kind::Review,
@@ -515,6 +518,34 @@ mod tests {
             state: Some(state),
             group: group.map(str::to_owned),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn what_a_groups_member_asks_needs_the_owner_once_in_its_own_chat() {
+        let list = ChatList {
+            master: None,
+            sections: vec![section(
+                "g1",
+                "web",
+                vec![row("group", 0), row("member", 0)],
+            )],
+        };
+        for state in [AgentState::Question, AgentState::Approval] {
+            let group = StateChat {
+                group_chat: true,
+                ..chat("group", state, None)
+            };
+            let got = by_state(&list, &[group, chat("member", state, None)], 0);
+            let rows = |section: &Section| section.rows[0].row.topic.clone();
+            let shown: Vec<_> = (got.sections.iter())
+                .map(|section| (section.kind, section.count, rows(section)))
+                .collect();
+            let want = [
+                (Kind::NeedsYou, 1, "member".to_owned()),
+                (Kind::Working, 1, "group".to_owned()),
+            ];
+            assert_eq!(shown, want);
         }
     }
 

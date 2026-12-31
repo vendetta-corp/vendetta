@@ -21,6 +21,8 @@ export interface StateChat {
   group?: string;
   /** Muted: By state leaves it out unless an approval waits. */
   muted?: boolean;
+  /** A group chat: what a member asks counts in that member's own chat. */
+  groupChat?: boolean;
 }
 
 export interface SectionRow {
@@ -155,10 +157,12 @@ export interface PlaceFacts {
   sharedBy?: string;
   branch?: string;
   manager?: string;
+  /** A group chat's, whose line names them. */
+  members?: Wire.GroupMember[];
 }
 
 export interface PlacePart {
-  kind: "host" | "sandbox" | "project" | "branch" | "manager";
+  kind: "host" | "sandbox" | "project" | "branch" | "manager" | "agents";
   text: string;
   /** It says something is wrong: an unreachable host, a stopped sandbox. */
   down?: boolean;

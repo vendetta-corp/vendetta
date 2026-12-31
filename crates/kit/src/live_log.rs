@@ -1003,7 +1003,7 @@ impl<'a> Composer<'a> {
             id: log_view::id(row),
             after: None,
             kind,
-            lead: lead.to_owned(),
+            lead,
             what,
         }))
     }

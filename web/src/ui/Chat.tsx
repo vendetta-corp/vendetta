@@ -405,7 +405,6 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         info={info}
         name={name}
         provider={provider}
-        names={group && (group.names || "No agents")}
         away={!!away}
         busy={busy}
         starting={starting}
