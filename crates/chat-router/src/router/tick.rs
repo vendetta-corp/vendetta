@@ -287,8 +287,7 @@ impl Router {
 
     /// Ends `agent`'s running turn. `held` (Send now, its prompt): only while
     /// that prompt still waits; one the turn already took leaves it running,
-    /// refused as `taken`, as one still held in a turn that took an earlier
-    /// one is, as `after_turn`. The error of a refused one is the worker's
+    /// refused as `taken`. The error of a refused one is the worker's
     /// `InputBlockReason`: nothing was sent.
     pub(super) fn interrupt_turn(
         &mut self,

@@ -310,20 +310,6 @@ impl std::fmt::Display for Taken {
 
 impl std::error::Error for Taken {}
 
-/// A Send now interrupt its bridge left unsent: its prompt still waits, but
-/// the running turn already took an earlier one, so it goes when that turn
-/// ends.
-#[derive(Debug)]
-pub struct AfterTurn;
-
-impl std::fmt::Display for AfterTurn {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("The running turn took an earlier prompt; this one waits for its end")
-    }
-}
-
-impl std::error::Error for AfterTurn {}
-
 /// A Send now interrupt that ended the turn just after it took its prompt,
 /// which may have no answer.
 #[derive(Debug)]
@@ -952,13 +938,12 @@ pub enum SendNow<'a> {
     No,
     /// Whatever the bridge holds.
     Held,
-    /// One prompt a Mod holds, by the command id it accepted it under.
+    /// One prompt a Mod or a keeper holds, by the command id it accepted it under.
     Prompt(&'a str),
 }
 
 /// Ends the agent's running turn natively. Send now: only while a prompt its
-/// bridge holds still waits; else [`Taken`], and nothing is sent. For one
-/// named prompt still held in a turn that took an earlier one, [`AfterTurn`].
+/// bridge holds still waits; else [`Taken`], and nothing is sent.
 /// One that waits on an approval, only where `approval` says the owner ends it so.
 pub fn interrupt(agent: &Agent, start: &str, send_now: SendNow, approval: bool) -> Result<()> {
     directory()
@@ -1455,9 +1440,6 @@ impl Client {
             }
             if response.error.as_deref() == Some("read_and_stopped") {
                 return Err(anyhow::Error::new(ReadAndStopped));
-            }
-            if response.rejected == Some(true) && response.error.as_deref() == Some("after_turn") {
-                return Err(anyhow::Error::new(AfterTurn));
             }
             if response.rejected == Some(true)
                 && response.error.as_deref() == Some("terminal_draft")

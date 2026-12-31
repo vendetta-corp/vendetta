@@ -62,8 +62,6 @@ pub(super) struct Turns {
     sent: Vec<Sent>,
     /// The command that asked agy to stop, and until when it has to where no prompt is open.
     stopping: Option<(String, Instant)>,
-    /// The turn took a message after the one it began with.
-    joined: bool,
     /// agy makes a summary of the conversation, and no reply began since.
     compacts: bool,
     /// The commands agy said it takes, without their slash.
@@ -194,9 +192,6 @@ impl Turns {
             // It ended for the next one, which goes on with its turn.
             if error.is_none() && result["stopReason"] == "end_turn" && result["usage"].is_null() {
                 self.read(desk, 0);
-            } else if at == 0 {
-                // By itself, as the next one was on its way: that one begins a turn.
-                self.joined = self.sent.len() > 1;
             }
             return None;
         }
@@ -209,7 +204,7 @@ impl Turns {
 
     /// The turn is over: what waits here goes on, as the next one.
     pub(super) fn ended(&mut self, desk: &mut Desk) {
-        (self.joined, self.compacts) = (false, false);
+        self.compacts = false;
         if let Some((command, _)) = self.stopping.take()
             && desk.waiting() == Some(&command)
         {
@@ -226,7 +221,6 @@ impl Turns {
             return;
         }
         while let Some(next) = self.held.pop_front() {
-            self.joined = true;
             self.send(desk, next);
         }
     }
@@ -365,20 +359,16 @@ impl Turns {
         fate.is_some()
     }
 
-    /// Ends the turn. For Send now only while its message waits here, and never a turn that took
-    /// another: that one's answer would be lost. Whether agy was asked.
+    /// Ends the turn. For Send now only while its message waits here; one the turn took before stays
+    /// in the conversation. Whether agy was asked.
     pub(super) fn interrupt(&mut self, desk: &mut Desk, command: &Value) -> bool {
         if command["held"] == true {
             let waits = match command["prompt"].as_str() {
                 Some(id) => self.held.iter().any(|held| held.id == id),
                 None => !self.held.is_empty(),
             };
-            if !waits || self.joined {
-                let status = match waits {
-                    true => Settlement::AfterTurn,
-                    false => Settlement::Taken,
-                };
-                desk.host.finish(status, None, None);
+            if !waits {
+                desk.host.finish(Settlement::Taken, None, None);
                 return false;
             }
         }
@@ -451,13 +441,12 @@ impl Turns {
         let sent = sent.map(|s| json!({"id": s.id, "rowed": s.rowed, "heard": s.heard}));
         let mut fates: Vec<_> = self.given.all().rev().take(MAX_NOTED).collect();
         fates.reverse();
-        json!({"sent": sent.collect::<Vec<_>>(), "fates": fates, "joined": self.joined, "compacts": self.compacts,
+        json!({"sent": sent.collect::<Vec<_>>(), "fates": fates, "compacts": self.compacts,
             "stopping": self.stops(), "commands": self.commands})
     }
 
     pub(super) fn restore(&mut self, desk: &mut Desk, noted: &Value) {
         self.over = true;
-        self.joined = noted["joined"] == true;
         self.compacts = noted["compacts"] == true;
         // The command that asked for it ended with the keeper that had it.
         let stopping = noted["stopping"] == true;

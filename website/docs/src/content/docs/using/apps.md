@@ -211,7 +211,7 @@ bubble says what the agent did with it:
 
 - **Queued**: the agent has not taken it yet, as while Claude holds it for its running
   turn. While a Claude, omp, or headless Antigravity agent works, **Send now** stops the turn and sends what waits
-  as its next turn; if the turn took the message meanwhile, it goes on with it, and if it took an earlier one, this one goes when the turn ends. A message sent while a question is open waits for the answer, and one sent while an approval is waits until the call it asks about is done. While
+  as its next turn; if the turn took the message meanwhile, it goes on with it. A message sent while a question is open waits for the answer, and one sent while an approval is waits until the call it asks about is done. While
   it can still be kept from the agent, **Cancel** takes it back.
 - **Read**: it started a turn or joined the running one.
 - **Not delivered**: the agent will never read it, as when Escape in Claude's terminal

@@ -106,9 +106,6 @@ pub enum Settlement {
     Taken,
     /// A Send now interrupt that ended the turn just after it took its prompt.
     ReadAndStopped,
-    /// A Send now interrupt left unsent: its prompt still waits, but the
-    /// running turn took an earlier one, so it goes when that turn ends.
-    AfterTurn,
 }
 
 /// The most characters of a command's output the helper passes on.

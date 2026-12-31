@@ -63,8 +63,6 @@ pub(super) struct Turns {
     done: bool,
     /// The messages whose words the next one's row begins with.
     merged: Vec<String>,
-    /// That turn took a message after the one it began with.
-    joined: bool,
     /// The conversation has a name, or one is on its way.
     pub(super) named: bool,
     /// Whether a non-slash prompt was already submitted in this session.
@@ -138,7 +136,7 @@ impl Turns {
             .collect();
         let now = self.now.as_deref().and_then(slash);
         let now = now.map(|slash| json!({"id": slash.id, "sets": slash.noted()}));
-        json!({"messages": messages, "now": now, "joined": self.joined, "named": self.named})
+        json!({"messages": messages, "now": now, "named": self.named})
     }
 
     fn asked_back(&self, id: &str) -> bool {
@@ -157,7 +155,6 @@ impl Turns {
     }
 
     pub(super) fn restore(&mut self, desk: &mut Desk, noted: &Value) {
-        self.joined = noted["joined"] == true;
         self.named = noted["named"] == true;
         if let Some(id) = noted["now"]["id"].as_str() {
             self.given.note(id.to_owned(), Delivery::Read);
@@ -186,7 +183,6 @@ impl Turns {
 
     pub(super) fn rejoined(&mut self, desk: &mut Desk, claude: &Value) {
         self.in_turn = claude["session_state"] != "idle";
-        self.joined &= self.in_turn;
         // At rest it holds no message, so those it had are read, but for one it was asked to give
         // back. One it never said it has may not have reached it.
         if !self.in_turn {
@@ -300,7 +296,7 @@ impl Turns {
                 self.began(desk, id);
             }
             "result" => {
-                (self.in_turn, self.joined) = (false, false);
+                self.in_turn = false;
                 self.done = line["is_error"] != true;
                 if self.now.is_some() && line["num_turns"] == 0 {
                     return self.answered(desk, line["result"].as_str().unwrap_or_default());
@@ -322,12 +318,12 @@ impl Turns {
                 }
                 desk.running = running;
                 if !running {
-                    (self.in_turn, self.joined) = (false, false);
+                    self.in_turn = false;
                     compacting(desk, false);
                 }
             }
             // Each turn begins with it.
-            "init" => (self.in_turn, self.joined, self.done) = (true, false, false),
+            "init" => (self.in_turn, self.done) = (true, false),
             "status" => compacting(desk, line["status"] == "compacting"),
             "commands_changed" => self.takes(desk, &line["commands"]),
             "session_title_changed" => {
@@ -504,7 +500,6 @@ impl Turns {
             return;
         }
         self.read(desk, id.clone());
-        self.joined |= self.in_turn;
         self.done = false;
         if let Some(at) = self.slashes.iter().position(|slash| slash.id == id) {
             desk.within(&id, ENDS);
@@ -664,8 +659,8 @@ impl Turns {
         }
     }
 
-    /// Ends the turn. For Send now only while its message waits, and never a turn that took another:
-    /// that one's answer would be lost.
+    /// Ends the turn. For Send now only while its message waits; one the turn took before stays in the
+    /// conversation.
     pub(super) fn interrupt(&mut self, desk: &mut Desk, command: &Value) {
         let prompt = command["prompt"].as_str().map(str::to_owned);
         if command["held"] == true {
@@ -673,12 +668,8 @@ impl Turns {
                 Some(id) => self.given.waits(id),
                 None => self.given.unread().next().is_some(),
             };
-            if !waits || self.joined {
-                let status = match waits {
-                    true => Settlement::AfterTurn,
-                    false => Settlement::Taken,
-                };
-                return desk.host.finish(status, None, None);
+            if !waits {
+                return desk.host.finish(Settlement::Taken, None, None);
             }
         }
         let request = json!({"subtype": "interrupt"});
