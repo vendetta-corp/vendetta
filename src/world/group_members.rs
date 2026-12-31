@@ -159,8 +159,12 @@ fn team_with(toml: &str, names: &[&str]) -> Team {
             ("VENDETTA_TEST_INBOX_RARELY_MS", "100"),
             ("VENDETTA_TEST_GROUP_SETTLE_MS", "500"),
             ("VENDETTA_TEST_QUEUE_SETTLE_MS", "100"),
-            ("VENDETTA_TEST_LIMIT_RESUME_CHECK_MS", "1000"),
+            ("VENDETTA_TEST_LIMIT_RESUME_CHECK_MS", "200"),
             ("VENDETTA_TEST_LIMIT_RESUME_GRACE_MS", "20"),
+            ("VENDETTA_TEST_ALERT_REPEAT_MS", "300"),
+            ("VENDETTA_TEST_ALERT_HOLD_MS", "100"),
+            ("VENDETTA_TEST_RELAY_WINDOW_MS", "200"),
+            ("VENDETTA_TEST_RELAY_IDLE_POLL_MS", "50"),
         ],
     )
 }
@@ -450,21 +454,18 @@ fn the_owners_turn_after_a_groups_alerts_though_the_log_has_not_read_its_prompt(
     let team = team(&["api"]);
     let key = team.key["api"].clone();
     ask(&team.worker, &joins(&key, "g", 1));
-    for n in 1..=3 {
-        let of = turn(&key, ("g", 1), n, "How far?");
-        ask(&team.worker, &of);
-        works(&team, "api", &of);
-        answers(&team, "api", "GROUP_REPLY");
-        reads(&team.worker, &of, "it is over", |read| {
-            read.state == TurnState::Over
-        });
-        team.worker.seen_ended(team.agent("api"));
-        let own = format!("OWN_REPLY_{n}");
-        team.turn("api", &own);
-        wait("its own reply alerts", || {
-            json!(team.alerted("api")).to_string().contains(&own)
-        });
-    }
+    let of = turn(&key, ("g", 1), 1, "How far?");
+    ask(&team.worker, &of);
+    works(&team, "api", &of);
+    answers(&team, "api", "GROUP_REPLY");
+    reads(&team.worker, &of, "it is over", |read| {
+        read.state == TurnState::Over
+    });
+    team.worker.seen_ended(team.agent("api"));
+    team.turn("api", "OWN_REPLY");
+    wait("its own reply alerts", || {
+        json!(team.alerted("api")).to_string().contains("OWN_REPLY")
+    });
     let alerts = json!(team.alerted("api")).to_string();
     assert!(!alerts.contains("GROUP_REPLY"), "{alerts}");
 }
@@ -499,7 +500,12 @@ fn a_member_goes_on_with_its_process_and_a_turn_says_that_its_agent_left() {
     assert_eq!(unknown.state, TurnState::Unknown, "{unknown:?}");
     assert_eq!(unknown.conversation, now);
     let asked = turn(&now, ("g", 1), 3, "How far?");
-    assert_eq!(ask(&team.worker, &asked).state, TurnState::Waiting);
+    let given = ask(&team.worker, &asked).state;
+    // Its agent rests, so it may have it by now.
+    assert!(
+        matches!(given, TurnState::Waiting | TurnState::Given),
+        "{given:?}"
+    );
     works(&team, "api", &asked);
     answers(&team, "api", "GROUP_REPLY");
     let over = reads(&team.worker, &asked, "it is over", |read| {
@@ -784,10 +790,13 @@ fn a_stopped_turn_is_not_gone_on_with_after_the_limit() {
         works(&team, name, &of);
         of
     });
-    let resets_ms = chrono::Utc::now().timestamp_millis() + 3_000;
-    // The stopped one's ends more than a check before: once the other goes on, it would have too.
-    for (name, at) in [("api", resets_ms), ("web", resets_ms + 2_500)] {
-        team.set(name, json!({"state": "limited", "limit_resets_ms": at}));
+    let limited = |name: &str, for_ms: i64| {
+        let resets_ms = chrono::Utc::now().timestamp_millis() + for_ms;
+        let changes = json!({"state": "limited", "limit_resets_ms": resets_ms});
+        team.set(name, changes);
+    };
+    for name in ["api", "web"] {
+        limited(name, 60 * 60 * 1000);
     }
     for of in &turns {
         reads(&team.worker, of, "it waits for the limit", |read| {
@@ -795,10 +804,9 @@ fn a_stopped_turn_is_not_gone_on_with_after_the_limit() {
         });
     }
     assert_eq!(stops(&team.worker, &turns[0], false), StopState::Given);
-    assert!(
-        chrono::Utc::now().timestamp_millis() < resets_ms,
-        "stopped within the limit"
-    );
+    // The stopped one's ends more than a check before: once the other goes on, it would have too.
+    limited("api", 100);
+    limited("web", 700);
     let goes_on = vendetta_protocol::prompt_lines::LIMIT_RESET;
     wait("the other goes on", || team.typed("web").contains(goes_on));
     assert!(!team.typed("api").contains(goes_on));

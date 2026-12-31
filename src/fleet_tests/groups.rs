@@ -33,6 +33,8 @@ const QUICK: &[(&str, &str)] = &[
     ("GROUP_RARELY", "500"),
     ("AGENT_SCAN", "100"),
     ("COORDINATOR_POLL", "100"),
+    // No stand-in has devices of its own to tell of.
+    ("ADOPT_DEVICES", "0"),
 ];
 
 /// A coordinator that keeps groups, with an app.
