@@ -67,7 +67,9 @@ fn of_with(
     let cached = catalog(&config)
         .into_iter()
         .filter(|listed| own || listed.published);
-    let (default, aliases, told) = match list.told() {
+    // It was told some time ago, of a Claude with no settings: a start names it.
+    let told = list.told().filter(|_| !request.starting);
+    let (default, aliases, told) = match told {
         Some(told) => (told.default, told.aliases, told.models),
         None => {
             let catalog = account
@@ -205,19 +207,29 @@ impl Start<'_> {
         if self.known.organization_sets {
             return None;
         }
+        self.set_model()
+            // A key's or a gateway's login has another default.
+            .or_else(|| self.known.default.clone().filter(|_| self.accounts_own()))
+    }
+
+    /// The model the settings name.
+    fn set_model(&self) -> Option<String> {
+        let own = |model: &String| !model.eq_ignore_ascii_case("default");
         self.layers
             .iter()
             .find_map(|layer| label(&layer["model"]))
             .filter(own)
             .or_else(|| self.variable("ANTHROPIC_DEFAULT_MODEL").filter(own))
             .map(|model| self.meant(&model))
-            // A key's or a gateway's login has another default.
-            .or_else(|| self.known.default.clone().filter(|_| self.accounts_own()))
     }
 
-    /// The model chosen where Claude's own default is not known: the first its
-    /// login lists. Another provider's models are not in that list.
+    /// The model chosen where Claude alone knows which it starts on: the one
+    /// the settings name, else the first its login lists. Another provider's
+    /// models are not in that list.
     fn chosen(&self) -> Option<String> {
+        if let Some(set) = self.set_model() {
+            return Some(set);
+        }
         let first = self.known.models.first().filter(|model| !is_alias(model))?;
         let elsewhere = [
             "ANTHROPIC_BASE_URL",
@@ -499,6 +511,10 @@ mod tests {
             ..asked()
         };
         assert_eq!(starting.shown()[0], "?");
+        // The user's own setting mostly stands above the organization's.
+        settings(json!({"model": "sonnet"}));
+        assert_eq!(asked().shown(), ["claude-sonnet-5", "Sonnet 5", "high"]);
+        assert_eq!(starting.shown()[0], "?");
     }
 
     #[test]
@@ -549,18 +565,22 @@ mod tests {
             starting,
             ..Asked::of(config)
         };
-        // Claude's own default, which it starts on unnamed.
-        for starting in [false, true] {
-            assert_eq!(
-                proxied(starting).shown(),
-                ["claude-sonnet-5-7", "Sonnet 5.7", "high"]
-            );
-        }
+        // Claude's own default when it was asked: a start names it, as the
+        // Claude that starts may have another.
+        assert_eq!(
+            proxied(false).shown(),
+            ["claude-sonnet-5-7", "Sonnet 5.7", "high"]
+        );
+        assert_eq!(proxied(true).shown(), ["?", "?", "?"]);
         settings(json!({"model": "opus"}));
         assert_eq!(
             proxied(false).shown(),
             ["claude-opus-5-7", "Opus 5.7", "medium"]
         );
+        // An alias may stand for another by then too.
+        let started = &proxied(true).answers()[0];
+        assert_eq!(started.model.as_deref(), Some("opus"));
+        assert_eq!(started.effort_on(Some("claude-opus-5-7")), None);
         // The settings may send it to another account.
         settings(json!({"env": {"ANTHROPIC_API_KEY": "k"}}));
         assert_eq!(proxied(false).shown()[0], "claude-opus-5-7");
