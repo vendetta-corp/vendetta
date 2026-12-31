@@ -325,8 +325,8 @@
     "kit.kit_call_marknotelength_5500_b_string_in_u32_out_x10000": {
       "value": 5.372
     },
-    "kit.kit_call_mentionmatches_2_strings_in_x100000": {
-      "value": 102.662
+    "kit.kit_call_mentionmarks_2_strings_in_x100000": {
+      "value": 269.086
     },
     "kit.kit_stream_inflate_3_busy_minutes": {
       "value": 1.0533
@@ -376,8 +376,8 @@
     "kit.mention_typing_500_char_draft_x10000": {
       "value": 12.878
     },
-    "kit.mentions_200_filtered_per_keystroke_of_deploy": {
-      "value": 1.638
+    "kit.mentions_the_menu_of_200_chats_per_keystroke_of_deploy": {
+      "value": 2.688
     },
     "kit.message_json_x1000": {
       "value": 10.623
