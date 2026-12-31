@@ -794,7 +794,7 @@ impl State {
         let members_before = self.member_chats();
         let group_chats_before = self.groups_now();
         self.chats.clear();
-        // The router lists no group: their mute is the apps' own.
+        // The router lists no group.
         let mut muted = self.muted_groups();
         let mut kept = HashSet::new();
         let mut ephemeral = HashSet::new();

@@ -22,7 +22,8 @@ it, and people of the host: [Group chats: people](groups-people.md).
 - **Its own chat** shows the group's prompt and the work, quiet: the group's copy is unread and alerts, and a manager hears nothing of
   its member's group turns.
 - **Alerts:** a reply to one's own message, one's own name, a held ask, a question or approval, and for the owner the last reply when nothing else runs.
-  All else is unread and silent. Mute is each reader's own.
+  All else is unread and silent. Mute is each reader's own: the owner's is the group's, kept with it, and stops
+  every alert where the group is kept, so on all devices and channels; a person's is their app's.
 - **Not in groups:** Telegram and Discord, slash commands, voice mode and calls, schedules to a group, agents that make or change groups.
 
 ### Names
@@ -220,7 +221,7 @@ Fix the server side first.
 |---|---|
 | The owner, their apps | the group, and each member's own chat |
 | A person in the group | what was said from when they were added; no member's own chat, tools, project or computer |
-| A person a member's project is shared with | that member's own chat, the group's prompts in it included. The group says so in one line while it is true |
+| A person a member's project is shared with | that member's own chat, the group's prompts in it included. The group says so in one line over the message box while it is true (`read_by`): the apps offer no agent whose project is shared already, but it can be shared later, or the agent added from a shell |
 | A member | its prompts |
 | The keeper, so the coordinator | all words of its groups, to find names and write prompts; of a member's chat, the final replies of its own turns and how they stand |
 | A computer of the owner's that joined | every group, for the owner's app; for a person of its own, the groups they are in, as they may see them |

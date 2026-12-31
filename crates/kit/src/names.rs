@@ -3,6 +3,11 @@
 
 /// Who a chat is shared with, each name once: "Shared with Ana and Bo".
 pub fn shared_with(names: &[&str]) -> Option<String> {
+    listed(names).map(|names| format!("Shared with {names}"))
+}
+
+/// Several names in a sentence, each once: "Ana, Bo, and 2 others"; none for no names.
+pub fn listed(names: &[&str]) -> Option<String> {
     let mut unique: Vec<&str> = Vec::new();
     for name in names {
         if !unique.contains(name) {
@@ -11,10 +16,10 @@ pub fn shared_with(names: &[&str]) -> Option<String> {
     }
     Some(match unique.as_slice() {
         [] => return None,
-        [one] => format!("Shared with {one}"),
-        [a, b] => format!("Shared with {a} and {b}"),
-        [a, b, c] => format!("Shared with {a}, {b}, and {c}"),
-        [a, b, rest @ ..] => format!("Shared with {a}, {b}, and {} others", rest.len()),
+        [one] => (*one).to_owned(),
+        [a, b] => format!("{a} and {b}"),
+        [a, b, c] => format!("{a}, {b}, and {c}"),
+        [a, b, rest @ ..] => format!("{a}, {b}, and {} others", rest.len()),
     })
 }
 

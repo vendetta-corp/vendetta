@@ -381,3 +381,56 @@ fn a_sharer_who_is_away_is_still_named_and_read_on_once_back() {
 fn said_there(host: &Host, conversation: &Value) -> bool {
     said(host, conversation).is_some_and(|said| said.contains(&"buy the milk".to_owned()))
 }
+
+/// What a group asks an agent of a shared project, and what the agent answers, is read by whom the
+/// project is shared with: what came before the share too. The apps say so in the group.
+#[test]
+fn a_person_reads_a_groups_prompt_in_a_shared_agents_own_chat() {
+    use vendetta_protocol::group_prompt::{self, Entry, From, Prompt};
+    let host = started();
+    people::registry(&host.worker.state(), &[("ana", "Ana")]);
+    host.create(NAME);
+    let (one, conversation) = agent(&host, "one", "buy the milk");
+    let prompt = |turn: &str, text: &str| {
+        group_prompt::write(&Prompt {
+            harness: "omp".into(),
+            turn: turn.into(),
+            title: "Shop".into(),
+            members: vec!["One".into()],
+            entries: vec![Entry {
+                from: From::Owner,
+                to_you: true,
+                at: "14:05".into(),
+                reply_to: None,
+                attached: 0,
+                files: Vec::new(),
+                cut: false,
+                text: text.into(),
+            }],
+            ..Prompt::default()
+        })
+    };
+    let turn = |id: &str, asks: &str, answer: &str| {
+        let inside = host.inside(NAME);
+        inside.prompt_record(&one, &prompt(id, asks));
+        inside.answer_record(&one, answer);
+        wait("the log has the turn", || {
+            said(&host, &conversation).is_some_and(|said| said.iter().any(|it| it == answer))
+        });
+    };
+    turn("00000000000000a1", "How much is it?", "Two each.");
+    share(&host, true);
+    let mut ana = people::Linked::to_admin(&host.worker, "ana", "ana");
+    let mut read = || -> String {
+        let chats = ana.call("chat_log_chats", json!({})).unwrap();
+        let chat = chats["chats"][0]["id"].clone();
+        ana.call("chat_log_page", json!({"chat": chat}))
+            .unwrap()
+            .to_string()
+    };
+    let before = read();
+    assert!(before.contains("How much is it?") && before.contains("Two each."));
+    turn("00000000000000a2", "And the bread?", "One.");
+    let after = read();
+    assert!(after.contains("And the bread?") && after.contains("One."));
+}

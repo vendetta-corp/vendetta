@@ -23,7 +23,7 @@ pub const HARNESS: &str = "group";
 pub const GROUP_PIECE: usize = 256 * 1024;
 
 /// The owner's calls: nobody but them, and the app for them, makes any.
-pub const OWNERS: [&str; 12] = [
+pub const OWNERS: [&str; 13] = [
     GroupList::METHOD,
     GroupCreate::METHOD,
     GroupDelete::METHOD,
@@ -31,6 +31,7 @@ pub const OWNERS: [&str; 12] = [
     GroupAddPerson::METHOD,
     GroupRemove::METHOD,
     GroupRename::METHOD,
+    GroupMute::METHOD,
     GroupAttach::METHOD,
     GroupSend::METHOD,
     GroupInterrupt::METHOD,
@@ -68,6 +69,9 @@ pub struct GroupChat {
     pub id: String,
     pub title: String,
     pub created_ms: i64,
+    /// The owner is alerted of nothing in it, and nothing of it counts as unread.
+    #[serde(default, skip_serializing_if = "super::off")]
+    pub muted: bool,
     /// Where all its agents work; none while it is out of use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Place>,
@@ -286,6 +290,17 @@ pub struct GroupRename {
 }
 
 request!(GroupRename = "group_rename" => GroupChat);
+
+/// Mutes the group for the owner on every device and channel, or no more. A person's own mute is
+/// their app's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupMute {
+    pub group: String,
+    pub muted: bool,
+}
+
+request!(GroupMute = "group_mute" => GroupChat);
 
 /// Writes a piece of a file for a message that is to come, as `stage_agent_file` does: the path it
 /// answers with the last piece goes into that message's `files`, and is kept a day.

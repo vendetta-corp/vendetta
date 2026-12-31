@@ -2,7 +2,8 @@
 //! pieces in a private media folder, and kept a day. A worker's is in its notifications directory
 //! ([`folder`]), which marks them as the owner's uploads; the message that names them goes on its
 //! own. The photos of a first message saved here are kept beside them ([`keep_image`]), and the files
-//! of a group's turn, whose names say which turn has them ([`Turn`]).
+//! of a group's turn, whose names say which turn has them ([`Turn`]). Once a message is taken, the
+//! names of its files say whose they are ([`name_for`]).
 
 use super::message_log::attached;
 use anyhow::{Context, Result, bail, ensure};
@@ -17,7 +18,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant, SystemTime},
 };
-use vendetta_message_log::NewFile;
+use vendetta_message_log::{NewFile, State};
 use vendetta_protocol::rpc::{
     group_chats::MAX_FILES as MAX_ATTACHED,
     people::{MAX_STAGED_PIECE, StageAgentFile, StagedAgentFile},
@@ -52,9 +53,7 @@ vendetta_instance::instance_local! {
 
 /// The folder a worker's are written in.
 pub fn folder() -> PathBuf {
-    vendetta_protocol::media_folder(
-        &vendetta_protocol_rt::notifications_directory().join("worker-files.json"),
-    )
+    vendetta_protocol_rt::agent_files()
 }
 
 /// The turn of a group's member that a file is staged for.
@@ -250,6 +249,99 @@ fn keep(folder: &Path, image: &vendetta_media::Image, now: SystemTime) -> Result
     Ok(path)
 }
 
+/// Files renamed by [`name_for`]: where each was, and where it is.
+#[derive(Default)]
+pub struct Named(Vec<(String, String)>);
+
+impl Named {
+    /// `text` with the files it names named anew, as they stand or as JSON quotes them.
+    pub fn text(&self, text: &str) -> String {
+        let quoted = |path: &str| {
+            let quoted = vendetta_protocol::prompt_lines::quoted_json(path);
+            quoted[1..quoted.len() - 1].to_owned()
+        };
+        self.0.iter().fold(text.to_owned(), |text, (was, is)| {
+            text.replace(&quoted(was), &quoted(is)).replace(was, is)
+        })
+    }
+
+    /// Has them where they were: their message was not taken.
+    pub fn undo(self) {
+        for (was, is) in self.0 {
+            let _ = fs::rename(is, was);
+        }
+    }
+}
+
+/// Where [`name_for`] moves the file `was` to: the same each time.
+fn named_for(folder: &Path, prefix: &str, was: &Path) -> Option<PathBuf> {
+    let name = was.file_name()?.to_str()?;
+    Some(folder.join(format!("{prefix}{name}")))
+}
+
+fn is_kept(path: &Path) -> bool {
+    (path.to_str()).is_some_and(|path| attached::are_kept(&[path.to_owned()]))
+}
+
+/// Whether `was` went to `is` for a try of its message that ended before that was saved, or is
+/// being saved.
+fn went(was: &Path, is: &Path) -> bool {
+    fs::symlink_metadata(was).is_err() && is_kept(is)
+}
+
+/// Whether each of `files` is there for a message to the conversation `key`, or went to its agent's
+/// name in an earlier try.
+pub fn are_there(folder: &Path, key: (&str, &str), files: &[String]) -> bool {
+    let prefix = vendetta_protocol_rt::agent_files_prefix(key.0, key.1);
+    let is_there = |file: &String| {
+        let was = Path::new(file);
+        is_kept(was) || named_for(folder, &prefix, was).is_some_and(|is| went(was, &is))
+    };
+    attached::are_kept(files) || files.len() <= MAX_ATTACHED && files.iter().all(is_there)
+}
+
+/// Moves the `files` of a message to `folder` under names of the agent of the conversation `key`: by
+/// those alone its harness lets it read them unasked. One that can't be moved stays as it is, and
+/// its agent asks; one that an earlier try moved is named as it is now.
+pub fn name_for(folder: &Path, key: (&str, &str), files: &mut [String], now: SystemTime) -> Named {
+    let prefix = vendetta_protocol_rt::agent_files_prefix(key.0, key.1);
+    let uploads = UPLOADS.lock().unwrap();
+    let mut named = Vec::new();
+    for file in files {
+        let was = PathBuf::from(&*file);
+        let Some(is) = named_for(folder, &prefix, &was) else {
+            continue;
+        };
+        let inside = was.parent() == Some(folder);
+        let name = was.file_name().and_then(|name| name.to_str());
+        let has_its = inside && name.is_some_and(|name| name.starts_with(&prefix));
+        let went = went(&was, &is);
+        if has_its || !went && !is_kept(&was) {
+            continue;
+        }
+        let moved = (|| -> Result<()> {
+            if went {
+                return Ok(());
+            }
+            if !inside {
+                let size = fs::symlink_metadata(&was)?.len();
+                make_room(folder, size, &uploads, now)?;
+            }
+            ensure!(!is.try_exists()?, "There is such a file");
+            Ok(fs::rename(&was, &is)?)
+        })();
+        if let Err(error) = moved {
+            eprintln!("A message's file could not be moved to its agent's: {error}");
+            continue;
+        }
+        let path = is.to_string_lossy().into_owned();
+        // From now, or the room made for the next one would take an old one.
+        attached::follow(State::Given, std::slice::from_ref(&path));
+        named.push((std::mem::replace(file, path.clone()), path));
+    }
+    Named(named)
+}
+
 /// Has the whole `file` at `path` last, or removes it.
 fn finish(file: &File, path: &Path) -> Result<()> {
     let folder = path.parent().context("A file without a folder")?;
@@ -296,15 +388,14 @@ fn begin(
     ))
 }
 
-/// An empty private file for `size` bytes, named by its `prefix`, token and `extension`, once the
-/// folder's old files are gone and it has room; none of `uploads`, still under way, is old.
-fn create(
+/// Has the folder there and private, its old files gone, with room for `size` bytes more; none of
+/// `uploads`, still under way, is old.
+fn make_room(
     folder: &Path,
-    (prefix, extension): (&str, &str),
     size: u64,
     uploads: &HashMap<String, Upload>,
     now: SystemTime,
-) -> Result<(String, PathBuf, File)> {
+) -> Result<()> {
     match fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -345,6 +436,18 @@ fn create(
         count < MAX_FILES && size <= MAX_BYTES.saturating_sub(bytes),
         "This worker keeps too many of the owner's files; they expire after 24 hours"
     );
+    Ok(())
+}
+
+/// An empty private file for `size` bytes, named by its `prefix`, token and `extension`.
+fn create(
+    folder: &Path,
+    (prefix, extension): (&str, &str),
+    size: u64,
+    uploads: &HashMap<String, Upload>,
+    now: SystemTime,
+) -> Result<(String, PathBuf, File)> {
+    make_room(folder, size, uploads, now)?;
     let token = vendetta_protocol_rt::process::uuid()?;
     let path = folder.join(format!("{prefix}-{token}.{extension}"));
     let file = match OpenOptions::new()
@@ -437,6 +540,77 @@ mod tests {
         let last = piece(Some(&open.upload), 3, 6, b"def", "pdf");
         let whole = stage(&folder, &last, "agent", now).unwrap();
         assert_eq!(fs::read(whole.path.unwrap()).unwrap(), b"abcdef");
+    }
+
+    #[test]
+    fn a_messages_files_get_their_agents_name() {
+        let directory = vendetta_layers_testing::tempdir().unwrap();
+        let folder = directory.path().join("worker-files.media");
+        let now = SystemTime::now();
+        let whole = piece(None, 0, 1, b"a", "txt");
+        let staged = stage(&folder, &whole, "agent", now).unwrap().path.unwrap();
+        // One from a plugin's own folder.
+        let app = directory.path().join("messaging \"app\".media");
+        fs::DirBuilder::new().mode(0o700).create(&app).unwrap();
+        let photo = app.join("image-1.png");
+        fs::write(&photo, b"b").unwrap();
+        // Both were there for days.
+        let another = app.join("image-3.png");
+        fs::write(&another, b"d").unwrap();
+        for old in [&photo, &another] {
+            let file = File::open(old).unwrap();
+            file.set_modified(now - LIFETIME * 2).unwrap();
+        }
+        // A link, and a file of nobody's, are left alone.
+        let link = app.join("image-2.png");
+        std::os::unix::fs::symlink(&photo, &link).unwrap();
+        let outside = directory.path().join("notes.txt");
+        fs::write(&outside, b"c").unwrap();
+
+        let paths = [&staged, &photo, &another, &link, &outside];
+        let before = paths.map(|path| path.to_str().unwrap().to_owned());
+        let quoted = |path: &String| vendetta_protocol::prompt_lines::quoted_json(path);
+        let says = |files: &[String]| files.iter().map(quoted).collect::<Vec<_>>().join(", ");
+        let mut files = before.clone();
+        let key = ("claude", "one");
+        let named = name_for(&folder, key, &mut files, now);
+        assert_eq!(named.text(&says(&before)), says(&files));
+        assert_eq!(named.text(&before[1]), files[1]);
+        assert_eq!(files[3..], before[3..]);
+        let prefix = vendetta_protocol_rt::agent_files_prefix("claude", "one");
+        for (file, holds) in files.iter().zip([b"a", b"b", b"d"]) {
+            let path = Path::new(file);
+            assert_eq!(path.parent(), Some(&*folder));
+            assert!(
+                path.file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .starts_with(&prefix)
+            );
+            assert_eq!(fs::read(path).unwrap(), holds);
+        }
+        assert!(!staged.exists() && !photo.exists() && !another.exists());
+        // Named again they stay.
+        let names = files.clone();
+        name_for(&folder, key, &mut files, now).undo();
+        assert_eq!(files, names);
+        named.undo();
+        assert!(staged.exists() && photo.exists() && another.exists());
+        // A try that ended before its message was saved: the next one finds them.
+        drop(name_for(&folder, key, &mut before.clone()[..3], now));
+        assert!(!staged.exists() && are_there(&folder, key, &before[..3]));
+        assert!(!are_there(&folder, ("claude", "two"), &before[..3]));
+        assert!(!are_there(&folder, key, &before));
+        let mut again = before.clone();
+        let named = name_for(&folder, key, &mut again, now);
+        assert_eq!(again, names);
+        assert_eq!(named.text(&says(&before)), says(&names));
+        named.undo();
+        assert!(staged.exists() && photo.exists() && another.exists());
+        // No other conversation's begin so, one whose id begins alike neither.
+        let other = vendetta_protocol_rt::agent_files_prefix("claude", "one-more");
+        assert!(!other.starts_with(&prefix) && !prefix.starts_with(&other));
     }
 
     #[test]

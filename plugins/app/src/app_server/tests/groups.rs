@@ -153,6 +153,13 @@ fn answer(kept: &mut Kept, method: &str, params: &Value) -> Reply {
             let path = format!("/staged/{}", file["extension"].as_str().unwrap());
             json!({"id": "", "upload": "u", "path": whole.then_some(path)})
         }
+        "group_mute" => {
+            let mut groups = kept.groups.iter_mut();
+            let group = groups.find(|group| group["id"] == params["group"]);
+            let group = group.unwrap();
+            group["muted"] = params["muted"].clone();
+            group.clone()
+        }
         "group_send" => json!({"n": 9}),
         _ if method.starts_with("group_") => group("Any"),
         _ => json!({}),
@@ -392,6 +399,12 @@ fn the_owner_makes_changes_and_deletes_a_group() {
             json!({"name": "Store"}),
             "group_rename",
             json!({"name": "Store"}),
+        ),
+        (
+            "mute",
+            json!({"muted": true}),
+            "group_mute",
+            json!({"muted": true}),
         ),
         (
             "group_rename_member",
@@ -747,7 +760,13 @@ fn a_list_without_the_coordinators_groups_drops_none_of_them() {
     let mut own = group("Own");
     own["id"] = json!("00000000000000a2");
     own["out_of_use"] = json!("joining");
-    desk.fixture.hub.lock().mute_group(&topic, true).unwrap();
+    let muted = || {
+        let mut shop = group("Shop");
+        shop["muted"] = json!(true);
+        shop
+    };
+    desk.change(|kept| kept.groups = vec![muted()]);
+    desk.chat("not muted", |chat| chat["muted"] == true);
     let lists = || desk.worker.called("chat_log").len();
     let before = lists();
     desk.change(|kept| {
@@ -771,7 +790,7 @@ fn a_list_without_the_coordinators_groups_drops_none_of_them() {
 
     desk.change(|kept| {
         kept.partial = false;
-        kept.groups = vec![group("Shop")];
+        kept.groups = vec![muted()];
         kept.log = (coordinator, false);
         kept.rows = rows();
     });
@@ -1145,4 +1164,43 @@ fn what_people_write_in_a_group_is_theirs_and_unread() {
     let origin = |at: usize| rows[at]["message"]["origin"].clone();
     assert_eq!(origin(2), json!({"kind": "person", "name": "Ana"}));
     assert_eq!((origin(0), origin(1)), (Value::Null, Value::Null));
+}
+
+/// The project of its agents is shared, or no longer: the group's own chat hears of it at once.
+#[test]
+fn a_group_says_who_else_reads_its_agents_chats_while_they_do() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let read_by = |is: Value| {
+        desk.chat("others", |chat| chat["group_chat"]["read_by"] == is);
+    };
+    read_by(Value::Null);
+    let shared = |names: &[&str]| {
+        let shares = names.iter().map(|name| vendetta_app_wire::ShareTo {
+            id: format!("s-{name}"),
+            name: (*name).into(),
+        });
+        desk.fixture.hub.lock().set_chats(vec![BoundChat {
+            topic: desk.agent.clone(),
+            conversation_key: agent_key(),
+            shares: shares.collect(),
+            ..Default::default()
+        }]);
+    };
+    let (topic, mut socket) = desk.opened();
+    shared(&["Cleo", "Ana"]);
+    let told = loop {
+        let event = next(&mut socket);
+        if event["type"] == "topic" && event["topic"]["id"] == topic {
+            break event["topic"]["group_chat"]["read_by"].clone();
+        }
+    };
+    assert_eq!(told, json!(["Ana", "Cleo"]));
+    read_by(told);
+    // One that left the group is asked nothing more there.
+    desk.change(|kept| kept.groups[0]["members"][0]["left"] = json!(true));
+    read_by(Value::Null);
+    desk.change(|kept| kept.groups = vec![group("Shop")]);
+    read_by(json!(["Ana", "Cleo"]));
+    shared(&[]);
+    read_by(Value::Null);
 }

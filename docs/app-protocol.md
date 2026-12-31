@@ -1698,7 +1698,7 @@ conversation of its own and `harness` absent; `log` names its messages, which co
 [log](#the-message-log) alone, and no `message` event ever does. `state` is `running` while a member
 answers, `question` or `approval` while one waits for the owner in its own chat.
 
-`group_chat` `{you?, members, people?, asks, sandbox?, away?, rests?, out_of_use?}` is the group as it is now:
+`group_chat` `{you?, members, people?, asks, sandbox?, read_by?, away?, rests?, out_of_use?}` is the group as it is now:
 
 - `you`: the reader's number, 0 and absent for the owner.
 - `members` `[{no, name, topic?, harness?, left?, busy?, waits_for?, resets_ms?}]`, also those that left. `no`
@@ -1712,6 +1712,8 @@ answers, `question` or `approval` while one waits for the owner in its own chat.
   `in_group.n`, `from` the number of its writer. `state` is `waiting`, `held` (until the owner lets it answer), `given`, `answered`,
   `own_chat`, `unanswered` (`why` it ended), `cancelled` or `may_have_arrived`. With `again` it can be asked
   again. A word a client does not know draws nothing.
+- `read_by`: for the owner, the display names of the people whom its agents' project is shared with. They read those agents'
+  own chats, with what the group asks them; the chat says so while it is true.
 - `away`: who keeps the group can't be reached, or the group is on its way to the coordinator. What the owner writes waits on the device; the rest is refused.
 - `rests`: with `away`, why the group can't go to the coordinator, as a sentence to show in the chat. What is written waits all the same.
 - `out_of_use`: why nothing works in it but reading and Delete, as a sentence.
@@ -1737,7 +1739,8 @@ names with `@`, and whose message it answers. Sent again under its `client_id` i
   `group_rename_member` take a person's `no` too.
 - `group_ask_again {topic, row, no}` lets a held ask go, or asks again; `group_cancel_ask {topic, row, no}`.
 - `interrupt {topic, no?}` ends what one member, or all, do for the group and cancels what waits there.
-- `rename`, `delete`, `mute`, `snooze` and `settle` work as in any chat; `rename` needs a name.
+- `rename`, `delete`, `mute`, `snooze` and `settle` work as in any chat; `rename` needs a name. The owner's `mute` is
+  the group's, for every device and channel, and is refused like the rest while it can't be reached; a person's is their app's own.
 
 The new state comes with the `topic` event.
 

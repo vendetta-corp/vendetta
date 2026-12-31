@@ -137,6 +137,8 @@ pub struct GroupView {
     pub stops: bool,
     /// Why nothing but reading works now.
     pub note: Option<String>,
+    /// Who else reads what it asks its agents, in their own chats; none while nobody does.
+    pub read_by: Option<String>,
     /// Nothing can be written in it, not even to wait.
     pub closed: bool,
     /// Why no agent can be added; none where one can.
@@ -434,6 +436,15 @@ fn row(
     }
 }
 
+/// All its agents work in one shared project then, so it is true of each.
+fn read_by(group: &TopicGroup) -> Option<String> {
+    let names: Vec<&str> = group.read_by.iter().map(String::as_str).collect();
+    let names = crate::names::listed(&names)?;
+    Some(format!(
+        "{names} can read these agents' own chats, and what is asked of them here."
+    ))
+}
+
 /// The group as its chat shows it now; `is_here`: whether the app has that chat of a member's.
 pub fn view(group: &TopicGroup, is_here: impl Fn(&str) -> bool, now_ms: i64) -> GroupView {
     let works = !group.away && group.out_of_use.is_none();
@@ -480,6 +491,7 @@ pub fn view(group: &TopicGroup, is_here: impl Fn(&str) -> bool, now_ms: i64) -> 
         asks,
         stops: works && (group.asks.iter().any(open) || members.iter().any(|row| row.stops)),
         note: group.out_of_use.clone().or_else(away),
+        read_by: read_by(group),
         closed: group.out_of_use.is_some(),
         people: people.collect(),
         changes: works && is_owner,

@@ -715,6 +715,15 @@ fn a_stop_takes_back_a_turn_that_has_not_begun_and_ends_nothing_else() {
     assert_eq!(ask(&team.worker, &held).state, TurnState::Cancelled);
 }
 
+/// What `of` says as it is saved, and its one file.
+fn saved(worker: &Worker, of: &GroupTurn) -> (String, String) {
+    let message = worker.run(|| inbox::find(&of.turn)).unwrap().unwrap();
+    let [file] = &message.kept.files[..] else {
+        panic!("{:?}", message.kept.files)
+    };
+    (message.text, file.clone())
+}
+
 #[test]
 fn a_turn_goes_with_its_files_or_not_at_all() {
     let team = team(&["api"]);
@@ -738,11 +747,19 @@ fn a_turn_goes_with_its_files_or_not_at_all() {
         (of, path)
     };
     works_for_the_owner(&team, "api");
-    let [(lost, gone), (whole, _)] = [1, 2].map(with_a_file);
+    let [(lost, _), (mut whole, _)] = [1, 2].map(with_a_file);
     for of in [&lost, &whole] {
         assert_eq!(ask(&team.worker, of).state, TurnState::Waiting);
     }
+    let (_, gone) = saved(&team.worker, &lost);
     std::fs::remove_file(gone).unwrap();
+    // It is given with its file's name as the agent's own.
+    let (text, file) = saved(&team.worker, &whole);
+    assert!(
+        text.contains(&file) && !text.contains(&whole.files[0]),
+        "{text}"
+    );
+    whole.text = text;
     answers(&team, "api", "OWN_REPLY");
     works(&team, "api", &whole);
     assert_eq!(read(&team.worker, &lost).state, TurnState::Refused);
@@ -797,6 +814,8 @@ fn a_turn_takes_only_its_own_files() {
     let team = team.restarted();
     assert_eq!(ask(&team.worker, &of).state, TurnState::Waiting);
     assert_eq!(ask(&team.worker, &of).state, TurnState::Waiting);
+    let (_, own) = saved(&team.worker, &of);
+    assert!(std::path::Path::new(&own).exists());
     assert_eq!(stops(&team.worker, &of, false), StopState::Cancelled);
     assert!(!std::path::Path::new(&own).exists());
     for (whose, file) in &others {
