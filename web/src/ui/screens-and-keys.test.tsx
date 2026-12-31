@@ -144,7 +144,7 @@ test("the Master's plan is read once for the rail and Home together", async () =
   const sent = sentFrames(["agents"]);
   await openApp("#/", STATE);
   await screen.findByRole("region", { name: "Usage" });
-  await waitFor(() => nav().getByRole("button", { name: /% used, plan usage$/ }));
+  await waitFor(() => nav().getByRole("button", { name: /^Usage/ }));
   expect(agentsSent("info")).toHaveLength(1);
   // Home left and opened again shows what the rail already has.
   go("#/tasks");

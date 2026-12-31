@@ -68,7 +68,8 @@ The owner's rules: change only when asked; add new ones here.
   stays, else the new model's saved level or default counts. Between a switch and its reply the
   effort is the one Claude's header names (the Mod's `Welcome` hook), else the catalog's default;
   never the earlier model's. `CLAUDE_CODE_EFFORT_LEVEL=auto` or a per-model cap leaves it unknown.
-- Cost and account limits come only from the Mod's reading of Claude's status line.
+- Cost comes only from the Mod's reading of Claude's status line, or the keeper's. So do the limits on the
+  computer's own login; an agent on the coordinator's shows what the Claude proxy heard.
 - StopFailure `rate_limit` reads limited, and `authentication_failed` or a /login request
   `auth_failed`, until the next turn; neither is continued. `login_renewed` compares the
   credentials file's time with the process start, never reads its contents.

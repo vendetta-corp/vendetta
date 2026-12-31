@@ -51,7 +51,7 @@ struct TopicRow: View, Equatable {
             first(feed, look, shrunk: shrunk)
             if !shrunk {
                 // Beside the name they would leave it no room.
-                if typeSize.isAccessibilitySize, ChatMarks.any(topic) {
+                if typeSize.isAccessibilitySize, ChatMarks.any(topic, pinned: model.pins.pinned(agent: topic.id)) {
                     HStack(spacing: 6) { ChatMarks(topic: topic, row: true) }.padding(.leading, words)
                 }
                 Group {
@@ -81,7 +81,7 @@ struct TopicRow: View, Equatable {
             if topic.master {
                 ColumnIcon("crown", size: 15, weight: .medium)
             } else {
-                StateGlyph(state: look.state, size: Quiet.Metrics.icon)
+                StateGlyph(state: look.state, team: look.team, size: Quiet.Metrics.icon)
             }
             HStack(spacing: 6) {
                 if let picture = topic.picture { TitlePicture(picture: picture, size: 20) }
@@ -90,7 +90,7 @@ struct TopicRow: View, Equatable {
                     .foregroundStyle(Quiet.ink)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                if topic.master, look.state != .idle, look.state != .exited { StateGlyph(state: look.state, size: 14) }
+                if topic.master, look.state != .idle, look.state != .exited { StateGlyph(state: look.state, team: look.team, size: 14) }
                 if shrunk || !typeSize.isAccessibilitySize {
                     ChatMarks(topic: topic, row: true, only: marksBelow(feed, shrunk: shrunk) ? .muted : nil)
                 }
@@ -237,7 +237,7 @@ struct AgentRow<Marks: View, Trailing: View, Detail: View>: View {
                 if topic?.master == true {
                     ColumnIcon("crown", size: 15, weight: .medium)
                 } else {
-                    StateGlyph(state: state ?? topic.map { model.headState($0) } ?? .unknown, size: Quiet.Metrics.icon)
+                    StateGlyph(state: state ?? topic.map { model.headState($0) } ?? .unknown, team: topic.map { model.feed($0.id).look.team } ?? false, size: Quiet.Metrics.icon)
                 }
             }
             .frame(minHeight: line)

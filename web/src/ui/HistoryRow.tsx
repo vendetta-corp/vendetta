@@ -91,7 +91,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query, inProject }: { e
       {swipe.layer}
       <button type="button" className="row__link" onClick={open} disabled={!!deleting || (!entry.exited && !live)} title={entry.exited ? "Resume this conversation" : live ? "Open its chat" : "No chat in the app"}>
         <span className="row__glyph">
-          <StateGlyph state={topicObj ? shown.state : entry.state} size={16} />
+          <StateGlyph state={topicObj ? shown.state : entry.state} team={shown.team} size={16} />
         </span>
         <span className="row__body">
           <span className="row__top">

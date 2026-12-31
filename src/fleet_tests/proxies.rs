@@ -1021,3 +1021,69 @@ fn a_restart_moves_a_running_agent_to_another_login() {
         }
     }
 }
+
+/// What the coordinator's proxy read of its Claude login is what each agent on
+/// that login shows, whatever its harness can read itself; one on this
+/// computer's own login shows none of it. A window past its reset is gone.
+#[test]
+fn an_agent_on_the_coordinators_login_shows_its_limits() {
+    // SAFETY: as in `timers`.
+    unsafe { std::env::set_var(vendetta_layers_testing::fixture::LOGINS, "claude") };
+    timers(&[
+        ("COORDINATOR_POLL", "50"),
+        ("CLAUDE_SOURCES", "50"),
+        ("AGENT_SCAN", "250"),
+    ]);
+    let coordinator = Coordinator::start(SILENT);
+    let worker = Worker::with_tmux("w", None, |_| String::new());
+    worker.join(&coordinator, "w");
+    wait(
+        || format!("its logins are not served: {}", worker.status()),
+        || (worker.status()["proxies"]["claude"] == true).then_some(()),
+    );
+    let now = vendetta_protocol::now_ms_i64();
+    let limit = |name: &str, used: f64, resets: i64| json!({"name": name, "used_percent": used, "resets_at_ms": resets, "as_of_ms": now - 1000});
+    says(
+        &worker,
+        json!({"present": true, "limits": [
+            limit("5-hour", 80.0, now - 1),
+            limit("weekly", 42.0, now + 3_600_000),
+        ]}),
+    );
+    for (source, shown) in [
+        ("coordinator", json!([["weekly", 42.0, now - 1000]])),
+        ("own", json!([])),
+    ] {
+        let folder = worker.0.dir.join(source);
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        worker.owner(
+            "create_agent",
+            json!({"provider": "fixture", "cwd": folder, "project": source,
+                "login": {"provider": "claude", "source": source}}),
+        );
+        let conversation = wait(
+            || format!("the agent on the {source} login is listed"),
+            || {
+                let listed = worker.call("list_agents", json!({}));
+                let mut agents = listed["agents"].as_array()?.iter();
+                agents.find(|agent| {
+                    agent["cwd"]
+                        .as_str()
+                        .is_some_and(|cwd| cwd.ends_with(source))
+                        && agent["session_id"] != ""
+                })?["conversation_key"]
+                    .as_str()
+                    .map(str::to_owned)
+            },
+        );
+        let info = worker.call("agent_info", json!({"conversation_key": conversation}));
+        assert_eq!(info["login"]["source"], source, "{info}");
+        let limits: Vec<Value> = info["limits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|limit| json!([limit["name"], limit["used_percent"], limit["as_of_ms"]]))
+            .collect();
+        assert_eq!(json!(limits), shown, "{info}");
+    }
+}

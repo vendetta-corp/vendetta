@@ -17,6 +17,7 @@ use std::{
 use vendetta_base::logins::Login;
 use vendetta_base::settings::claude::{Default, Settings};
 use vendetta_protocol::LoginProvider;
+use vendetta_protocol::relayed::Limit;
 use vendetta_protocol::rpc::ui::{
     ClaudeDefault, ClaudeReserve, ClaudeSource, ClaudeSources, ClaudeStatus, ClaudeTargetLogin,
     ClaudeTargetState, CoordinatorProxy, LoginSetting, LoginSource, PluginState, ProxyReport,
@@ -479,6 +480,9 @@ fn valid(report: &Value) -> bool {
                     "refreshed_ms",
                     "refresh",
                     "synced",
+                    "limits",
+                    "account",
+                    "organization",
                     "codex",
                     "agy",
                 ],
@@ -664,6 +668,42 @@ fn reserve_state() -> Option<ReserveState> {
         }
         (true, false, _) => ReserveState::Ready,
     })
+}
+
+/// The limits, as its proxy last heard them, of the Claude login that serves
+/// target `id` now, taken from `login`; a window past its reset is left out.
+pub fn limits(id: &str, login: Login) -> Vec<Limit> {
+    let stood_in = || {
+        reserve_state() == Some(ReserveState::InUse)
+            && current_targets().is_ok_and(|targets| {
+                (targets.iter()).any(|target| target.id == id && target.reserve)
+            })
+    };
+    let report = match login {
+        Login::Coordinator if !stood_in() => &COORDINATOR,
+        _ => &REPORT,
+    };
+    let now = vendetta_protocol::now_ms_i64();
+    let mut limits = kept(report).map_or_else(Vec::new, |report| report.source.limits);
+    limits.retain(|limit| limit.resets_at_ms.is_none_or(|at| at > now));
+    limits
+}
+
+/// Puts [`limits`] in an `agent_info` that sandbox `name` of the owner's
+/// answered: its agent runs on a login only its host's proxies hear of.
+pub(crate) fn state_limits(name: &str, info: &mut Value) {
+    let provider = info["provider"].as_str().unwrap_or_default();
+    if !vendetta_agents::agents::logins::claude_alone(provider) {
+        return;
+    }
+    let id = vendetta_protocol::sandbox_target(name);
+    let target = current_targets()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|target| target.claude && target.id == id);
+    if let Some(target) = target {
+        info["limits"] = serde_json::json!(limits(&id, target.login));
+    }
 }
 
 /// Whether this worker's own login can take the coordinator's requests now.
@@ -1089,7 +1129,7 @@ mod tests {
 
     #[test]
     fn reports_are_kept_only_in_their_shape_and_never_carry_more() {
-        let good = json!({"source": {"present": true, "expires_ms": 5, "refreshed_ms": null, "refresh": null},
+        let good = json!({"source": {"present": true, "expires_ms": 5, "refreshed_ms": null, "refresh": null, "limits": [], "account": "a", "organization": "b"},
                           "targets": [{"id": "sandbox:m", "kind": "sandbox", "instance": null, "sandbox": "m",
                                        "state": "ready", "last_used_ms": null, "requests": 0,
                                        "input_tokens": 0, "output_tokens": 0, "error": null}]});

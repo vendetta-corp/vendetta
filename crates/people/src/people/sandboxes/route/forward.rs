@@ -82,6 +82,9 @@ pub(super) fn by_id(
         let link = link(links, name)?;
         let mut result = link.call(method, args, Duration::from_secs(60))?;
         wrap(name, &mut result);
+        if method == "agent_info" {
+            crate::claude_proxy::state_limits(name, &mut result);
+        }
         // The sandbox's own handle names nothing here.
         crate::people::remote::restore_id(&mut result, Value::Null);
         return Ok(Some(result));
@@ -128,7 +131,10 @@ pub(super) fn by_id(
         let close = |_: &mut dyn Handle| forward(links, &target, method, args.clone());
         return saved::closing(control, links, &target, close).map(Some);
     }
-    let result = forward(links, &target, method, args.clone())?;
+    let mut result = forward(links, &target, method, args.clone())?;
+    if method == "agent_info" {
+        crate::claude_proxy::state_limits(&target.sandbox, &mut result);
+    }
     if matches!(method, "read_agent_messages" | "read_agent_history") {
         note_read(control, &target, method, &result);
     }

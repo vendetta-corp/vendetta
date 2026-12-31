@@ -256,6 +256,8 @@ test("pins projects and chats for every device, and lists the pins", async () =>
   await rightClick(user, row("Health check"));
   await user.click(await screen.findByRole("menuitem", { name: "Pin" }));
   await waitFor(() => expect(tops().indexOf("Health check")).toBe(asking()));
+  const pins = () => all(".row .pinned-mark").map((el) => [el.closest(".row")!.querySelector(".row__title")!.textContent, el.getAttribute("aria-label")]);
+  expect(pins()).toEqual([["Health check", "Pinned"]]);
   // The worker keeps them: another load shows them as they were.
   const again = await reloadApp();
   await waitFor(() => expect(names().slice(0, 2)).toEqual(["Chats", "acme-art.shop"]));
@@ -268,6 +270,7 @@ test("pins projects and chats for every device, and lists the pins", async () =>
   await waitFor(() => expect(all(".pins__item", dialog)).toHaveLength(2));
   await again.user.click(within(dialog).getByRole("button", { name: "Unpin Health check" }));
   await waitFor(() => expect(tops().at(-1)).toBe("Health check"));
+  expect(pins()).toEqual([]);
 });
 
 test("collapses a project and remembers it", async () => {
@@ -405,10 +408,11 @@ test("shows why usage could not be read, and reads it again", async () => {
   expect(document.querySelector(".toast")).toBeNull();
   await mock("/fail?request=agents.info&clear=1");
   await user.click(dialog().getByRole("button", { name: "Try again" }));
-  // A Claude agent with nothing recorded yet.
+  // A Claude agent with nothing recorded yet: its plan says why it has no limits.
   await waitFor(() => expect(dialog().getByRole("region", { name: "Model" })).toHaveTextContent("Not recorded"));
   expect(dialog().getByRole("region", { name: "Context" })).toHaveTextContent("Not recorded");
   expect(dialog().getByRole("region", { name: "This session" })).toHaveTextContent("Not recorded");
+  expect(dialog().getByRole("region", { name: "Limits" })).toHaveTextContent("Max 20x planNo limits yet: they come with the next answer");
   expect(dialog().queryByRole("alert")).toBeNull();
 });
 

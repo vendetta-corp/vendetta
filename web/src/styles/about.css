@@ -1,4 +1,4 @@
-/* MARK: What there is to know of an agent: a window under its chat's title, a sheet on a phone */
+/* MARK: What there is to know of an agent: a window under its chat's title or over the composer's line, a sheet on a phone */
 
 .about {
   position: fixed;
@@ -6,7 +6,6 @@
   display: flex;
   flex-direction: column;
   width: min(392px, calc(100vw - 24px));
-  max-height: min(640px, calc(100vh - 84px));
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-float);
