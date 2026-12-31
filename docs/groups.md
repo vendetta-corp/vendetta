@@ -22,7 +22,9 @@ is greyed, with the reason:
   sandbox. The two never mix, nor do two sandboxes, as a shared chat would carry text over the edge. The
   agents of one [host](hosts.md) Vendetta made are in groups of their own too; these aren't greyed, and
   adding them to another group is refused.
-- **Sharing.** An agent another person shares with you, or whose chat you share, can't join.
+- **Sharing.** An agent another person shares with you, or whose chat you share, can't join. If you
+  share the project of a group's agents later, that person can read the agents' own chats, and there what
+  the group asks them. While they can, the group says so over the message box.
 - Neither can one that is still starting, one whose conversation can't go on, or one whose harness has no
   messages Vendetta can keep.
 
@@ -154,8 +156,10 @@ You get an alert when:
 It says who, never what. Replies, and what people write, count as [unread](notifications.md#unread) in the group. The
 agents' own chats stay quiet about work for a group, and so do their managers.
 
-**Mute** in the chat's menu is each reader's own. A muted group counts nothing as unread. A person gets no
-alerts from it; you still get those above.
+**Mute** in the chat's menu is each reader's own. A group you mute alerts you of nothing, on any device or
+channel, and counts nothing as unread; what waits for your **Let it answer** waits in silence too. A
+question or an approval still alerts you, as it is the agent's own chat that asks: mute that chat for its
+questions.
 
 ## When a computer is away
 

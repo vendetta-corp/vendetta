@@ -60,8 +60,10 @@ Mute or unmute with **Mute** in a chat's menu, `/mute` and `/unmute` in messagin
 in the chooser, or `vendetta agent mute KEY` and `unmute`. Agents a manager starts begin
 muted: their finished turns, questions, and errors go to the manager, which tells you
 what matters ([Managers](/using/master/#managers)). A muted agent with no manager alerts
-nobody. A group chat has its own list of what alerts you
-([Alerts and mute](/using/groups/#alerts-and-mute)).
+nobody.
+
+A muted [group chat](/using/groups/#alerts-and-mute) alerts you of nothing itself. Its agents' questions and
+approvals come from their own chats, muted or not on their own.
 
 History lists muted agents in a section of their own below the rest, and every search
 ranks them after the unmuted.
