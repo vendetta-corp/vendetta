@@ -190,7 +190,8 @@ them go too.
 
 A worker that joins again, after `leave` or `remove`, is the same worker: the coordinator
 knows it by its identity key and gives it back its id and name, so the apps' chats of its
-agents are its own again, never doubled. While it is gone, its agents are not listed.
+agents are its own again, never doubled. While it is gone, its agents are not listed. Its agents and people are also out of their
+[group chats](groups.md), and stay out until you add them again.
 
 A worker a [host](hosts.md) runs is marked as made by its parent worker: that worker
 alone can invite it and remove it, and `vendetta host destroy` does both.
@@ -683,6 +684,8 @@ Everything else keeps working on each worker:
 - Teams, mutes, schedules, and projects still show from each worker's copy. Changing
   them, a project's name, or its trust needs the coordinator; teams, mutes, and projects
   refuse with `coordinator_unreachable` until it is back.
+- [Group chats](groups.md#when-a-computer-is-away) are kept on the coordinator: what you write in one waits
+  in the app until it is back.
 - No worker starts a Master that is not already its own ([The Master](#the-master)).
 
 ## Update every host
@@ -763,7 +766,7 @@ on a deployed coordinator — and every later deploy keeps it up to date:
 | Key or table | What it sets | Guide |
 | --- | --- | --- |
 | `[coordinator]` | The coordinator itself: where it listens and how workers reach it. | [The coordinator's config](coordinator.md#the-coordinators-config) |
-| `[features]` | Parts that are not ready for everyone yet, each off unless set. |  |
+| `[features]` | Parts that can be turned off. | [Group chats](groups.md#turn-groups-off) |
 | `[[placement]]` | The placement rules every joined worker takes instead of its own. | [Placement rules](coordinator.md#placement-rules) |
 | `[plugins.NAME]` | Plugins on the coordinator's computer: the eight the coordinator's process serves itself (`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`), and every other plugin, which runs on the worker of the coordinator's computer. | [Plugins](plugins.md) |
 | `[[shared]]` | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. | [Shared settings](coordinator.md#shared-settings) |

@@ -1,5 +1,5 @@
 //! `vendetta group`: the owner's group chats from a shell. A client of the worker's control socket,
-//! which answers the owner alone; it is there while `[features] groups` is on.
+//! which answers the owner alone; it is there where the owner has groups (`Config::has_groups`).
 
 use super::agent_cli::{answer_help, finish, listed_key, stdin};
 use anyhow::{Context, Result, bail, ensure};

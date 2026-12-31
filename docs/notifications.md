@@ -55,6 +55,9 @@ muted: their finished turns, questions, and errors go to the manager, which tell
 what matters ([Managers](master.md#managers)). A muted agent with no manager alerts
 nobody.
 
+A muted [group chat](groups.md#alerts-and-mute) alerts you of nothing itself. Its agents' questions and
+approvals come from their own chats, muted or not on their own.
+
 History lists muted agents in a section of their own below the rest, and every search
 ranks them after the unmuted.
 

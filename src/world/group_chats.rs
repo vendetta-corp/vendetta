@@ -16,7 +16,7 @@ pub(super) const GROUP: &str = "7c1f09ab52e6d344";
 /// `api` and `web` at rest on a worker that keeps groups.
 pub(super) fn team() -> Team {
     Team::placed_with(
-        "[features]\ngroups = true\n",
+        "",
         &["api", "web"],
         |worker, _| (worker.dir.join("work"), None),
         &[

@@ -201,8 +201,7 @@ pub(crate) fn run(
         .next()
         .is_some();
     crate::control::server::begin_listing();
-    let keeps_groups = config.features.groups
-        && vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_none();
+    let keeps_groups = config.has_groups();
     if keeps_groups {
         group_keeper::begin();
     }

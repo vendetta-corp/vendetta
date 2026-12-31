@@ -321,7 +321,8 @@ it a manager: the message and its files are then its request, and its team gets 
 a switch on the web and the flame on iPhone, makes the chat [ephemeral](/using/agents/#ephemeral-chats). Choosing chats and then **New manager** opens
 the manager's sheet with them as its team. **New agent in team** in a manager's chat menu opens it in the
 manager's project: the agent, or a manager under it, starts in that team, muted, and shows beneath
-the manager from the start.
+the manager from the start. **Group**, in the same title's menu, makes one chat with several agents
+([Group chats](/using/groups/)).
 
 The new chat opens at once with your message waiting. Until the agent takes input, a bar
 says where it is: starting, waiting for the agent, a prompt to answer in its terminal, or

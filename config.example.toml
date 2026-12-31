@@ -116,6 +116,10 @@ restart_stale_when_idle = false
 [harnesses.opencode]
 # args = ["--auto"]
 
+[features]
+# Group chats: one chat with several agents (docs/groups.md). false turns them off.
+groups = true
+
 [notifications]
 # The worker: vendetta notify start. The chooser acts through it, and HUD alerts come from it.
 label = "" # Optional host alias, shown below the conversation—not in the heading.

@@ -40,6 +40,8 @@ network.
 - **Every agent at a glance.** An overview in lanes by what each agent needs from you,
   and a terminal chooser with a live preview of each pane.
 - **Teams.** A Master or a project manager starts agents, gives them work, and reads their replies.
+- **Group chats.** Several agents in one chat, from any of your computers, and people you add.
+  An agent answers when you name it, and can ask the others.
 - **Workflows.** Instructions for each role, kept in a Git repository and installed once
   for every agent they apply to. The `vendetta` workflow turns issues into reviewed pull requests.
 - **Review their work.** Read committed changes as diffs, comment on a line, and mark

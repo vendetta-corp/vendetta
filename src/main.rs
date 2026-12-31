@@ -440,7 +440,7 @@ pub(crate) fn builtin_commands() -> Vec<String> {
     names
 }
 
-/// `vendetta group` among the commands: it is one of them while the config's switch is on alone.
+/// `vendetta group` among the commands: it is one of them only where the owner has groups.
 fn with_group(command: clap::Command, outputs: bool) -> clap::Command {
     command.subcommand(vendetta_agents::agents::group_cli::clap(outputs))
 }
@@ -448,7 +448,7 @@ fn with_group(command: clap::Command, outputs: bool) -> clap::Command {
 /// Whether the help or the command that `name` begins has group chats.
 fn has_group(name: Option<&str>, config: Option<PathBuf>) -> bool {
     name.is_none_or(|name| name == "help" || name == "group")
-        && vendetta_base::config::Config::load(config).is_ok_and(|config| config.features.groups)
+        && vendetta_base::config::Config::load(config).is_ok_and(|config| config.has_groups())
 }
 
 /// Before the arguments are parsed: the config file named ahead of the
