@@ -2528,8 +2528,9 @@ where the coordinator keeps it: its `conversation` is the conversation key of th
 | `group_cancel_ask {group, row, no}` | Takes back what waits or is held. |
 
 All but `group_list`, `group_delete`, `group_attach`, and `group_send` answer the group as it is now, a `GROUP`: `{id, title, created_ms,
-place?, out_of_use?, members, asks}`. `out_of_use` is `damaged` or `newer` (its file), or `log` (the message log can't be
-read, or lacks what was said): it can only be deleted. A member is `{no, name, agent, harness, left?, busy?, waits_for?,
+place?, out_of_use?, members, asks}`. `out_of_use` is `damaged` or `newer` (its file), `log` (the message log can't be
+read, or lacks what was said), or `handed_over` (the worker left the coordinator just as it handed the group over): it can
+only be deleted. A member is `{no, name, agent, harness, left?, busy?, waits_for?,
 resets_ms?}`; the owner is number 0. An ask is `{row, from, member, state, why?, again?}`, one member asked by one message:
 `waiting`, `held` (an agent's, until the owner lets it be answered), `given`, `answered`, `own_chat` (in its own chat
 alone), `unanswered`, `cancelled`, or `may_have_arrived`; with `again` it can be asked again.
@@ -2561,7 +2562,7 @@ created_ms}`, one sandbox until it is made anew.
 | `group_read {agent, group, no, turn, have?}` | How that turn stands, and its final replies but for those named in `have`: `{state, why?, waits_for?, resets_ms?, conversation, replies?: [{part, at_ms, text, cut?, files?}], more?, own_chat?, closed?}`. |
 | `group_stop {agent, group, no, turn, only_waiting?}` | Takes a turn back for good: `{state}`, `cancelled` when it was not given and never will be, also when it comes only later, or `given`. One that was given is interrupted, unless `only_waiting`, and only while nothing else was said to its agent since. One its harness holds until the turn that runs is over is taken back; where the harness gives none back, the call is an error until the turn has begun. |
 | `group_leave {group, no}` | Ends that membership and cancels what waits for it; done also where there is none. |
-| `group_kept {groups}` | Every group the keeper keeps: its memberships of any other end, as with `group_leave`. |
+| `group_kept {groups}` | Every group the keeper keeps: its memberships of any other end, as with `group_leave`, but for those of a group the worker is still bringing the coordinator. `group_failed` while one that is not in the list is being handed over: the keeper asks again with a new list. |
 
 `state` is `unknown` (the turn never arrived here), `waiting`, `given` (the harness has not stored it yet), `running`, `over`,
 `cancelled`, `refused`, or `may_have_arrived`: handed over, and nobody can say what became of it; it is never given again,
@@ -2578,6 +2579,20 @@ longer than 256 KiB, and `more` that the next call has more.
 A member stays one through `/clear` and a resume, and `conversation` is the one it has now. A turn that waits for a
 conversation its agent left is not given. A chat that goes to another computer is a member here no more: what waited is
 `cancelled` as `moved`, and the keeper joins it there and gives a new turn.
+
+### Joining a coordinator
+
+A worker that kept groups itself brings them to the coordinator it joins, one by one, each time it links until none is left.
+It makes these calls over its link (from link protocol 21), the owner's workers alone, and each can be made again. Until a group
+is over, `group_list` lacks it, and nothing of it runs.
+
+| Method | Notes |
+|---|---|
+| `group_bring {worker, group, title, created_ms, rows}` | Adds the next rows of the group's chat, each `{n, source, kind, at_ms, text, data?, files?: [{path, media_type}]}` with its number and its files' paths from `group_attach`: `{n, over}`, the last row the coordinator has, and whether it keeps the group already or it was deleted there. `rows` may be empty, to ask that. |
+| `group_hand_over {worker, group, file}` | Gives the group's file, once all rows are there: from then on the coordinator keeps the group. `{deleted}`, true when it was deleted there: the worker then deletes its own too. |
+
+One that can't go (the coordinator's disk is almost full, its group chats are switched off, it needs an update, or the group's
+file is damaged) rests on its worker, whose owner is alerted once, and is tried again.
 
 ### The group's prompt
 
@@ -2837,7 +2852,7 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-A link speaks link protocol 6 to 19 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
+A link speaks link protocol 6 to 21 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
 that range is refused. The coordinator works with workers over 12 alone (`WORKERS_PROTOCOL`): one that
 speaks an older one is linked for its update.
 

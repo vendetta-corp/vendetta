@@ -82,17 +82,19 @@ but also each whose file can't be read, by its id alone: nobody can tell where t
 
 ### Joining and leaving a coordinator
 
-Until joining is built, a joined computer's own groups rest: no list shows them, their chats can be read in its own log, and it has them back when it leaves.
-
 A joined computer keeps no group. Its own go over at each link, one by one, until none is left; until then they can be read there and nothing of them runs.
 
-1. Rows and files go up in order, appended under their sources: each keeps its number, and one sent again is the same.
+1. Rows and files go up in order, appended under their sources: each keeps its number, and one sent again is the same. No list shows them there yet.
 2. The memberships, all on this computer, take the coordinator for their keeper.
 3. The file is noted as handed over, then sent. One the coordinator has, or has deleted since, is not taken again.
 4. The computer deletes its rows and file.
 
-Until 3 the coordinator lacks the group, so its `group_kept` cannot name it. The computer adds to that list the groups whose file here is not noted as handed
-over: they keep their memberships, whoever is their keeper. From 3 on the list alone counts, and is asked for anew.
+Until 3 the coordinator lacks the group, so its `group_kept` cannot name it. The computer ends no membership of a group whose file, noted or not, is still here.
+If a noted one is missing from the list, it answers `group_failed`, and the coordinator asks again with a new list. The coordinator takes no
+file while a list is on its way to that computer: no list made before a group came ends its memberships after 4.
+
+One that can't go (no room, switched off there, an older build, a damaged file) rests as it is and is tried every 10 minutes and at each link; the owner is told
+once for each coordinator joined. It holds no other back. One that keeps failing is tried on, and told of after six tries.
 
 Turns keep their ids, so the inbox gives each once. A computer that leaves before 3 has the group back, and the coordinator drops its rows; after 3, only to read and delete.
 
