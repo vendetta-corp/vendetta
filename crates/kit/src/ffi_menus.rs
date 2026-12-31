@@ -34,6 +34,9 @@ impl From<chat_menu::Chat> for KitMenuChat {
             sandbox: chat.sandbox,
             in_turn: chat.in_turn,
             headless: chat.headless,
+            group: chat.group,
+            group_away: chat.group_away,
+            group_closed: chat.group_closed,
         }
     }
 }

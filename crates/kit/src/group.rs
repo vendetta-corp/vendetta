@@ -34,6 +34,7 @@ pub struct Writer {
 
 /// A member's row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct MemberRow {
     pub no: u32,
@@ -49,6 +50,7 @@ pub struct MemberRow {
 
 /// What one press does about an ask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum AskAction {
     /// `group_ask_again`, titled "Let it answer".
@@ -68,6 +70,7 @@ impl AskAction {
 
 /// The line under a message for one agent it asks.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct AskLine {
     /// The message, by its `in_group.n`, and the member, as the actions name them.
@@ -78,7 +81,7 @@ pub struct AskLine {
     pub words: String,
     pub action: Option<AskAction>,
     /// What that press is called.
-    pub title: Option<&'static str>,
+    pub title: Option<String>,
     /// Cancel: it waits, and can be taken back alone.
     pub cancels: bool,
     /// The member's own chat while its turn for this message asks the owner something: that
@@ -88,6 +91,7 @@ pub struct AskLine {
 
 /// A group as its chat shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct GroupView {
     /// Those in it.
@@ -102,11 +106,12 @@ pub struct GroupView {
     /// Nothing can be written in it, not even to wait.
     pub closed: bool,
     /// Why no agent can be added; none where one can.
-    pub full: Option<&'static str>,
+    pub full: Option<String>,
 }
 
 /// An agent the picker lists.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct Joins {
     pub topic: String,
@@ -255,7 +260,7 @@ fn line(group: &TopicGroup, ask: &GroupAsk, now_ms: i64) -> Option<AskLine> {
         name: name.clone(),
         words,
         action,
-        title: action.map(AskAction::title),
+        title: action.map(|action| action.title().to_owned()),
         cancels: works && is_waiting(ask),
         card: member
             .topic
@@ -309,7 +314,7 @@ pub fn view(group: &TopicGroup, now_ms: i64) -> GroupView {
         stops: works && (group.asks.iter().any(open) || members.iter().any(|row| row.stops)),
         note: group.out_of_use.clone().or_else(away),
         closed: group.out_of_use.is_some(),
-        full: (members.len() >= GROUP_MOST as usize).then_some(FULL),
+        full: (members.len() >= GROUP_MOST as usize).then(|| FULL.into()),
         members,
     }
 }

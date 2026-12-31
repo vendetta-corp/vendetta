@@ -102,6 +102,7 @@ extension ChatState {
         if admin != s.admin { admin = s.admin }
         if restartHeadless != s.restartHeadless { restartHeadless = s.restartHeadless }
         if restartLogin != s.restartLogin { restartLogin = s.restartLogin }
+        if groupChats != s.groupChats { groupChats = s.groupChats }
         if awaitingCopies != Int(s.awaitingCopies) { awaitingCopies = Int(s.awaitingCopies) }
         for topic in report.topics {
             topics[topic.id] = Topic(kit: topic)
@@ -182,6 +183,7 @@ extension ChatState {
             case "sent": effects.append(.sent(clientId: effect.clientId ?? "", id: effect.id ?? ""))
             case "send_failed":
                 effects.append(.sendFailed(clientId: effect.clientId ?? "", message: effect.message ?? ""))
+            case "send_again": effects.append(.sendAgain(topic: effect.topic ?? "", afterMs: Int(effect.afterMs ?? 0)))
             case "incoming":
                 if let message = find(effect.topic, id: effect.id ?? "") { effects.append(.incoming(message)) }
             case "alerted":
@@ -295,6 +297,27 @@ extension ChatState {
         engine.engine.quote(topic: topic, id: id).map { ($0.text, $0.from) }
     }
 
+    /// A group's chat as it stands now; nil for another chat.
+    public func groupView(_ topic: String, now: Date = Date()) -> GroupView? {
+        engine.engine.groupView(topic: topic, nowMs: Int64(now.timeIntervalSince1970 * 1000))
+    }
+
+    /// Whether `text`, a reply to the message `reply` or to none, asks no one of the group.
+    public func groupAsksNobody(_ topic: String, _ text: String, reply: String?) -> Bool {
+        engine.engine.groupAsksNobody(topic: topic, text: text, reply: reply)
+    }
+
+    /// Those of `mentions` that a group's `@` offers: a name an agent of the group reads as its own would ask that one.
+    public func offered(in topic: String, _ mentions: [Mention]) -> [Mention] {
+        let left = Set(engine.engine.groupReadAsMembers(topic: topic, titles: mentions.map(\.name)).map(Int.init))
+        return left.isEmpty ? mentions : mentions.enumerated().filter { !left.contains($0.offset) }.map(\.element)
+    }
+
+    /// The agents that could join `group`, or a new one, with those `picked` so far; each that can't says why.
+    public func groupJoins(_ group: String?, picked: [String], harnesses: [WireHarness]) -> [Joins] {
+        engine.engine.groupJoins(group: group, picked: picked, harnesses: encoded(harnesses) ?? "[]")
+    }
+
     /// The prose a message the chat shows reads aloud: a running turn's
     /// response without its tool lines while the chat hides them.
     public func spokenText(_ message: Message, toolCalls: Bool = true) -> String {
@@ -373,6 +396,8 @@ extension Topic {
             shared: decoded(t.shared), shares: decoded(t.shares) ?? [], start: decoded(t.start),
             conversation: t.conversation, fleetKey: t.fleetKey, provider: t.provider,
             snoozedUntilMs: t.snoozedUntilMs, settled: decoded(t.settled), git: decoded(t.git))
+        counted = AgentState(rawValue: t.counted) ?? .unknown
+        groupChat = decoded(t.groupChat)
         log = t.log.map { LogName(worker: $0.worker, chat: $0.chat) }
         menu = t.menu
     }
@@ -552,6 +577,7 @@ struct Pack {
         message.pageMarks = decoded(ostr(), as: [WirePageMarkShown].self).flatMap { $0.isEmpty ? nil : $0 }
         message.mentions = decoded(ostr())
         message.note = decoded(ostr())
+        message.inGroup = decoded(ostr())
         message.edits = decoded(ostr(), as: [WireLiveEdit].self).flatMap { $0.isEmpty ? nil : $0 }
         message.editsLink = ostr()
         message.parts = decoded(ostr(), as: [WirePart].self).flatMap { $0.isEmpty ? nil : $0 }

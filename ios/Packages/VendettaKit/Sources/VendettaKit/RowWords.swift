@@ -3,7 +3,7 @@ import Foundation
 /// One piece of where an agent runs and on what, in the order it reads
 /// (`place::Part`): "arch", "home", "vendetta", "fix-login", "under Docs lead".
 public struct PlacePart: Decodable, Equatable, Sendable {
-    public enum Kind: String, Decodable, Sendable { case host, sandbox, project, branch, manager }
+    public enum Kind: String, Decodable, Sendable { case host, sandbox, project, branch, manager, agents }
     public var kind: Kind
     public var text: String
     /// It says something is wrong: an unreachable host, a stopped sandbox.
@@ -41,6 +41,8 @@ public struct PlacePart: Decodable, Equatable, Sendable {
         public var branch: String?
         /// Its manager's name.
         public var manager: String?
+        /// A group's, which runs nowhere: its line names them.
+        public var members: [WireGroupMember]?
 
         public init() {}
     }
@@ -64,6 +66,13 @@ public struct PlacePart: Decodable, Equatable, Sendable {
     }
 
     @MainActor private static var worded: [Facts: [PlacePart]] = [:]
+}
+
+extension WireGroupMember: Hashable {
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(no)
+        hasher.combine(name)
+    }
 }
 
 extension HistoryEntry {

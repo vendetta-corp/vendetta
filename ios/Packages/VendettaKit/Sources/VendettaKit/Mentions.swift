@@ -1,14 +1,14 @@
 import Foundation
 
-/// An agent, task, attached photo, or person of a shared chat the owner can
+/// An agent, task, attached photo, person of a shared chat, or agent of a group the owner can
 /// name with @ in a message. The message keeps the readable `@Name`; the
 /// server adds a references block telling the agent how to find each agent,
 /// task, and photo the text still names. A message naming a person is a note.
 public struct Mention: Equatable, Sendable, Identifiable {
-    public enum Kind: String, Codable, Sendable { case agent, task, photo, person }
+    public enum Kind: String, Codable, Sendable { case agent, task, photo, person, member }
 
     public var kind: Kind
-    /// The chat topic, task ID, photo's number among the attachments, or person's name.
+    /// The chat topic, task ID, photo's number among the attachments, person's name, or member's number.
     public var id: String
     public var name: String
 
@@ -67,6 +67,11 @@ public struct Mention: Equatable, Sendable, Identifiable {
         Mention(kind: .person, id: person.name, name: person.display_name)
     }
 
+    /// An agent of a group, by what the group calls it: the server reads the name off the text.
+    public static func member(_ member: MemberRow) -> Mention {
+        Mention(kind: .member, id: String(member.no), name: member.name)
+    }
+
     /// What the composer says while a message names a person: it is a note.
     public static var noteWarning: String { VendettaKit.noteWarning() }
 
@@ -99,7 +104,7 @@ public struct Mention: Equatable, Sendable, Identifiable {
 
     /// What a sent message names, once each, for the server's references block.
     public static func references(_ text: String, mentions: [Mention]) -> JSON {
-        let mentions = mentions.filter { $0.kind != .person }
+        let mentions = mentions.filter { $0.kind != .person && $0.kind != .member }
         let named = mentionReferences(
             text: text, mentions: mentions.map { KitMention(kind: $0.kind.rawValue, id: $0.id, name: $0.name) })
         return .array(named.map { mentions[Int($0)] }.map { ["kind": .string($0.kind.rawValue), "id": .string($0.id)] })
