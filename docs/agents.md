@@ -137,7 +137,8 @@ In a terminal, Claude goes on ignoring it until it restarts, and its startup mes
 whether it is on.
 
 Headless, Claude itself always ignores the variable, so Vendetta answers these prompts for you.
-It leaves them to you in the cases above, with `--disallowedTools` in `args`, with any
+It leaves them to you in the cases above, with `--disallowedTools` in `args` for Bash, Monitor,
+Read, Edit, Write or a pattern (other tools change nothing), with any
 [mod](https://code.claude.com/docs/en/plugins/mods/overview) loaded besides Claude's own, and
 whenever Claude doesn't say why it asks, what its settings are, or what it loaded.
 Everything else Claude asks still reaches you.
