@@ -65,8 +65,11 @@ def environ(pid):
         # Where its environment ends is not set yet.
         if fields[48] == '0':
             return None
-        # It has none, or the exec came between opening and reading.
-    return b''
+        # It has none: it begins where it ends.
+        if fields[47] == fields[48]:
+            return b''
+        # The exec came between opening and reading.
+    return None
 
 
 def alive(pid):
