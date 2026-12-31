@@ -48,7 +48,12 @@ pub(super) fn denied(arguments: &[String]) -> bool {
             return false;
         }
         let more = arguments[at + 1..].iter().map(String::as_str);
-        let more = more.take_while(|argument| !argument.starts_with('-'));
+        // A lone dash or a negative number ends no list.
+        let option = |argument: &str| {
+            let after = argument.strip_prefix('-').and_then(|a| a.chars().next());
+            after.is_some_and(|c| c == '-' || c.is_ascii_alphabetic())
+        };
+        let more = more.take_while(|argument| !option(argument));
         let mut lists = list.into_iter().chain(more).peekable();
         lists.peek().is_none() || lists.any(names_ruled)
     })

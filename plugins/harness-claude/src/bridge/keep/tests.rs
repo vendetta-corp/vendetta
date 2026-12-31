@@ -1311,6 +1311,9 @@ fn a_launch_says_whether_removals_are_checked() {
         }
     }
     let flag = "--disallowedTools";
+    for value in ["-", "-1", "-.5"] {
+        assert!(!off("1", &[flag, "Workflow", value, "Bash(git push:*)"]));
+    }
     assert!(!off("1", &[flag]) && !off("1", &[flag, "--verbose"]));
     assert!(!off(
         "1",
@@ -1319,8 +1322,8 @@ fn a_launch_says_whether_removals_are_checked() {
     assert!(off("1", &["--disallowedTools=Workflow", "--name", "Bash"]));
 }
 
-/// All that Vendetta adds to a Claude itself: an option that keeps the checks on would bring back
-/// the prompts of every agent.
+/// The arguments, settings and hooks this harness gives Claude: one that keeps the checks on would
+/// bring back the prompts of every agent.
 #[test]
 fn nothing_vendetta_starts_claude_with_keeps_the_removal_checks_on() {
     use vendetta_harness::wire;
@@ -1358,7 +1361,13 @@ fn nothing_vendetta_starts_claude_with_keeps_the_removal_checks_on() {
         .map(|a| a.to_str().unwrap().to_owned())
         .collect();
     assert!(!removals::denied(&whole), "{whole:?}");
-    let at = whole.iter().position(|a| a == "--settings").unwrap();
+    let mut settings = whole
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.starts_with("--settings"));
+    let (Some((at, _)), None) = (settings.next(), settings.next()) else {
+        panic!("one --settings: {whole:?}")
+    };
     let settings: Value = serde_json::from_str(&whole[at + 1]).unwrap();
     assert!(
         removals::unruled(&json!({"effective": settings})),

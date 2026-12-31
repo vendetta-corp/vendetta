@@ -71,7 +71,7 @@ CALLS = {
     'UNCHECKED': removal('unchecked'),
     'LOOP': ('Bash', {'command': 'D="$PWD/owned-pictures"; for a in one two; do rm -f "$D/$a.png"; done',
                       'description': 'Owned fixture'}),
-    'NAMED': ('Bash', {'command': 'rm -rf $(echo "$PWD/owned-pictures/three.png")', 'description': 'Owned fixture'}),
+    'NAMED': ('Bash', {'command': 'rm -rf "$(echo "$PWD/owned-pictures/three.png")"', 'description': 'Owned fixture'}),
     'SCRIPT': ('Bash', {'command': 'bash -c \'D="$PWD/owned-pictures"; rm -rf "$D/$0.png"\' four',
                         'description': 'Owned fixture'}),
     'DENIED': removal('denied'),
@@ -410,6 +410,11 @@ def main():
             approve(False)
             wait(lambda: agent('idle'), now)
             assert removed() == [], removed()
+            for word in ('LOOP', 'NAMED', 'SCRIPT'):
+                send(f'WORD {word}')
+                assert approval()['reason'], approval()
+                approve(False)
+                wait(lambda: agent('idle'), now)
             # As the owner may have it: these tools have no say in removals.
             others = 'Workflow,CronCreate,ScheduleWakeup,ReportFindings'
 
