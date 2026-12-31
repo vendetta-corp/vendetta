@@ -1,14 +1,9 @@
 //! A keeper's calls on the wire (docs/dev/plans/groups.md, "The calls between the two halves"), and
 //! what an answer says. Whatever is not understood is no answer: the call is made again later.
 
-use serde_json::{Value, json};
-use vendetta_groups::{Answer, Call, NoMember, Place, StopState, TurnRead, TurnReply, What, Words};
+use serde_json::Value;
+use vendetta_groups::{Answer, Call, NoMember, Place, TurnRead, TurnReply, What, Words};
 use vendetta_protocol::rpc::{Request, groups as wire};
-
-/// The keeper's calls that the members' side names itself so far by no type of the protocol.
-const STOP: &str = "group_stop";
-const LEAVE: &str = "group_leave";
-pub(crate) const KEPT: &str = "group_kept";
 
 /// A place as the worker that runs the agent says it.
 pub(crate) fn wire_place(place: &Place) -> wire::Place {
@@ -32,13 +27,16 @@ pub(crate) fn request(group: &str, call: &Call) -> (&'static str, Value) {
             let join = Some(wire::Join { group, no, place });
             typed(&wire::GroupMember { agent, join })
         }
-        What::Leave => (LEAVE, json!({"group": group, "no": no})),
-        What::Turn { turn, text, starts } => typed(&wire::GroupTurn {
+        What::Leave => typed(&wire::GroupLeave { group, no }),
+        What::Turn { turn, asks, starts } => typed(&wire::GroupTurn {
             agent,
             group,
             no,
             turn: turn.clone(),
-            text: text.0.clone(),
+            text: asks.text(),
+            files: (asks.prompt.entries.iter())
+                .flat_map(|entry| entry.files.iter().cloned())
+                .collect(),
             starts: *starts,
         }),
         What::Read { turn, have } => typed(&wire::GroupRead {
@@ -48,17 +46,17 @@ pub(crate) fn request(group: &str, call: &Call) -> (&'static str, Value) {
             turn: turn.clone(),
             have: have.clone(),
         }),
-        What::Stop { turn, only_waiting } => (
-            STOP,
-            json!({
-                "agent": agent, "group": group, "no": no,
-                "turn": turn, "only_waiting": only_waiting,
-            }),
-        ),
+        What::Stop { turn, only_waiting } => typed(&wire::GroupStop {
+            agent,
+            group,
+            no,
+            turn: turn.clone(),
+            only_waiting: *only_waiting,
+        }),
     }
 }
 
-fn typed<R: Request>(request: &R) -> (&'static str, Value) {
+pub(crate) fn typed<R: Request>(request: &R) -> (&'static str, Value) {
     let params = serde_json::to_value(request).expect("a group's call is plain JSON");
     (R::METHOD, params)
 }
@@ -88,10 +86,9 @@ pub(crate) fn answer(call: &Call, came: Result<Value, String>) -> Answer {
             Ok(read) => Answer::Turn(turn(read)),
             Err(_) => Answer::Nothing,
         },
-        What::Stop { .. } => match came["state"].as_str() {
-            Some("cancelled") => Answer::Stop(StopState::Cancelled),
-            Some("given" | "stopping" | "over") => Answer::Stop(StopState::Given),
-            _ => Answer::Nothing,
+        What::Stop { .. } => match serde_json::from_value::<wire::TurnStopped>(came) {
+            Ok(stopped) => Answer::Stop(stopped.state),
+            Err(_) => Answer::Nothing,
         },
     }
 }

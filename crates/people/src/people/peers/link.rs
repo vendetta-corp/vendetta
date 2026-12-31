@@ -45,8 +45,8 @@ fn changed_by(event: &Event) -> u8 {
         Event::History => HISTORY | SHARES,
         // A page of theirs changed: their providers' state may have.
         Event::Ui { .. } => PROVIDERS,
-        // Read by who follows it.
-        Event::ChatLog { .. } => 0,
+        // Read by who follows it, and nobody else's groups are shown.
+        Event::ChatLog { .. } | Event::Groups => 0,
         // Shares and people change what every listing may show; a resync,
         // or anything else, may have changed anything.
         _ => ALL,

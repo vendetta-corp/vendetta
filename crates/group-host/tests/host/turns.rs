@@ -1,6 +1,8 @@
 //! What is asked of the members, when, and what comes back of it.
 
-use crate::world::Life;
+use crate::world::{ID, Life};
+use vendetta_group_host::Message;
+use vendetta_message_log::NewFile;
 use vendetta_protocol::rpc::group_chats::AskIs;
 
 #[test]
@@ -120,4 +122,51 @@ fn a_member_whose_chat_is_deleted_leaves_and_what_it_said_stays() {
     let group = life.until_group(|group| group.members[0].left);
     assert!(!group.members[1].left);
     assert_eq!(life.words(), ["@Api go", "Said."]);
+}
+
+fn with_files(life: &Life, files: &[(&str, usize)]) {
+    let files = files.iter().map(|(media_type, size)| NewFile {
+        bytes: vec![b'x'; *size],
+        media_type: (*media_type).into(),
+    });
+    let message = Message {
+        client_id: "files".into(),
+        text: "@Api look".into(),
+        re: None,
+        files: files.collect(),
+    };
+    life.ask(|groups| groups.send(ID, message)).unwrap();
+}
+
+#[test]
+fn a_member_is_given_the_files_of_what_it_is_asked_and_told_where_they_are() {
+    let life = Life::group_of(&["Api"]);
+    let big = 4 * 1024 * 1024 + 7;
+    with_files(&life, &[("image/png", 5), ("application/pdf", big)]);
+    let prompt = life.asked("Api", 1);
+    let paths = ["/files/5.png".to_owned(), format!("/files/{}.pdf", 5 + big)];
+    let world = life.shared.0.lock().unwrap();
+    let (_, turn) = (world.calls.iter())
+        .find(|(method, _)| *method == "group_turn")
+        .unwrap();
+    assert_eq!(turn["files"], serde_json::json!(paths));
+    assert!(paths.iter().all(|path| prompt.contains(path)), "{prompt}");
+    assert_eq!(world.count("group_file"), 3);
+    assert_eq!(world.staged.len(), 5 + big);
+}
+
+#[test]
+fn a_member_that_takes_no_files_is_told_how_many_there_were() {
+    let life = Life::of(&["Api"]);
+    let sandbox = Some("shop".to_owned());
+    (life.shared.0.lock().unwrap().agents)
+        .get_mut("test:Api")
+        .unwrap()
+        .sandbox = sandbox;
+    life.create(&["Api"]).unwrap();
+    life.until(|world| world.agents["test:Api"].member.is_some());
+    with_files(&life, &[("image/png", 5), ("image/png", 6)]);
+    assert!(life.asked("Api", 1).contains("2 files"));
+    let world = life.shared.0.lock().unwrap();
+    assert_eq!(world.count("group_file"), 1);
 }

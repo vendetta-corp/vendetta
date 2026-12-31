@@ -24,10 +24,10 @@ fn nothing_that_was_said_is_in_it_or_in_what_a_log_line_could_hold() {
     assert!(!String::from_utf8_lossy(&desk.disk.file).contains("secret"));
     let n = desk.send_only("@Ann secret");
     let call = desk.disk.calls.front().unwrap().clone();
-    let What::Turn { text, .. } = &call.what else {
+    let What::Turn { asks, .. } = &call.what else {
         panic!("a turn")
     };
-    assert!(text.0.contains("secret"));
+    assert!(asks.text().contains("secret"));
     let row = desk.disk.rows[n as usize - 1].clone();
     let send = desk.message("secret");
     let answer = desk.agents[0].turns[0].replies[0].clone();

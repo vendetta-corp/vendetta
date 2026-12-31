@@ -860,8 +860,8 @@ impl Keeper {
                         let turn_id = turn.id.clone();
                         let what = match want {
                             Want::Turn => match prompt::write(host, group, member, turn) {
-                                Ok(text) => What::Turn {
-                                    text: Words(text),
+                                Ok(asks) => What::Turn {
+                                    asks,
                                     starts: group.starts(&turn.id),
                                     turn: turn_id,
                                 },

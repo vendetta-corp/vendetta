@@ -11,6 +11,7 @@
 
 mod calls;
 mod error;
+mod files;
 mod follow;
 mod noted;
 mod owner;
@@ -22,7 +23,7 @@ pub use owner::Message;
 
 use follow::{Follow, Retry};
 use noted::Noted;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::PathBuf,
@@ -34,13 +35,20 @@ use vendetta_groups::{
     Answer, AskState, Call, Keeper, NoMember, OWNER, TurnState, Unreadable, What,
 };
 use vendetta_message_log::{Chat, Log, NewFile};
-use vendetta_protocol::rpc::group_chats::{GroupChat, HARNESS, OutOfUse, is_group_id};
+use vendetta_protocol::rpc::{
+    group_chats::{GroupChat, HARNESS, OutOfUse, is_group_id},
+    groups::GroupKept,
+};
 
 /// A call to a member's worker: longer than that worker takes to look a turn up.
 const CALL: Duration = Duration::from_secs(20);
 /// How many calls to one worker run at once.
 const AT_ONCE: usize = 4;
 const MAX_FILE: u64 = 16 * 1024 * 1024;
+
+fn limit() -> Duration {
+    vendetta_protocol::timer("GROUP_CALL", CALL)
+}
 
 /// The process that keeps the groups.
 pub trait Home: Send + Sync + 'static {
@@ -414,9 +422,11 @@ impl<H: Home> Groups<H> {
                     line.kept = None;
                     line.kept_goes = true;
                     line.running += 1;
-                    let params = json!({ "groups": groups });
-                    self.ask(name.to_owned(), calls::KEPT, params, |it, line, came| {
-                        it.told_kept(&line, came.is_ok());
+                    let groups = groups.iter().map(|id| (*id).clone()).collect();
+                    let (method, params) = calls::typed(&GroupKept { groups });
+                    self.on_a_thread(name, move |it, line| {
+                        let came = it.home.ask(line, method, params, limit());
+                        it.told_kept(line, came.is_ok());
                     });
                 }
                 return;
@@ -428,30 +438,29 @@ impl<H: Home> Groups<H> {
                 return;
             };
             line.running += 1;
-            let (method, params) = calls::request(&group, &call);
-            self.ask(name.to_owned(), method, params, move |it, line, came| {
-                it.came(&line, &group, &call, came);
+            self.on_a_thread(name, move |it, line| {
+                let came = it.ask_member(line, &group, &call);
+                it.came(line, &group, &call, came);
             });
         }
     }
 
-    /// Makes a call on a thread of its own, which takes in what came of it.
-    fn ask(
-        &self,
-        line: String,
-        method: &'static str,
-        params: Value,
-        then: impl FnOnce(&Self, String, Result<Value, String>) + Send + 'static,
-    ) {
+    /// Makes a call to `line` on a thread of its own, which takes in what came of it.
+    fn on_a_thread(&self, line: &str, call: impl FnOnce(&Self, &str) + Send + 'static) {
         let Some(it) = self.me.upgrade() else { return };
+        let line = line.to_owned();
         vendetta_instance::Builder::new()
             .name("group-call".into())
-            .spawn(move || {
-                let limit = vendetta_protocol::timer("GROUP_CALL", CALL);
-                let came = it.home.ask(&line, method, params, limit);
-                then(&it, line, came);
-            })
+            .spawn(move || call(&it, &line))
             .expect("the system gives a thread");
+    }
+
+    /// Gives a member its files before the turn that names them.
+    fn ask_member(&self, line: &str, group: &str, call: &Call) -> Result<Value, String> {
+        let mut call = call.clone();
+        self.give_files(line, group, &mut call)?;
+        let (method, params) = calls::request(group, &call);
+        self.home.ask(line, method, params, limit())
     }
 
     fn told_kept(&self, line: &str, well: bool) {

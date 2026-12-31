@@ -6,7 +6,8 @@ use crate::{
     row::Words,
 };
 use serde::{Deserialize, Serialize};
-pub use vendetta_protocol::rpc::groups::{TurnEnd, TurnState, TurnWait};
+use vendetta_protocol::group_prompt::Prompt;
+pub use vendetta_protocol::rpc::groups::{StopState, TurnEnd, TurnState, TurnWait};
 
 #[derive(Clone, Debug)]
 pub struct Call {
@@ -28,7 +29,7 @@ pub enum What {
     /// `agent` takes none that it doesn't have: it answers [`TurnState::Unknown`] and which.
     Turn {
         turn: String,
-        text: Words,
+        asks: Asking,
         /// Starts the agent if it has exited.
         starts: bool,
     },
@@ -43,6 +44,27 @@ pub enum What {
         turn: String,
         only_waiting: bool,
     },
+}
+
+/// A turn's prompt, not written yet: the member is given the files it asks about first, and only
+/// then is known where it opens them. Its `Debug` says no word of it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Asking {
+    pub prompt: Prompt,
+    /// The entries that ask it and came with files: their index, and their row.
+    pub files: Vec<(usize, i64)>,
+}
+
+impl Asking {
+    pub fn text(&self) -> String {
+        vendetta_protocol::group_prompt::write(&self.prompt)
+    }
+}
+
+impl std::fmt::Debug for Asking {
+    fn fmt(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(out, "{} messages", self.prompt.entries.len())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -64,14 +86,6 @@ pub enum Answer {
     /// None came, or an error that says nothing of the member, as while its worker's log has not
     /// read the chat's transcript whole. Asked again at the next [`crate::Keeper::look`].
     Nothing,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StopState {
-    /// It was never given and never will be.
-    Cancelled,
-    /// It was given, and may still run.
-    Given,
 }
 
 /// Why an agent is no member.

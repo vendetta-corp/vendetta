@@ -175,7 +175,7 @@ impl Agent {
                 }
                 Answer::Left
             }
-            What::Turn { turn, text, starts } => {
+            What::Turn { turn, asks, starts } => {
                 if self.got(turn).is_none() {
                     if self.deleted {
                         return Answer::Refused(NoMember::Gone);
@@ -187,7 +187,7 @@ impl Agent {
                         true => TurnState::Refused,
                         false => TurnState::Waiting,
                     };
-                    self.takes(call, turn, &text.0, *starts, state);
+                    self.takes(call, turn, &asks.text(), *starts, state);
                 }
                 self.goes_on();
                 Answer::Turn(self.read(turn, &[]))

@@ -3,6 +3,7 @@
 
 use crate::{
     Failed, Host,
+    call::Asking,
     group::{AskState, Group, Member, No, OWNER, Turn},
     row::Row,
 };
@@ -63,6 +64,7 @@ fn entry(
         at: host.time(row.at_ms),
         reply_to: line.map(|line| ReplyTo::Line(line.to_owned())),
         attached: row.data.files,
+        files: Vec::new(),
         cut: cut || row.data.cut,
         text,
     })
@@ -130,13 +132,13 @@ pub(crate) fn choose(
     Ok(chosen)
 }
 
-/// The prompt of `turn`.
+/// The prompt of `turn`, but for where its files are.
 pub(crate) fn write(
     host: &mut impl Host,
     group: &Group,
     member: &Member,
     turn: &Turn,
-) -> Result<String, Failed> {
+) -> Result<Asking, Failed> {
     let mut prompt = Prompt {
         turn: turn.id.clone(),
         ..head(group, member, &turn.names)
@@ -192,11 +194,15 @@ pub(crate) fn write(
     prompt.left_out += usize::try_from(back - member.read_n).unwrap_or_default();
     entries.sort_by_key(|(row, ..)| *row);
     let places: Vec<i64> = entries.iter().map(|(row, ..)| *row).collect();
-    for (_, re, mut entry) in entries {
+    let mut files = Vec::new();
+    for (row, re, mut entry) in entries {
         if let Some(at) = re.and_then(|re| places.iter().position(|row| *row == re)) {
             entry.reply_to = Some(ReplyTo::Entry(at));
         }
+        if entry.to_you && entry.attached > 0 {
+            files.push((prompt.entries.len(), row));
+        }
         prompt.entries.push(entry);
     }
-    Ok(group_prompt::write(&prompt))
+    Ok(Asking { prompt, files })
 }

@@ -5118,11 +5118,13 @@ dependencies = [
 name = "vendetta-group-host"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "serde_json",
  "tempfile",
  "vendetta-groups",
  "vendetta-instance",
+ "vendetta-media",
  "vendetta-message-log",
  "vendetta-protocol",
  "vendetta-protocol-rt",

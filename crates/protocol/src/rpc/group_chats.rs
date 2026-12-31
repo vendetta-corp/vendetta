@@ -245,6 +245,9 @@ pub struct GroupRename {
 
 request!(GroupRename = "group_rename" => GroupChat);
 
+/// The most files of one message, and those one turn is given.
+pub const MAX_FILES: usize = 20;
+
 /// Writes a message of the owner's to a group. It asks whom it names, and whose message it answers.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
