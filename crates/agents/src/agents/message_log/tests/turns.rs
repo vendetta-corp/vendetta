@@ -405,7 +405,15 @@ fn a_reply_to_a_group_is_quiet_and_the_owners_is_not_whatever_its_agent_does_by_
         at("own", "words", 20),
         at("again", &prompt(LATER), 30),
     ]);
-    let quiet = |at_ms| turns::is_reply_quiet(&conversation(), at_ms);
+    let of = |ts_ms: i64, source: Option<&str>| {
+        let source = source.map(str::to_owned);
+        Some(vendetta_protocol::relayed::Record {
+            ts_ms,
+            key: 0,
+            source,
+        })
+    };
+    let quiet = |at_ms| turns::are_replies_quiet(&conversation(), &[of(at_ms, None)])[0];
     assert_eq!(quiet(15), None);
     group_members::update(|groups| {
         groups.join(Membership {
@@ -423,6 +431,27 @@ fn a_reply_to_a_group_is_quiet_and_the_owners_is_not_whatever_its_agent_does_by_
         [15, 25, 35].map(quiet),
         [Some(true), Some(false), Some(true)]
     );
+
+    // A group's prompt that its harness held until the owner was answered is before that answer by
+    // its time, and after it in the transcript.
+    chat.write(&[at("mine", "words", 40)]);
+    let mut answer = reply("answer");
+    answer.content.at_ms = 45;
+    let mut its = reply("its-answer");
+    its.content.at_ms = 50;
+    chat.write(&[answer, at("held", &prompt(TURN), 41), its]);
+    let both = [of(45, Some("answer/0")), None, of(50, Some("its-answer/0"))];
+    let told = turns::are_replies_quiet(&conversation(), &both);
+    assert_eq!(told, [Some(false), None, Some(true)]);
+
+    // What the log has not read is waited for once.
+    std::fs::write(&transcript, "12").unwrap();
+    (chat.desk.instance).set_var("VENDETTA_TEST_GROUP_LISTING_READS_MS", "300");
+    let many = vec![of(50, None); 20];
+    let began = Instant::now();
+    let told = turns::are_replies_quiet(&conversation(), &many);
+    assert_eq!(told, vec![Some(false); 20]);
+    assert!(began.elapsed() < Duration::from_secs(3), "20 waits");
 }
 
 /// A listing may show a turn before the log has read its prompt: the last it has is the group's.

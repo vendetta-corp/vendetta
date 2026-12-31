@@ -638,6 +638,15 @@ fn without_account(info: &mut Value) {
     }
 }
 
+/// Which of its replies are to a group is the owner's to know.
+fn without_quiet(read: &mut Value) {
+    for message in read["messages"].as_array_mut().into_iter().flatten() {
+        if let Some(message) = message.as_object_mut() {
+            message.remove("quiet");
+        }
+    }
+}
+
 /// A person's `via`: what of theirs sent a prompt, said by their worker,
 /// shown and never trusted. Anything malformed is left out.
 fn via(value: Option<Value>) -> Option<vendetta_agents::agents::prompts::Via> {
@@ -1105,6 +1114,7 @@ impl Session {
         }
         if method == "read_agent_messages" {
             self.remember_references(&result);
+            without_quiet(&mut result);
         }
         if method == "agent_info" {
             without_account(&mut result);

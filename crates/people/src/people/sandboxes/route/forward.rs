@@ -137,7 +137,7 @@ pub(super) fn by_id(
         crate::claude_proxy::state_limits(&target.sandbox, &mut result);
     }
     if method == "read_agent_messages" {
-        mark_quiet(links, &target, &mut result);
+        mark_quiet(target_keys(links, &target).last(), &mut result);
     }
     if matches!(method, "read_agent_messages" | "read_agent_history") {
         note_read(control, &target, method, &result);
@@ -145,18 +145,26 @@ pub(super) fn by_id(
     Ok(Some(result))
 }
 
-/// Says of each reply of a member of a group chat whether it is quiet: its host knows the groups.
-fn mark_quiet(links: &Links, target: &Target, result: &mut Value) {
-    let keys = target_keys(links, target);
-    let Some(conversation) = keys.last() else {
+/// Says of each reply of a member of a group chat whether it is quiet: its host knows the groups,
+/// and what the sandbox says of that is dropped.
+pub(super) fn mark_quiet(conversation: Option<&String>, result: &mut Value) {
+    let Some(messages) = result["messages"].as_array_mut() else {
         return;
     };
-    for message in result["messages"].as_array_mut().into_iter().flatten() {
-        if let Some(at_ms) = message["record"]["ts_ms"].as_i64()
-            && let Some(quiet) = turns::is_reply_quiet(conversation, at_ms)
-        {
-            message["quiet"] = json!(quiet);
-        }
+    let record = |message: &Value| serde_json::from_value(message["record"].clone()).ok();
+    let records: Vec<_> = messages.iter().map(record).collect();
+    let quiet = conversation.map_or_else(
+        || vec![None; records.len()],
+        |conversation| turns::are_replies_quiet(conversation, &records),
+    );
+    for (message, quiet) in messages.iter_mut().zip(quiet) {
+        let Some(message) = message.as_object_mut() else {
+            continue;
+        };
+        match quiet {
+            Some(quiet) => message.insert("quiet".into(), json!(quiet)),
+            None => message.remove("quiet"),
+        };
     }
 }
 

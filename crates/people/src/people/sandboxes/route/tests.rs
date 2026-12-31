@@ -1,6 +1,6 @@
 //! Unit tests for sandbox routing, wrapping, team ownership, and lifecycle helpers.
 
-use super::forward::{read_anchors, read_member};
+use super::forward::{mark_quiet, read_anchors, read_member};
 use super::lifecycle::{chats_cwd, chats_target, refuse_in_sandbox};
 use super::listings::{cached_entry, history_metadata, in_host_teams, marks};
 use super::teams::{host_team_call_in, is_unknown_agent};
@@ -286,6 +286,29 @@ fn a_routed_read_names_the_member_and_anchors_the_relay_knows() {
     ]});
     assert_eq!(read_anchors("read_agent_history", &history), ["a1"]);
     assert!(read_anchors("read_agent_messages", &json!({})).is_empty());
+}
+
+/// Its host alone knows the groups: an agent in none is answered without the field.
+#[test]
+fn what_a_sandbox_says_of_quiet_replies_is_dropped() {
+    let instance = vendetta_instance::Instance::new("sandbox-says-quiet");
+    let _entered = instance.enter();
+    let said = json!({"messages": [
+        {"id": "1", "text": "Done.", "quiet": true, "record": {"ts_ms": 1, "key": 2}},
+        {"id": "2", "text": "No record.", "quiet": true},
+    ]});
+    let key = "sandbox:groceries/chat".to_owned();
+    for conversation in [None, Some(&key)] {
+        let mut read = said.clone();
+        mark_quiet(conversation, &mut read);
+        let messages = read["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 2);
+        assert!(
+            messages
+                .iter()
+                .all(|message| message.get("quiet").is_none())
+        );
+    }
 }
 
 #[test]
