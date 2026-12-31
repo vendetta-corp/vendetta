@@ -65,7 +65,8 @@ group; its own chat shows what it was asked and the work.
 
 Photos, videos and files go to the agents the message asks; the others read only that there were some.
 Agents in a sandbox get no files, only how many there were. A message takes up to 20 files, 256 MB
-together.
+together. A Claude without a terminal reads them without asking you, also when a person sent them. Other
+agents may ask you first.
 
 ## Agents asking agents
 
