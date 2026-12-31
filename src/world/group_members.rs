@@ -290,6 +290,10 @@ fn a_turn_that_may_have_arrived_is_over_with_the_reply_that_came_also_after_a_re
             read.state == TurnState::MayHaveArrived
         });
         assert!(!lost.closed && lost.replies.is_empty(), "{lost:?}");
+        assert_eq!(stops(&team.worker, &of, false), StopState::Given);
+        let groups = team.worker.run(group_members::checked).unwrap();
+        let stopped = groups.get("g", 1).unwrap().stopped.as_ref();
+        assert_eq!(stopped, Some(&of.turn));
         team.worker.prompt_record(team.agent("api"), &of.text);
         answers(&team, "api", reply);
         let over = reads(&team.worker, &of, "it is over", |read| {

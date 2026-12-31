@@ -582,6 +582,10 @@ impl Control {
                     self.interrupt_turn(member, turn, &read)?;
                     return Ok(StopState::Given);
                 }
+                TurnState::MayHaveArrived if !only_waiting => {
+                    note_stopped(member, turn)?;
+                    return Ok(StopState::Given);
+                }
                 _ => return Ok(StopState::Given),
             }
         }
@@ -590,11 +594,7 @@ impl Control {
 
     /// Ends `turn` where its agent runs it, and nothing else that agent does.
     fn interrupt_turn(&mut self, member: &Membership, turn: &str, read: &TurnRead) -> Result<()> {
-        // It is not gone on with once a limit ends either.
-        group_members::update(|groups| {
-            groups.stopped(&member.group, member.no, turn);
-            Ok(())
-        })?;
+        note_stopped(member, turn)?;
         // The next message waits until this one was ended.
         let _claim = giving::Claim::of_restart(&read.conversation)
             .context("This agent is just being given a message")?;
@@ -623,6 +623,14 @@ impl Control {
         );
         Ok(())
     }
+}
+
+/// Notes the stop of a turn: it is not gone on with once a limit ends.
+fn note_stopped(member: &Membership, turn: &str) -> Result<()> {
+    group_members::update(|groups| {
+        groups.stopped(&member.group, member.no, turn);
+        Ok(())
+    })
 }
 
 fn group_file(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
