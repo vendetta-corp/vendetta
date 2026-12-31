@@ -6,8 +6,12 @@
 
 use crate::{
     Failed, Host,
-    call::{Answer, Call, NoMember, StopState, TurnEnd, TurnRead, TurnState, TurnWait, What},
-    group::{AskState, Cancelled, Group, MemberIs, No, OWNER, Place, Turn, TurnIs, Unreadable},
+    call::{
+        Answer, Call, NoMember, Starts, StopState, TurnEnd, TurnRead, TurnState, TurnWait, What,
+    },
+    group::{
+        AskState, Cancelled, Group, MemberIs, No, OWNER, PersonIs, Place, Turn, TurnIs, Unreadable,
+    },
     names, prompt,
     row::{Data, Draft, Kind, Source, Was, Who, Words},
 };
@@ -20,6 +24,15 @@ use vendetta_protocol::group_prompt::{MAX_ASKED, cut_to, plain_name};
 pub const MAX_AGENTS: usize = 8;
 /// How many asks of agents go on by themselves after a message of the owner's.
 pub const AGENT_ASKS: u32 = 6;
+pub const MAX_PEOPLE: usize = 32;
+/// How many asks of one person go on by themselves after a message of the owner's.
+pub const PERSON_ASKS: u32 = 20;
+/// How many messages a person writes in a minute, how many of theirs wait at once, and how large
+/// the files of one are together.
+pub const PERSON_MINUTE: usize = 10;
+pub const PERSON_WAITING: usize = 8;
+pub const PERSON_BYTES: usize = 8 * 1024 * 1024;
+const MINUTE_MS: i64 = 60_000;
 /// How many rows are taken in at once.
 const ROWS: i64 = 50;
 /// How often a member's worker may say between two looks that it isn't as the group has it. A chat
@@ -34,6 +47,14 @@ pub enum Refused {
     /// More than [`MAX_ASKED`] bytes once quoted.
     TooLong,
     Full,
+    /// It has [`MAX_PEOPLE`].
+    ManyPeople,
+    /// A person wrote [`PERSON_MINUTE`] messages in the last minute.
+    TooFast,
+    /// [`PERSON_WAITING`] of theirs wait.
+    TooManyWait,
+    /// More than [`PERSON_BYTES`] of files.
+    TooLarge,
     AlreadyIn,
     /// It works in another place than the group.
     OtherPlace,
@@ -50,9 +71,10 @@ impl From<Failed> for Refused {
     }
 }
 
-/// A message of the owner's.
+/// A message of the owner's or of a person in the group.
 #[derive(Clone, Debug)]
 pub struct Send {
+    pub from: No,
     /// Its app's id of it: sent again it is the same message.
     pub id: String,
     pub text: Words,
@@ -60,6 +82,8 @@ pub struct Send {
     pub re: Option<i64>,
     /// How many files come with it.
     pub files: usize,
+    /// And their bytes.
+    pub bytes: usize,
 }
 
 /// An agent to add, as its worker describes it.
@@ -69,6 +93,15 @@ pub struct Joining {
     pub harness: String,
     pub name: String,
     pub place: Place,
+}
+
+/// A person to add, as their worker describes them.
+#[derive(Clone, Debug)]
+pub struct JoiningPerson {
+    pub is: PersonIs,
+    pub name: String,
+    /// They read what was said before, too.
+    pub all: bool,
 }
 
 pub struct Keeper {
@@ -174,28 +207,44 @@ impl Keeper {
         self.live.turns.get(turn)?.held_up
     }
 
-    /// Writes down a message of the owner's and gives its number. It is saved then, whatever
+    /// Writes down a message and gives its number. It is saved then, whatever
     /// becomes of the rest: that is made up for at the next step.
     pub fn send(&mut self, host: &mut impl Host, send: &Send) -> Result<i64, Refused> {
         self.step(host, |it, host| {
-            let source = Source::send(&send.id);
-            if let Some(row) = host.find(&source)? {
+            let from = send.from;
+            let source = Source::send(from, &send.id);
+            let there = host.find(&source)?;
+            if let Some(row) = &there
+                && from == OWNER
+            {
                 let _ = it.change(host, |_| ());
                 return Ok(row.n);
             }
-            if cut_to(&send.text.0, MAX_ASKED).1 {
+            if there.is_none() && cut_to(&send.text.0, MAX_ASKED).1 {
                 return Err(Refused::TooLong);
             }
             it.change(host, |_| ())?;
-            let mut to = it.named(OWNER, &[], &send.text.0);
+            // The last row that they know nothing of.
+            let hidden = match from {
+                OWNER => 0,
+                from => it.person(from)?.from_n,
+            };
+            if let Some(row) = there {
+                return Ok(row.n);
+            }
+            let mut to = it.named(from, &[], &send.text.0);
             if let Some(re) = send.re {
-                if !(1..=it.group.taken).contains(&re) {
+                if !(hidden + 1..=it.group.taken).contains(&re) {
                     return Err(Refused::NoMessage);
                 }
                 let row = host.rows(re - 1, re)?.pop().ok_or(Refused::NoMessage)?;
-                to.extend(row.data.from.filter(|from| it.group.is_agent(*from)));
+                let author = row.data.from.filter(|_| row.data.what.is_none());
+                to.extend(author.filter(|author| *author != from && it.is_there(*author)));
                 to.sort_unstable();
                 to.dedup();
+            }
+            if from != OWNER {
+                it.within_limits(host.now_ms(), send, &to)?;
             }
             let row = Draft {
                 kind: Kind::Message,
@@ -203,7 +252,7 @@ impl Keeper {
                 at_ms: host.now_ms(),
                 text: send.text.clone(),
                 data: Data {
-                    from: Some(OWNER),
+                    from: Some(from),
                     to,
                     re: send.re,
                     files: send.files,
@@ -214,6 +263,60 @@ impl Keeper {
             let _ = it.change(host, |_| ());
             Ok(n)
         })
+    }
+
+    /// Refuses what a person writes too much of. A message that asks nobody waits for nobody.
+    fn within_limits(&self, now_ms: i64, send: &Send, to: &[No]) -> Result<(), Refused> {
+        let person = self.person(send.from)?;
+        // A clock that went back holds nobody up.
+        let lately = |at: &&i64| (0..MINUTE_MS).contains(&(now_ms - **at));
+        let asks = to.iter().any(|no| self.group.is_agent(*no));
+        if send.bytes > PERSON_BYTES {
+            Err(Refused::TooLarge)
+        } else if asks && self.group.waiting_of(send.from) >= PERSON_WAITING {
+            Err(Refused::TooManyWait)
+        } else if person.sent_ms.iter().filter(lately).count() >= PERSON_MINUTE {
+            Err(Refused::TooFast)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Adds a person and gives their number.
+    pub fn add_person(
+        &mut self,
+        host: &mut impl Host,
+        joining: JoiningPerson,
+    ) -> Result<No, Refused> {
+        self.step(host, |it, host| {
+            it.change(host, |_| ())?;
+            if it.group.person_who(&joining.is).is_some() {
+                return Err(Refused::AlreadyIn);
+            }
+            if it.group.people().count() >= MAX_PEOPLE {
+                return Err(Refused::ManyPeople);
+            }
+            let no = it.next_no();
+            let name = match plain_name(&joining.name) {
+                name if name.is_empty() => &joining.is.name,
+                _ => &joining.name,
+            };
+            let who = Who {
+                no,
+                name: it.free_name(no, name),
+                person: Some(joining.is),
+                all: joining.all,
+                ..Who::default()
+            };
+            it.tell(host, Was::Joined, Some(who))?;
+            Ok(no)
+        })
+    }
+
+    fn next_no(&self) -> No {
+        let members = self.group.members.iter().map(|one| one.no);
+        let all = members.chain(self.group.people.iter().map(|one| one.no));
+        all.max().unwrap_or(OWNER) + 1
     }
 
     /// Adds an agent and gives its number.
@@ -229,8 +332,7 @@ impl Keeper {
             if it.group.agents().count() >= MAX_AGENTS {
                 return Err(Refused::Full);
             }
-            let no = it.group.members.iter().map(|one| one.no).max();
-            let no = no.unwrap_or(OWNER) + 1;
+            let no = it.next_no();
             let who = Who {
                 no,
                 name: it.free_name(no, &joining.name),
@@ -243,7 +345,7 @@ impl Keeper {
         })
     }
 
-    /// Takes a member out: the owner, or `why` it can be none any more.
+    /// Takes a member or a person out: the owner, or `why` it can be none any more.
     pub fn remove(
         &mut self,
         host: &mut impl Host,
@@ -300,6 +402,7 @@ impl Keeper {
         self.step(host, |it, host| {
             it.change(host, |_| ())?;
             let who = match no {
+                Some(no) if !it.group.is_agent(no) => return Err(Refused::NotIn),
                 Some(no) => Some(Who {
                     no,
                     name: it.name(no)?,
@@ -314,23 +417,39 @@ impl Keeper {
         })
     }
 
-    /// Lets go what is held of a message, or asks again what a turn of it left without an answer.
-    pub fn ask_again(&mut self, host: &mut impl Host, row: i64, no: No) -> Result<(), Refused> {
+    /// Asks again what a turn of a message left without an answer: `by` the owner, who also lets go
+    /// what is held, or by the person who wrote it, as one more ask of theirs.
+    pub fn ask_again(
+        &mut self,
+        host: &mut impl Host,
+        by: No,
+        row: i64,
+        no: No,
+    ) -> Result<(), Refused> {
         self.step(host, |it, host| {
             it.change(host, |_| ())?;
+            let ask = it.ask_of(by, row, no);
             if !it.group.is_agent(no) {
                 return Err(Refused::NotIn);
             }
-            let ask = it.group.ask(row, no).ok_or(Refused::NotNow)?;
+            let ask = ask?;
             let turn = ask.turn.as_deref().and_then(|turn| it.group.turn(turn));
             let over = turn.is_none_or(|turn| !turn.is.is_open() && !turn.answered);
-            if ask.state == AskState::Waiting || !over {
+            let held = by != OWNER && ask.state == AskState::Held;
+            if ask.state == AskState::Waiting || held || !over {
                 return Err(Refused::NotNow);
             }
+            if by != OWNER && it.group.waiting_of(by) >= PERSON_WAITING {
+                return Err(Refused::TooManyWait);
+            }
             it.change(host, |group| {
+                let state = match by {
+                    OWNER => AskState::Waiting,
+                    by => group.counted(by),
+                };
                 if let Some(ask) = group.ask_mut(row, no) {
-                    ask.state = AskState::Waiting;
-                    ask.released = true;
+                    ask.state = state;
+                    ask.released = by == OWNER;
                     ask.turn = None;
                 }
             })?;
@@ -338,27 +457,57 @@ impl Keeper {
         })
     }
 
-    /// Cancels one ask, while it waits.
-    pub fn cancel(&mut self, host: &mut impl Host, row: i64, no: No) -> Result<(), Refused> {
+    /// Cancels one ask, while it waits: any for the owner, for a person one of theirs.
+    pub fn cancel(
+        &mut self,
+        host: &mut impl Host,
+        by: No,
+        row: i64,
+        no: No,
+    ) -> Result<(), Refused> {
         self.step(host, |it, host| {
             it.change(host, |_| ())?;
-            let ask = it.group.ask(row, no).ok_or(Refused::NotNow)?;
+            let ask = it.ask_of(by, row, no)?;
             let turn = ask.turn.as_deref().and_then(|turn| it.group.turn(turn));
             let made = turn.is_some_and(|turn| turn.is == TurnIs::Made);
             if !ask.is_waiting() && !made {
                 return Err(Refused::NotNow);
             }
+            let why = match by {
+                OWNER => Cancelled::Owner,
+                _ => Cancelled::Author,
+            };
             it.change(host, |group| {
                 if let Some(ask) = group.ask_mut(row, no) {
                     // One in a turn is cancelled once that is taken back.
                     match made {
-                        true => ask.dropped = true,
-                        false => ask.state = AskState::Cancelled(Cancelled::Owner),
+                        true => (ask.dropped, ask.by_author) = (true, by != OWNER),
+                        false => ask.state = AskState::Cancelled(why),
                     }
                 }
             })?;
             Ok(())
         })
+    }
+
+    /// The ask of a message that `by` may change. A person is told of no other than their own.
+    fn ask_of(&self, by: No, row: i64, no: No) -> Result<&crate::Ask, Refused> {
+        if by != OWNER {
+            self.person(by)?;
+        }
+        let ask = self.group.ask(row, no);
+        ask.filter(|ask| by == OWNER || ask.from == by)
+            .ok_or(Refused::NotNow)
+    }
+
+    fn person(&self, no: No) -> Result<&crate::Person, Refused> {
+        let mut people = self.group.people();
+        people.find(|person| person.no == no).ok_or(Refused::NotIn)
+    }
+
+    /// Whether it can be named and answered: the owner, or who is in the group.
+    fn is_there(&self, no: No) -> bool {
+        no == OWNER || self.group.is_agent(no) || self.group.is_person(no)
     }
 
     /// Asks a member, or all, how things stand: when its listing changed, its computer is back, a
@@ -682,7 +831,7 @@ impl Keeper {
             }
             let mut to = self.named(turn.member, &turn.names, &reply.text.0);
             if turn.stopped {
-                to.retain(|no| *no == OWNER);
+                to.retain(|no| !self.group.is_agent(*no));
             }
             rows.push(Draft {
                 kind: Kind::Reply,
@@ -707,24 +856,30 @@ impl Keeper {
     /// then whose it is now. One of those who left asks nobody: "@Backend API" is not Backend.
     fn named(&self, from: No, then: &[(No, String)], text: &str) -> Vec<No> {
         let then = then.iter().map(|(no, name)| (name.as_str(), *no));
-        let now = self.group.agents().map(|one| (one.name.as_str(), one.no));
+        let agents = self.group.agents().map(|one| (one.name.as_str(), one.no));
+        let people = self.group.people().map(|one| (one.name.as_str(), one.no));
+        let now = agents.chain(people);
         let left = self.group.members.iter().filter(|one| !one.is_in());
         let left = left.map(|one| (one.name.as_str(), one.no));
+        let gone = self.group.people.iter().filter(|one| one.left);
+        let left = left.chain(gone.map(|one| (one.name.as_str(), one.no)));
         let owner = names::RESERVED[..2].iter().map(|name| (*name, OWNER));
         let names: Vec<(&str, No)> = then.chain(now).chain(left).chain(owner).collect();
         let mut found = vendetta_group_names::find(text, &names);
-        found.retain(|no| *no != from && (*no == OWNER || self.group.is_agent(*no)));
+        found.retain(|no| *no != from && self.is_there(*no));
         found
     }
 
     fn name(&self, no: No) -> Result<String, Refused> {
-        let member = self.group.member(no).filter(|member| member.is_in());
-        Ok(member.ok_or(Refused::NotIn)?.name.clone())
+        let name = self.group.name_of(no).filter(|_| self.is_there(no));
+        Ok(name.ok_or(Refused::NotIn)?.to_owned())
     }
 
     fn free_name(&self, no: No, name: &str) -> String {
-        let others = self.group.agents().filter(|one| one.no != no);
-        let taken: Vec<&str> = others.map(|one| one.name.as_str()).collect();
+        let agents = self.group.agents().map(|one| (one.no, one.name.as_str()));
+        let people = self.group.people().map(|one| (one.no, one.name.as_str()));
+        let others = agents.chain(people).filter(|(other, _)| *other != no);
+        let taken: Vec<&str> = others.map(|(_, name)| name).collect();
         names::unique(name, &taken)
     }
 
@@ -775,10 +930,15 @@ impl Keeper {
     /// Makes a turn of all that waits for a member that has none open. One that waits and should
     /// say something else is taken back first.
     fn make_turns(&self, host: &mut impl Host, group: &mut Group) -> Result<(), Failed> {
+        let agents: Vec<No> = group.agents().map(|member| member.no).collect();
+        let people = group
+            .people()
+            .map(|person| (person.no, person.name.clone()));
         let names: Vec<(No, String)> = (group.agents())
             .map(|member| (member.no, member.name.clone()))
+            .chain(people)
             .collect();
-        for (no, _) in &names {
+        for no in &agents {
             let waits = |ask: &&crate::Ask| ask.member == *no && ask.state == AskState::Waiting;
             let any_waits = group.asks.iter().any(|ask| waits(&ask));
             let Some(member) = group.member(*no).cloned() else {
@@ -793,7 +953,7 @@ impl Keeper {
                     || turn.upto < member.cleared_n
                     || match self.live.turns.get(&turn.id).and_then(|live| live.waits) {
                         Some(TurnWait::Cleared) => true,
-                        Some(TurnWait::Exited) => !group.starts(&turn.id),
+                        Some(TurnWait::Exited) => group.starts(&turn.id) == Starts::No,
                         _ => false,
                     }
                     || any_waits && {

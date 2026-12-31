@@ -1,6 +1,6 @@
 //! A group's rows in the message log, as the keeper writes and reads them.
 
-use crate::group::No;
+use crate::group::{No, OWNER, PersonIs};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -29,9 +29,13 @@ pub struct Source {
 }
 
 impl Source {
-    /// A message, by the id its app gave it.
-    pub fn send(id: &str) -> Self {
-        Self::of(format!("send:{id}"), "")
+    /// A message of `from`, by the id its app gave it: each writer has ids of their own.
+    pub fn send(from: No, id: &str) -> Self {
+        match from {
+            OWNER => Self::of(format!("send:{id}"), ""),
+            // No app's id has a colon.
+            from => Self::of(format!("send:{from}:{id}"), ""),
+        }
     }
 
     /// A reply of a turn, by its name in the member's chat.
@@ -117,7 +121,7 @@ pub enum Was {
     OwnChat,
 }
 
-/// The member a notice is about, with what the notice changes of it.
+/// The member or person a notice is about, with what the notice changes of them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Who {
@@ -128,6 +132,12 @@ pub struct Who {
     pub agent: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub harness: String,
+    /// Who a person that joined is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub person: Option<PersonIs>,
+    /// They read all that was said before, too.
+    #[serde(skip_serializing_if = "is_default")]
+    pub all: bool,
     /// Its name before.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub was: String,

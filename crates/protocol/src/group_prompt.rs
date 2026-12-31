@@ -348,13 +348,16 @@ pub fn write(prompt: &Prompt) -> String {
     let said = text.len();
     let mut asking: Vec<&str> = Vec::new();
     for entry in prompt.entries.iter().filter(|entry| entry.to_you) {
-        if let From::Agent(agent) = &entry.from
-            && !asking.contains(&agent.as_str())
-        {
-            asking.push(agent);
+        let (who, called) = match &entry.from {
+            From::Owner => continue,
+            From::Person(person) => ("The person", person),
+            From::Agent(agent) => ("Agent", agent),
+        };
+        if !asking.contains(&called.as_str()) {
+            asking.push(called);
             text.push_str(&format!(
-                "Agent \"{}\" asks you; the owner has not.\n",
-                name(agent)
+                "{who} \"{}\" asks you; the owner has not.\n",
+                name(called)
             ));
         }
     }

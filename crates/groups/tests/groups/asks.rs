@@ -233,16 +233,18 @@ fn one_that_ended_without_an_answer_is_asked_again_by_the_owner_alone() {
     desk.at(0, |ann| ann.ends(Some(TurnEnd::Error)));
     assert_eq!(desk.turn(n, ANN).why, Some(TurnEnd::Error));
     assert_eq!(desk.agents[0].given.len(), 1);
-    desk.keeper.ask_again(&mut desk.disk, n, ANN).unwrap();
+    desk.keeper
+        .ask_again(&mut desk.disk, OWNER, n, ANN)
+        .unwrap();
     assert_eq!(
-        desk.keeper.ask_again(&mut desk.disk, n, ANN),
+        desk.keeper.ask_again(&mut desk.disk, OWNER, n, ANN),
         Err(Refused::NotNow)
     );
     desk.settle();
     assert_eq!(desk.agents[0].given.len(), 2);
     desk.reply(0, "Now.");
     assert_eq!(
-        desk.keeper.ask_again(&mut desk.disk, n, ANN),
+        desk.keeper.ask_again(&mut desk.disk, OWNER, n, ANN),
         Err(Refused::NotNow)
     );
 }
@@ -258,7 +260,9 @@ fn an_exited_agent_starts_for_the_owner_and_not_for_an_agent() {
     desk.restart();
     assert_eq!(desk.agents[1].given.len(), 0);
     // Let go, it is the owner's word.
-    desk.keeper.ask_again(&mut desk.disk, n, BOB).unwrap();
+    desk.keeper
+        .ask_again(&mut desk.disk, OWNER, n, BOB)
+        .unwrap();
     desk.settle();
     assert_eq!(desk.agents[1].given.len(), 1);
     desk.at(1, Agent::exits);
@@ -302,7 +306,9 @@ fn agents_that_ask_each_other_are_held_after_six_until_the_owner_writes() {
     let held = desk.disk.rows.len() as i64;
     assert_eq!(desk.ask(held, BOB), AskState::Held);
     // Let go it is one more, and what it asks is held again.
-    desk.keeper.ask_again(&mut desk.disk, held, BOB).unwrap();
+    desk.keeper
+        .ask_again(&mut desk.disk, OWNER, held, BOB)
+        .unwrap();
     desk.settle();
     talk(&mut desk);
     assert_eq!(desk.agents[1].given.len(), 4);
@@ -467,7 +473,7 @@ fn one_ask_is_cancelled_while_it_waits_and_is_in_nobodys_context() {
     let one = desk.send("@Ann one");
     let two = desk.send("@Ann two");
     // It waits at the worker already, beside the other.
-    desk.keeper.cancel(&mut desk.disk, one, ANN).unwrap();
+    desk.keeper.cancel(&mut desk.disk, OWNER, one, ANN).unwrap();
     desk.settle();
     assert_eq!(desk.ask(one, ANN), AskState::Cancelled(Cancelled::Owner));
     desk.is(0, Is::Resting);
@@ -476,7 +482,7 @@ fn one_ask_is_cancelled_while_it_waits_and_is_in_nobodys_context() {
     };
     assert!(prompt.contains("@Ann two") && !prompt.contains("From the owner, to you, 14:01"));
     assert_eq!(
-        desk.keeper.cancel(&mut desk.disk, two, ANN),
+        desk.keeper.cancel(&mut desk.disk, OWNER, two, ANN),
         Err(Refused::NotNow)
     );
 }
