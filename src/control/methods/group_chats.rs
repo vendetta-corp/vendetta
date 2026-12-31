@@ -46,7 +46,7 @@ fn asked(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     let groups =
         group_keeper::kept().context("group_off: Group chats are switched off on this computer")?;
     if group_link::is_used() {
-        return group_link::call(name, arguments);
+        return group_link::answer(&groups, name, arguments);
     }
     group_calls::answer(&groups, &staged::folder(), name, arguments)
 }

@@ -1,6 +1,6 @@
 //! Group chats that the coordinator keeps for the workers that joined it: one over two computers,
 //! read and written at the coordinator's app and at a worker's, over cut links, restarts, and
-//! workers that go; and who is refused.
+//! workers that go; one that a worker had before it joined; and who is refused.
 
 use super::{
     contained::{key, made},
@@ -14,7 +14,7 @@ use vendetta_protocol::{
     rpc::{
         chat_log::COORDINATOR,
         coordinator::{GROUP_LOG, GROUPS_PROTOCOL},
-        group_chats::{AskIs, GroupChat, GroupChats, HARNESS, OWNERS},
+        group_chats::{AskIs, GroupChat, GroupChats, HARNESS, OWNERS, OutOfUse},
     },
     worker_key,
 };
@@ -165,15 +165,49 @@ impl Owner for Place {
 
 impl Place {
     fn join(coordinator: &Coordinator, name: &str) -> Self {
+        let mut place = Self::alone(name);
+        place.id = place.worker.join(coordinator, name);
+        place
+    }
+
+    /// One that has not joined, and has no id.
+    fn alone(name: &str) -> Self {
         let worker = Worker::start(name, ON);
-        let id = worker.join(coordinator, name);
         let (agent, own) = super::message_logs::agent(&worker, name, "OWN_BEFORE");
         Self {
             worker,
-            id,
+            id: String::new(),
             agent,
             own,
         }
+    }
+
+    /// One that joined with a group of its own, whose agent works on a turn, and the message that
+    /// asked for that.
+    fn with_group(keeper: &Keeper, name: &str) -> (Self, i64) {
+        let mut place = Self::alone(name);
+        let members = json!([{"agent": place.own, "name": "api"}]);
+        let new = json!({"group": GROUP, "title": "Launch", "agents": members});
+        place.does("group_create", new);
+        let first = place.send("first", "@api How far is it?");
+        place.works(1, "How far is it?");
+        place.asked((first, 1), AskIs::Given);
+        place.id = place.worker.join(&keeper.coordinator, name);
+        keeper.serves();
+        let folder = place.worker.0.run(vendetta_protocol_rt::state_directory);
+        wait(
+            || "its group went over".into(),
+            || {
+                let mut left = std::fs::read_dir(folder.join("groups")).ok()?;
+                left.next().is_none().then_some(())
+            },
+        );
+        let group = keeper.asked((first, 1), AskIs::Given);
+        assert_eq!(agents(&group), [place.key()]);
+        assert_eq!(agents(&place.group()), [&*place.own]);
+        assert_eq!(place.said(), [own(0, "@api How far is it?")]);
+        assert_eq!(place.send("first", "@api How far is it?"), first);
+        (place, first)
     }
 
     /// Its agent, as everyone else names it.
@@ -641,13 +675,87 @@ fn agents_of_one_sandbox_have_a_group_and_nobody_outside_joins_it() {
     assert_eq!(boxed.said(), all);
 }
 
-/// All of it in one run, a sandbox beside the group.
+#[test]
+fn a_computer_that_joins_brings_its_group_along_while_a_turn_runs() {
+    timers(QUICK);
+    let keeper = Keeper::start("");
+    let (a, first) = Place::with_group(&keeper, "a");
+    a.answers("NEARLY");
+    keeper.asked((first, 1), AskIs::Answered);
+    let second = keeper.send("second", "@api And now?");
+    a.works(2, "And now?");
+    a.answers("NOW");
+    keeper.asked((second, 1), AskIs::Answered);
+    let all = [
+        own(0, "@api How far is it?"),
+        own(1, "NEARLY"),
+        own(0, "@api And now?"),
+        own(1, "NOW"),
+    ];
+    assert_eq!(a.said(), all);
+    // It stays there when the computer leaves.
+    a.worker.0.leave_coordinator().unwrap();
+    wait(
+        || "its agent has left the group".into(),
+        || keeper.group().members[0].left.then_some(()),
+    );
+    wait(
+        || "a has no group of its own".into(),
+        || {
+            let listed = a.ask("group_list", json!({})).ok()?;
+            (listed == json!({"groups": []})).then_some(())
+        },
+    );
+    assert_eq!(keeper.said(), all);
+}
+
+#[test]
+fn a_group_that_cannot_go_is_still_shown_on_its_computer_and_takes_nothing() {
+    timers(QUICK);
+    let coordinator = Coordinator::start("");
+    let mut a = Place::alone("a");
+    let members = json!([{"agent": a.own, "name": "api"}]);
+    let new = json!({"group": GROUP, "title": "Launch", "agents": members});
+    a.does("group_create", new);
+    a.id = a.worker.join(&coordinator, "a");
+    wait(
+        || "the owner is told".into(),
+        || {
+            // Others don't hear of groups.
+            let alerts = a.does("alerts", json!({})).to_string();
+            alerts
+                .contains("switched off on the coordinator")
+                .then_some(())
+        },
+    );
+    let group = a.group();
+    assert_eq!(group.out_of_use, Some(OutOfUse::Joining));
+    assert_eq!((group.title.as_str(), group.members.len()), ("Launch", 1));
+    let send = json!({"group": GROUP, "client_id": "first", "text": "Hello"});
+    refused("on its way", a.ask("group_send", send), "group_failed");
+    a.worker.0.leave_coordinator().unwrap();
+    wait(
+        || "it goes on here".into(),
+        || {
+            let listed = a.ask("group_list", json!({})).ok()?;
+            let group = &listed["groups"][0];
+            (group["id"] == GROUP && group.get("out_of_use").is_none()).then_some(())
+        },
+    );
+    a.send("first", "Hello");
+}
+
+/// All of it in one run, a sandbox beside the group, which one computer had before it joined.
 #[test]
 #[ignore = "nightly: tests/map.toml runs it"]
 fn a_group_goes_on_over_a_cut_link_and_a_restart_and_no_sandbox_takes_part() {
-    let (mut keeper, a, b) = world();
+    timers(QUICK);
+    let mut keeper = Keeper::start("");
+    let (a, first) = Place::with_group(&keeper, "a");
+    let b = Place::join(&keeper.coordinator, "b");
     let boxed = Boxed::join(&keeper.coordinator, "c");
-    create(&a, &b);
+    let add = json!({"group": GROUP, "agent": b.own, "name": "web"});
+    b.does("group_add", add);
     // Its agent is no member of a group outside, and reads and writes none.
     assert_eq!(agents(&boxed.group()), [&*a.key(), &*b.key()]);
     let add = json!({"group": GROUP, "agent": boxed.own, "name": "boxed"});
@@ -658,11 +766,9 @@ fn a_group_goes_on_over_a_cut_link_and_a_restart_and_no_sandbox_takes_part() {
         refused("an agent in a sandbox", answer, "owner_only");
     }
 
-    // The links go as a turn is on its way.
-    let first = a.send("first", "@api How far is it?");
+    // The links go while a turn runs.
     keeper.coordinator.cut();
     keeper.coordinator.restore();
-    a.works(1, "How far is it?");
     keeper.asked((first, 1), AskIs::Given);
     keeper.restart(&[], || a.answers("Nearly. @web, is the page done?"));
     b.works(1, "is the page done?");

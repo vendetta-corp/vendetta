@@ -8,7 +8,7 @@
 //! Nothing here runs in a link's loop: calls go on threads of their own.
 
 use super::{message_logs, plugins, registry::Registry, serve::Coordinator};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -18,8 +18,9 @@ use std::{
 use vendetta_agents::agents::{
     group_calls,
     message_log::reading::{self, Source},
+    staged,
 };
-use vendetta_group_host::{Alert, Groups, Home};
+use vendetta_group_host::{Alert, Error as GroupError, Groups, Home};
 use vendetta_message_log::{Error, Log, Room};
 use vendetta_protocol::{
     Event,
@@ -28,6 +29,7 @@ use vendetta_protocol::{
         chat_log::{COORDINATOR, LogComputer},
         coordinator::{GROUP_LOG, GROUPS_PROTOCOL},
         group_chats::{GroupChat, GroupChats, OWNERS},
+        group_joining::{BroughtRow, GROUP_BRING, GROUP_HAND_OVER, GroupBring, GroupHandOver},
         groups::{GroupKept, GroupLeave},
     },
     worker_identity, worker_key,
@@ -420,6 +422,41 @@ fn key_of(
     Ok(member.cloned().unwrap_or(key))
 }
 
+/// Worker `id` brings a group that it kept itself until it joined.
+fn brought(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> Result<Value> {
+    let groups = coordinator.groups.asked()?;
+    let known = |worker: &str| {
+        // One of an enrollment that is over, on its way since.
+        ensure!(worker == id, "group_failed: It is another worker's");
+        Ok(())
+    };
+    let wrong = || format!("group_invalid: {method} takes other parameters");
+    if method == GROUP_HAND_OVER {
+        let asked: GroupHandOver = serde_json::from_value(params).map_err(|_| anyhow!(wrong()))?;
+        known(&asked.worker)?;
+        return Ok(serde_json::to_value(groups.take(&asked)?)?);
+    }
+    let asked: GroupBring = serde_json::from_value(params).map_err(|_| anyhow!(wrong()))?;
+    known(&asked.worker)?;
+    look_at_disk(coordinator);
+    let folder = coordinator.groups.staged();
+    let paths = |row: &BroughtRow| -> Vec<String> {
+        row.files.iter().map(|file| file.path.clone()).collect()
+    };
+    let brought = groups.bring(&asked, |row| {
+        let mut files = staged::read(&folder, &paths(row)).map_err(|_| GroupError::Failed)?;
+        for (file, said) in files.iter_mut().zip(&row.files) {
+            file.media_type.clone_from(&said.media_type);
+        }
+        Ok(files)
+    })?;
+    // The log has them: they would take the room of the next.
+    for row in &asked.rows {
+        staged::forget(&folder, &paths(row));
+    }
+    Ok(serde_json::to_value(brought)?)
+}
+
 /// What worker `id` asks for its owner's app: the links' policy let it.
 pub(super) fn call(
     coordinator: &Coordinator,
@@ -429,6 +466,9 @@ pub(super) fn call(
 ) -> Result<Value> {
     if OWNERS.contains(&method) {
         return answer(coordinator, Some(id), method, params);
+    }
+    if [GROUP_BRING, GROUP_HAND_OVER].contains(&method) {
+        return brought(coordinator, id, method, params);
     }
     ensure!(
         method == GROUP_LOG,

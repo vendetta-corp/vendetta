@@ -5,14 +5,18 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
-use vendetta_group_host::{Alert, Groups, Home, Message};
+use vendetta_group_host::{Alert, Groups, Home, Message, not_over_in};
 use vendetta_instance::Instance;
 use vendetta_message_log::{Log, Room, Row};
-use vendetta_protocol::rpc::group_chats::{GroupAgent, GroupAsk, GroupChat, HARNESS};
+use vendetta_protocol::{
+    conversation_key, on_its_worker,
+    rpc::group_chats::{GroupAgent, GroupAsk, GroupChat, HARNESS},
+    worker_identity, worker_key,
+};
 
 pub const ID: &str = "00000000000000aa";
 
@@ -61,9 +65,14 @@ pub struct World {
     pub changes: usize,
     /// The bytes of all files that members were given.
     pub staged: Vec<u8>,
+    /// Who keeps the memberships here: a coordinator by the id it knows this worker by, or nobody
+    /// but this worker.
+    pub keeper: Option<String>,
+    /// Of a coordinator: its worker, and where that has its groups.
+    pub worker: Option<(Shared, PathBuf)>,
 }
 
-type Shared = Arc<(Mutex<World>, Condvar)>;
+pub type Shared = Arc<(Mutex<World>, Condvar)>;
 
 pub struct Desk(Shared);
 
@@ -86,6 +95,9 @@ impl Home for Desk {
     fn wrote(&self) {}
 
     fn line(&self, agent: &str) -> String {
+        if let Some((worker, _)) = worker_identity(agent) {
+            return worker.to_owned();
+        }
         let world = self.0.0.lock().unwrap();
         (world.agents.get(agent)).map_or_else(String::new, |agent| agent.line.clone())
     }
@@ -114,8 +126,19 @@ impl Home for Desk {
                 return Err("the link dropped".into());
             }
         }
-        let answer = world.answer(method, &params);
-        drop(world);
+        let answer = match world.worker.clone() {
+            Some((worker, folder)) => {
+                drop(world);
+                let answer = asked_over(&worker, &folder, line, method, params);
+                worker.1.notify_all();
+                answer
+            }
+            None => {
+                let answer = world.answer(None, method, &params);
+                drop(world);
+                answer
+            }
+        };
         self.0.1.notify_all();
         answer
     }
@@ -129,8 +152,49 @@ impl Home for Desk {
     }
 }
 
+/// The coordinator's call to the worker it knows as `line`, which answers as `group_kept` does in
+/// `src/control/methods/groups.rs`.
+fn asked_over(
+    worker: &Shared,
+    folder: &Path,
+    line: &str,
+    method: &'static str,
+    mut params: Value,
+) -> Result<Value, String> {
+    let mut world = worker.0.lock().unwrap();
+    if method == "group_kept" {
+        let named = params["groups"].as_array().unwrap().contains(&json!(ID));
+        let own = not_over_in(folder, line).unwrap();
+        let ends = !named && !own.contains_key(ID) && world.keeper.as_deref() == Some(line);
+        if ends {
+            let agents = world.agents.values_mut();
+            agents.for_each(|agent| agent.member = None);
+        }
+        return match !named && own.get(ID) == Some(&true) {
+            true => Err("group_failed: it is being handed over".into()),
+            false => Ok(json!({})),
+        };
+    }
+    if let Some(agent) = params["agent"].as_str() {
+        params["agent"] = on_its_worker(agent).into();
+    }
+    let mut answer = world.answer(Some(line), method, &params)?;
+    if let Some(now) = answer["conversation"].as_str() {
+        answer["conversation"] = worker_key(line, now).into();
+    }
+    Ok(answer)
+}
+
 impl World {
-    fn answer(&mut self, method: &'static str, params: &Value) -> Result<Value, String> {
+    fn answer(
+        &mut self,
+        by: Option<&str>,
+        method: &'static str,
+        params: &Value,
+    ) -> Result<Value, String> {
+        if by != self.keeper.as_deref() {
+            return Err("group_member: another keeps it".into());
+        }
         if self.down {
             return Err("no link".into());
         }
@@ -176,7 +240,7 @@ impl World {
                 None => json!({"kind": "own"}),
             };
             return Ok(json!({
-                "ok": true, "name": key.trim_start_matches("test:"), "harness": "test",
+                "ok": true, "name": agent_name(key), "harness": "test",
                 "conversation": key, "place": place,
             }));
         }
@@ -250,7 +314,7 @@ impl Life {
         let shared = Shared::default();
         for name in names {
             let agents = &mut shared.0.lock().unwrap().agents;
-            agents.insert(format!("test:{name}"), Agent::default());
+            agents.insert(key(name), Agent::default());
         }
         let instance = Self::instance();
         shared.0.lock().unwrap().log = Some(open(&folder, 0));
@@ -402,18 +466,18 @@ impl Life {
 
     pub fn with_turn(&self, name: &str, change: impl FnOnce(&mut Turn)) {
         let mut world = self.shared.0.lock().unwrap();
-        let agent = world.agents.get_mut(&format!("test:{name}")).unwrap();
+        let agent = world.agents.get_mut(&key(name)).unwrap();
         change(agent.turns.last_mut().unwrap());
     }
 
     pub fn listed(&self, name: &str, state: &str) {
-        let agent = json!({"conversation_key": format!("test:{name}"), "state": state});
+        let agent = json!({"conversation_key": key(name), "state": state});
         self.groups.listed("", &[agent]);
     }
 
     /// Waits until the agent has `count` turns, and gives the last one's prompt.
     pub fn asked(&self, name: &str, count: usize) -> String {
-        let key = format!("test:{name}");
+        let key = key(name);
         self.until(|world| world.agents[&key].turns.len() >= count);
         let world = self.shared.0.lock().unwrap();
         assert_eq!(world.agents[&key].turns.len(), count);
@@ -465,9 +529,20 @@ impl Drop for Life {
     }
 }
 
+/// The key of the agent of this name.
+pub fn key(name: &str) -> String {
+    conversation_key("", "test", 0, "", name)
+}
+
+fn agent_name(of: &str) -> &str {
+    let is = |name: &&str| !name.is_empty() && key(name) == of;
+    let mut names = of.split(|c: char| !c.is_ascii_alphanumeric());
+    names.find(is).unwrap()
+}
+
 pub fn agent(name: &str) -> GroupAgent {
     GroupAgent {
-        agent: format!("test:{name}"),
+        agent: key(name),
         name: None,
     }
 }

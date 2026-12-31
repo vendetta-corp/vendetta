@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use vendetta_agents::agents::{
+    group_keeper,
     group_members::{self, Membership},
     harness, history, homes, kept,
     message_log::{
@@ -677,6 +678,19 @@ fn group_leave(control: &mut Control, name: &str, arguments: Value) -> Result<Va
 fn group_kept(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     let keeper = control.keeper(name)?;
     let args: GroupKept = serde_json::from_value(arguments)?;
-    group_members::end(|member| member.keeper == keeper && !args.groups.contains(&member.group))?;
+    // Those of this worker's own that are still on their way to the coordinator are in no list yet.
+    let own = match &keeper {
+        Some(worker) => group_keeper::not_over(worker)?,
+        None => Default::default(),
+    };
+    let named = |group: &String| args.groups.contains(group);
+    group_members::end(|member| {
+        member.keeper == keeper && !named(&member.group) && !own.contains_key(&member.group)
+    })?;
+    // It may have been taken over and deleted since: a later list says so.
+    ensure!(
+        !own.iter().any(|(group, noted)| *noted && !named(group)),
+        "group_failed: A group is being handed over. Try again"
+    );
     Ok(serde_json::to_value(Done {})?)
 }

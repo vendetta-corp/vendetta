@@ -1,6 +1,6 @@
 //! What is asked of the members, when, and what comes back of it.
 
-use crate::world::{ID, Life};
+use crate::world::{ID, Life, key};
 use vendetta_group_host::Message;
 use vendetta_message_log::NewFile;
 use vendetta_protocol::rpc::group_chats::AskIs;
@@ -17,7 +17,10 @@ fn a_message_is_asked_and_its_reply_is_copied_and_told_once() {
     life.until(|world| !world.alerts.is_empty());
     assert_eq!(life.alerts(), ["Api replied to you."]);
     let world = life.shared.0.lock().unwrap();
-    assert!(world.agents["test:Web"].turns.is_empty(), "nobody asked it");
+    assert!(
+        world.agents[&key("Web")].turns.is_empty(),
+        "nobody asked it"
+    );
 }
 
 #[test]
@@ -76,7 +79,7 @@ fn a_member_that_moved_is_asked_only_once_its_old_worker_can_do_nothing_late() {
     let asked_at_new = |world: &crate::world::World, name: &str| {
         let calls = world.calls.iter().zip(&world.asked_at);
         let new = calls.filter(|(_, line)| *line == "new");
-        new.filter(|((_, params), _)| params["agent"] == format!("test:{name}"))
+        new.filter(|((_, params), _)| params["agent"] == key(name))
             .count()
     };
     // Ana's was made first, and would be made again as often as ben's.
@@ -96,7 +99,7 @@ fn a_member_joins_only_once_no_older_list_can_put_it_out() {
     life.until(|world| world.count("group_kept") == 1);
     {
         let mut world = life.shared.0.lock().unwrap();
-        world.agents.get_mut("test:Far").unwrap().line = "far".into();
+        world.agents.get_mut(&key("Far")).unwrap().line = "far".into();
         (world.hangs, world.late) = (Some("group_kept"), true);
     }
     life.groups.connected("");
@@ -125,7 +128,7 @@ fn a_member_joins_only_once_no_older_list_can_put_it_out() {
     life.shared.1.notify_all();
     assert!(life.asked("Api", 1).contains("go"));
     let world = life.shared.0.lock().unwrap();
-    assert_eq!(world.agents["test:Api"].member, Some(1));
+    assert_eq!(world.agents[&key("Api")].member, Some(1));
 }
 
 #[test]
@@ -174,7 +177,7 @@ fn an_idle_group_asks_nothing() {
     let before = life.calls();
     for state in ["running", "idle"] {
         life.listed("Api", state);
-        life.groups.grew(&["test:Api".into()]);
+        life.groups.grew(&[key("Api")]);
     }
     life.groups.log_opened();
     // What comes after all that is the only call.
@@ -211,7 +214,7 @@ fn a_turn_is_read_when_its_agent_changes_and_not_while_it_writes() {
     life.until_group(|group| group.asks[0].state == AskIs::Given);
     life.listed("Api", "running");
     life.until(|world| world.count("group_read") == 1);
-    life.groups.grew(&["test:Api".into()]);
+    life.groups.grew(&[key("Api")]);
     life.listed("Api", "running");
     life.replies("Api", "Done.");
     life.until_group(|group| group.asks[0].state == AskIs::Answered);
@@ -225,7 +228,7 @@ fn a_member_whose_chat_is_deleted_leaves_and_what_it_said_stays() {
     life.asked("Api", 1);
     life.replies("Api", "Said.");
     life.until_group(|group| group.asks[0].state == AskIs::Answered);
-    life.groups.gone("", ["test:Api".to_owned()]);
+    life.groups.gone("", [key("Api")]);
     let group = life.until_group(|group| group.members[0].left);
     assert!(!group.members[1].left);
     assert_eq!(life.words(), ["@Api go", "Said."]);
@@ -287,11 +290,11 @@ fn a_member_that_takes_no_files_is_told_how_many_there_were() {
     let life = Life::of(&["Api"]);
     let sandbox = Some("shop".to_owned());
     (life.shared.0.lock().unwrap().agents)
-        .get_mut("test:Api")
+        .get_mut(&key("Api"))
         .unwrap()
         .sandbox = sandbox;
     life.create(&["Api"]).unwrap();
-    life.until(|world| world.agents["test:Api"].member.is_some());
+    life.until(|world| world.agents[&key("Api")].member.is_some());
     with_files(&life, &[("image/png", 5), ("image/png", 6)]);
     assert!(life.asked("Api", 1).contains("2 files"));
     let world = life.shared.0.lock().unwrap();

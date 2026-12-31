@@ -113,7 +113,10 @@ impl State {
         let mut topics = self.group_topics();
         let found = topics.find(|(_, record)| record.chat.id == group);
         let why = found.and_then(|(_, record)| record.chat.out_of_use);
-        matches!(why, Some(OutOfUse::Damaged | OutOfUse::Newer))
+        matches!(
+            why,
+            Some(OutOfUse::Damaged | OutOfUse::Newer | OutOfUse::HandedOver)
+        )
     }
 
     fn group_topics(&self) -> impl Iterator<Item = (&TopicMeta, &GroupRecord)> {
@@ -177,6 +180,10 @@ impl State {
                     OutOfUse::Damaged => "This group's file is damaged.",
                     OutOfUse::Newer => "A newer Vendetta changed this group. Update to use it.",
                     OutOfUse::Log => "This group's messages can't be read right now.",
+                    OutOfUse::HandedOver => {
+                        "This computer left the coordinator while it handed this group over."
+                    }
+                    OutOfUse::Joining => "This group is on its way to the coordinator.",
                 }
                 .to_owned()
             }),
