@@ -294,6 +294,16 @@ impl Team {
     }
 }
 
+/// For [`Team::placed_with`], where the test is of no window of these: an agent runs again soon after
+/// it ended, and its alert soon goes out.
+pub(super) const SOON: [(&str, &str); 5] = [
+    ("VENDETTA_TEST_RELAY_WINDOW_MS", "100"),
+    ("VENDETTA_TEST_RELAY_IDLE_POLL_MS", "50"),
+    ("VENDETTA_TEST_ALERT_REPEAT_MS", "200"),
+    ("VENDETTA_TEST_ALERT_HOLD_MS", "50"),
+    ("VENDETTA_TEST_AGENT_SCAN_MS", "50"),
+];
+
 /// `vendetta://conversation/…` for `conversation`, or its reply `text`.
 pub(super) fn link(conversation: &str, text: Option<&str>) -> String {
     use sha2::Digest;

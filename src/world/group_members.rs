@@ -2,7 +2,11 @@
 //! members"): a turn is given once and to an agent at rest, quiet in its own chat, and what came of
 //! it is read back, over a restart of the worker too.
 
-use super::{team_relay::Team, worker::Worker, *};
+use super::{
+    team_relay::{SOON, Team},
+    worker::Worker,
+    *,
+};
 use anyhow::Result;
 use vendetta_agents::agents::{
     group_members, handle,
@@ -155,17 +159,16 @@ fn team_with(toml: &str, names: &[&str]) -> Team {
         &[
             // The tests are the keeper, so the worker's own does not run.
             ("VENDETTA_TEST_GROUP_MEMBERS", "1"),
-            ("VENDETTA_TEST_INBOX_AGAIN_MS", "100"),
-            ("VENDETTA_TEST_INBOX_RARELY_MS", "100"),
+            ("VENDETTA_TEST_INBOX_AGAIN_MS", "50"),
+            ("VENDETTA_TEST_INBOX_RARELY_MS", "50"),
             ("VENDETTA_TEST_GROUP_SETTLE_MS", "500"),
-            ("VENDETTA_TEST_QUEUE_SETTLE_MS", "100"),
-            ("VENDETTA_TEST_LIMIT_RESUME_CHECK_MS", "200"),
+            ("VENDETTA_TEST_QUEUE_SETTLE_MS", "50"),
+            ("VENDETTA_TEST_LIMIT_RESUME_CHECK_MS", "100"),
             ("VENDETTA_TEST_LIMIT_RESUME_GRACE_MS", "20"),
-            ("VENDETTA_TEST_ALERT_REPEAT_MS", "300"),
-            ("VENDETTA_TEST_ALERT_HOLD_MS", "100"),
-            ("VENDETTA_TEST_RELAY_WINDOW_MS", "200"),
-            ("VENDETTA_TEST_RELAY_IDLE_POLL_MS", "50"),
-        ],
+        ]
+        .into_iter()
+        .chain(SOON)
+        .collect::<Vec<_>>(),
     )
 }
 
@@ -805,8 +808,10 @@ fn a_stopped_turn_is_not_gone_on_with_after_the_limit() {
     }
     assert_eq!(stops(&team.worker, &turns[0], false), StopState::Given);
     // The stopped one's ends more than a check before: once the other goes on, it would have too.
-    limited("api", 100);
-    limited("web", 700);
+    limited("api", 50);
+    limited("web", 350);
+    // From here on it counts how long that rests.
+    read(&team.worker, &turns[0]);
     let goes_on = vendetta_protocol::prompt_lines::LIMIT_RESET;
     wait("the other goes on", || team.typed("web").contains(goes_on));
     assert!(!team.typed("api").contains(goes_on));

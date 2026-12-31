@@ -1,7 +1,10 @@
 //! A group chat on a running worker that keeps it itself (docs/protocol.md, "Group chats"): the
 //! owner writes, an agent asks another, a restart comes in between, and Stop ends what runs.
 
-use super::{team_relay::Team, *};
+use super::{
+    team_relay::{SOON, Team},
+    *,
+};
 use vendetta_protocol::{
     logged_key,
     prompt_lines::Own,
@@ -17,14 +20,17 @@ pub(super) fn team() -> Team {
         &["api", "web"],
         |worker, _| (worker.dir.join("work"), None),
         &[
-            ("VENDETTA_TEST_INBOX_AGAIN_MS", "100"),
-            ("VENDETTA_TEST_INBOX_RARELY_MS", "100"),
+            ("VENDETTA_TEST_INBOX_AGAIN_MS", "50"),
+            ("VENDETTA_TEST_INBOX_RARELY_MS", "50"),
             ("VENDETTA_TEST_GROUP_SETTLE_MS", "500"),
-            ("VENDETTA_TEST_GROUP_RETRY_MS", "100"),
-            ("VENDETTA_TEST_GROUP_AGAIN_MS", "100"),
+            ("VENDETTA_TEST_GROUP_RETRY_MS", "50"),
+            ("VENDETTA_TEST_GROUP_AGAIN_MS", "50"),
             ("VENDETTA_TEST_GROUP_RARELY_MS", "500"),
             ("VENDETTA_TEST_PEER_RELOAD_MS", "200"),
-        ],
+        ]
+        .into_iter()
+        .chain(SOON)
+        .collect::<Vec<_>>(),
     )
 }
 
