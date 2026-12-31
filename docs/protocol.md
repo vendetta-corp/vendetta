@@ -2507,8 +2507,12 @@ created_ms}`, one sandbox until it is made anew.
 | Method | Notes |
 |---|---|
 | `group_member {agent, join?}` | Whether the agent, by its conversation or process key, can be a member: `{ok, place?, name?, harness?, conversation?, asks_first?, shared_with?}`, `asks_first` when it asks the owner before it acts and `shared_with` the people who read its own chat; else `{ok: false, reason}`, `shared` (another person's), `gone`, `no_transcripts`, or `place` (not the group's). `join: {group, no, place}` makes it member `no` of that group, a number that is one agent's for good; asked again it is the same member, and an agent that is in the group already under another number stays that: `{ok: false, is, conversation, place}`, `is` its number. A member is kept, not deleted once idle. |
-| `group_turn {agent, group, no, turn, text, starts?}` | Gives member `no` the prompt `text` as the turn `turn`, 16 new random lowercase hex digits. It is saved before the answer, and once under that id: asked again it answers how that turn stands, as `group_read` does. It is given when the agent is idle and nothing else waits for it. With `starts` it starts an agent that has exited; else it waits for one. When the member has another conversation than `agent` now, a turn not known here is not taken: `unknown`, with the present `conversation`. |
+| `group_turn {agent, group, no, turn, text, files?, starts?}` | Gives member `no` the prompt `text` as the turn `turn`, 16 new random lowercase hex digits. It is saved before the answer, and once under that id: asked again it answers how that turn stands, as `group_read` does. It is given when the agent is idle and nothing else waits for it. With `starts` it starts an agent that has exited; else it waits for one. When the member has another conversation than `agent` now, a turn not known here is not taken: `unknown`, with the present `conversation`. `files` are the paths `group_file` answered for it, each named in `text`; when one is not there any more the call is an error, and nothing is taken. |
+| `group_file {agent, group, no, turn, file}` | Writes a piece of a file for a turn that is to come: `file` and the answer are those of `stage_agent_file`. Refused `sandbox_unsupported` for a member in a sandbox. |
 | `group_read {agent, group, no, turn, have?}` | How that turn stands, and its final replies but for those named in `have`: `{state, why?, waits_for?, resets_ms?, conversation, replies?: [{part, at_ms, text, cut?, files?}], more?, own_chat?, closed?}`. |
+| `group_stop {agent, group, no, turn, only_waiting?}` | Takes a turn back for good: `{state}`, `cancelled` when it was not given and never will be, also when it comes only later, or `given`. One that was given is interrupted, unless `only_waiting`, and only while nothing else was said to its agent since. |
+| `group_leave {group, no}` | Ends that membership and cancels what waits for it; done also where there is none. |
+| `group_kept {groups}` | Every group the keeper keeps: its memberships of any other end, as with `group_leave`. |
 
 `state` is `unknown` (the turn never arrived here), `waiting`, `given` (the harness has not stored it yet), `running`, `over`,
 `cancelled`, `refused`, or `may_have_arrived`: handed over, and nobody can say what became of it; it is never given again,
@@ -2528,7 +2532,7 @@ conversation its agent left is not given.
 
 A turn's prompt opens with `Vendetta group: "TITLE", turn ID` and closes with `[ID end]`; between them the members, who
 reads the group, and each message under a line `[ID N] From WHO, TIME:`. What the owner asks this member stands as they
-wrote it; all else is quoted, each line after `  > `, with one `\` more where the member's harness would act on it. A
+wrote it, and a message's files by their paths; all else is quoted, each line after `  > `, with one `\` more where the member's harness would act on it. A
 prompt is at most 64 KiB.
 
 ## Claude proxy

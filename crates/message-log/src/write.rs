@@ -51,6 +51,23 @@ impl Log {
         Ok(row)
     }
 
+    /// Takes a message that is never to be given: cancelled from the start, so that its request is
+    /// taken by nothing later.
+    pub fn refuse(&mut self, chat: &str, message: &Message) -> Result<Row> {
+        let no = chat_no(&self.db, chat)?;
+        self.disk.accepts()?;
+        let folder = self.files.clone();
+        let writing = self.begin()?;
+        let never = New {
+            state: Some(State::Cancelled),
+            ..waiting(message)
+        };
+        let key = insert(&writing, &folder, no, &never)?;
+        let row = by_key(&writing, no, key)?;
+        writing.commit()?;
+        Ok(row)
+    }
+
     /// Takes the message of the cancelled row `key` again, as one that waits: that row stays, left
     /// empty, and the request is the new one's.
     pub fn accept_again(&mut self, chat: &str, key: i64, message: &Message) -> Result<Row> {

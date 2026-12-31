@@ -30,6 +30,7 @@ fn prompt(turn: &str) -> String {
             at: "14:05".into(),
             reply_to: None,
             attached: 0,
+            files: Vec::new(),
             cut: false,
             text: "words".into(),
         }],
@@ -312,6 +313,7 @@ fn a_groups_turn_is_quiet_until_the_next_message_while_its_agent_is_a_member() {
         place: Place::Own {},
         conversation: conversation(),
         process: "p".into(),
+        stopped: None,
     };
     let now = chrono::Utc::now().timestamp_millis();
     let later = now + 60_000;

@@ -274,6 +274,12 @@ fn last_until(conversation: &str, until_ms: i64) -> Result<Option<Row>, Error> {
     Ok(last.next())
 }
 
+/// Whether `turn`, and nothing else, was said last to the agent in `conversation`.
+pub fn is_last(conversation: &str, turn: &str) -> Result<bool, Error> {
+    let last = last_until(conversation, i64::MAX)?;
+    Ok(last.is_some_and(|row| group_prompt::is_whole(turn, &row.text)))
+}
+
 /// Whether `row` is the prompt of a group's turn and nothing more, and whose that is while its row
 /// says so.
 #[expect(

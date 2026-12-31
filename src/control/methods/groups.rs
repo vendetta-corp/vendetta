@@ -6,18 +6,20 @@
 mod tests;
 
 use super::conversation::inbox as giving;
-use super::{Control, Method};
-use anyhow::{Result, bail, ensure};
+use super::{Control, Method, uploads};
+use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     sync::Mutex,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use vendetta_agents::agents::{
     group_members::{self, Membership},
     harness, history, homes, kept,
     message_log::{
+        attached,
         inbox::{self, State},
         turns::{self, Turn},
     },
@@ -25,7 +27,8 @@ use vendetta_agents::agents::{
 use vendetta_base::enrollment;
 use vendetta_people::people::sandboxes::route::groups as sandboxes;
 use vendetta_protocol::{
-    InputBlockReason, group_prompt, logged_identity, peer_identity, rpc::groups::*,
+    InputBlockReason, group_prompt, logged_identity, peer_identity,
+    rpc::{control::Done, conversation::Interrupted, groups::*},
     sandbox_identity, worker_identity,
 };
 
@@ -33,6 +36,10 @@ pub(super) const METHODS: &[Method] = &[
     ("group_member", group_member),
     ("group_turn", group_turn),
     ("group_read", group_read),
+    ("group_stop", group_stop),
+    ("group_file", group_file),
+    ("group_leave", group_leave),
+    ("group_kept", group_kept),
 ];
 
 /// How long an agent rests before a turn without a reply is over: its last words may still be on
@@ -41,6 +48,9 @@ const SETTLE: Duration = Duration::from_secs(10);
 /// How long it rests before a prompt that its transcript does not have may have been lost.
 /// `VENDETTA_TEST_GROUP_UNSEEN_MS` in a test.
 const UNSEEN: Duration = Duration::from_secs(60);
+/// How long a stop waits until the log has read what its agent was told last.
+/// `VENDETTA_TEST_GROUP_STOP_READS_MS` in a test.
+const STOP_READS: Duration = Duration::from_secs(3);
 /// How many turns are followed so at most.
 const FOLLOWED: usize = 1024;
 
@@ -232,7 +242,17 @@ impl Control {
             true => self.runs(&conversation)?,
             false => running,
         };
-        let standing = agent.as_ref().map(Standing::of);
+        let mut standing = agent.as_ref().map(Standing::of);
+        // It is not gone on with once the limit ends.
+        if member.stopped.as_deref() == Some(turn)
+            && let Some(limited) = &mut standing
+            && limited.waits_for == Some(TurnWait::Limit)
+        {
+            *limited = Standing {
+                rests: true,
+                ..Standing::default()
+            };
+        }
         match found.state {
             State::Waiting => {
                 read.state = TurnState::Waiting;
@@ -349,6 +369,22 @@ fn place_name(key: &str) -> Option<&str> {
     sandbox_identity(key).map(|(name, _)| name)
 }
 
+fn of(member: &Membership) -> inbox::GroupTurn {
+    inbox::GroupTurn {
+        group: member.group.clone(),
+        no: member.no,
+    }
+}
+
+/// Files are this computer's, and an agent in a sandbox has none of them.
+fn takes_files(member: &Membership) -> Result<()> {
+    ensure!(
+        member.place == Place::Own {},
+        "sandbox_unsupported: a member in a sandbox takes no files"
+    );
+    Ok(())
+}
+
 fn group_member(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     let keeper = control.keeper(name)?;
     let args: GroupMember = serde_json::from_value(arguments)?;
@@ -394,6 +430,7 @@ fn group_member(control: &mut Control, name: &str, arguments: Value) -> Result<V
             place: join.place,
             conversation: conversation.clone(),
             process: process.clone(),
+            stopped: None,
         };
         let no = group_members::update(|groups| groups.join(joins))?;
         if no != join.no {
@@ -441,15 +478,23 @@ fn group_turn(control: &mut Control, name: &str, arguments: Value) -> Result<Val
         "This agent has no conversation yet"
     );
     homes::ensure_here(&member.conversation)?;
-    let of = inbox::GroupTurn {
-        group: args.group,
-        no: args.no,
-    };
+    if !args.files.is_empty() {
+        takes_files(&member)?;
+        ensure!(
+            args.files.iter().all(|file| args.text.contains(&**file)),
+            "The prompt of this turn does not name its files"
+        );
+        ensure!(
+            attached::are_kept(&args.files),
+            "group_files: a file of this turn is not here: stage them again"
+        );
+    }
     giving::accept_group(
         control,
         &member.conversation,
         (&args.turn, &args.text),
-        of,
+        of(&member),
+        args.files,
         args.starts,
     )?;
     let read = control.turn_read(&member, &args.turn, &[])?;
@@ -462,4 +507,111 @@ fn group_read(control: &mut Control, name: &str, arguments: Value) -> Result<Val
     ensure!(group_prompt::turn_id(&args.turn), "Not a turn's id");
     let read = control.turn_read(&member, &args.turn, &args.have)?;
     Ok(serde_json::to_value(read)?)
+}
+
+fn group_stop(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    let args: GroupStop = serde_json::from_value(arguments)?;
+    let member = control.member(name, &args.agent, &args.group, args.no)?;
+    ensure!(group_prompt::turn_id(&args.turn), "Not a turn's id");
+    let state = control.stop(&member, &args.turn, args.only_waiting)?;
+    Ok(serde_json::to_value(TurnStopped { state })?)
+}
+
+impl Control {
+    fn stop(&mut self, member: &Membership, turn: &str, only_waiting: bool) -> Result<StopState> {
+        // One that is given or arrives while this looks is looked at again.
+        for _ in 0..5 {
+            let read = self.turn_read(member, turn, &[])?;
+            match read.state {
+                TurnState::Unknown => {
+                    let (harness, session) = logged_identity(&member.conversation)
+                        .context("This agent has no conversation yet")?;
+                    let key = (harness.to_owned(), session.to_owned());
+                    if inbox::refuse_for_good(&key, turn, of(member))? {
+                        return Ok(StopState::Cancelled);
+                    }
+                }
+                TurnState::Waiting => {
+                    if giving::cancel(self, turn)?.is_some_and(|taken| taken.cancelled) {
+                        return Ok(StopState::Cancelled);
+                    }
+                }
+                TurnState::Cancelled | TurnState::Refused => return Ok(StopState::Cancelled),
+                TurnState::Given | TurnState::Running if !only_waiting => {
+                    self.interrupt_turn(member, turn, &read)?;
+                    return Ok(StopState::Given);
+                }
+                _ => return Ok(StopState::Given),
+            }
+        }
+        bail!("This turn is just being given")
+    }
+
+    /// Ends `turn` where its agent runs it, and nothing else that agent does.
+    fn interrupt_turn(&mut self, member: &Membership, turn: &str, read: &TurnRead) -> Result<()> {
+        // It is not gone on with once a limit ends either.
+        group_members::update(|groups| {
+            groups.stopped(&member.group, member.no, turn);
+            Ok(())
+        })?;
+        // The next message waits until this one was ended.
+        let _claim = giving::Claim::of_restart(&read.conversation)
+            .context("This agent is just being given a message")?;
+        let Some(agent) = self.runs(&read.conversation)? else {
+            return Ok(());
+        };
+        let limit = vendetta_protocol::timer("GROUP_STOP_READS", STOP_READS);
+        let started = Instant::now();
+        // What the owner typed there last may not be in the log yet.
+        while !turns::is_read(&read.conversation) {
+            ensure!(
+                started.elapsed() < limit,
+                "The log has not read what this agent was told last"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if !turns::is_last(&read.conversation, turn)? {
+            return Ok(());
+        }
+        let ends = json!({"id": agent["id"], "approval": true});
+        let ended: Interrupted = serde_json::from_value(self.call("interrupt_agent", ends)?)?;
+        ensure!(
+            ended.interrupt_sent
+                || read.state != TurnState::Given
+                || ended.reason != Some(InputBlockReason::NotRunning),
+            "This turn has not begun yet"
+        );
+        Ok(())
+    }
+}
+
+fn group_file(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    let args: GroupFile = serde_json::from_value(arguments)?;
+    let member = control.member(name, &args.agent, &args.group, args.no)?;
+    ensure!(group_prompt::turn_id(&args.turn), "Not a turn's id");
+    takes_files(&member)?;
+    let piece = (STANDARD.decode(&args.file.data)).context("A piece that is not base64")?;
+    let whose = format!("group:{}:{}:{}", args.group, args.no, args.turn);
+    let staged = uploads::stage(
+        &uploads::folder(),
+        &args.file,
+        &whose,
+        &piece,
+        SystemTime::now(),
+    )?;
+    Ok(serde_json::to_value(staged)?)
+}
+
+fn group_leave(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    let keeper = control.keeper(name)?;
+    let args: GroupLeave = serde_json::from_value(arguments)?;
+    group_members::leave(keeper.as_deref(), &args.group, args.no)?;
+    Ok(serde_json::to_value(Done {})?)
+}
+
+fn group_kept(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    let keeper = control.keeper(name)?;
+    let args: GroupKept = serde_json::from_value(arguments)?;
+    group_members::end(|member| member.keeper == keeper && !args.groups.contains(&member.group))?;
+    Ok(serde_json::to_value(Done {})?)
 }
