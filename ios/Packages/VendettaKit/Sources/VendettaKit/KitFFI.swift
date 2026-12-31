@@ -22186,7 +22186,7 @@ public struct MemberRow {
     public var topic: String?
     public var harness: String
     /**
-     * What it is at for the group; empty while that is nothing.
+     * What it is at for the group, or that its chat isn't here; empty while that is nothing.
      */
     public var words: String
     /**
@@ -22201,7 +22201,7 @@ public struct MemberRow {
          * Its own chat, which has its picture and which a tap opens.
          */topic: String?, harness: String, 
         /**
-         * What it is at for the group; empty while that is nothing.
+         * What it is at for the group, or that its chat isn't here; empty while that is nothing.
          */words: String, 
         /**
          * Stop for it alone.
