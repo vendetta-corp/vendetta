@@ -60,8 +60,14 @@ pub struct StateChat {
     /// The owner muted it, or its manager did: By state leaves it out unless
     /// it waits on an approval.
     pub muted: bool,
-    /// It is a group chat: what a member asks waits in that member's own chat, and counts there.
+    /// It is a group chat (`AgentState::counted`).
     pub group_chat: bool,
+}
+
+impl StateChat {
+    fn counted(&self) -> AgentState {
+        self.state.unwrap_or_default().counted(self.group_chat)
+    }
 }
 
 /// Whether By state lists a chat: a muted one only while an approval waits on
@@ -145,8 +151,7 @@ fn own(chat: &StateChat, now_ms: i64) -> Kind {
     if chat.snoozed_until_ms.is_some_and(|until| until > now_ms) {
         return Kind::Snoozed;
     }
-    match chat.state.unwrap_or_default() {
-        AgentState::Question | AgentState::Approval if chat.group_chat => Kind::Working,
+    match chat.counted() {
         AgentState::Question | AgentState::Approval | AgentState::Limited => Kind::NeedsYou,
         AgentState::Idle => Kind::Review,
         AgentState::Exited if chat.unread => Kind::Review,
@@ -373,7 +378,7 @@ pub fn by_project(list: &ChatList, chats: &[StateChat], now_ms: i64) -> StateLis
                         Some(Kind::NeedsYou | Kind::Review | Kind::Working)
                     )
                 {
-                    let state = chat.state.unwrap_or_default();
+                    let state = chat.counted();
                     if mark.is_none_or(|m| urgency(state) < urgency(m)) {
                         mark = Some(state);
                     }
@@ -547,6 +552,20 @@ mod tests {
             ];
             assert_eq!(shown, want);
         }
+    }
+
+    #[test]
+    fn a_project_is_marked_by_no_groups_question() {
+        let list = ChatList {
+            master: None,
+            sections: vec![section("g1", "web", vec![row("group", 0)])],
+        };
+        let group = StateChat {
+            group_chat: true,
+            ..chat("group", AgentState::Question, None)
+        };
+        let got = by_project(&list, &[group], 0);
+        assert_eq!(got.sections[0].mark, Some(AgentState::Running));
     }
 
     #[test]

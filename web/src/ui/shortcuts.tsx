@@ -4,6 +4,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } 
 import { flushSync } from "react-dom";
 import * as chat from "../kit/chatState";
 import { ACTIONS, type BindingId, FIXED, type Group, MAC, type NavEntry, type NavId, type Overrides, clash, conflicts, fromEvent, hint, label, match, refusal, resolve, rowIndex, rowKey, warning } from "../kit/keymap";
+import { countedState } from "../kit/models";
 import { chatNextWaiting } from "../kit/rust";
 import { answerByDigit } from "./questionKeys";
 import { above, foldTeams } from "../kit/teams";
@@ -243,7 +244,7 @@ export function stepWaiting(forward: boolean) {
   const state = store.state;
   const chats = orderedTopics().flatMap((id) => {
     const topic = state.topics[id];
-    return topic ? [{ id, state: topic.state, unread: chat.unread(state, id), muted: !!topic.muted }] : [];
+    return topic ? [{ id, state: countedState(topic), unread: chat.unread(state, id), muted: !!topic.muted }] : [];
   });
   const next = chatNextWaiting(JSON.stringify(chats), openTopic(), forward);
   if (next) store.show({ kind: "topic", topic: next });

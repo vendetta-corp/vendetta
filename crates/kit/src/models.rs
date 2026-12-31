@@ -85,6 +85,16 @@ impl AgentState {
         self.needs_attention() || self == AgentState::Limited
     }
 
+    /// What the list counts a chat in this state as. What a group's member asks waits in that
+    /// member's own chat and counts there, so the group itself is at work.
+    pub fn counted(self, group_chat: bool) -> AgentState {
+        if group_chat && self.needs_attention() {
+            AgentState::Running
+        } else {
+            self
+        }
+    }
+
     /// Its own turn has ended, so what waits for one may go: idle, or idle
     /// while its team works.
     pub fn turn_ended(self) -> bool {

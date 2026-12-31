@@ -47,6 +47,11 @@ function world(): chat.ChatState {
 const entry = (id: string, project: string, state: HistoryEntry["state"], updatedMs: number, topicId?: string): HistoryEntry => ({ id, provider: "claude", project, title: id, state, updatedMs, exited: state === "exited", conversationKey: `k-${id}`, muted: false, kept: false, ephemeral: false, ...(topicId ? { topic: topicId } : {}) });
 
 describe("project summaries", () => {
+  it("count a group's question once, in its agent's own chat", () => {
+    const [state] = chat.apply(world(), { type: "topic", seq: 2, topic: topic("group", "question", "g2", { group_chat: { members: [], asks: [] } }) });
+    expect(projectSummaries(state, listed(state)).find((it) => it.name === "shop")!.counts).toEqual({ question: 1, running: 2, idle: 1 });
+  });
+
   const history = [
     entry("h-d", "vendetta", "exited", 900, "d"),
     entry("h-old", "vendetta", "exited", 100),

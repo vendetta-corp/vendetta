@@ -2,7 +2,7 @@
 // of the chats, whoever asks, and again when a snooze runs out.
 import * as chat from "../kit/chatState";
 import { reads } from "../kit/kept";
-import { waitsOnOwner } from "../kit/models";
+import { countedState, waitsOnOwner } from "../kit/models";
 import { type Sections, type StateChat, listSections } from "../kit/lists";
 
 /** What the kit reads of every chat. */
@@ -12,7 +12,7 @@ export function stateChats(state: chat.ChatState): StateChat[] {
     state: topic.state,
     unread: chat.unread(state, topic.id) > 0,
     // The kit orders only what waits on the owner by how long it does: an agent's work moves no section.
-    sinceMs: waitsOnOwner(topic.state) ? chat.activity(state, topic) : undefined,
+    sinceMs: waitsOnOwner(countedState(topic)) ? chat.activity(state, topic) : undefined,
     snoozedUntilMs: topic.snoozedUntilMs,
     settled: !!topic.settled,
     group: topic.group,
