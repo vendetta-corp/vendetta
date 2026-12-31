@@ -129,6 +129,19 @@ class People:
                 raise AssertionError(f'{name}\'s worker did not start:\n{self.log(name)[-4000:]}')
             time.sleep(0.1)
 
+    def wait_app(self, name, timeout=60):
+        """Until their app endpoint takes connections: a plugin of its own, it
+        may open after their worker says that it runs."""
+        port = self.app_port(name)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                return socket.create_connection(('127.0.0.1', port), timeout=5).close()
+            except OSError as error:
+                if time.monotonic() > deadline:
+                    raise AssertionError(f'{name}\'s app did not open: {error}\n{self.log(name)[-4000:]}') from error
+            time.sleep(0.1)
+
     def log(self, name):
         path = self.base / 'units' / f'vendetta-person-notify@{name}.service.log'
         return path.read_text(errors='replace') if path.exists() else ''
