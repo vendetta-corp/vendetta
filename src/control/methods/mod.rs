@@ -347,6 +347,11 @@ impl Control {
         self
     }
 
+    /// Whether it lists here what this worker tells the owner's app at the coordinator.
+    pub(crate) fn tells_coordinator(&self) -> bool {
+        self.coordinator_link && !self.without_peers
+    }
+
     /// Holds this connection's calls to what this worker runs itself: the
     /// coordinator read whose each is, and asks the others itself.
     pub(super) fn whole_calls(mut self, whole: bool) -> Self {

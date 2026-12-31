@@ -292,6 +292,20 @@ fn own(who: u64, text: &str) -> (u64, String) {
     (who, text.to_owned())
 }
 
+/// The owner is told `text` of the group at the coordinator's app and at `b`'s, and nobody else.
+fn only_the_owner_is_told(keeper: &Keeper, b: &Place, text: &str) {
+    let of_group = |listed: Value| listed.to_string().contains(text);
+    wait(
+        || "the coordinator's app lists it".into(),
+        || of_group(keeper.does("alerts", json!({}))).then_some(()),
+    );
+    wait(
+        || "the owner lists it at another computer".into(),
+        || of_group(b.does("alerts", json!({}))).then_some(()),
+    );
+    assert!(!of_group(b.worker.call("alerts", json!({}))));
+}
+
 fn refused(who: &str, answer: Result<Value>, with: &str) {
     // Not with the answer: it has a chat's words.
     assert!(answer.is_err(), "{who} was answered");
@@ -324,6 +338,7 @@ fn a_group_over_two_computers_is_one_at_every_app_and_goes_on_over_a_cut_link() 
     a.works(1, "How far is it?");
     a.answers("Nearly. @web, is the page done?");
     a.asked((first, 1), AskIs::Answered);
+    only_the_owner_is_told(&keeper, &b, "Launch: api replied to you.");
     b.works(1, "is the page done?");
 
     // Its links go while a turn runs.
