@@ -7,6 +7,7 @@
 //! The admin's git login is the `git-proxy` plugin's.
 use vendetta_claude_proxy::{
     agy, codex, forward,
+    limits::PlanLimits,
     listen::{
         Handler, Inode, Limits, Listener, REFUSED_FOR, Slots, Spot, listen, listen_existing,
         quiet_error, remove_stale, stop_listener, stop_listener_handover,
@@ -256,6 +257,7 @@ struct Shared {
     upstream: vendetta_socket_proxy::http::Upstream,
     login: Arc<token::Login>,
     policy: Arc<vendetta_claude_proxy::policy::Policy>,
+    limits: Arc<PlanLimits>,
     slots: Arc<Slots>,
     codex_upstream: vendetta_socket_proxy::http::Upstream,
     codex: Arc<codex::login::Login>,
@@ -295,10 +297,11 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64, adopted: &mut Ado
     };
     let mut errors = Vec::new();
     if target.claude {
-        let (upstream, login, policy, stats, draining, id) = (
+        let (upstream, login, policy, limits, stats, draining, id) = (
             shared.upstream.clone(),
             shared.login.clone(),
             shared.policy.clone(),
+            shared.limits.clone(),
             live.stats.clone(),
             shared.draining.clone(),
             target.id.clone(),
@@ -314,6 +317,7 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64, adopted: &mut Ado
                 login: login.clone(),
                 stats: stats.clone(),
                 policy: policy.clone(),
+                limits: limits.clone(),
                 draining: draining.clone(),
                 single,
                 reserve,
@@ -699,6 +703,7 @@ fn said(refresh: Option<token::Refresh>, signed_out: bool) -> Option<&'static st
 fn report(
     targets: &BTreeMap<String, Live>,
     login: &token::Login,
+    limits: &PlanLimits,
     codex: &codex::login::Login,
     agy: &agy::login::Login,
 ) -> Value {
@@ -740,6 +745,8 @@ fn report(
                 token::Synced::Holder => "holder",
                 token::Synced::Follower(_) => "follower",
             },
+            // The plan's limits as its answers last stated them.
+            "limits": limits.all(),
             // The Codex and Antigravity logins (#298, #299), served beside it: never a token.
             "codex": codex,
             "agy": agy,
@@ -762,20 +769,27 @@ fn report(
     })
 }
 
-/// `last_used_ms` per target id, kept across restarts.
-fn last_used_file() -> PathBuf {
+/// What is kept across restarts.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Kept {
+    /// Per target id.
+    last_used_ms: BTreeMap<String, u64>,
+    limits: Vec<vendetta_protocol::relayed::Limit>,
+}
+
+fn kept_file() -> PathBuf {
     vendetta_protocol_rt::state_directory().join("claude-proxy.json")
 }
 
-fn read_last_used() -> BTreeMap<String, u64> {
-    std::fs::read(last_used_file())
+fn read_kept() -> Kept {
+    std::fs::read(kept_file())
         .ok()
-        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
-        .and_then(|value| serde_json::from_value(value["last_used_ms"].clone()).ok())
+        .and_then(|raw| serde_json::from_slice(&raw).ok())
         .unwrap_or_default()
 }
 
-fn write_last_used(targets: &BTreeMap<String, Live>) -> Result<()> {
+fn write_kept(targets: &BTreeMap<String, Live>, limits: &PlanLimits) -> Result<()> {
     let map: BTreeMap<&str, u64> = targets
         .iter()
         .filter_map(|(id, live)| {
@@ -783,9 +797,12 @@ fn write_last_used(targets: &BTreeMap<String, Live>) -> Result<()> {
             (used > 0).then_some((id.as_str(), used))
         })
         .collect();
-    let path = last_used_file();
+    let path = kept_file();
     let temporary = path.with_extension("json.tmp");
-    std::fs::write(&temporary, json!({"last_used_ms": map}).to_string())?;
+    std::fs::write(
+        &temporary,
+        json!({"last_used_ms": map, "limits": limits.all()}).to_string(),
+    )?;
     std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))?;
     std::fs::rename(&temporary, &path)?;
     Ok(())
@@ -938,12 +955,14 @@ fn run() -> Result<()> {
         )?,
         login: agy_login.clone(),
     });
+    let kept = read_kept();
     let shared = Arc::new(Shared {
         upstream,
         login: login.clone(),
         policy: Arc::new(vendetta_claude_proxy::policy::Policy::saved_in(
             vendetta_protocol_rt::state_directory().join("claude-proxy-policy.json"),
         )),
+        limits: Arc::new(PlanLimits::new(kept.limits)),
         codex_upstream,
         codex: codex_login.clone(),
         agy: agy_service,
@@ -959,7 +978,7 @@ fn run() -> Result<()> {
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();
     let mut lost = std::collections::BTreeSet::new();
     let (mut adopted, handed_used) = load_handover();
-    let mut last_used = read_last_used();
+    let mut last_used = kept.last_used_ms;
     for (id, ms) in handed_used {
         last_used
             .entry(id)
@@ -1055,7 +1074,7 @@ fn run() -> Result<()> {
         }
         if report_at.elapsed() >= report_every {
             report_at = Instant::now();
-            let value = report(&targets, &login, &codex_login, &agy_login);
+            let value = report(&targets, &login, &shared.limits, &codex_login, &agy_login);
             let text = value.to_string();
             if text != reported {
                 client.call("proxy_report", value)?;
@@ -1067,7 +1086,7 @@ fn run() -> Result<()> {
                 .collect();
             let key = format!("{used:?}");
             if key != saved {
-                if let Err(error) = write_last_used(&targets) {
+                if let Err(error) = write_kept(&targets, &shared.limits) {
                     eprintln!("vendetta-claude-proxy: keep last use: {error:#}");
                 }
                 saved = key;
@@ -1077,7 +1096,7 @@ fn run() -> Result<()> {
     let standby = terminating_standby();
     drop(heartbeat);
     drop(client);
-    let _ = write_last_used(&targets);
+    let _ = write_kept(&targets, &shared.limits);
     drain_and_handover(std::mem::take(&mut targets), last_used, &shared, standby);
     Ok(())
 }
@@ -1202,6 +1221,7 @@ mod tests {
                 None,
             )),
             policy: Arc::default(),
+            limits: Arc::default(),
             slots: Slots::new(CLAUDE_LIMITS),
             codex_upstream: vendetta_socket_proxy::http::Upstream::parse("http://127.0.0.1:1")
                 .unwrap(),
@@ -1301,6 +1321,7 @@ mod tests {
                 None,
             )),
             policy: Arc::default(),
+            limits: Arc::default(),
             slots: Slots::new(CLAUDE_LIMITS),
             codex_upstream: vendetta_socket_proxy::http::Upstream::parse("http://127.0.0.1:1")
                 .unwrap(),

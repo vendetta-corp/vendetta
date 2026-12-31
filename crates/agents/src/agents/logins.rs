@@ -388,6 +388,11 @@ pub fn read_marker(value: &str) -> Logins {
         .collect()
 }
 
+/// Whether harness `provider` runs on Claude's login and no other.
+pub fn claude_alone(provider: &str) -> bool {
+    uses(provider) == [LoginProvider::Claude]
+}
+
 /// The logins process `pid` of harness `provider` was started with, from its
 /// environment: with no marker, its own; with no pick, the first it uses.
 pub fn of_process(provider: &str, pid: u32) -> Taken {

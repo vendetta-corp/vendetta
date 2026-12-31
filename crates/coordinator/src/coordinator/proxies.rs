@@ -387,15 +387,20 @@ fn targets(coordinator: &Coordinator, plugin: &str) -> Value {
     json!({ "targets": wrapped })
 }
 
-/// A report's part for worker `id`: the source whole, its targets unwrapped.
-fn part(report: &Value, id: &str) -> Value {
+/// A report's part for worker `id`: its targets unwrapped, and the source
+/// whole for the owner's own; one made for a person is not told the login's limits.
+fn part(report: &Value, id: &str, owners: bool) -> Value {
     let targets: Vec<Value> = report["targets"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|target| unwrap_target(id, target))
         .collect();
-    json!({"source": report["source"], "targets": targets})
+    let mut source = report["source"].clone();
+    if !owners && let Some(source) = source.as_object_mut() {
+        source.remove("limits");
+    }
+    json!({"source": source, "targets": targets})
 }
 
 /// A report passed to each worker, kept for those linking later.
@@ -407,13 +412,18 @@ fn report(coordinator: &Coordinator, method: &'static str, params: Value) {
         .unwrap()
         .insert(method, params.clone());
     for (id, _, _) in coordinator.router.all() {
-        tell(coordinator, &id, method, report_part(method, &params, &id));
+        tell(
+            coordinator,
+            &id,
+            method,
+            report_part(coordinator, method, &params, &id),
+        );
     }
 }
 
-fn report_part(method: &str, report: &Value, id: &str) -> Value {
+fn report_part(coordinator: &Coordinator, method: &str, report: &Value, id: &str) -> Value {
     match method {
-        "proxy_report" | "git_report" => part(report, id),
+        "proxy_report" | "git_report" => part(report, id, coordinator.registry.is_owner_worker(id)),
         _ => report.clone(),
     }
 }
@@ -427,7 +437,12 @@ pub fn linked(coordinator: &Coordinator, id: &str) {
     super::approvals::announce(coordinator);
     let reports = coordinator.proxy_targets.reports.lock().unwrap().clone();
     for (method, report) in reports {
-        tell(coordinator, id, method, report_part(method, &report, id));
+        tell(
+            coordinator,
+            id,
+            method,
+            report_part(coordinator, method, &report, id),
+        );
     }
 }
 
@@ -723,18 +738,21 @@ mod tests {
             .file_name()
             .unwrap();
         assert_eq!(key.len(), 12);
-        let report = json!({"source": {"present": true}, "targets": [
+        let limits = json!([{"name": "weekly", "used_percent": 7.0}]);
+        let report = json!({"source": {"present": true, "limits": limits}, "targets": [
             {"id": host["id"], "instance": host["instance"], "requests": 1},
             {"id": theirs["id"], "instance": theirs["instance"], "requests": 2},
             {"id": "worker:ffffffffffffffff/sandbox:lab", "instance": "worker:ffffffffffffffff"},
         ]});
         assert_eq!(
-            part(&report, id),
-            json!({"source": {"present": true}, "targets": [
+            part(&report, id, true),
+            json!({"source": {"present": true, "limits": limits}, "targets": [
                 {"id": "host", "instance": null, "requests": 1},
                 {"id": "instance:ana/sandbox:shop", "instance": "ana", "requests": 2},
             ]})
         );
+        // One made for a person hears that there is a login, not how much of it is used.
+        assert_eq!(part(&report, id, false)["source"], json!({"present": true}));
     }
 
     #[test]

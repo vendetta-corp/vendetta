@@ -4,6 +4,7 @@
 //! credential of its own on the socket; any it sends is dropped.
 
 use crate::{
+    limits::PlanLimits,
     policy::{self, Kept, Policy},
     token::Login,
 };
@@ -170,6 +171,7 @@ pub struct Connection {
     pub login: Arc<Login>,
     pub stats: Arc<Stats>,
     pub policy: Arc<Policy>,
+    pub limits: Arc<PlanLimits>,
     pub draining: Arc<AtomicBool>,
     /// One request a connection: the next comes on one of its own, which its
     /// worker sends to whichever login serves then, the coordinator's or its
@@ -547,6 +549,9 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
         }
         upstream.get_mut().flush()?;
         let (status, reason, response_headers) = read_response_head(&mut upstream)?;
+        context
+            .limits
+            .learn(&response_headers, vendetta_protocol::now_ms_i64());
         // Revoked before it expired: Claude retries here too, where a 401 would stop it.
         if context.reserve && status == 401 {
             reserve_unavailable(reader.get_mut(), context.single)?;
