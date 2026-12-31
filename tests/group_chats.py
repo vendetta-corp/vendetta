@@ -709,7 +709,7 @@ def members_come_and_go(w):
     w.device.does('delete', topic=w.agents['Cy'])
     w.device.wait(lambda: any(one['name'] == 'Cy' and one.get('left') for one in w.chat()['members']), w.why)
     row = w.say(f'@Cy @Ada {SAID}-gone')
-    w.stand(row, Ada='answered')
+    w.hears('Ada', row, 'gone', exactly=False)
     assert len(w.replies('Cy')) == said, w.why()
 
 
@@ -732,14 +732,15 @@ def one_alert_a_reply(w):
             opened.append(json.loads(said['plaintext']))
         return [(one['topic'], int(one['message']), one['body']) for one in opened]
     line = lambda: w.device.lines[w.group]
+    last = max(row['n'] for row, _ in w.told())
 
     def read():
-        # Another reply may come just as the last is read.
+        # The list may hear of the last reply after its row came.
         w.device.send({'type': 'read', 'topic': w.group, 'n': line()['newest_n'], 'log_chat': line()['log_chat']})
-        return not line()['unread']
+        return line()['newest_n'] >= last and not line()['unread']
     w.device.wait(read, lambda: f'Unread still: {line()}')
     row = w.say(f'@Ada {SAID}-alert')
-    w.stand(row, Ada='answered')
+    w.hears('Ada', row, 'alert', exactly=False)
     w.device.wait(lambda: service.requests, lambda: f'No push{w.why()}')
     w.device.wait(lambda: line()['unread'] == 1, lambda: f'Unread: {line()}')
     # A private reply is pushed after it: by then the group's own is not pushed twice.
