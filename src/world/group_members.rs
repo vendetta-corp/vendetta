@@ -4,7 +4,10 @@
 
 use super::{team_relay::Team, worker::Worker, *};
 use anyhow::Result;
-use vendetta_agents::agents::{group_members, handle};
+use vendetta_agents::agents::{
+    group_members, handle,
+    message_log::inbox::{self, State},
+};
 use vendetta_protocol::{
     group_prompt,
     prompt_lines::Own,
@@ -196,6 +199,71 @@ fn a_turn_is_given_once_and_its_reply_goes_to_the_group_alone_over_a_restart() {
     assert_eq!(team.alerted("api"), Vec::<Value>::new());
     // Its own next turn does too.
     own("api", "OWN_REPLY");
+}
+
+/// Nobody could say that it arrived, or the worker ended before anybody did: its prompt and its reply
+/// are in the transcript all the same.
+#[test]
+fn a_turn_that_may_have_arrived_is_over_with_the_reply_that_came_also_after_a_restart() {
+    let mut team = team(&["api"]);
+    let key = team.key["api"].clone();
+    ask(&team.worker, &joins(&key, "g", 1));
+    for (n, restarts, reply) in [(1, false, "FIRST_REPLY"), (2, true, "SECOND_REPLY")] {
+        team.worker.prompt_record(team.agent("api"), "Go on");
+        team.run("api");
+        let of = turn(&key, ("g", 1), n, "How far?");
+        assert_eq!(ask(&team.worker, &of).state, TurnState::Waiting);
+        team.worker.run(|| {
+            let row = || inbox::find(&of.turn).unwrap().unwrap();
+            assert!(row().hands_on().unwrap());
+            assert!(restarts || row().settle(State::MayHaveArrived, None).unwrap());
+        });
+        if restarts {
+            team = team.restarted();
+            team.worker.seen_running(team.agent("api"));
+        }
+        let lost = reads(&team.worker, &of, "nobody can say", |read| {
+            read.state == TurnState::MayHaveArrived
+        });
+        assert!(!lost.closed && lost.replies.is_empty(), "{lost:?}");
+        team.worker.prompt_record(team.agent("api"), &of.text);
+        answers(&team, "api", reply);
+        let over = reads(&team.worker, &of, "it is over", |read| {
+            read.state == TurnState::Over
+        });
+        assert_eq!((texts(&over), over.why), (vec![reply], None));
+        assert!(taken(team.agent("api")).is_empty(), "it is not given again");
+    }
+}
+
+/// Send now ends the turn that runs, and the group's goes after that, in one of its own.
+#[test]
+fn send_now_puts_a_groups_turn_into_no_turn_that_runs() {
+    let team = team(&["api"]);
+    let key = team.key["api"].clone();
+    ask(&team.worker, &joins(&key, "g", 1));
+    team.worker.prompt_record(team.agent("api"), "Go on");
+    team.run("api");
+    let of = turn(&key, ("g", 1), 1, "How far?");
+    ask(&team.worker, &of);
+    let id = team.listed("api")["id"].clone();
+    let ended = team
+        .worker
+        .call("interrupt_agent", json!({"id": id, "held": of.turn}))
+        .unwrap();
+    assert_eq!(ended["interrupt_sent"], true, "{ended}");
+    // Its harness still ends that turn.
+    let waits = ask(&team.worker, &of);
+    assert_eq!(waits.state, TurnState::Waiting, "{waits:?}");
+    assert!(taken(team.agent("api")).is_empty());
+    team.set("api", json!({"state": "idle", "detail": "Interrupted"}));
+    works(&team, "api", &of);
+    answers(&team, "api", "GROUP_REPLY");
+    let over = reads(&team.worker, &of, "it is over", |read| {
+        read.state == TurnState::Over
+    });
+    assert_eq!(texts(&over), ["GROUP_REPLY"]);
+    assert_eq!(taken(team.agent("api")), [&*of.text]);
 }
 
 #[test]
