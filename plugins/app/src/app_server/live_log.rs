@@ -4,7 +4,7 @@
 use super::{Shared, log, unsaved::Unsaved};
 use crate::app::groups::{GroupRow, Uncounted};
 use crate::app::live_log::{KeptChat, RowRead, in_a_line};
-use crate::app::log_is_shared as is_shared;
+use crate::app::{in_group, log_is_shared as is_shared};
 use crate::app_wire as wire;
 use anyhow::{Context, Result};
 use std::{
@@ -357,7 +357,7 @@ fn kept(shared: &Shared, worker: &str, chats: Vec<rpc::LogChat>) -> Vec<(String,
         let state = shared.hub.lock();
         let conversation = chat.conversation?;
         let topic = state.log_topic(worker, &conversation);
-        let by = (chat.said.as_ref()).and_then(|row| Some(state.in_group(&topic, row)?.by));
+        let by = (chat.said.as_ref()).and_then(|row| Some(in_group(row)?.by));
         let said = chat.said.and_then(|row| {
             let message = shared.hub.log_message(&state, &topic, &row)?;
             Some((row.at_ms, in_a_line(message)?))

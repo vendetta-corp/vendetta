@@ -142,3 +142,16 @@ fn a_group_is_in_no_copy_and_compared_with_none() {
     assert!(serde_json::to_string(&gone).unwrap().contains(ID));
     assert_eq!(take(&keeper), 1);
 }
+
+/// By its code an app holds the message that needs the log, and asks again.
+#[test]
+fn a_log_that_stays_busy_says_to_ask_again() {
+    let desk = Desk::new("log-busy");
+    desk.instance.set_time_scale(0.001);
+    let error = desk.instance.run(|| {
+        let log = desk.keeper().log.clone();
+        let _held = log.lock().unwrap();
+        reading::wait(&log).err().unwrap()
+    });
+    assert!(vendetta_protocol_rt::unanswered(&error), "{error}");
+}
