@@ -387,6 +387,44 @@ fn a_groups_turn_is_quiet_until_the_next_message_while_its_agent_is_a_member() {
     assert!(!quiet(later + 1));
 }
 
+/// The apps get a reply seconds after its turn, when its agent may be at another.
+#[test]
+fn a_reply_to_a_group_is_quiet_and_the_owners_is_not_whatever_its_agent_does_by_then() {
+    let chat = Chat::new("turn-reply-quiet");
+    let transcript = chat.desk.folder.path().join("transcript");
+    std::fs::write(&transcript, "1").unwrap();
+    let read = (transcript.clone(), stamp(&transcript).unwrap());
+    ENDS.lock().unwrap().insert(key(), read);
+    let at = |id: &str, text: &str, at_ms| {
+        let mut row = message(id, text);
+        row.content.at_ms = at_ms;
+        row
+    };
+    chat.write(&[
+        at("its", &prompt(TURN), 10),
+        at("own", "words", 20),
+        at("again", &prompt(LATER), 30),
+    ]);
+    let quiet = |at_ms| turns::is_reply_quiet(&conversation(), at_ms);
+    assert_eq!(quiet(15), None);
+    group_members::update(|groups| {
+        groups.join(Membership {
+            group: "g".into(),
+            no: 1,
+            keeper: None,
+            place: Place::Own {},
+            conversation: conversation(),
+            process: "p".into(),
+            stopped: None,
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        [15, 25, 35].map(quiet),
+        [Some(true), Some(false), Some(true)]
+    );
+}
+
 /// A listing may show a turn before the log has read its prompt: the last it has is the group's.
 #[test]
 fn a_turn_whose_prompt_is_not_read_yet_is_no_groups() {

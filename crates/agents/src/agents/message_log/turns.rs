@@ -8,7 +8,10 @@ use super::{
     given::attempt_of,
     inbox::{self, Kept, kept_in, log},
 };
-use crate::agents::group_members::{self, Membership};
+use crate::agents::{
+    group_members::{self, Membership},
+    relay,
+};
 use serde_json::Value;
 use std::{
     collections::HashSet,
@@ -352,6 +355,19 @@ fn groups_prompt(conversation: &str, updated_ms: i64) -> Option<Row> {
 pub fn was_quiet(conversation: &str, updated_ms: i64) -> bool {
     let limit = vendetta_protocol::timer("GROUP_QUIET_READS", QUIET_READS);
     ended_quiet(conversation, updated_ms, limit)
+}
+
+/// Whether the reply that a member of a group gave at `at_ms` is quiet, whatever its agent does by
+/// now; none of an agent that is no member.
+pub fn is_reply_quiet(conversation: &str, at_ms: i64) -> Option<bool> {
+    let groups = group_members::checked().ok()?;
+    let is_its = |member: &Membership| member.conversation == conversation;
+    groups.members.iter().any(is_its).then(|| {
+        let limit = vendetta_protocol::timer("GROUP_LISTING_READS", LISTING_READS);
+        relay::quiet(conversation, chrono::Utc::now().timestamp_millis())
+            && !relay::marked_after(conversation, at_ms)
+            || ended_quiet(conversation, at_ms, limit)
+    })
 }
 
 fn ended_quiet(conversation: &str, updated_ms: i64, limit: Duration) -> bool {
