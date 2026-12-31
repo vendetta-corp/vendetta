@@ -54,4 +54,5 @@ Read `coordinator.md` first. One worker's side: `projects.md`, `teams.md`, `agen
 
 - `coordinator::shared`: teams, mutes, the manual order and pins; `agents::shared`: a joined worker's copy.
 - `coordinator::schedules`; the scheduler's side: `crates/scheduler` (`fires_here`, `Agents::claim`).
+- Groups: `coordinator::groups`; their log is `group-log`, one `groups/ID.json` each, files staged for a message in the media folder of `group-files.json`.
 - Shared settings: `coordinator::settings`, `worker::shared_settings`.
