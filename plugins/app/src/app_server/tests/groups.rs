@@ -692,6 +692,11 @@ fn what_is_written_while_a_group_goes_to_the_coordinator_waits_and_goes_once() {
     desk.away(true);
     let shown = desk.chat("gone", |_| true);
     assert_eq!(shown["group_chat"]["out_of_use"], Value::Null, "{shown}");
+    assert_eq!(shown["group_chat"]["rests"], Value::Null, "{shown}");
+    let why = "It can't go to the coordinator: it needs an update.";
+    desk.change(|kept| kept.groups[0]["rests"] = json!(why));
+    let shown = desk.chat("not why", |chat| chat["group_chat"]["rests"] == why);
+    assert_eq!(shown["group_chat"]["away"], true, "{shown}");
     write(&mut socket, hi(&topic, "a"));
     is_kept(&mut socket, "a");
     assert!(desk.taken().is_empty());

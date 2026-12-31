@@ -2532,9 +2532,9 @@ where the coordinator keeps it: its `conversation` is the conversation key of th
 | `group_cancel_ask {group, row, no}` | Takes back what waits or is held. |
 
 All but `group_list`, `group_delete`, `group_attach`, and `group_send` answer the group as it is now, a `GROUP`: `{id, title, created_ms,
-place?, out_of_use?, members, people?, asks}`. `out_of_use` is `damaged` or `newer` (its file), `log` (the message log can't be
+place?, out_of_use?, rests?, members, people?, asks}`. `out_of_use` is `damaged` or `newer` (its file), `log` (the message log can't be
 read, or lacks what was said), or `handed_over` (the worker left the coordinator just as it handed the group over): it can
-only be deleted. While it is `joining` (on its way to the coordinator) it can only be read. A member is `{no, name, agent, harness, left?, busy?, waits_for?,
+only be deleted. While it is `joining` (on its way to the coordinator) it can only be read; `rests` is why it can't go there, as a sentence. A member is `{no, name, agent, harness, left?, busy?, waits_for?,
 resets_ms?}`; the owner is number 0. A person is `{no, name, person, worker?, left?}`. An ask is `{row, from, member, state, why?, again?}`, one member asked by one message:
 `waiting`, `held` (an agent's or a person's, until the owner lets it be answered), `given`, `answered`, `own_chat` (in its own chat
 alone), `unanswered`, `cancelled`, or `may_have_arrived`; with `again` it can be asked again.
@@ -2622,7 +2622,7 @@ there is `group_failed`, to be made again later.
 
 | Method | Notes |
 |---|---|
-| `group_bring {worker, group, title, created_ms, file?, rows}` | Adds the next rows of the group's chat, each `{n, source, kind, at_ms, text, data?, files?: [{path, media_type}]}` with its number and its files' paths from `group_attach`: `{n}`, the last row the coordinator has. The first call has no `rows` and the group's `file`: a group whose file the coordinator can't read is refused `group_unusable` before anything of it goes, one it keeps already `group_there`, and one deleted there `group_deleted`. |
+| `group_bring {worker, group, title, created_ms, file?, rows}` | Adds the next rows of the group's chat, each `{n, source, kind, at_ms, text, data?, files?: [{path, media_type}]}` with its number and its files' paths from `group_attach`: `{n}`, the last row the coordinator has. The first call has no `rows` and the group's `file`: a group whose file the coordinator can't read is refused `group_unusable` before anything of it goes, one it keeps already `group_there`, and one deleted there `group_deleted`. With neither `rows` nor `file` it only asks that, for a group that can't be read on its worker. |
 | `group_hand_over {worker, group, file}` | Gives the group's file, once all rows are there: from then on the coordinator keeps the group. `{deleted}`, true when it was deleted there: the worker then deletes its own too. |
 
 One that can't go (the coordinator's disk is almost full, its group chats are switched off, it needs an update, the group's

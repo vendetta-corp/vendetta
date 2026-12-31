@@ -10,7 +10,8 @@ pub const GROUP_BRING: &str = "group_bring";
 /// [`GroupHandOver`]'s method.
 pub const GROUP_HAND_OVER: &str = "group_hand_over";
 
-/// The next rows of a group, in order; none to ask how far it got. Answered by [`GroupBrought`].
+/// The next rows of a group, in order; none to ask how far it got, and without its file only whether
+/// the coordinator has it. Answered by [`GroupBrought`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GroupBring {

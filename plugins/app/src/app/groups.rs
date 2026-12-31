@@ -228,6 +228,7 @@ impl State {
                 _ => None,
             },
             away: self.is_away(group),
+            rests: group.rests.clone(),
             out_of_use: group.out_of_use.and_then(|why| {
                 let why = match why {
                     OutOfUse::Damaged => "This group's file is damaged.",

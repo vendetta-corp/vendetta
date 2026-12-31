@@ -99,7 +99,7 @@ If a noted one is missing from the list, it answers `group_failed`, and the coor
 file while a list is on its way to that computer: no list made before a group came ends its memberships after 4.
 
 One that can't go (no room, switched off there, an older build, a file that is damaged or can't be read there, a copy of one it has) rests as it is and is tried every 10 minutes and at each link; the owner is told
-once for each coordinator joined. It holds no other back. One that keeps failing is tried on, and told of after six tries.
+once for each coordinator joined, and its chat says why. One that can't be read here is asked for first: if the coordinator has it, that one is shown and called. It holds no other back. One that keeps failing is tried on, and told of after six tries.
 
 Turns keep their ids, so the inbox gives each once. A computer that leaves before 3 has the group back, and the coordinator drops its rows; after 3, only to read and delete.
 

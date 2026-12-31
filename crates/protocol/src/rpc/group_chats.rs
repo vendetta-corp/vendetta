@@ -75,6 +75,9 @@ pub struct GroupChat {
     /// message log is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub out_of_use: Option<OutOfUse>,
+    /// Why it can't go to the coordinator that its worker joined, as a sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rests: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub members: Vec<GroupMemberIs>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

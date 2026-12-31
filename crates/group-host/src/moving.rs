@@ -147,11 +147,13 @@ impl<J: Joined> Bringer<J> {
 
     fn bring<H: Home>(&self, groups: &Groups<H>, worker: &str, id: &str) -> Result<(), Why> {
         let note = loop {
-            let (title, created_ms, file) = match groups.here(worker, id)? {
-                Here::Kept(title, created_ms, file) => (title, created_ms, file),
-                Here::Noted(note) => break note,
-                Here::Gone => return Ok(()),
-            };
+            let here = groups.here(worker, id);
+            let (title, created_ms, file) =
+                match here.map_err(|why| self.unread(worker, id, why))? {
+                    Here::Kept(title, created_ms, file) => (title, created_ms, file),
+                    Here::Noted(note) => break note,
+                    Here::Gone => return Ok(()),
+                };
             let next = GroupBring {
                 worker: worker.to_owned(),
                 group: id.to_owned(),
@@ -178,13 +180,31 @@ impl<J: Joined> Bringer<J> {
                 worker: worker.to_owned(),
                 group: id.to_owned(),
                 file: serde_json::from_slice(&file)
-                    .map_err(|_| Why::Rests("its file is damaged"))?,
+                    .map_err(|_| self.unread(worker, id, Why::Rests("its file is damaged")))?,
             },
         )?;
         if taken.deleted {
             self.joined.end_members(id).map_err(|_| Why::Failed)?;
         }
         groups.went_over(id)
+    }
+
+    /// Why a group rests that can't be read here: the coordinator may keep the one of its id, and
+    /// calls for that are not this one's.
+    fn unread(&self, worker: &str, id: &str, why: Why) -> Why {
+        if !matches!(why, Why::Rests(_)) {
+            return why;
+        }
+        let asked = GroupBring {
+            worker: worker.to_owned(),
+            group: id.to_owned(),
+            ..GroupBring::default()
+        };
+        match self.asks::<GroupBrought>(GROUP_BRING, &asked) {
+            // What it can't take now, or deleted, is no news of one that can't go anyway.
+            Ok(_) | Err(Why::Rests(_)) => why,
+            Err(unknown) => unknown,
+        }
     }
 
     /// Brings the rows that the coordinator lacks, and gives the last one it has.
@@ -334,6 +354,7 @@ impl<H: Home> Groups<H> {
             if matches!(group.out_of_use, None | Some(OutOfUse::HandedOver)) {
                 group.out_of_use = Some(OutOfUse::Joining);
             }
+            group.rests = slot.rests.clone();
             group
         });
         Ok(shown.collect())
@@ -432,23 +453,29 @@ impl<H: Home> Groups<H> {
         self.done(state);
     }
 
-    /// Tells the owner, once while this worker is joined as `worker`, that a group stays here.
+    /// Shows why a group stays here, and tells the owner once while this worker is joined as
+    /// `worker`.
     fn tell_rests(&self, worker: &str, id: &str, why: &str) {
+        let text = format!("It can't go to the coordinator: {why}. It rests on this computer.");
+        let mut state = self.state();
+        let Some(slot) = state.groups.get_mut(id) else {
+            return;
+        };
+        let title = slot.view(id).title;
+        if slot.rests.as_ref() != Some(&text) {
+            slot.rests = Some(text.clone());
+            state.changed = true;
+        }
+        self.done(state);
         let told = self.told(id);
         if std::fs::read(&told).is_ok_and(|told| told == worker.as_bytes()) {
             return;
         }
-        let title = {
-            let state = self.state();
-            let slot = state.groups.get(id);
-            slot.map(|slot| slot.view(id).title).unwrap_or_default()
-        };
         if let Err(error) = vendetta_safe_fs::write_private(&told, worker.as_bytes()) {
             // Told each time instead, it would never end.
             eprintln!("Group {id} can't go to the coordinator: {why}. Not told: {error}");
             return;
         }
-        let text = format!("It can't go to the coordinator: {why}. It rests on this computer.");
         self.home.alert(Alert {
             group: id.to_owned(),
             title,

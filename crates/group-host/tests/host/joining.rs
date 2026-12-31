@@ -510,6 +510,7 @@ fn what_does_not_go_rests_whole_and_the_owner_is_told_once() {
             plain(pair.worker.rows()),
             std::fs::read(pair.worker.file()).unwrap(),
         );
+        let told = format!("It can't go to the coordinator: {why}. It rests on this computer.");
         if refuses == "no_room" {
             pair.coordinator.opens_log(u64::MAX / 4);
         }
@@ -525,9 +526,11 @@ fn what_does_not_go_rests_whole_and_the_owner_is_told_once() {
                 assert_eq!(rest, Some(Duration::from_secs(600)));
                 assert_eq!(*road.steps.borrow(), [GROUP_BRING], "no file was sent");
             }
+            let shown = pair.worker.groups.on_their_way(WORKER).unwrap();
+            assert_eq!(shown[0].out_of_use, Some(OutOfUse::Joining));
+            assert_eq!(shown[0].rests.as_ref(), Some(&told));
             pair.worker.restarts();
         }
-        let told = format!("It can't go to the coordinator: {why}. It rests on this computer.");
         let alerts = pair.worker.alerts();
         let about = alerts.iter().filter(|alert| alert.contains("coordinator"));
         assert_eq!(about.collect::<Vec<_>>(), [&told]);
@@ -573,6 +576,50 @@ fn a_copy_of_a_group_the_coordinator_has_stays_and_the_owner_is_told_once() {
     let alerts = copy.worker.alerts();
     let about = alerts.iter().filter(|alert| alert.contains("coordinator"));
     assert_eq!(about.collect::<Vec<_>>(), [told]);
+}
+
+#[test]
+fn a_copy_that_cannot_be_read_keeps_no_call_from_the_coordinators_group() {
+    let first = Pair::new();
+    first.links(None);
+    let Pair { worker, .. } = Pair::new();
+    let there = plain(first.coordinator.rows());
+    let mut copy = Pair {
+        worker,
+        coordinator: first.coordinator,
+    };
+    let whole = std::fs::read(copy.worker.file()).unwrap();
+    let on_its_way = |pair: &Pair| pair.worker.groups.on_their_way(WORKER).unwrap().len();
+    for unread in ["damaged", "newer", "rows missing"] {
+        copy.worker.dies();
+        let file = match unread {
+            "damaged" => b"{".to_vec(),
+            "newer" => br#"{"version": 99}"#.to_vec(),
+            _ => whole.clone(),
+        };
+        std::fs::write(copy.worker.file(), &file).unwrap();
+        if unread == "rows missing" {
+            let folder = copy.worker.folder.path();
+            std::fs::rename(folder.join("log"), folder.join("lost")).unwrap();
+        }
+        copy.worker.lives();
+        let pass = |refuses| {
+            let mut road = copy.road(None);
+            road.refuses = refuses;
+            let pass = || Bringer::new(&road).pass(&copy.worker.groups);
+            let rest = copy.worker.instance.run(pass);
+            (rest, road.steps.into_inner())
+        };
+        assert_eq!(on_its_way(&copy), 1, "{unread}: nobody knows yet");
+        let rests = (Some(Duration::from_secs(600)), vec![GROUP_BRING]);
+        assert_eq!(pass(None), rests, "{unread}");
+        assert_eq!(on_its_way(&copy), 0, "{unread}");
+        // One link that fails makes it no news.
+        assert_ne!(pass(Some("group_failed: Not now")).0, rests.0, "{unread}");
+        assert_eq!(on_its_way(&copy), 0, "{unread}");
+        assert_eq!(std::fs::read(copy.worker.file()).unwrap(), file, "{unread}");
+        assert_eq!(plain(copy.coordinator.rows()), there, "{unread}");
+    }
 }
 
 /// The disk can only be read, say.
@@ -630,4 +677,8 @@ fn one_that_is_damaged_keeps_no_other_back() {
             .iter()
             .any(|alert| alert.contains("its file is damaged"))
     );
+    // Asked for, it left nothing there.
+    let log = pair.coordinator.shared.0.lock().unwrap().log.clone();
+    let joining = log.unwrap().lock().unwrap().chat_of("group-joining", other);
+    assert!(joining.unwrap().is_none());
 }

@@ -78,10 +78,15 @@ impl<H: Home> Groups<H> {
         {
             group_from(&asked.worker, &asked.group, file)?;
         }
+        let chat = log.chat_of(JOINING, &asked.group)?;
+        // Only asks whether it is here.
+        if chat.is_none() && asked.file.is_none() && asked.rows.is_empty() {
+            return Ok(GroupBrought { n: 0 });
+        }
         if !log.has_room()? {
             return Err(Error::NoRoom);
         }
-        let chat = match log.chat_of(JOINING, &asked.group)? {
+        let chat = match chat {
             Some(chat) if chat.home == asked.worker => chat.id,
             Some(_) => return Err(Error::Failed),
             None => {

@@ -306,7 +306,10 @@ pub fn view(group: &TopicGroup, now_ms: i64) -> GroupView {
             }
         }
     }
-    let away = || group.away.then(|| crate::chat::held::AWAY_GROUP.to_owned());
+    let away = || {
+        let why = || crate::chat::held::AWAY_GROUP.to_owned();
+        group.away.then(|| group.rests.clone().unwrap_or_else(why))
+    };
     GroupView {
         says: says(group, &asks),
         asks,
