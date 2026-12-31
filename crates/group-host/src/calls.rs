@@ -39,6 +39,7 @@ pub(crate) fn request(group: &str, call: &Call) -> (&'static str, Value) {
             no,
             turn: turn.clone(),
             text: text.0.clone(),
+            files: Vec::new(),
             starts: *starts,
         }),
         What::Read { turn, have } => typed(&wire::GroupRead {
