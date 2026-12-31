@@ -168,8 +168,8 @@ pub(crate) fn start(
     let unit = user_manager();
     let mut process = if unit {
         let mut process = Process::new("systemd-run");
-        // A tmux server first started by the worker lives in its unit;
-        // stopping the worker must never take that server or its agents down.
+        // What the worker started may live in its unit; stopping the worker
+        // must never take that down.
         process.args([
             "--user",
             "--quiet",

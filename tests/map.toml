@@ -2058,6 +2058,13 @@ paths = ["plugins/scopes/**", "crates/protocol/src/wire.rs", "src/control/server
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/worker_stop_panes.py"
+tier = "nightly"
+paths = ["crates/tmux/src/lib.rs", "crates/tmux/src/managed.rs", "crates/instance/src/lib.rs", "scripts/deploy/host.sh", "tests/worker_stop_panes.py"]
+before = ["itest"]
+note = "Needs systemd's user manager; skipped without. tmux gives panes scopes of their own from 3.8 on."
+
+[[test]]
 run = "python3 tests/resources.py"
 tier = "nightly"
 paths = ["plugins/resources/**", "plugins/dashboard/src/resources.rs", "src/control/methods/resources.rs", "src/worker/fleet.rs", "crates/coordinator/src/coordinator/route.rs", "tests/resources.py", "crates/base/src/link/**"]

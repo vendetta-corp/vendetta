@@ -293,6 +293,13 @@ keep() {
     mv "$staging" "$here/before"
 }
 
+# Stops one service and nothing else: tmux makes its panes part of the service its server was started in, and
+# a plain stop would end them with it.
+stop_service() { # NAME
+    if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.$1"
+    else systemctl --user stop --job-mode=ignore-dependencies "$1"; fi
+}
+
 # Copies the message logs with SQLite's own backup. A worker locks its log for as long as it runs, so the
 # services stop first; the install starts them again.
 keep_logs() {
@@ -300,7 +307,7 @@ keep_logs() {
     [[ -n "$(logs)" ]] || return 0
     for name in $ran; do
         case "$name" in web|vendetta-web.service) continue ;; esac  # it holds no log
-        if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.$name"; else systemctl --user stop "$name"; fi
+        stop_service "$name"
     done
     logs | while read -r file; do
         name="$here/before/chats/$(flat "$file")"
@@ -374,13 +381,13 @@ stop_services() {
     # Stop worker services before the coordinator so worker plugins end cleanly first.
     if [[ -n "$others" ]]; then
         for name in $others; do
-            if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.$name"; else systemctl --user stop "$name"; fi || true &
+            stop_service "$name" || true &
         done
         wait
     fi
     if [[ -n "$coord" ]]; then
         for name in $coord; do
-            if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.$name"; else systemctl --user stop "$name"; fi || true &
+            stop_service "$name" || true &
         done
         wait
     fi
