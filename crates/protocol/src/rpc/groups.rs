@@ -2,12 +2,26 @@
 //! member's agent (docs/protocol.md, "Group members"). The keeper is the coordinator this worker is
 //! joined to, or this worker itself when it is joined to none: nobody else makes these calls.
 
-use super::{Request, off, request};
+use super::{
+    Request,
+    control::Done,
+    off,
+    people::{StageAgentFile, StagedAgentFile},
+    request,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The keeper's calls. The coordinator takes them from no worker: over its link they are its own.
-pub const CALLS: [&str; 3] = [GroupMember::METHOD, GroupTurn::METHOD, GroupRead::METHOD];
+pub const CALLS: [&str; 7] = [
+    GroupMember::METHOD,
+    GroupTurn::METHOD,
+    GroupRead::METHOD,
+    GroupStop::METHOD,
+    GroupFile::METHOD,
+    GroupLeave::METHOD,
+    GroupKept::METHOD,
+];
 
 /// Where an agent works, as its worker says it. A group has one place for its life, and its members
 /// all work there: no text crosses a sandbox's edge.
@@ -100,6 +114,9 @@ pub struct GroupTurn {
     pub turn: String,
     /// The group's prompt.
     pub text: String,
+    /// The files its text names, by the paths [`GroupFile`] answered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
     /// Starts the member's agent if it has exited; else the turn waits for it.
     #[serde(default, skip_serializing_if = "off")]
     pub starts: bool,
@@ -122,6 +139,72 @@ pub struct GroupRead {
 }
 
 request!(GroupRead = "group_read" => TurnRead);
+
+/// Takes a turn back that was not given, for good: one that has not arrived is never taken after
+/// this. One that was given is interrupted while it runs, and nothing else ever is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupStop {
+    /// The conversation_key the member had last.
+    pub agent: String,
+    pub group: String,
+    pub no: u32,
+    pub turn: String,
+    /// Leaves one that was given alone.
+    #[serde(default, skip_serializing_if = "off")]
+    pub only_waiting: bool,
+}
+
+request!(GroupStop = "group_stop" => TurnStopped);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TurnStopped {
+    pub state: StopState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StopState {
+    /// It was never given and never will be.
+    Cancelled,
+    /// It was given, and may still run: `group_read` says how it stands.
+    Given,
+}
+
+/// Writes a piece of a file for a turn that is to come, as `stage_agent_file` does for a message.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupFile {
+    /// The conversation_key the member had last.
+    pub agent: String,
+    pub group: String,
+    pub no: u32,
+    pub turn: String,
+    /// The piece; its `id` says nothing here.
+    pub file: StageAgentFile,
+}
+
+request!(GroupFile = "group_file" => StagedAgentFile);
+
+/// Ends a membership and takes back what waits for it. Done also where there is none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupLeave {
+    pub group: String,
+    pub no: u32,
+}
+
+request!(GroupLeave = "group_leave" => Done);
+
+/// Names every group the keeper keeps: memberships of its others end, as with [`GroupLeave`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupKept {
+    /// All of them, as read from its disk: empty only where it surely keeps none.
+    pub groups: Vec<String>,
+}
+
+request!(GroupKept = "group_kept" => Done);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TurnRead {

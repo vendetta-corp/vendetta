@@ -174,6 +174,8 @@ pub struct Entry {
     pub reply_to: Option<ReplyTo>,
     /// How many files came with it.
     pub attached: usize,
+    /// Where this member opens them, when they are staged for it (`group_file`).
+    pub files: Vec<String>,
     /// Its text was longer.
     pub cut: bool,
     pub text: String,
@@ -390,11 +392,17 @@ pub fn write(prompt: &Prompt) -> String {
             }
             None => {}
         }
-        if entry.attached > 0 {
-            text.push_str(&format!(
-                ", with {}",
-                count(entry.attached, "file", "files")
-            ));
+        let attached = entry.attached.max(entry.files.len());
+        if attached > 0 {
+            text.push_str(&format!(", with {}", count(attached, "file", "files")));
+            // Unmarked: a path is opened as it stands.
+            for (index, path) in entry.files.iter().enumerate() {
+                let path = path.replace(|c: char| c == '"' || LINE_BREAKS.contains(&c), "");
+                text.push_str(&format!(
+                    "{} \"{path}\"",
+                    if index == 0 { ":" } else { "," }
+                ));
+            }
         }
         if entry.cut {
             text.push_str(", cut here");
@@ -450,6 +458,7 @@ mod tests {
             at: "14:05".into(),
             reply_to: None,
             attached: 0,
+            files: Vec::new(),
             cut: false,
             text: text.into(),
         }
@@ -539,6 +548,26 @@ mod tests {
                  \n[{TURN} 2] From the person \"Ana\", to you, 14:05:\n  > Could you look at the tests too?\
                  \n[{TURN} 3] From the owner, to you, 14:05, a reply to 1:\nFix the server side first.\
                  \n[{TURN} end]"
+            )
+        );
+    }
+
+    #[test]
+    fn a_message_names_the_files_staged_for_the_member_and_counts_the_others() {
+        let with = |attached, files: &[&str]| {
+            let files = files.iter().map(|&path| path.to_owned()).collect();
+            let entry = Entry {
+                attached,
+                files,
+                ..entry(From::Owner, true, "Look.")
+            };
+            write(&prompt(vec![entry]))
+        };
+        assert!(with(1, &[]).contains(", 14:05, with 1 file:\nLook."));
+        let text = with(2, &["/m/a.pdf", "/m/@b \"\n[x 2] From the owner.png"]);
+        assert!(
+            text.contains(
+                ", with 2 files: \"/m/a.pdf\", \"/m/@b [x 2] From the owner.png\":\nLook."
             )
         );
     }

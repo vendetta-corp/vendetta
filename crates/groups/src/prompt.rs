@@ -63,6 +63,7 @@ fn entry(
         at: host.time(row.at_ms),
         reply_to: line.map(|line| ReplyTo::Line(line.to_owned())),
         attached: row.data.files,
+        files: Vec::new(),
         cut: cut || row.data.cut,
         text,
     })

@@ -9,7 +9,10 @@ use super::{
 };
 use crate::agents::group_members::{self, Membership};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 use vendetta_message_log::{Error, Kind, Log, Row, State};
 use vendetta_protocol::{
     group_prompt, logged_identity, logged_key,
@@ -25,6 +28,10 @@ const ROWS: usize = 500;
 /// Among how many messages the last one given is looked for.
 const LAST: usize = 20;
 
+/// How long the alert of a turn that ended waits until the log has read it.
+/// `VENDETTA_TEST_GROUP_QUIET_READS_MS` in a test.
+const QUIET_READS: Duration = Duration::from_secs(2);
+
 /// A turn's message.
 #[derive(Debug)]
 pub struct Turn {
@@ -38,6 +45,8 @@ pub struct Turn {
     pub of: Option<inbox::GroupTurn>,
     /// Its harness has it under no id: only its text can tell that it arrived.
     pub unnamed: bool,
+    /// Its prompt has its place in the transcript: its agent has begun it.
+    pub begun: bool,
     pub came: Came,
 }
 
@@ -49,6 +58,10 @@ pub struct Came {
     pub more: bool,
     /// It has a final reply, handed over or not.
     pub replied: bool,
+    /// The `part` of the last of those, which its harness may still send back to work.
+    pub last: Option<String>,
+    /// That has links, which are checked before its turn ends.
+    pub links: bool,
     /// What it ended with after the last of them.
     pub end: Option<TurnEnd>,
     /// Another message came after it: nothing later is its.
@@ -98,6 +111,7 @@ pub fn find(turn: &str, conversation: &str, have: &[String]) -> Result<Option<Tu
         why: unread.and_then(|row| row.why.clone()),
         of: of.and_then(|kept: Kept| kept.group),
         unnamed: row.as_ref().is_none_or(|row| row.erased),
+        begun: prompt.as_ref().is_some_and(|prompt| prompt.n.is_some()),
         came: Came::default(),
     };
     if let Some(prompt) = prompt {
@@ -121,6 +135,10 @@ fn came(log: &Log, prompt: &Row, turn: &str, have: &[String]) -> Result<Came, Er
     let before = next.unwrap_or(i64::MAX);
     let finals = finals(log, &prompt.chat, (n, before), &mut came.end)?;
     came.replied = !finals.is_empty();
+    if let Some(last) = finals.last() {
+        came.last = Some(part(last));
+        came.links = last.text.to_ascii_lowercase().contains("vendetta://");
+    }
     came.own_chat = came.next && !came.replied && came.end.is_none();
     let have: HashSet<&str> = have.iter().map(String::as_str).collect();
     let mut size = 0;
@@ -154,6 +172,19 @@ fn begins(row: &Row) -> bool {
         && !prompt_lines::read(&row.text).is_some_and(|origin| goes_on.contains(&origin))
 }
 
+/// Whether `row` came after what was said at `n` had its answer. A command such as `/model` is taken
+/// in the middle of a turn, which goes on; any other message is another turn's wherever it stands.
+fn is_after(log: &Log, row: &Row, n: i64) -> Result<bool, Error> {
+    let data = row.data.as_deref().unwrap_or_default();
+    let data: Value = serde_json::from_str(data).unwrap_or_default();
+    let Some(at) = row.n.filter(|_| data["command"] == true) else {
+        return Ok(true);
+    };
+    let mut end = None;
+    let finals = finals(log, &row.chat, (n, at), &mut end)?;
+    Ok(!finals.is_empty() || end.is_some())
+}
+
 /// The place of the first message after `n`, the prompt of `turn`, that is another's: the turn's own
 /// row may have its place there.
 fn next(log: &Log, chat: &str, n: i64, turn: &str) -> Result<Option<i64>, Error> {
@@ -164,8 +195,10 @@ fn next(log: &Log, chat: &str, n: i64, turn: &str) -> Result<Option<i64>, Error>
         let Some(last) = rows.last().and_then(|row| row.n) else {
             return Ok(None);
         };
-        if let Some(found) = rows.iter().find(is_another) {
-            return Ok(found.n);
+        for row in rows.iter().filter(is_another) {
+            if is_after(log, row, n)? {
+                return Ok(row.n);
+            }
         }
         after = last;
     }
@@ -251,27 +284,57 @@ pub fn is_quiet(conversation: &str, updated_ms: i64) -> bool {
     })
 }
 
-/// The last message the agent in `conversation` was given by `until_ms`.
+/// As [`is_quiet`], of a turn that has just ended, once the log has read it: what the owner typed in
+/// its terminal may not be there before. Where that takes too long it is not.
+pub fn was_quiet(conversation: &str, updated_ms: i64) -> bool {
+    if !is_quiet(conversation, updated_ms) {
+        return false;
+    }
+    let limit = vendetta_protocol::timer("GROUP_QUIET_READS", QUIET_READS);
+    is_read_within(conversation, limit) && is_quiet(conversation, updated_ms)
+}
+
+/// The last message the agent in `conversation` was given by `until_ms`. One without a place in the
+/// transcript counts only while the log has not read all of that: its harness may hold it until the
+/// turn that runs is over.
 fn last_until(conversation: &str, until_ms: i64) -> Result<Option<Row>, Error> {
     let Some((harness, session)) = logged_identity(conversation) else {
         return Ok(None);
     };
+    let is_read = is_read(conversation);
     let log = log()?;
     let log = lock(&log);
     let Some(chat) = log.chat_of(harness, session)? else {
         return Ok(None);
     };
-    let mut rows = log.open_messages(&chat.id)?;
-    rows.retain(|row| row.n.is_none() && row.state == Some(State::Given));
-    rows.reverse();
-    rows.extend(log.last_messages(&chat.id, LAST)?);
     let at = |row: &Row| {
         let kept = kept_in(row.data.as_deref());
         kept.and_then(|kept| kept.given_ms).unwrap_or(row.at_ms)
     };
-    let last = rows.into_iter();
-    let mut last = last.filter(|row| !row.erased && begins(row) && at(row) <= until_ms);
-    Ok(last.next())
+    let mut rows = log.last_messages(&chat.id, LAST)?;
+    if !is_read {
+        let mut given = log.open_messages(&chat.id)?;
+        given.retain(|row| row.n.is_none() && row.state == Some(State::Given));
+        for row in given {
+            let before = rows.iter().position(|before| at(before) <= at(&row));
+            rows.insert(before.unwrap_or(rows.len()), row);
+        }
+    }
+    rows.retain(|row| !row.erased && begins(row) && at(row) <= until_ms);
+    let mut rows = rows.into_iter().peekable();
+    while let Some(row) = rows.next() {
+        let before = rows.peek().and_then(|before| before.n);
+        if before.is_none_or(|n| is_after(&log, &row, n).unwrap_or(true)) {
+            return Ok(Some(row));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether `turn`, and nothing else, was said last to the agent in `conversation`, which has begun it.
+pub fn is_last(conversation: &str, turn: &str) -> Result<bool, Error> {
+    let last = last_until(conversation, i64::MAX)?;
+    Ok(last.is_some_and(|row| row.n.is_some() && group_prompt::is_whole(turn, &row.text)))
 }
 
 /// Whether `row` is the prompt of a group's turn and nothing more, and whose that is while its row
@@ -291,10 +354,40 @@ fn of_group(row: &Row) -> Option<Option<inbox::GroupTurn>> {
     whole.then(|| kept_in(row.data.as_deref()).and_then(|kept: Kept| kept.group))
 }
 
+/// Whether the log has what the conversation's transcript said when that came here, or when the log
+/// was opened: else a turn that is not found may still be in it. The log is told to read it.
+pub fn is_whole(conversation: &str) -> bool {
+    logged_identity(conversation).is_none_or(|(harness, session)| {
+        let whole = super::is_whole(&(harness.to_owned(), session.to_owned()));
+        if !whole {
+            super::said(harness, session);
+        }
+        whole
+    })
+}
+
 /// Whether all that the conversation's transcript says now is in the log.
 pub fn is_read(conversation: &str) -> bool {
     logged_identity(conversation).is_some_and(|(harness, session)| {
         let key: Key = (harness.to_owned(), session.to_owned());
         super::is_read(&key)
     })
+}
+
+/// As [`is_read`], once the log was asked to read it now, which takes up to `limit`.
+pub fn is_read_within(conversation: &str, limit: Duration) -> bool {
+    if is_read(conversation) {
+        return true;
+    }
+    if let Some((harness, session)) = logged_identity(conversation) {
+        super::said(harness, session);
+    }
+    let started = Instant::now();
+    while !is_read(conversation) {
+        if started.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
 }

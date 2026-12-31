@@ -2,7 +2,7 @@
 //! say of it. `world::group_members` runs them on agents.
 
 use super::*;
-use std::sync::Arc;
+use std::{os::unix::fs::PermissionsExt, sync::Arc};
 use vendetta_agents::agents::{
     group_members::Groups,
     owner::Owner,
@@ -78,6 +78,26 @@ impl Desk {
     }
 }
 
+/// Has the history list `runs`, each a session and its process, the newest last.
+fn record(runs: &[(&str, &str)], session_file: &str) {
+    let now = vendetta_protocol::now_ms_i64();
+    let entries: Vec<Value> = (0..)
+        .zip(runs)
+        .map(|(at, (session, start))| {
+            json!({
+                "boot": "before", "server": "", "pane": "", "tmux_session": "p", "pid": 1,
+                "process_start": start, "provider": fixture::ID, "session_id": session,
+                "state": "idle", "detail": "", "tab": "", "cwd": "/", "project": "p",
+                "title": "Listed", "updated_ms": now + at, "session_file": session_file,
+            })
+        })
+        .collect();
+    vendetta_layers_testing::write_journal(
+        &history::directory().join("journal.json"),
+        &json!(entries).to_string(),
+    );
+}
+
 /// Joins this worker to a coordinator that knows it as `id`; none for no coordinator.
 fn enroll(id: Option<&str>) {
     let folder = enrollment::directory();
@@ -97,6 +117,10 @@ fn key(session: &str) -> String {
 }
 
 fn prompt(turn: &str) -> String {
+    with_files(turn, &[])
+}
+
+fn with_files(turn: &str, files: &[&str]) -> String {
     group_prompt::write(&group_prompt::Prompt {
         harness: fixture::ID.into(),
         turn: turn.into(),
@@ -108,6 +132,7 @@ fn prompt(turn: &str) -> String {
             at: "14:05".into(),
             reply_to: None,
             attached: 0,
+            files: files.iter().map(|file| (*file).to_owned()).collect(),
             cut: false,
             text: "words".into(),
         }],
@@ -127,6 +152,19 @@ fn read_of(agent: &str, group: &str, no: u32, turn: &str) -> Value {
     json!({"agent": agent, "group": group, "no": no, "turn": turn})
 }
 
+/// A file of one piece for a turn.
+fn piece_of(agent: &str, group: &str, no: u32, turn: &str) -> Value {
+    let mut params = read_of(agent, group, no, turn);
+    params["file"] = json!({"id": "", "offset": 0, "size": 3, "data": "YWJj", "extension": "txt"});
+    params
+}
+
+fn stop(control: &mut Control, agent: &str, group: &str, no: u32, turn: &str) -> StopState {
+    let stopped = control.call("group_stop", read_of(agent, group, no, turn));
+    let stopped: TurnStopped = serde_json::from_value(stopped.unwrap()).unwrap();
+    stopped.state
+}
+
 fn refusal(control: &mut Control, method: &str, params: Value) -> String {
     let error = control.call(method, params).expect_err("refused");
     format!("{error:#}")
@@ -142,10 +180,14 @@ fn every_call_is_only_for_the_keeper_of_the_group() {
     let _entered = desk.instance.enter();
     desk.begin(&[SESSION]);
     let agent = key(SESSION);
-    let calls = [
+    let calls: [_; CALLS.len()] = [
         join(&agent, "g", 1),
         turn_of(&agent, "g", 1, TURN),
         read_of(&agent, "g", 1, TURN),
+        read_of(&agent, "g", 1, TURN),
+        piece_of(&agent, "g", 1, TURN),
+        json!({"group": "g", "no": 1}),
+        json!({"groups": []}),
     ];
     let calls: Vec<_> = CALLS.into_iter().zip(calls).collect();
     let refused = |who: &str, mut control: Control| {
@@ -177,6 +219,8 @@ fn every_call_is_only_for_the_keeper_of_the_group() {
     for (method, params) in &calls {
         desk.keeper().call(method, params.clone()).unwrap();
     }
+    let joins = join(&agent, "g", 1);
+    desk.keeper().call("group_member", joins).unwrap();
     // Joined, it is the coordinator's, and that knows none of what this worker kept.
     enroll(Some("one"));
     others(&|| desk.coordinator());
@@ -438,6 +482,7 @@ fn a_member_works_in_its_groups_place_alone() {
         place: in_box(7),
         conversation: boxed.clone(),
         process: String::new(),
+        stopped: None,
     };
     group_members::update(|groups| groups.join(member)).unwrap();
     let is_in = |control: &Control| control.member("group_read", &boxed, "s", 1);
@@ -539,6 +584,7 @@ fn stands(came: turns::Came, standing: Option<Standing>, went_on: bool) -> TurnR
         why: None,
         of: None,
         unnamed: false,
+        begun: true,
         came,
     };
     came_of(&mut read, TURN, &found, standing, went_on, SESSION);
@@ -625,4 +671,265 @@ fn another_keepers_name_takes_no_membership_over() {
     );
     assert!(error.contains("kept elsewhere"), "{error}");
     assert_eq!(*group_members::checked().unwrap(), before);
+}
+
+#[test]
+fn a_stopped_turn_is_never_given_whenever_it_comes() {
+    let desk = Desk::new("group-stop");
+    let _entered = desk.instance.enter();
+    desk.begin(&[SESSION, "other"]);
+    let (agent, other) = (key(SESSION), key("other"));
+    let mut keeper = desk.keeper();
+    keeper.call("group_member", join(&agent, "g", 1)).unwrap();
+    keeper.call("group_member", join(&other, "g", 2)).unwrap();
+    // Before it came: on the disk, so that a restart knows it too.
+    assert_eq!(
+        stop(&mut keeper, &agent, "g", 1, TURN),
+        StopState::Cancelled
+    );
+    let row = inbox::find(TURN).unwrap().unwrap();
+    assert_eq!((row.state, &*row.text), (State::Cancelled, ""));
+    let late = read(&mut keeper, "group_turn", turn_of(&agent, "g", 1, TURN));
+    assert_eq!((late.state, late.closed), (TurnState::Cancelled, true));
+    assert!(inbox::unsettled().unwrap().is_empty());
+    // While it waits, and again.
+    let waits = "8c1f09ab52e6d344";
+    read(&mut keeper, "group_turn", turn_of(&agent, "g", 1, waits));
+    let params = read_of(&other, "g", 2, waits);
+    let error = refusal(&mut keeper, "group_stop", params);
+    assert!(error.contains("not the member's"), "{error}");
+    for _ in 0..2 {
+        let stopped = stop(&mut keeper, &agent, "g", 1, waits);
+        assert_eq!(stopped, StopState::Cancelled);
+    }
+    // One that was refused went nowhere either; one that may have gone was given.
+    for (turn, to, is) in [
+        ("9c1f09ab52e6d344", State::Refused, StopState::Cancelled),
+        ("ac1f09ab52e6d344", State::MayHaveArrived, StopState::Given),
+        ("bc1f09ab52e6d344", State::Given, StopState::Given),
+    ] {
+        read(&mut keeper, "group_turn", turn_of(&agent, "g", 1, turn));
+        let row = || inbox::find(turn).unwrap().unwrap();
+        if to != State::Refused {
+            assert!(row().hands_on().unwrap());
+        }
+        if row().state != to {
+            assert!(row().settle(to, None).unwrap());
+        }
+        assert_eq!(stop(&mut keeper, &agent, "g", 1, turn), is, "{to:?}");
+        assert_eq!(row().state, to);
+    }
+}
+
+#[test]
+fn a_turn_goes_with_its_files_or_not_at_all() {
+    let desk = Desk::new("group-files");
+    let _entered = desk.instance.enter();
+    desk.begin(&[SESSION]);
+    let agent = key(SESSION);
+    let mut keeper = desk.keeper();
+    keeper.call("group_member", join(&agent, "g", 1)).unwrap();
+    let staged = keeper.call("group_file", piece_of(&agent, "g", 1, TURN));
+    let path = staged.unwrap()["path"].as_str().unwrap().to_owned();
+    assert_eq!(std::fs::read(&path).unwrap(), b"abc");
+    // A second piece is taken for the same turn alone.
+    let mut half = piece_of(&agent, "g", 1, TURN);
+    half["file"]["size"] = 6.into();
+    let begun = keeper.call("group_file", half.clone()).unwrap();
+    half["file"]["upload"] = begun["upload"].clone();
+    half["file"]["offset"] = 3.into();
+    half["turn"] = "8c1f09ab52e6d344".into();
+    let error = refusal(&mut keeper, "group_file", half);
+    assert!(error.contains("for another file"), "{error}");
+
+    let mut unnamed = turn_of(&agent, "g", 1, TURN);
+    unnamed["files"] = json!([path]);
+    let error = refusal(&mut keeper, "group_turn", unnamed);
+    assert!(error.contains("does not name its files"), "{error}");
+    let mut named = turn_of(&agent, "g", 1, TURN);
+    named["text"] = with_files(TURN, &[&path]).into();
+    named["files"] = json!([path]);
+    let gone = format!("{path}.gone");
+    let mut lacks = named.clone();
+    lacks["text"] = with_files(TURN, &[&gone]).into();
+    lacks["files"] = json!([gone]);
+    let error = refusal(&mut keeper, "group_turn", lacks);
+    assert!(error.contains("stage them again"), "{error}");
+    assert!(inbox::unsettled().unwrap().is_empty());
+    let waits = read(&mut keeper, "group_turn", named.clone());
+    assert_eq!(waits.state, TurnState::Waiting);
+    let row = inbox::find(TURN).unwrap().unwrap();
+    assert_eq!(row.kept.files, std::slice::from_ref(&path));
+    // Asked for again it is the same turn, its file there or not.
+    stop(&mut keeper, &agent, "g", 1, TURN);
+    assert!(!std::path::Path::new(&path).exists());
+    let again = read(&mut keeper, "group_turn", named);
+    assert_eq!(again.state, TurnState::Cancelled);
+}
+
+#[test]
+fn leaving_ends_a_membership_and_what_waits_for_it() {
+    let desk = Desk::new("group-leave");
+    let _entered = desk.instance.enter();
+    desk.begin(&[SESSION, "other"]);
+    let (agent, other) = (key(SESSION), key("other"));
+    let mut keeper = desk.keeper();
+    let state = |turn: &str| inbox::find(turn).unwrap().unwrap().state;
+    let turns = ["8c1f09ab52e6d344", "9c1f09ab52e6d344", "ac1f09ab52e6d344"];
+    let begin = |keeper: &mut Control| {
+        for (at, (agent, group, no)) in [(&agent, "g", 1), (&other, "g", 2), (&agent, "h", 1)]
+            .into_iter()
+            .enumerate()
+        {
+            keeper.call("group_member", join(agent, group, no)).unwrap();
+            let turn = turns[at];
+            read(keeper, "group_turn", turn_of(agent, group, no, turn));
+        }
+    };
+    begin(&mut keeper);
+    let leave = json!({"group": "g", "no": 1});
+    for _ in 0..2 {
+        keeper.call("group_leave", leave.clone()).unwrap();
+    }
+    assert_eq!(state(turns[0]), State::Cancelled);
+    assert_eq!(state(turns[1]), State::Waiting);
+    let of_left = read_of(&agent, "g", 1, turns[0]);
+    let error = refusal(&mut keeper, "group_read", of_left);
+    assert!(error.contains("not in the group"), "{error}");
+    // Another keeper's stays, and is no refusal.
+    enroll(Some("one"));
+    let mut coordinator = desk.coordinator();
+    let others = json!({"group": "g", "no": 2});
+    coordinator.call("group_leave", others).unwrap();
+    coordinator
+        .call("group_kept", json!({"groups": []}))
+        .unwrap();
+    enroll(None);
+    assert_eq!(state(turns[1]), State::Waiting);
+    // A list that is none is no empty one.
+    for none in [json!({}), json!({"groups": null}), json!({"error": "x"})] {
+        refusal(&mut keeper, "group_kept", none);
+    }
+    assert_eq!(group_members::checked().unwrap().members.len(), 2);
+    keeper.call("group_kept", json!({"groups": ["h"]})).unwrap();
+    assert_eq!(state(turns[1]), State::Cancelled);
+    assert_eq!(state(turns[2]), State::Waiting);
+    let left = group_members::checked().unwrap();
+    assert_eq!(left.members.len(), 1);
+    assert_eq!(left.members[0].group, "h");
+}
+
+#[test]
+fn memberships_go_to_another_keeper_and_end_with_it() {
+    let desk = Desk::new("group-keeper-changes");
+    let _entered = desk.instance.enter();
+    desk.begin(&[SESSION]);
+    let agent = key(SESSION);
+    desk.keeper()
+        .call("group_member", join(&agent, "g", 1))
+        .unwrap();
+    read(
+        &mut desk.keeper(),
+        "group_turn",
+        turn_of(&agent, "g", 1, TURN),
+    );
+    let asks = |mut keeper: Control| {
+        let read = keeper.call("group_read", read_of(&agent, "g", 1, TURN));
+        read.map(|read| read["state"] == "waiting")
+            .unwrap_or_default()
+    };
+    enroll(Some("one"));
+    assert!(!asks(desk.coordinator()));
+    for _ in 0..2 {
+        group_members::change_keeper(None, Some("one")).unwrap();
+        assert!(asks(desk.coordinator()));
+    }
+    // Back, and out again.
+    enroll(None);
+    group_members::change_keeper(Some("one"), None).unwrap();
+    assert!(asks(desk.keeper()));
+    group_members::leave_keeper("one").unwrap();
+    assert!(asks(desk.keeper()));
+    group_members::change_keeper(None, Some("one")).unwrap();
+    for _ in 0..2 {
+        group_members::leave_keeper("one").unwrap();
+        assert!(group_members::checked().unwrap().members.is_empty());
+        let row = inbox::find(TURN).unwrap().unwrap();
+        assert_eq!(row.state, State::Cancelled);
+    }
+}
+
+#[test]
+fn a_join_asked_again_after_a_clear_answers_the_conversation_the_member_has_now() {
+    let desk = Desk::new("group-join-clear");
+    let _entered = desk.instance.enter();
+    desk.begin(&[]);
+    record(&[("one", "1")], "");
+    let mut keeper = desk.keeper();
+    let joined = |keeper: &mut Control, session: &str| {
+        let joined = keeper.call("group_member", join(&key(session), "g", 1));
+        let joined: MemberState = serde_json::from_value(joined.unwrap()).unwrap();
+        assert!(joined.ok, "{joined:?}");
+        joined.conversation
+    };
+    assert_eq!(joined(&mut keeper, "one"), key("one"));
+    record(&[("one", "1"), ("two", "1")], "");
+    group_members::update(|groups| {
+        groups.members[0].conversation = key("two");
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(joined(&mut keeper, "one"), key("two"));
+    // It went on elsewhere, and came back as another.
+    record(&[("one", "1"), ("two", "1"), ("three", "2")], "");
+    assert_eq!(joined(&mut keeper, "three"), key("three"));
+    let groups = group_members::checked().unwrap();
+    assert_eq!(groups.members.len(), 1);
+    assert_eq!(groups.members[0].conversation, key("three"));
+}
+
+#[test]
+fn a_turn_is_unknown_only_once_the_whole_transcript_was_read() {
+    let desk = Desk::new("group-whole");
+    let _entered = desk.instance.enter();
+    desk.begin(&[SESSION]);
+    let agent = key(SESSION);
+    let mut keeper = desk.keeper();
+    keeper.call("group_member", join(&agent, "g", 1)).unwrap();
+    // Taken back here before its chat went where it may have been given.
+    let moved = "8c1f09ab52e6d344";
+    read(&mut keeper, "group_turn", turn_of(&agent, "g", 1, moved));
+    let row = inbox::find(moved).unwrap().unwrap();
+    assert!(row.settle(State::Cancelled, Some("moved")).unwrap());
+    let waits = "9c1f09ab52e6d344";
+    read(&mut keeper, "group_turn", turn_of(&agent, "g", 1, waits));
+
+    // It can't be read yet.
+    let transcript = desk.directory.path().join("listed.jsonl");
+    std::fs::write(&transcript, "{}\n").unwrap();
+    std::fs::set_permissions(&transcript, std::fs::Permissions::from_mode(0o000)).unwrap();
+    record(&[(SESSION, "1")], transcript.to_str().unwrap());
+    for (method, turn) in [
+        ("group_turn", TURN),
+        ("group_read", TURN),
+        ("group_stop", TURN),
+        ("group_read", moved),
+    ] {
+        let params = match method {
+            "group_turn" => turn_of(&agent, "g", 1, turn),
+            _ => read_of(&agent, "g", 1, turn),
+        };
+        let error = refusal(&mut keeper, method, params);
+        assert!(error.contains("group_log"), "{method}: {error}");
+    }
+    assert!(inbox::find(TURN).unwrap().is_none(), "nothing was saved");
+    // What waits here is known.
+    let known = read(&mut keeper, "group_read", read_of(&agent, "g", 1, waits));
+    assert_eq!(known.state, TurnState::Waiting);
+    record(&[(SESSION, "1")], "");
+    let gone = read(&mut keeper, "group_read", read_of(&agent, "g", 1, moved));
+    assert_eq!(
+        (gone.state, gone.why),
+        (TurnState::Cancelled, Some(TurnEnd::Moved))
+    );
 }

@@ -259,7 +259,8 @@ fn drop_marks() -> Result<()> {
             store.update(|kept| Ok(kept::forget(kept, left)))?;
         }
     }
-    Ok(())
+    // Its group's keeper has it join again there, and here once it is back.
+    vendetta_agents::agents::group_members::forget(|member| left(&member.conversation))
 }
 
 /// Whether a `home_ready` refusal cannot resolve on its own without the owner acting (giving up
@@ -673,6 +674,7 @@ fn come(
     // What was fetched goes once the chat lives here, which nobody may hold then.
     drop(place);
     history::note_moved(key, &title, (&project, &cwd), &transcript)?;
+    vendetta_agents::agents::message_log::arrived(provider, session);
     reached("noted")?;
     let options = as_there(key, &about)?;
     let request = request(home);

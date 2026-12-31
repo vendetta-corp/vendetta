@@ -4,9 +4,18 @@
 use super::reopen_elsewhere::live;
 use super::*;
 use crate::worker::moves::BREAKS;
-use vendetta_agents::agents::{harness, history, homes, message_log::inbox};
+use vendetta_agents::agents::{
+    group_members, harness, history, homes,
+    message_log::{inbox, turns},
+};
 use vendetta_layers_testing::CARRIED;
-use vendetta_protocol::rpc::homes::{HomeStands, HomeState};
+use vendetta_protocol::{
+    group_prompt,
+    rpc::{
+        groups::Place,
+        homes::{HomeStands, HomeState},
+    },
+};
 
 const SESSION: &str = "one";
 const SAID: &str = "{\"type\":\"message\",\"text\":\"said at a\"}\n";
@@ -941,6 +950,85 @@ fn a_message_handed_on_comes_back_with_its_chat() {
         || over(&desk.b, "meanwhile").then_some(()),
     );
     assert!(!over(&desk.a, "meanwhile"));
+}
+
+/// Turn `n` of the group that the chat is a member of.
+fn group_turn(n: u64) -> (String, String) {
+    let turn = format!("{n:016x}");
+    let text = group_prompt::write(&group_prompt::Prompt {
+        turn: turn.clone(),
+        title: "Launch".into(),
+        ..group_prompt::Prompt::default()
+    });
+    (turn, text)
+}
+
+/// What waited for a member stays behind, taken back, and so does its membership; a turn that the
+/// other computer gave is found in the transcript that came back, whatever the old row says.
+#[test]
+fn a_groups_turn_does_not_go_along_and_is_found_where_it_was_given() {
+    let desk = desk_with(None, &[SESSION], false);
+    let (turn, text) = group_turn(1);
+    let of = || inbox::GroupTurn {
+        group: "g".into(),
+        no: 1,
+    };
+    let is_member = |worker: &Worker| (worker.0).run(|| group_members::is_in("g", 1, &key()));
+    desk.a.0.run(|| {
+        let joins = group_members::Membership {
+            group: "g".into(),
+            no: 1,
+            keeper: None,
+            place: Place::Own {},
+            conversation: key(),
+            process: String::new(),
+            stopped: None,
+        };
+        group_members::update(|groups| groups.join(joins)).unwrap();
+        let chat = (CARRIED.to_owned(), SESSION.to_owned());
+        inbox::accept(&chat, &turn, &text, &inbox::Kept::of_group(of())).unwrap();
+    });
+    assert!(is_member(&desk.a));
+    desk.move_to("b");
+    desk.settled_at_b();
+    wait(
+        || "it is taken back at a".into(),
+        || over(&desk.a, &turn).then_some(()),
+    );
+    assert_eq!(at(&desk.a, &turn).unwrap().why.as_deref(), Some("moved"));
+    wait(
+        || "it is no member at a".into(),
+        || (!is_member(&desk.a)).then_some(()),
+    );
+    assert!(at(&desk.b, &turn).is_none() && !is_member(&desk.b));
+
+    let transcript = carried(&desk.b)
+        .join("work-at-a")
+        .join(format!("{SESSION}.jsonl"));
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let given = json!({"type": "message", "id": "given", "timestamp": now,
+        "message": {"role": "user", "content": [{"type": "text", "text": text}]}});
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&transcript)
+        .unwrap();
+    std::io::Write::write_all(&mut file, format!("{given}\n").as_bytes()).unwrap();
+    desk.move_to("a");
+    wait(
+        || format!("it lives at a again: {:?}", desk.stands()),
+        || Desk::writes(&desk.a).then_some(()),
+    );
+    let found = wait(
+        || "the log has read all that came back".into(),
+        || {
+            (desk.a.0).run(|| {
+                let whole = turns::is_whole(&key());
+                let found = turns::find(&turn, &key(), &[]).unwrap();
+                whole.then_some(found)
+            })
+        },
+    );
+    assert_eq!(found.unwrap().state, inbox::State::Read);
 }
 
 /// The queue of the chat at `worker`: each message, how it stands, and whether it is paused.

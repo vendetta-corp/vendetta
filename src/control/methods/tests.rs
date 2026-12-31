@@ -470,7 +470,7 @@ const ANY_PLUGIN: &str = "
     deliver_notifications dictation_state disable_schedule edit_prompt enable_schedule
     expose_public expose_report expose_sync expose_targets fleet_resources focus_agent
     focus_sandbox_agent focus_window git_login git_report git_targets
-    group_member group_read group_turn harness_call
+    group_file group_kept group_leave group_member group_read group_stop group_turn harness_call
     harness_limits harness_logo harnesses hear_prompt hello hold_alerts host_calls host_list host_options host_reply
     host_take idle_agent_status interrupt_agent jobs kill_agent launch_options lease_fence
     leave_share list_agents list_history list_order list_projects list_releases

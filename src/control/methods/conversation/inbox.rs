@@ -864,27 +864,16 @@ pub(in crate::control::methods) fn accept_group(
     conversation: &str,
     (turn, text): (&str, &str),
     of: inbox::GroupTurn,
+    files: Vec<String>,
     starts: bool,
 ) -> Result<()> {
     let (harness, session) =
         vendetta_protocol::logged_identity(conversation).context("It names no conversation")?;
     let starts = starts && !runs(control, conversation)?;
     let kept = Kept {
-        origin: vendetta_protocol::prompt_lines::Own::Group.origin(),
-        owners: false,
-        command: false,
-        schedule: None,
-        naming: None,
-        to: None,
-        given_ms: None,
-        cancelled: false,
-        after_turn: None,
-        group: Some(of),
-        starts_by: None,
         starts: starts.then(|| starts_after_all(conversation)),
-        about: Vec::new(),
-        files: Vec::new(),
-        recordings: Vec::new(),
+        files,
+        ..Kept::of_group(of)
     };
     queue::begins(conversation);
     let key = (harness.to_owned(), session.to_owned());
@@ -2219,7 +2208,10 @@ fn over(starts: Starts, now: i64) -> Starts {
 
 /// Takes back a message of the inbox; none for a prompt that is none, which is not taken any more
 /// should it still come.
-pub(super) fn cancel(control: &Control, prompt: &str) -> Result<Option<Cancelled>> {
+pub(in crate::control::methods) fn cancel(
+    control: &Control,
+    prompt: &str,
+) -> Result<Option<Cancelled>> {
     use inbox::State;
     let answer = |reason: Option<&str>| {
         Ok(Some(Cancelled {
@@ -3150,6 +3142,7 @@ pub(super) mod tests {
             place: vendetta_protocol::rpc::groups::Place::Own {},
             conversation: conversation.into(),
             process: String::new(),
+            stopped: None,
         };
         update(|groups| {
             groups.members.retain(|member| member.no != no);

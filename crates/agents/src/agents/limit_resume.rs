@@ -125,6 +125,9 @@ pub fn start(
                 let agents = listing["agents"].as_array().cloned().unwrap_or_default();
                 let now_ms = chrono::Utc::now().timestamp_millis();
                 for id in waiting.due(&agents, now_ms, grace_ms) {
+                    if was_stopped(&agents, &id) {
+                        continue;
+                    }
                     match control.send_as_worker(&id, LIMIT_RESET, Own::UsageLimit) {
                         Ok(sent) if sent["submitted"] == true => {}
                         Ok(sent) => eprintln!(
@@ -137,6 +140,21 @@ pub fn start(
             }
         })
         .map(drop)
+}
+
+/// Whether the last that the agent `id` was told is a group's turn which its keeper stopped.
+pub(super) fn was_stopped(agents: &[Value], id: &str) -> bool {
+    let agent = agents.iter().find(|agent| agent["id"] == id);
+    let key = agent.and_then(|agent| agent["conversation_key"].as_str());
+    let (Some(key), Ok(groups)) = (key, super::group_members::checked()) else {
+        return false;
+    };
+    let its = |member: &&super::group_members::Membership| member.conversation == key;
+    let mut stopped = { groups.members.iter().filter(its) }.filter_map(|member| {
+        let turn = member.stopped.as_deref()?;
+        Some(super::message_log::turns::is_last(key, turn).unwrap_or(true))
+    });
+    stopped.any(|is_last| is_last)
 }
 
 #[cfg(test)]

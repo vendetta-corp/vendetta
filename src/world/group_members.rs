@@ -6,7 +6,10 @@ use super::{team_relay::Team, worker::Worker, *};
 use anyhow::Result;
 use vendetta_agents::agents::{
     group_members, handle,
-    message_log::inbox::{self, State},
+    message_log::{
+        self,
+        inbox::{self, State},
+    },
 };
 use vendetta_protocol::{
     group_prompt,
@@ -24,8 +27,20 @@ fn try_ask<R: Request>(worker: &Worker, request: &R) -> Result<R::Reply> {
     })
 }
 
+/// [`try_ask`], again while the log reads the chat first, as the keeper does.
 fn ask<R: Request>(worker: &Worker, request: &R) -> R::Reply {
-    try_ask(worker, request).unwrap_or_else(|error| panic!("{}: {error:#}", R::METHOD))
+    let started = std::time::Instant::now();
+    loop {
+        match try_ask(worker, request) {
+            Ok(reply) => return reply,
+            Err(error) => {
+                let reads = format!("{error:#}").contains("group_log: ");
+                let waits = reads && started.elapsed() < std::time::Duration::from_secs(15);
+                assert!(waits, "{}: {error:#}", R::METHOD);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 fn joins(agent: &str, group: &str, no: u32) -> GroupMember {
@@ -50,6 +65,7 @@ fn turn(agent: &str, (group, no): (&str, u32), n: u64, text: &str) -> GroupTurn 
             at: "14:05".into(),
             reply_to: None,
             attached: 0,
+            files: Vec::new(),
             cut: false,
             text: text.into(),
         }],
@@ -61,6 +77,7 @@ fn turn(agent: &str, (group, no): (&str, u32), n: u64, text: &str) -> GroupTurn 
         no,
         turn,
         text,
+        files: Vec::new(),
         starts: false,
     }
 }
@@ -97,16 +114,34 @@ fn reads(
     last
 }
 
+/// Takes `of` back.
+fn stops(worker: &Worker, of: &GroupTurn, only_waiting: bool) -> StopState {
+    let stop = GroupStop {
+        agent: of.agent.clone(),
+        group: of.group.clone(),
+        no: of.no,
+        turn: of.turn.clone(),
+        only_waiting,
+    };
+    ask(worker, &stop).state
+}
+
 /// Each of `names` at rest on one worker.
 fn team(names: &[&str]) -> Team {
+    team_with("", names)
+}
+
+fn team_with(toml: &str, names: &[&str]) -> Team {
     Team::placed_with(
-        "",
+        toml,
         names,
         |worker, _| (worker.dir.join("work"), None),
         &[
             ("VENDETTA_TEST_INBOX_AGAIN_MS", "100"),
             ("VENDETTA_TEST_INBOX_RARELY_MS", "100"),
             ("VENDETTA_TEST_GROUP_SETTLE_MS", "500"),
+            ("VENDETTA_TEST_LIMIT_RESUME_CHECK_MS", "1000"),
+            ("VENDETTA_TEST_LIMIT_RESUME_GRACE_MS", "20"),
         ],
     )
 }
@@ -133,6 +168,35 @@ fn works(team: &Team, name: &str, of: &GroupTurn) {
 fn answers(team: &Team, name: &str, text: &str) {
     team.worker.answer_record(team.agent(name), text);
     team.set(name, json!({"state": "idle", "detail": "Done"}));
+}
+
+/// The owner types a private prompt into `name`, which works on it.
+fn works_for_the_owner(team: &Team, name: &str) {
+    team.worker.prompt_record(team.agent(name), "Go on");
+    team.run(name);
+}
+
+/// `/clear` in `name`: the conversation its member is in from then on.
+fn clears(team: &mut Team, name: &str, (group, no): (&str, u32)) -> String {
+    let before = team.key[name].clone();
+    team.agents.get_mut(name).unwrap().session = "after-clear".into();
+    let folder = team
+        .worker
+        .agents_dir()
+        .join("fixture-home/sessions/fixture");
+    let header =
+        json!({"type": "session", "id": "after-clear", "cwd": team.worker.dir.join("work")});
+    std::fs::write(folder.join("9_after-clear.jsonl"), format!("{header}\n")).unwrap();
+    team.set(name, json!({"session_id": "after-clear", "state": "idle"}));
+    let mut now = String::new();
+    wait("the membership follows", || {
+        team.worker.call("list_agents", json!({})).unwrap();
+        let groups = team.worker.run(group_members::checked).unwrap();
+        (groups.get(group, no).unwrap().conversation).clone_into(&mut now);
+        now != before
+    });
+    assert!(now.contains("after-clear"), "{now}");
+    now
 }
 
 fn texts(read: &TurnRead) -> Vec<&str> {
@@ -226,6 +290,10 @@ fn a_turn_that_may_have_arrived_is_over_with_the_reply_that_came_also_after_a_re
             read.state == TurnState::MayHaveArrived
         });
         assert!(!lost.closed && lost.replies.is_empty(), "{lost:?}");
+        assert_eq!(stops(&team.worker, &of, false), StopState::Given);
+        let groups = team.worker.run(group_members::checked).unwrap();
+        let stopped = groups.get("g", 1).unwrap().stopped.as_ref();
+        assert_eq!(stopped, Some(&of.turn));
         team.worker.prompt_record(team.agent("api"), &of.text);
         answers(&team, "api", reply);
         let over = reads(&team.worker, &of, "it is over", |read| {
@@ -363,23 +431,7 @@ fn a_member_goes_on_with_its_process_and_a_turn_says_that_its_agent_left() {
 
     // `/clear` in the other, at rest: a turn for the old conversation is not taken, and says which
     // it has now.
-    team.agents.get_mut("api").unwrap().session = "after-clear".into();
-    let folder = team
-        .worker
-        .agents_dir()
-        .join("fixture-home/sessions/fixture");
-    let header =
-        json!({"type": "session", "id": "after-clear", "cwd": team.worker.dir.join("work")});
-    std::fs::write(folder.join("9_after-clear.jsonl"), format!("{header}\n")).unwrap();
-    team.set("api", json!({"session_id": "after-clear", "state": "idle"}));
-    let mut now = String::new();
-    wait("the membership follows", || {
-        team.worker.call("list_agents", json!({})).unwrap();
-        let groups = team.worker.run(group_members::checked).unwrap();
-        (groups.get("g", 1).unwrap().conversation).clone_into(&mut now);
-        now != key
-    });
-    assert!(now.contains("after-clear"), "{now}");
+    let now = clears(&mut team, "api", ("g", 1));
     let before = turn(&key, ("g", 1), 3, "How far?");
     let unknown = ask(&team.worker, &before);
     assert_eq!(unknown.state, TurnState::Unknown, "{unknown:?}");
@@ -395,6 +447,296 @@ fn a_member_goes_on_with_its_process_and_a_turn_says_that_its_agent_left() {
     assert_eq!(taken(team.agent("api")), [&*asked.text]);
 }
 
+/// A stop ends the turn it names, waiting, running or not here yet, and never what the owner asked.
+#[test]
+fn a_stop_ends_its_own_turn_for_good_and_no_other() {
+    let team = team(&["api"]);
+    let key = team.key["api"].clone();
+    ask(&team.worker, &joins(&key, "g", 1));
+    works_for_the_owner(&team, "api");
+    let waits = turn(&key, ("g", 1), 1, "How far?");
+    assert_eq!(ask(&team.worker, &waits).state, TurnState::Waiting);
+    assert_eq!(stops(&team.worker, &waits, false), StopState::Cancelled);
+    // Its stop overtakes it.
+    let late = turn(&key, ("g", 1), 2, "And now?");
+    assert_eq!(stops(&team.worker, &late, true), StopState::Cancelled);
+
+    let team = team.restarted();
+    team.worker.seen_running(team.agent("api"));
+    for of in [&waits, &late] {
+        assert_eq!(ask(&team.worker, of).state, TurnState::Cancelled);
+    }
+    assert_eq!(team.agent("api").interrupts(), 0);
+    assert_eq!(team.state("api"), "running");
+    answers(&team, "api", "OWN_REPLY");
+
+    let runs = turn(&key, ("g", 1), 3, "Go");
+    ask(&team.worker, &runs);
+    works(&team, "api", &runs);
+    assert_eq!(taken(team.agent("api")), [&*runs.text]);
+    assert_eq!(stops(&team.worker, &runs, true), StopState::Given);
+    assert_eq!(team.agent("api").interrupts(), 0);
+    assert_eq!(stops(&team.worker, &runs, false), StopState::Given);
+    assert_eq!(team.agent("api").interrupts(), 1);
+    team.set("api", json!({"state": "idle", "detail": "Interrupted"}));
+    reads(&team.worker, &runs, "it is over", |read| {
+        read.state == TurnState::Over
+    });
+    assert_eq!(stops(&team.worker, &runs, false), StopState::Given);
+    let over = read(&team.worker, &runs);
+    assert_eq!(over.state, TurnState::Over, "it stays over");
+
+    works_for_the_owner(&team, "api");
+    assert_eq!(stops(&team.worker, &runs, false), StopState::Given);
+    assert_eq!(team.agent("api").interrupts(), 1, "the owner's goes on");
+    answers(&team, "api", "OWN_REPLY");
+
+    let last = turn(&key, ("g", 1), 4, "Go on");
+    ask(&team.worker, &last);
+    works(&team, "api", &last);
+    // The log has not read yet what the owner typed.
+    team.worker.prompt_record(team.agent("api"), "Go on");
+    assert_eq!(stops(&team.worker, &last, false), StopState::Given);
+    assert_eq!(team.agent("api").interrupts(), 1, "the owner's goes on");
+}
+
+/// A stop of a turn that its harness took and has not begun: what runs is the owner's.
+#[test]
+fn a_stop_takes_back_a_turn_that_has_not_begun_and_ends_nothing_else() {
+    // SAFETY: before this test's process has any other thread.
+    unsafe { std::env::set_var(vendetta_layers_testing::fixture::SAVES_MESSAGES, "1") };
+    let team = team(&["api"]);
+    let key = team.key["api"].clone();
+    let api = team.agent("api");
+    ask(&team.worker, &joins(&key, "g", 1));
+    // Typed just before the turn came, as its agent still read idle.
+    team.worker.prompt_record(api, "Go on");
+    let held = turn(&key, ("g", 1), 1, "How far?");
+    ask(&team.worker, &held);
+    wait("the turn is handed over", || {
+        taken(api).contains(&held.text)
+    });
+    team.run("api");
+    reads(&team.worker, &held, "it is given", |read| {
+        read.state == TurnState::Given
+    });
+    let stop = GroupStop {
+        agent: key.clone(),
+        group: "g".into(),
+        no: 1,
+        turn: held.turn.clone(),
+        only_waiting: false,
+    };
+    // Its harness does not give it back: the keeper asks again.
+    let error = format!("{:#}", try_ask(&team.worker, &stop).unwrap_err());
+    assert!(error.contains("not begun yet"), "{error}");
+    assert_eq!(api.interrupts(), 0, "the owner's goes on");
+    std::fs::write(api.dir.join("holds"), "").unwrap();
+    assert_eq!(stops(&team.worker, &held, false), StopState::Cancelled);
+    assert!(api.dir.join(format!("withdrawn-{}", api.pid)).exists());
+    assert_eq!(api.interrupts(), 0, "the owner's goes on");
+    answers(&team, "api", "OWN_REPLY");
+    assert_eq!(ask(&team.worker, &held).state, TurnState::Cancelled);
+}
+
+#[test]
+fn a_turn_goes_with_its_files_or_not_at_all() {
+    let team = team(&["api"]);
+    let key = team.key["api"].clone();
+    ask(&team.worker, &joins(&key, "g", 1));
+    let with_a_file = |n: u64| {
+        let mut of = turn(&key, ("g", 1), n, "");
+        let piece = json!({"id": "", "offset": 0, "size": 3, "data": "YWJj", "extension": "txt"});
+        let file = GroupFile {
+            agent: key.clone(),
+            group: "g".into(),
+            no: 1,
+            turn: of.turn.clone(),
+            file: serde_json::from_value(piece).unwrap(),
+        };
+        let path = ask(&team.worker, &file).path.unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "abc");
+        let named = path.to_str().unwrap().to_owned();
+        of.text = turn(&key, ("g", 1), n, &format!("See {named}")).text;
+        of.files = vec![named];
+        (of, path)
+    };
+    works_for_the_owner(&team, "api");
+    let [(lost, gone), (whole, _)] = [1, 2].map(with_a_file);
+    for of in [&lost, &whole] {
+        assert_eq!(ask(&team.worker, of).state, TurnState::Waiting);
+    }
+    std::fs::remove_file(gone).unwrap();
+    answers(&team, "api", "OWN_REPLY");
+    works(&team, "api", &whole);
+    assert_eq!(read(&team.worker, &lost).state, TurnState::Refused);
+    assert_eq!(stops(&team.worker, &lost, false), StopState::Cancelled);
+    assert_eq!(taken(team.agent("api")), [&*whole.text]);
+}
+
+/// What waited for the old conversation goes into no other, and what ran in it is over.
+#[test]
+fn a_clear_ends_the_turn_that_runs_and_leaves_the_one_that_waits_to_its_keeper() {
+    let mut team = team(&["api"]);
+    let key = team.key["api"].clone();
+    for group in ["g", "h"] {
+        ask(&team.worker, &joins(&key, group, 1));
+    }
+    let runs = turn(&key, ("g", 1), 1, "How far?");
+    ask(&team.worker, &runs);
+    works(&team, "api", &runs);
+    let waits = turn(&key, ("h", 1), 2, "And the docs?");
+    ask(&team.worker, &waits);
+    let now = clears(&mut team, "api", ("h", 1));
+
+    let over = reads(&team.worker, &runs, "it is over", |read| {
+        read.state == TurnState::Over
+    });
+    assert_eq!((over.why, over.closed), (Some(TurnEnd::Cleared), true));
+    let stands = read(&team.worker, &waits);
+    assert_eq!(
+        (stands.state, stands.waits_for, &stands.conversation),
+        (TurnState::Waiting, Some(TurnWait::Cleared), &now)
+    );
+    assert_eq!(stops(&team.worker, &waits, true), StopState::Cancelled);
+    let anew = turn(&now, ("h", 1), 3, "And the docs?");
+    ask(&team.worker, &anew);
+    works(&team, "api", &anew);
+    assert_eq!(taken(team.agent("api")), [&*runs.text, &*anew.text]);
+}
+
+#[test]
+fn a_stopped_turn_is_not_gone_on_with_after_the_limit() {
+    let team = team_with("[harnesses]\nresume_after_limit = true\n", &["api", "web"]);
+    let turns = [("api", 1), ("web", 2)].map(|(name, no)| {
+        let key = &team.key[name];
+        ask(&team.worker, &joins(key, "g", no));
+        let of = turn(key, ("g", no), no.into(), "Go");
+        ask(&team.worker, &of);
+        works(&team, name, &of);
+        of
+    });
+    let resets_ms = chrono::Utc::now().timestamp_millis() + 3_000;
+    // The stopped one's ends more than a check before: once the other goes on, it would have too.
+    for (name, at) in [("api", resets_ms), ("web", resets_ms + 2_500)] {
+        team.set(name, json!({"state": "limited", "limit_resets_ms": at}));
+    }
+    for of in &turns {
+        reads(&team.worker, of, "it waits for the limit", |read| {
+            read.waits_for == Some(TurnWait::Limit)
+        });
+    }
+    assert_eq!(stops(&team.worker, &turns[0], false), StopState::Given);
+    assert!(
+        chrono::Utc::now().timestamp_millis() < resets_ms,
+        "stopped within the limit"
+    );
+    let goes_on = vendetta_protocol::prompt_lines::LIMIT_RESET;
+    wait("the other goes on", || team.typed("web").contains(goes_on));
+    assert!(!team.typed("api").contains(goes_on));
+    let over = reads(&team.worker, &turns[0], "it is over", |read| {
+        read.state == TurnState::Over
+    });
+    assert!(over.replies.is_empty(), "{over:?}");
+}
+
+/// What waits is taken back, what runs answers in the agent's own chat, and one added again is
+/// another member.
+#[test]
+fn a_member_that_left_takes_no_turn_and_its_replies_are_its_owners() {
+    let team = team(&["api"]);
+    let key = team.key["api"].clone();
+    for group in ["g", "h"] {
+        ask(&team.worker, &joins(&key, group, 1));
+    }
+    works_for_the_owner(&team, "api");
+    let waiting = [("g", 1), ("h", 2)].map(|(group, n)| {
+        let of = turn(&key, (group, 1), n, "How far?");
+        assert_eq!(ask(&team.worker, &of).state, TurnState::Waiting);
+        of
+    });
+    // Its keeper keeps no `h`; and it is taken out of `g`, asked for twice.
+    let groups = vec!["g".to_owned()];
+    ask(&team.worker, &GroupKept { groups });
+    let left = |no| GroupLeave {
+        group: "g".into(),
+        no,
+    };
+    assert_eq!(read(&team.worker, &waiting[0]).state, TurnState::Waiting);
+    for _ in 0..2 {
+        ask(&team.worker, &left(1));
+    }
+    for of in &waiting {
+        let row = team.worker.run(|| inbox::find(&of.turn)).unwrap().unwrap();
+        assert_eq!(row.state, State::Cancelled);
+        let refused = try_ask(&team.worker, of).unwrap_err();
+        assert!(format!("{refused:#}").contains("not in the group"));
+    }
+    answers(&team, "api", "FIRST_REPLY");
+
+    ask(&team.worker, &joins(&key, "g", 2));
+    let runs = turn(&key, ("g", 2), 3, "Go");
+    ask(&team.worker, &runs);
+    works(&team, "api", &runs);
+    assert_eq!(taken(team.agent("api")), [&*runs.text]);
+    ask(&team.worker, &left(2));
+    answers(&team, "api", "LATER_REPLY");
+    wait("its reply alerts", || {
+        json!(team.alerted("api"))
+            .to_string()
+            .contains("LATER_REPLY")
+    });
+}
+
+/// The rows went with the file: the transcript alone says that it was given.
+#[test]
+fn a_turn_is_not_given_again_once_the_log_is_built_anew() {
+    let mut team = team(&["api"]);
+    let key = team.key["api"].clone();
+    ask(&team.worker, &joins(&key, "g", 1));
+    let of = turn(&key, ("g", 1), 1, "How far?");
+    ask(&team.worker, &of);
+    works(&team, "api", &of);
+    answers(&team, "api", "GROUP_REPLY");
+    reads(&team.worker, &of, "it is over", |read| {
+        read.state == TurnState::Over
+    });
+    let log = team.worker.state().join("log");
+    assert!(log.is_dir());
+    let next = team.worker.leave(&[]).unwrap();
+    std::fs::remove_dir_all(log).unwrap();
+    team.worker.come_back(next).unwrap();
+    let again = ask(&team.worker, &of);
+    assert_ne!(again.state, TurnState::Waiting, "{again:?}");
+    let over = reads(&team.worker, &of, "it is over", |read| {
+        read.state == TurnState::Over
+    });
+    assert_eq!(texts(&over), ["GROUP_REPLY"]);
+    assert_eq!(taken(team.agent("api")), [&*of.text]);
+}
+
+/// Its harness may still send the last one back.
+#[test]
+fn a_reply_is_handed_over_once_its_agent_rests() {
+    let team = team(&["api"]);
+    let key = team.key["api"].clone();
+    ask(&team.worker, &joins(&key, "g", 1));
+    let of = turn(&key, ("g", 1), 1, "How far?");
+    ask(&team.worker, &of);
+    works(&team, "api", &of);
+    team.worker.answer_record(team.agent("api"), "GROUP_REPLY");
+    wait("the log has it", || {
+        team.worker.run(|| message_log::turns::is_read(&key))
+    });
+    let runs = read(&team.worker, &of);
+    assert_eq!((runs.state, texts(&runs)), (TurnState::Running, vec![]));
+    team.set("api", json!({"state": "idle", "detail": "Done"}));
+    let over = reads(&team.worker, &of, "it is over", |read| {
+        read.state == TurnState::Over
+    });
+    assert_eq!(texts(&over), ["GROUP_REPLY"]);
+}
+
 #[test]
 fn neither_an_agent_nor_the_owner_nor_a_plugin_calls_as_the_keeper() {
     let team = team(&["api"]);
@@ -403,10 +745,17 @@ fn neither_an_agent_nor_the_owner_nor_a_plugin_calls_as_the_keeper() {
     let plugin = team.worker.scripted_plugin();
     team.worker.configure(&plugin).unwrap();
     let asked = turn(&key, ("g", 1), 1, "Go");
-    let calls = [
+    let of = json!({"agent": key, "group": "g", "no": 1, "turn": asked.turn});
+    let mut file = of.clone();
+    file["file"] = json!({"id": "", "offset": 0, "size": 3, "data": "YWJj", "extension": "txt"});
+    let calls: [_; CALLS.len()] = [
         serde_json::to_value(joins(&key, "mine", 1)).unwrap(),
         serde_json::to_value(&asked).unwrap(),
-        json!({"agent": key, "group": "g", "no": 1, "turn": asked.turn}),
+        of.clone(),
+        of,
+        file,
+        json!({"group": "g", "no": 1}),
+        json!({"groups": []}),
     ];
     let before = team.worker.run(group_members::checked).unwrap();
     for (method, params) in CALLS.into_iter().zip(calls) {

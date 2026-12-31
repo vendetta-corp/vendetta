@@ -244,6 +244,29 @@ pub struct Kept {
     pub group: Option<GroupTurn>,
 }
 
+impl Kept {
+    /// Of a turn of a group.
+    pub fn of_group(of: GroupTurn) -> Self {
+        Self {
+            origin: vendetta_protocol::prompt_lines::Own::Group.origin(),
+            owners: false,
+            command: false,
+            schedule: None,
+            naming: None,
+            to: None,
+            given_ms: None,
+            starts_by: None,
+            starts: None,
+            cancelled: false,
+            about: Vec::new(),
+            files: Vec::new(),
+            recordings: Vec::new(),
+            after_turn: None,
+            group: Some(of),
+        }
+    }
+}
+
 /// Whose turn a message is: member `no` of `group` (`crate::agents::group_members`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct GroupTurn {
@@ -380,6 +403,28 @@ fn accept_as(
     };
     attached::follow(State::Waiting, &kept.files);
     read(&log, row)?.ok_or(Error::NoRow)
+}
+
+/// Has the turn `request` of a group never be taken, over a restart too. False when it came before.
+pub fn refuse_for_good(key: &super::Key, request: &str, of: GroupTurn) -> Result<bool, Error> {
+    let log = log()?;
+    let mut log = lock(&log);
+    if log.sent(request)?.is_some() {
+        return Ok(false);
+    }
+    let at_ms = chrono::Utc::now().timestamp_millis();
+    let chat = chat_in(&mut log, key, at_ms)?;
+    let kept = Kept::of_group(of);
+    let mut content = super::part::prompt(at_ms, String::new(), Some(kept.origin.clone()));
+    let data = data_with(content.data.as_deref(), KEPT, json!(kept));
+    content.data = Some(data_with(Some(&data), UNSHOWN, true.into()));
+    let message = Sent {
+        request: request.to_owned(),
+        why: None,
+        content,
+    };
+    log.refuse(&chat, &message)?;
+    Ok(true)
 }
 
 /// The message taken under `request`, for as long as its row exists.

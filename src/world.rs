@@ -208,6 +208,12 @@ impl Agent {
             .collect()
     }
 
+    /// How many times its bridge was told to end a turn.
+    pub(crate) fn interrupts(&self) -> usize {
+        std::fs::read_to_string(self.dir.join(format!("interrupts-{}.log", self.pid)))
+            .map_or(0, |text| text.lines().count())
+    }
+
     /// The photos its bridge took, each `{mime_type, data}`, in order.
     pub(crate) fn photos(&self) -> Vec<Value> {
         std::fs::read_to_string(self.dir.join(format!("images-{}.log", self.pid)))
@@ -1139,6 +1145,9 @@ pub(crate) fn agent_main() {
         match request["op"].as_str() {
             Some("inspect") => {
                 response["can_submit"] = json!(true);
+                let saves = std::env::var_os(vendetta_layers_testing::fixture::SAVES_MESSAGES);
+                response["keeps_ids"] = json!(saves.is_some());
+                response["takes_ids"] = json!(saves.is_some());
                 // The dialogs the test opened in it.
                 if let Ok(open) = std::fs::read_to_string(dir.join(format!("approvals-{pid}"))) {
                     response["approvals"] = serde_json::from_str(&open).unwrap();
@@ -1160,7 +1169,27 @@ pub(crate) fn agent_main() {
             }
             // The turn just ends: it holds no message that could go now.
             Some("interrupt") => {
+                let mut file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(dir.join(format!("interrupts-{pid}.log")))
+                    .unwrap();
+                writeln!(file, "ended").unwrap();
                 response["submitted"] = json!(request["held"] != true);
+            }
+            // With `holds`, it holds what it took until the turn that runs is over.
+            Some("withdraw") if dir.join("holds").exists() => {
+                std::fs::write(
+                    dir.join(format!("withdrawn-{pid}")),
+                    request["prompt"].to_string(),
+                )
+                .unwrap();
+                response["submitted"] = json!(true);
+            }
+            Some("withdraw") => {
+                response["ok"] = json!(false);
+                response["rejected"] = json!(true);
+                response["error"] = json!("unavailable");
             }
             Some(op @ ("text" | "image")) => {
                 let mut file = std::fs::OpenOptions::new()

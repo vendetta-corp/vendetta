@@ -430,10 +430,46 @@ impl Ends {
     }
 }
 
-/// Whether the log has all that the conversation's transcript says now.
+/// Whether the log has all that the conversation's transcript says now; nothing, where that is gone.
 fn is_read(key: &Key) -> bool {
     let read = ENDS.lock().unwrap().get(key).cloned();
-    read.is_some_and(|(path, read)| stamp(&path) == Some(read))
+    read.is_some_and(|(path, read)| stamp(&path).unwrap_or_default() == read)
+}
+
+/// Which transcripts were read to an end since this log was opened, however they went on since.
+#[derive(Default)]
+struct Whole {
+    read: HashSet<Key>,
+    /// Those that came from another computer and are still to be found where they are now.
+    arrived: HashSet<Key>,
+}
+
+vendetta_instance::instance_local! {
+    static WHOLE: Mutex<Whole> = Mutex::default();
+}
+
+/// Whether the log has all that the conversation's transcript said when that came here, or when this
+/// log was opened. One without a transcript has said nothing.
+fn is_whole(key: &Key) -> bool {
+    {
+        let whole = WHOLE.lock().unwrap();
+        if whole.arrived.contains(key) || whole.read.contains(key) {
+            return !whole.arrived.contains(key);
+        }
+    }
+    if is_sandboxes(key) {
+        return sandboxes::kept(Some(key)).is_ok_and(|kept| kept.is_empty());
+    }
+    let recorded = history::recorded(&vendetta_protocol::logged_key(&key.0, &key.1));
+    recorded.iter().all(|entry| entry.session_file.is_empty())
+}
+
+/// The conversation's transcript was just put here by another computer: what the log read of it
+/// before is not all.
+pub fn arrived(harness: &str, session: &str) {
+    let key: Key = (harness.into(), session.into());
+    WHOLE.lock().unwrap().arrived.insert(key);
+    said(harness, session);
 }
 
 /// A transcript being read again, by a reader that knows more forms than the one before. Only its
@@ -504,6 +540,7 @@ impl Keeper {
             Some(((chat.harness.clone(), conversation), chat))
         });
         let log = Arc::new(Mutex::new(log));
+        WHOLE.lock().unwrap().read.clear();
         copier::opened(&log);
         let mut keeper = Self {
             early: None,
@@ -745,6 +782,7 @@ impl Keeper {
                 }
                 continue;
             }
+            self.find_arrived(key);
             // One the worker lists, the history will have soon.
             let listed = !self.targets.contains_key(key) && listed::named(key).is_some();
             if self.early.is_some() || listed {
@@ -771,6 +809,21 @@ impl Keeper {
         }
         self.look(|key, _| said.contains(key));
         Ok(())
+    }
+
+    /// Finds the transcript of one that came from another computer, which may not be where it was
+    /// before it went there, and has it read.
+    fn find_arrived(&mut self, key: &Key) {
+        if !WHOLE.lock().unwrap().arrived.contains(key) {
+            return;
+        }
+        self.targets.remove(key);
+        self.again.remove(key);
+        self.unread.remove(key);
+        self.find(key);
+        let mut whole = WHOLE.lock().unwrap();
+        whole.read.remove(key);
+        whole.arrived.remove(key);
     }
 
     /// Finds one conversation before any is listed. One the history does not have yet is looked for
@@ -1017,6 +1070,7 @@ impl Keeper {
             Ok(Some(part)) => part,
             Ok(None) => {
                 self.read_to_end(key, before);
+                WHOLE.lock().unwrap().read.insert(key.clone());
                 if sandboxes && let Some((path, (len, _))) = there {
                     self.read_copy(key, path, len)?;
                     return Ok(false);
@@ -1122,6 +1176,7 @@ impl Keeper {
             target.path = Some(path);
         }
         if !more {
+            WHOLE.lock().unwrap().read.insert(key.clone());
             // What was written since it was looked at is a change still to be read; the start of
             // a line is not.
             match before.filter(|(len, _)| *len == to || to == offset) {
@@ -1326,6 +1381,7 @@ impl Keeper {
         files::forget(key);
         self.wordless.remove(key);
         self.again.remove(key);
+        WHOLE.lock().unwrap().read.remove(key);
         self.given.remove(key);
         let chat = self.log().chat_of(&key.0, &key.1)?;
         let unsettled = self.log().unsettled()?;

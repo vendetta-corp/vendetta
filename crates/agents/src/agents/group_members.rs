@@ -3,8 +3,8 @@
 //! keeper adds to a group: the coordinator, or this worker itself. A membership follows its agent's
 //! process over `/clear`, and its conversation into the process that resumes it.
 
-use super::kept::Store;
-use anyhow::{Result, ensure};
+use super::{kept::Store, message_log::inbox};
+use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use vendetta_protocol::rpc::groups::Place;
@@ -28,6 +28,9 @@ pub struct Membership {
     /// The process that runs it, or ran it last, by its key.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub process: String,
+    /// The turn that its keeper stopped last: it does not go on once a usage limit ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<String>,
 }
 
 impl Membership {
@@ -61,6 +64,81 @@ pub fn is_in(group: &str, no: u32, conversation: &str) -> bool {
     checked().is_ok_and(|groups| {
         (groups.get(group, no)).is_some_and(|member| member.conversation == conversation)
     })
+}
+
+/// Ends the membership of member `no` of `group`, when `keeper` keeps that, and takes back what
+/// waits for it; done also where there is none.
+pub fn leave(keeper: Option<&str>, group: &str, no: u32) -> Result<()> {
+    let groups = checked()?;
+    if (groups.get(group, no)).is_some_and(|known| known.keeper.as_deref() != keeper) {
+        return Ok(());
+    }
+    take_back(|of| of.group == group && of.no == no)?;
+    forget(|member| member.is(group, no))
+}
+
+/// Ends the memberships that `which` picks, and takes back what waits for them.
+pub fn end(which: impl Fn(&Membership) -> bool) -> Result<()> {
+    let groups = checked()?;
+    let ends: Vec<&Membership> = groups.members.iter().filter(|known| which(known)).collect();
+    if ends.is_empty() {
+        return Ok(());
+    }
+    take_back(|of| ends.iter().any(|known| known.is(&of.group, of.no)))?;
+    forget(which)
+}
+
+/// Ends the memberships that `which` picks, and leaves what waits for them.
+pub fn forget(which: impl Fn(&Membership) -> bool) -> Result<()> {
+    if !checked()?.members.iter().any(&which) {
+        return Ok(());
+    }
+    update(|groups| {
+        groups.members.retain(|known| !which(known));
+        Ok(())
+    })
+}
+
+/// Has the memberships that `from` keeps be kept by `to`: a coordinator by the id it knows this
+/// worker by, or this worker itself. Done again it changes nothing.
+pub fn change_keeper(from: Option<&str>, to: Option<&str>) -> Result<()> {
+    let is_froms = |known: &Membership| known.keeper.as_deref() == from;
+    if from == to || !checked()?.members.iter().any(is_froms) {
+        return Ok(());
+    }
+    update(|groups| {
+        for known in groups.members.iter_mut().filter(|known| is_froms(known)) {
+            known.keeper = to.map(str::to_owned);
+        }
+        Ok(())
+    })
+}
+
+/// Ends all that the coordinator which knew this worker as `id` kept here, once this left it.
+pub fn leave_keeper(id: &str) -> Result<()> {
+    end(|known| known.keeper.as_deref() == Some(id))
+}
+
+/// Takes back the turns that wait here for the members `whose` picks.
+fn take_back(whose: impl Fn(&inbox::GroupTurn) -> bool) -> Result<()> {
+    if !inbox::is_kept() || inbox::never_opens() {
+        return Ok(());
+    }
+    // One that is given or handed back meanwhile is looked at again.
+    for _ in 0..5 {
+        let mut waits = inbox::unsettled()?;
+        waits.retain(|message| {
+            message.state == inbox::State::Waiting
+                && message.kept.group.as_ref().is_some_and(&whose)
+        });
+        if waits.is_empty() {
+            return Ok(());
+        }
+        for message in waits {
+            message.settle(inbox::State::Cancelled, None)?;
+        }
+    }
+    bail!("A turn of this member is just being given")
 }
 
 /// A listed agent, by its keys.
@@ -107,9 +185,16 @@ impl Groups {
             .filter(|known| known.keeper.as_deref() == keeper)
     }
 
-    /// Adds `joins`, or takes it as that member's now when its keeper asks again. A number is one
-    /// agent's for good, and one agent is one member of a group: one that is in it under another
-    /// number stays that. Answers the number it has.
+    /// Notes that `turn` of member `no` of `group` was stopped.
+    pub fn stopped(&mut self, group: &str, no: u32, turn: &str) {
+        for known in self.members.iter_mut().filter(|known| known.is(group, no)) {
+            known.stopped = Some(turn.to_owned());
+        }
+    }
+
+    /// Adds `joins`, or takes it as that member's now when its keeper asks again: its chat may have
+    /// gone on elsewhere and come back as another conversation. One agent is one member of a group:
+    /// one that is in it under another number stays that. Answers the number it has.
     pub fn join(&mut self, joins: Membership) -> Result<u32> {
         ensure!(
             self.members
@@ -129,11 +214,10 @@ impl Groups {
         let no = joins.no;
         match (self.members.iter_mut()).find(|known| known.is(&joins.group, joins.no)) {
             Some(known) => {
-                ensure!(
-                    known.conversation == joins.conversation,
-                    "This number is another agent's"
-                );
-                *known = joins;
+                *known = Membership {
+                    stopped: known.stopped.take(),
+                    ..joins
+                };
             }
             None => {
                 ensure!(
@@ -153,9 +237,9 @@ impl Groups {
         for (at, member) in self.members.iter().enumerate() {
             let runs = |agent: &&Listed| agent.conversation == member.conversation;
             let went = match listed.iter().find(runs) {
+                Some(agent) if agent.process == member.process => continue,
                 // A resume.
-                Some(agent) if agent.process != member.process => agent,
-                Some(_) => continue,
+                Some(agent) => agent,
                 None => {
                     let its = |agent: &&Listed| {
                         !member.process.is_empty()
@@ -165,12 +249,12 @@ impl Groups {
                     let Some(agent) = listed.iter().find(its) else {
                         continue;
                     };
-                    if last(agent.process).is_some_and(|last| last != agent.conversation) {
-                        continue;
-                    }
                     agent
                 }
             };
+            if last(went.process).is_some_and(|last| last != went.conversation) {
+                continue;
+            }
             let members = &now.as_ref().unwrap_or(self).members;
             let taken = members.iter().enumerate().any(|(other_at, other)| {
                 other_at != at
@@ -200,6 +284,7 @@ mod tests {
             place: Place::Own {},
             conversation: conversation.into(),
             process: process.into(),
+            stopped: None,
         }
     }
 
@@ -232,6 +317,9 @@ mod tests {
         assert!(groups.followed(&[listed("p1", "c1")], none).is_none());
         let last = |_: &str| Some("c2".to_owned());
         assert!(groups.followed(&[listed("p2", "c1")], last).is_none());
+        // Nor is it resumed where a process went on to another by now.
+        let last = |_: &str| Some("c3".to_owned());
+        assert!(groups.followed(&[listed("p3", "c2")], last).is_none());
     }
 
     #[test]
@@ -245,7 +333,12 @@ mod tests {
         assert_eq!(groups.members.len(), 3);
         assert_eq!(groups.join(member("g", 3, "c1", "p1")).unwrap(), 1);
         assert_eq!(groups.members.len(), 3);
-        groups.join(member("g", 1, "c9", "p9")).unwrap_err();
+        // One whose chat went on elsewhere came back as another conversation.
+        groups.stopped("g", 1, "t");
+        assert_eq!(groups.join(member("g", 1, "c9", "p9")).unwrap(), 1);
+        assert_eq!(is(&groups, 1), ("c9", "p9"));
+        assert_eq!(groups.get("g", 1).unwrap().stopped.as_deref(), Some("t"));
+        groups.join(member("g", 1, "c1", "p1")).unwrap();
         // The first resumes the second's conversation in its own process.
         let now = groups.followed(&[listed("p1", "c2")], |_| None).unwrap();
         assert_eq!(is(&now, 1), ("c1", "p1"));
