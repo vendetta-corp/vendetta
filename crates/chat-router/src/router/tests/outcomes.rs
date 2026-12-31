@@ -882,14 +882,8 @@ fn an_agent_without_a_terminal_takes_send_now_whatever_its_harness_does_in_one()
 /// minutes).
 #[test]
 fn send_now_leaves_running_the_turn_that_already_took_the_message() {
-    // The pressed message joined the turn; or an earlier one did, and the
-    // pressed one still waits for the turn's end.
     for (reason, said) in [
         ("taken", "already has your message"),
-        (
-            "after_turn",
-            "already took an earlier message; this one goes when it ends",
-        ),
         (
             "transcribing",
             "is being transcribed. Your message still waits",

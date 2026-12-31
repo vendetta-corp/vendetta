@@ -7,7 +7,7 @@ runs a tool until the test lets it end:
 - The conversation is named from its first message, and its commands are listed.
 - While the tool runs, one message joins its turn, read, once, under its sender's name; one is withdrawn and
   never reaches Claude; `/compact` waits, and runs after the turn, before the two sent behind it, which then begin one together; "After this turn" gets a turn of its own.
-- Send now ends the turn for a message that waits.
+- Send now ends the turn for a message that waits, though it took one before; for that one it ends nothing.
 - From a paired device of the app, a picture and a text file sent into a running turn reach it once, each as
   a saved file that holds the very bytes sent.
 - A message longer than a pipe holds arrives whole.
@@ -211,7 +211,13 @@ def main():
             wait(lambda: len(rows('AFTER')) == 1, now)
             assert transcript.read_text().count('"type":"queued_command"') == 1, 'It joined the turn'
             begins('TOOLC')
+            taken = send('WORD TOOLJOINED')
+            calls = model.tools
+            go.touch()
+            wait(lambda: model.tools > calls and not go.exists(), now)
             urgent = send('WORD URGENT')
+            late = rpc.call('interrupt_agent', {'id': agent()['id'], 'held': taken['prompt']})
+            assert late['interrupt_sent'] is False and late['reason'] == 'taken', late
             sent = rpc.call('interrupt_agent', {'id': agent()['id'], 'held': urgent['prompt']})
             assert sent['interrupt_sent'] is True, sent
             wait(lambda: model.of('URGENT') and agent('idle'), now)

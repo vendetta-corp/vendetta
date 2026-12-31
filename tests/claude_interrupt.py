@@ -5,8 +5,9 @@ Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR with the Mod installed,
 and a synthetic loopback model. One turn is interrupted while the model is still
 answering, one while its tool runs, and one while the first of two tools it asked
 for at once runs: the second never starts; and one whose tool runs while the model
-still streams its reply. An idle session refuses the interrupt, and
-the next prompt runs as usual. Then Escape typed in the session's own terminal
+still streams its reply. Send now ends a turn that took an earlier message, and its own
+message goes at once, read once; pressed on the one the turn took, it ends nothing. An idle
+session refuses the interrupt, and the next prompt runs as usual. Then Escape typed in the session's own terminal
 stops a running tool: Claude drops prompts from Mods until someone types there,
 so an agent's next prompt is refused with that reason, and the owner's is entered
 in the terminal and runs, what stood unsent in its message box still there after. A prompt held when Escape stops
@@ -64,6 +65,14 @@ QUEUED = f'vendetta-interrupt-queued-{os.getpid()}'
 # The queued call leaves a file once it starts, however briefly it runs.
 QUEUED_STARTED = Path(tempfile.gettempdir()) / f'{QUEUED}.started'
 QUEUED_TOOL = f'python3 -c "import sys, time; open(sys.argv[1], \'w\'); time.sleep(120)" {QUEUED_STARTED}'
+# Send now in a turn that took JOINED: its first tool ends once GATE is there.
+GATED = 'SYNTHETIC GATED TOOL PROMPT for the owned fixture'
+JOINED = 'SYNTHETIC PROMPT that joins the gated turn'
+URGENT = 'SYNTHETIC PROMPT sent now'
+URGENT_REPLY = 'SYNTHETIC REPLY to what was sent now'
+GATED_ID, JOINED_ID = 'toolu_owned_gated', 'toolu_owned_joined'
+GATE = Path(tempfile.gettempdir()) / f'vendetta-interrupt-gate-{os.getpid()}'
+GATED_TOOL = f'python3 -c "import os, sys, time; [time.sleep(0.05) for _ in iter(lambda: os.path.exists(sys.argv[1]), True)]" {GATE}'
 # The Mod's own title request, as plugins/harness-claude/integrations/hooks/titles.js asks it.
 TITLE_ASK = 'Write a title of 3 to 6 words'
 kinds = []
@@ -88,6 +97,20 @@ def reply(text, request):
     if TITLE_ASK in text or 'Write the title' in text:
         kinds.append('title')
         answer = 'Synthetic interrupt fixture'
+    elif URGENT in last:
+        kinds.append('urgent')
+        answer = URGENT_REPLY
+    elif JOINED_ID in last:
+        kinds.append('joined-result')
+        answer = 'The turn that took a message went on, which Send now should have prevented.'
+    elif JOINED in last:
+        kinds.append('joined')
+        tool = (JOINED_ID, 'Bash', {'command': SLOW_TOOL, 'description': 'Owned slow fixture'})
+        answer = ''
+    elif GATED in last:
+        kinds.append('gated')
+        tool = (GATED_ID, 'Bash', {'command': GATED_TOOL, 'description': 'Owned gate'})
+        answer = ''
     elif LATER in last:
         kinds.append('later')
         answer = LATER_REPLY
@@ -280,6 +303,27 @@ def main():
         assert 'streaming-result' not in kinds, f'The streaming turn went on: {kinds}'
         print(f'PASS a tool run while the model still streams stops, and the turn with it, idle {time.monotonic() - started:.1f}s later')
 
+        receipt = call('send_message', {'id': agent['id'], 'text': GATED})
+        assert receipt.get('submitted') is True, receipt
+        wait(lambda: 'gated' in kinds and claude('running'), lambda: f'The gated tool never ran:\n{screen()}\n{kinds}', timeout=60)
+        joined = call('send_message', {'id': agent['id'], 'text': JOINED})
+        assert joined.get('delivery') == 'waiting', joined
+        GATE.touch()
+        wait(slow_tool_started, lambda: f'The message did not join the turn:\n{screen()}\n{kinds}', timeout=60)
+        urgent = call('send_message', {'id': agent['id'], 'text': URGENT})
+        assert urgent.get('delivery') == 'waiting', urgent
+        receipt = call('interrupt_agent', {'id': agent['id'], 'held': joined['prompt']})
+        assert (receipt['interrupt_sent'], receipt.get('reason')) == (False, 'taken'), receipt
+        assert slow_tool_running(), 'Send now stopped the turn that took its message'
+        started = time.monotonic()
+        receipt = call('interrupt_agent', {'id': agent['id'], 'held': urgent['prompt']})
+        assert receipt == {'id': agent['id'], 'interrupt_sent': True}, receipt
+        wait(lambda: URGENT_REPLY in screen(), lambda: f'What was sent now did not run:\n{screen()}\n{kinds}', timeout=60)
+        agent = wait(lambda: claude('idle'), lambda: f'After Send now the session stayed busy:\n{screen()}\n{kinds}')
+        wait(lambda: not slow_tool_running(), lambda: f'The tool kept running after Send now:\n{screen()}')
+        assert kinds.count('urgent') == 1 and 'joined-result' not in kinds, kinds
+        print(f'PASS Send now ends a turn that took an earlier message, answered {time.monotonic() - started:.1f}s later')
+
         receipt = call('send_message', {'id': agent['id'], 'text': AFTER})
         assert receipt.get('submitted') is True, receipt
         wait(lambda: REPLY in screen(), lambda: f'The next prompt did not run:\n{screen()}\n{kinds}', timeout=60)
@@ -435,6 +479,7 @@ def main():
             with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGTERM)
         QUEUED_STARTED.unlink(missing_ok=True)
+        GATE.unlink(missing_ok=True)
         server.shutdown()
         shutil.rmtree(root, ignore_errors=True)
 

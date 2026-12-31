@@ -527,13 +527,6 @@ impl Router {
             Err(error) if error.downcast_ref() == Some(&InputBlockReason::ReadAndStopped) => {
                 self.callback_refusal(update, InputBlockReason::ReadAndStopped.message())
             }
-            // An earlier one joined this turn: stopping it would leave that
-            // one unanswered, so this one waits for the turn's end.
-            Err(error) if error.downcast_ref() == Some(&InputBlockReason::AfterTurn) => self
-                .callback_notice(
-                    update,
-                    "This turn already took an earlier message; this one goes when it ends.",
-                ),
             Err(error) => self.callback_refusal(
                 update,
                 &match error.downcast_ref::<InputBlockReason>() {

@@ -227,7 +227,7 @@ pub struct Harness {
     pub question_refused: Option<&'static str>,
     /// Why the worker refuses every Stop.
     pub refuse_interrupt: Option<&'static str>,
-    /// Why a Send now interrupt stops nothing (`taken`, `after_turn`).
+    /// Why a Send now interrupt stops nothing (such as `taken`).
     pub send_now_refused: Option<&'static str>,
     pub agents: Vec<Value>,
     pub history: Vec<Value>,

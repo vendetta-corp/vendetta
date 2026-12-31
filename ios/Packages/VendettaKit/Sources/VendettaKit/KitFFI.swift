@@ -16601,6 +16601,10 @@ public struct KitRowFacts {
     public var kept: Bool
     public var unread: UInt32
     public var starting: Bool
+    /**
+     * Anyone in its team, at any depth, is at work.
+     */
+    public var teamWorks: Bool
     public var failed: String?
     public var deletion: KitDeletionNote?
     public var deleting: Bool
@@ -16619,7 +16623,10 @@ public struct KitRowFacts {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(state: String, away: Bool, sandboxDown: Bool, unlinked: Bool, muted: Bool, kept: Bool, unread: UInt32, starting: Bool, failed: String?, deletion: KitDeletionNote?, deleting: Bool, stopping: Bool, forceStopping: Bool, restarting: Bool, interrupting: Bool, renaming: Bool, muting: Bool, keeping: Bool, teamUpdating: Bool, 
+    public init(state: String, away: Bool, sandboxDown: Bool, unlinked: Bool, muted: Bool, kept: Bool, unread: UInt32, starting: Bool, 
+        /**
+         * Anyone in its team, at any depth, is at work.
+         */teamWorks: Bool, failed: String?, deletion: KitDeletionNote?, deleting: Bool, stopping: Bool, forceStopping: Bool, restarting: Bool, interrupting: Bool, renaming: Bool, muting: Bool, keeping: Bool, teamUpdating: Bool, 
         /**
          * Drawn in a chat's header rather than its row.
          */header: Bool) {
@@ -16631,6 +16638,7 @@ public struct KitRowFacts {
         self.kept = kept
         self.unread = unread
         self.starting = starting
+        self.teamWorks = teamWorks
         self.failed = failed
         self.deletion = deletion
         self.deleting = deleting
@@ -16675,6 +16683,9 @@ extension KitRowFacts: Equatable, Hashable {
             return false
         }
         if lhs.starting != rhs.starting {
+            return false
+        }
+        if lhs.teamWorks != rhs.teamWorks {
             return false
         }
         if lhs.failed != rhs.failed {
@@ -16725,6 +16736,7 @@ extension KitRowFacts: Equatable, Hashable {
         hasher.combine(kept)
         hasher.combine(unread)
         hasher.combine(starting)
+        hasher.combine(teamWorks)
         hasher.combine(failed)
         hasher.combine(deletion)
         hasher.combine(deleting)
@@ -16757,6 +16769,7 @@ public struct FfiConverterTypeKitRowFacts: FfiConverterRustBuffer {
                 kept: FfiConverterBool.read(from: &buf), 
                 unread: FfiConverterUInt32.read(from: &buf), 
                 starting: FfiConverterBool.read(from: &buf), 
+                teamWorks: FfiConverterBool.read(from: &buf), 
                 failed: FfiConverterOptionString.read(from: &buf), 
                 deletion: FfiConverterOptionTypeKitDeletionNote.read(from: &buf), 
                 deleting: FfiConverterBool.read(from: &buf), 
@@ -16781,6 +16794,7 @@ public struct FfiConverterTypeKitRowFacts: FfiConverterRustBuffer {
         FfiConverterBool.write(value.kept, into: &buf)
         FfiConverterUInt32.write(value.unread, into: &buf)
         FfiConverterBool.write(value.starting, into: &buf)
+        FfiConverterBool.write(value.teamWorks, into: &buf)
         FfiConverterOptionString.write(value.failed, into: &buf)
         FfiConverterOptionTypeKitDeletionNote.write(value.deletion, into: &buf)
         FfiConverterBool.write(value.deleting, into: &buf)
@@ -16818,6 +16832,10 @@ public func FfiConverterTypeKitRowFacts_lower(_ value: KitRowFacts) -> RustBuffe
 public struct KitRowLook {
     public var state: String
     public var tone: String
+    /**
+     * Its ring has a dot: its team works.
+     */
+    public var team: Bool
     public var ring: Bool
     public var dimmed: Bool
     public var unread: Bool
@@ -16828,9 +16846,13 @@ public struct KitRowLook {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(state: String, tone: String, ring: Bool, dimmed: Bool, unread: Bool, count: String?, mark: String?, markLabel: String?, spoken: String) {
+    public init(state: String, tone: String, 
+        /**
+         * Its ring has a dot: its team works.
+         */team: Bool, ring: Bool, dimmed: Bool, unread: Bool, count: String?, mark: String?, markLabel: String?, spoken: String) {
         self.state = state
         self.tone = tone
+        self.team = team
         self.ring = ring
         self.dimmed = dimmed
         self.unread = unread
@@ -16852,6 +16874,9 @@ extension KitRowLook: Equatable, Hashable {
             return false
         }
         if lhs.tone != rhs.tone {
+            return false
+        }
+        if lhs.team != rhs.team {
             return false
         }
         if lhs.ring != rhs.ring {
@@ -16881,6 +16906,7 @@ extension KitRowLook: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(state)
         hasher.combine(tone)
+        hasher.combine(team)
         hasher.combine(ring)
         hasher.combine(dimmed)
         hasher.combine(unread)
@@ -16902,6 +16928,7 @@ public struct FfiConverterTypeKitRowLook: FfiConverterRustBuffer {
             try KitRowLook(
                 state: FfiConverterString.read(from: &buf), 
                 tone: FfiConverterString.read(from: &buf), 
+                team: FfiConverterBool.read(from: &buf), 
                 ring: FfiConverterBool.read(from: &buf), 
                 dimmed: FfiConverterBool.read(from: &buf), 
                 unread: FfiConverterBool.read(from: &buf), 
@@ -16915,6 +16942,7 @@ public struct FfiConverterTypeKitRowLook: FfiConverterRustBuffer {
     public static func write(_ value: KitRowLook, into buf: inout [UInt8]) {
         FfiConverterString.write(value.state, into: &buf)
         FfiConverterString.write(value.tone, into: &buf)
+        FfiConverterBool.write(value.team, into: &buf)
         FfiConverterBool.write(value.ring, into: &buf)
         FfiConverterBool.write(value.dimmed, into: &buf)
         FfiConverterBool.write(value.unread, into: &buf)

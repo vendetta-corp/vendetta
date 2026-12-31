@@ -145,6 +145,7 @@ extension AppModel {
             // One this device just resumed is starting, as the trees draw it.
             facts.state = shownState(topic)
             facts.away = unreachableWorker(topic) != nil
+            facts.teamWorks = teamsAtWork.contains(id)
             facts.unread = feed.homeUnread
             facts.deleting = deletingAgents.contains(id)
             facts.stopping = facts.stopping || stopping.contains(id)
@@ -438,6 +439,12 @@ extension AppModel {
                 notices = nextNotices
                 marked = true
             }
+        }
+        if every || !changes.topics.isEmpty {
+            // A member that starts or ends its turn changes its managers' mark, at any depth.
+            let working = chat.teamsAtWork
+            updated += working.symmetricDifference(teamsAtWork)
+            teamsAtWork = working
         }
         // Every screen's rows, a pushed project's too: their unread is the home list's (`homeUnread`).
         refreshLooks(updated)

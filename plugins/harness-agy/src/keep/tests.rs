@@ -877,6 +877,29 @@ fn a_message_that_crossed_the_end_of_a_turn_begins_its_own() {
 }
 
 #[test]
+fn send_now_ends_a_turn_that_took_an_earlier_message_for_the_one_that_waits() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "one");
+    talk.said(0, "one");
+    talk.chunk(2, "Look");
+    talk.submit(NEXT, "two");
+    talk.step_ends();
+    let third = "00000000000000000000000000000003";
+    talk.submit(third, "three");
+    talk.sent();
+    let now = |prompt: &str| json!({"op": "interrupt", "held": true, "prompt": prompt});
+    talk.keeper.asked(&now(NEXT));
+    assert!(talk.sent().is_empty(), "the turn has it, and goes on");
+    talk.keeper.asked(&now(third));
+    assert_eq!(talk.methods(), ["session/cancel"]);
+    talk.answers(FIRST, "end_turn", false);
+    talk.answers(NEXT, "cancelled", false);
+    let sent = talk.sent();
+    let ids: Vec<_> = sent.iter().map(|line| &line["id"]).collect();
+    assert_eq!(ids, [&json!(format!("p-{third}"))]);
+}
+
+#[test]
 fn only_pictures_vendetta_got_are_read_and_not_too_many() {
     let root = tempfile::tempdir().unwrap();
     let state = root.path().join("state");

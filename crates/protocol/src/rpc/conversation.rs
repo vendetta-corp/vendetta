@@ -126,8 +126,7 @@ pub struct InterruptAgent {
     pub approval: bool,
     /// Send now on this waiting prompt (its `send_message` id): only while
     /// it still waits; one that already joined the turn leaves it running
-    /// (`taken`), as does one still held in a turn that took an earlier one
-    /// (`after_turn`).
+    /// (`taken`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held: Option<String>,
 }
