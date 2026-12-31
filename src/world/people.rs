@@ -109,13 +109,6 @@ impl Linked {
         Self::on(stream.unwrap(), claim)
     }
 
-    pub(crate) fn open(path: &Path, claim: &str) -> Self {
-        Self::on(
-            std::os::unix::net::UnixStream::connect(path).unwrap(),
-            claim,
-        )
-    }
-
     fn on(stream: std::os::unix::net::UnixStream, claim: &str) -> Self {
         stream
             .set_read_timeout(Some(std::time::Duration::from_secs(30)))
