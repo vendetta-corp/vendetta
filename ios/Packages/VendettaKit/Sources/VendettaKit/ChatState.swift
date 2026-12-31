@@ -238,6 +238,8 @@ public struct ChatState: Codable, Equatable, Sendable {
     public var admin = false
     /// `agents` `restart` takes `headless` (`true` without a terminal, `false` in one).
     public var restartHeadless = false
+    /// `agents` `restart` takes `login`.
+    public var restartLogin = false
     /// How many messages' copies asked for with `get_message` are still on their way.
     public internal(set) var awaitingCopies = 0
     /// The chat list in the server's order (docs/app-protocol.md, Chat list).
@@ -258,7 +260,7 @@ public struct ChatState: Codable, Equatable, Sendable {
             && a.voiceMaxSeconds == b.voiceMaxSeconds && a.device == b.device && a.queues == b.queues
             && a.progress == b.progress
             && a.unplaced == b.unplaced && a.projectFiles == b.projectFiles && a.admin == b.admin
-            && a.restartHeadless == b.restartHeadless
+            && a.restartHeadless == b.restartHeadless && a.restartLogin == b.restartLogin
             && a.awaitingCopies == b.awaitingCopies && a.list == b.list && a.pins == b.pins
     }
 

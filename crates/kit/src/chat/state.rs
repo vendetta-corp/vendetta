@@ -46,6 +46,7 @@ pub struct Features {
     pub live_text: bool,
     /// `agents` `restart` takes `headless` (`true` without a terminal, `false` in one).
     pub restart_headless: bool,
+    pub restart_login: bool,
 }
 
 impl Features {
@@ -64,6 +65,7 @@ impl Features {
         self.send_age = features.send_age;
         self.live_text = features.live_text;
         self.restart_headless = features.restart_headless;
+        self.restart_login = features.restart_login;
     }
 }
 

@@ -91,6 +91,16 @@ pub fn new_agent_form(ask: &str, options: &str, harnesses: &str) -> KitNewAgent 
     )
 }
 
+/// The logins a running agent can go on with (`logins::running`); `agent`, a
+/// `Running`, and `options` are JSON.
+#[uniffi::export]
+pub fn running_logins(options: &str, agent: &str) -> Vec<crate::logins::KitLoginEntry> {
+    let agent = serde_json::from_str(agent).unwrap_or_default();
+    crate::logins::parse(options)
+        .map(|options| crate::logins::running(&options, &agent))
+        .unwrap_or_default()
+}
+
 /// The rows of `projects`, a JSON list of `LaunchProject`, in that form.
 #[uniffi::export]
 pub fn new_agent_rows(

@@ -860,3 +860,164 @@ fn a_named_coordinators_login_stays_where_the_coordinator_lacks_it() {
     assert_eq!(default, "codex/coordinator");
     assert!(offered.contains(&default), "{offered:?}");
 }
+
+/// The agent of `conversation` that runs on `worker` now, idle after a reply, and
+/// the login its process was started on.
+fn idle_on(worker: &Worker, conversation: &str) -> (crate::world::Agent, Value, String) {
+    let listed = || {
+        worker.call("list_agents", json!({}))["agents"]
+            .as_array()?
+            .iter()
+            .find(|agent| agent["conversation_key"] == conversation)
+            .cloned()
+    };
+    let agent = wait(|| format!("{conversation} listed"), listed);
+    let pid = agent["pid"].as_u64().unwrap() as u32;
+    let process = worker.0.agent_at(pid);
+    worker.0.reply(&process, "Done.");
+    worker.0.status(&process, json!({"state": "idle"}));
+    let agent = wait(
+        || format!("{conversation} listed idle"),
+        || listed().filter(|agent| agent["state"] == "idle"),
+    );
+    let info = worker.call("agent_info", json!({"conversation_key": conversation}));
+    let part = |key: &str| info["login"][key].as_str().unwrap_or_default().to_owned();
+    (
+        process,
+        agent,
+        format!("{}/{}", part("provider"), part("source")),
+    )
+}
+
+/// An agent, and the Master, go on with their conversation on another login, and
+/// stay on it at the next restart; a login that is not there stops nothing.
+#[test]
+fn a_restart_moves_a_running_agent_to_another_login() {
+    // SAFETY: as in `timers`.
+    unsafe { std::env::set_var(vendetta_layers_testing::fixture::LOGINS, "codex,google") };
+    timers(&[
+        ("COORDINATOR_POLL", "50"),
+        ("CLAUDE_SOURCES", "50"),
+        ("AGENT_SCAN", "250"),
+    ]);
+    let coordinator = Coordinator::start(SILENT);
+    let worker = Worker::with_tmux("w", None, |_| {
+        "[master.start]\nharness = \"fixture\"\n".to_owned()
+    });
+    worker.join(&coordinator, "w");
+    wait(
+        || format!("its logins are not served: {}", worker.status()),
+        || (worker.status()["proxies"]["claude"] == true).then_some(()),
+    );
+    let folder = worker.0.dir.join("member");
+    std::fs::create_dir_all(folder.join(".git")).unwrap();
+    let own = json!({"provider": "codex", "source": "own"});
+    worker.owner(
+        "create_agent",
+        json!({"provider": "fixture", "cwd": folder, "project": "Work", "login": own}),
+    );
+    worker.owner("start_master", json!({}));
+    let conversation = |master: bool| {
+        wait(
+            || format!("listed, the Master: {master}"),
+            || {
+                let listed = worker.call("list_agents", json!({}));
+                let mut agents = listed["agents"].as_array()?.iter();
+                let named = |agent: &&Value| {
+                    (agent["master"] == true) == master && agent["session_id"] != ""
+                };
+                agents.find(named)?["conversation_key"]
+                    .as_str()
+                    .map(str::to_owned)
+            },
+        )
+    };
+    let (member, master) = (conversation(false), conversation(true));
+    let restart = |agent: &Value, login: Value| {
+        let mut ask = json!({"id": agent["conversation_key"]});
+        if !login.is_null() {
+            ask["login"] = login;
+        }
+        worker.owner("restart_agent", ask)
+    };
+    // Only the owner restarts the Master, and only where it would start again.
+    let kept = |why: &str, answer: Value| {
+        assert_eq!(answer["restarted"], false, "{answer}");
+        assert!(
+            answer["reason"].as_str().unwrap().starts_with(why),
+            "{answer}"
+        );
+    };
+    let caller = worker.0.start_agent(&worker.0.dir, "caller");
+    let (_master, running, _) = idle_on(&worker, &master);
+    let forced = json!({"id": master, "force": true, "login": own});
+    let agents = worker.0.as_agent(&caller, "restart_agent", forced);
+    kept("master: Only its owner", agents.unwrap());
+    let tmux = |args: &[&str]| {
+        let done = worker.2.as_ref().unwrap().command(args);
+        assert!(done.status.success(), "{args:?}: {done:?}");
+        String::from_utf8(done.stdout).unwrap().trim().to_owned()
+    };
+    let pane = running["pane"].as_str().unwrap();
+    let folder = running["cwd"].as_str().unwrap();
+    let split = ["split-window", "-d", "-t", pane, "-c", folder, "-P", "-F"];
+    let beside = tmux(&[&split[..], &["#{pane_id}", "sleep 600"]].concat());
+    kept(
+        "master: It would not start again",
+        restart(&running, own.clone()),
+    );
+    tmux(&["kill-pane", "-t", &beside]);
+    let (_same, still, _) = idle_on(&worker, &master);
+    assert_eq!(still["pid"], running["pid"]);
+    let coordinators = json!({"provider": "codex", "source": "coordinator"});
+    for (conversation, first) in [(&member, "codex/own"), (&master, "codex/coordinator")] {
+        let (_first, agent, login) = idle_on(&worker, conversation);
+        assert_eq!(login, first);
+        // Not there: refused, and it runs on.
+        says(
+            &worker,
+            json!({"present": true, "codex": {"present": true}, "agy": none()}),
+        );
+        for (pick, why) in [
+            (
+                json!({"provider": "google", "source": "coordinator"}),
+                "login_unavailable: ",
+            ),
+            (json!({"provider": "claude"}), "unsupported: "),
+            (
+                if first == "codex/own" {
+                    own.clone()
+                } else {
+                    coordinators.clone()
+                },
+                "already: ",
+            ),
+        ] {
+            let refused = restart(&agent, pick);
+            assert_eq!(refused["restarted"], false, "{refused}");
+            let reason = refused["reason"].as_str().unwrap();
+            assert!(reason.starts_with(why), "{reason}");
+        }
+        let (_same, still, _) = idle_on(&worker, conversation);
+        assert_eq!(still["pid"], agent["pid"]);
+
+        let (pick, other) = if first == "codex/own" {
+            (&coordinators, "codex/coordinator")
+        } else {
+            (&own, "codex/own")
+        };
+        let mut before = agent;
+        let mut running = Vec::new();
+        for login in [pick.clone(), Value::Null] {
+            let restarted = restart(&before, login);
+            assert_eq!(restarted["restarted"], true, "{restarted}");
+            assert_eq!(restarted["conversation_key"], conversation.as_str());
+            let (process, after, login) = idle_on(&worker, conversation);
+            assert_ne!(after["pid"], before["pid"]);
+            assert_eq!(after["master"], before["master"]);
+            assert_eq!(login, other);
+            before = after;
+            running.push(process);
+        }
+    }
+}

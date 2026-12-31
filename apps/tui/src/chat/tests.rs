@@ -3056,6 +3056,64 @@ fn restart_asks_first_and_again_with_force_when_the_agent_is_busy() {
 }
 
 #[test]
+fn another_login_restarts_the_agent_and_asks_again_when_it_is_busy() {
+    crate::harnesses::tests::defaults();
+    crate::launch_options::tests::placed(json!({
+        "providers": [{"provider": "claude", "logins": [
+            {"provider": "claude", "source": "own", "label": "Claude"},
+            {"provider": "claude", "source": "coordinator", "label": "Claude"},
+        ]}],
+    }));
+    let mut frames = fixture("sync.json")[..1].to_vec();
+    frames[0]["features"]["restart_login"] = json!(true);
+    let mut view = view(&frames);
+    let own = json!({"provider": "claude", "source": "own"});
+    let read = json!({"provider": "claude", "login": own, "logins": [own]});
+    view.model.infos.entry("t2".into()).or_default().read =
+        Some((usage::parse(&read).unwrap(), now_ms()));
+    view.dialog = Some(Dialog::Usage(usage::UsageDialog::new("t2", false)));
+    // It opens on the login it runs on, which changes nothing.
+    press(&mut view, KeyCode::Char('l'));
+    press(&mut view, KeyCode::Enter);
+    assert!(matches!(&view.dialog, Some(Dialog::Usage(_))));
+    press(&mut view, KeyCode::Char('l'));
+    press(&mut view, KeyCode::Down);
+    press(&mut view, KeyCode::Enter);
+    let asks = |view: &ChatView, said: &str| {
+        matches!(&view.dialog, Some(Dialog::Confirm { title, body, .. })
+            if title.starts_with("Restart ") && title.contains(" with ") && body.contains(said))
+    };
+    assert!(asks(&view, "The conversation goes on."));
+    let restarts = |view: &ChatView| {
+        let sent = view.model.outbox.iter();
+        sent.filter(|f| f["action"] == "restart").count()
+    };
+    assert_eq!(restarts(&view), 0, "nothing goes before the confirmation");
+    press(&mut view, KeyCode::Enter);
+    let sent = view.model.outbox.last().unwrap().clone();
+    let login = json!({"provider": "claude", "source": "coordinator"});
+    assert_eq!(sent["args"], json!({"topic": "t2", "login": login}));
+    let answer = |view: &mut ChatView, sent: &Value, ok: bool, message: &str| {
+        let mut changed = model::Changed::default();
+        let frame = json!({"type": "agents_result", "request": sent["request"],
+            "action": "restart", "ok": ok, "message": message, "result": {"restarted": ok}});
+        view.absorb(Incoming::Frame(frame), &mut changed);
+        view.settle(changed);
+    };
+    answer(&mut view, &sent, false, "busy: It is in a turn");
+    assert!(asks(&view, "current turn stops"));
+    press(&mut view, KeyCode::Char('y'));
+    let forced = view.model.outbox.last().unwrap().clone();
+    assert_eq!(
+        forced["args"],
+        json!({"topic": "t2", "force": true, "login": login})
+    );
+    answer(&mut view, &forced, true, "");
+    let (said, failed) = view.model.toast.clone().unwrap();
+    assert!(said.contains(" goes on with ") && !failed, "{said}");
+}
+
+#[test]
 fn switch_headless_from_chat_menu_sends_headless_and_forces_when_busy() {
     crate::harnesses::tests::defaults();
     crate::launch_options::tests::placed(json!({"headless": {"host": {"claude": false}}}));

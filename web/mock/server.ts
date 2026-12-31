@@ -27,7 +27,7 @@ import { autoPlaces, fleetChats, fleetWorkers, offerRuns, projectSet, recordName
 import { INITIAL_STARTED_BY, INITIAL_TODOS, demoSubagents, startedBy, todos, add, addLive, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, dropOnce, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, sandboxes, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setPicturesWithheld, setUnanswerable, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, teamUpdates, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
-import { choiceChanged, handleAgents } from "./agents";
+import { choiceChanged, handleAgents, loginsOf, runsOn } from "./agents";
 import { clearColors } from "./colors";
 import { handleFetch, handleGetMessage, handleNarrate, handleOlder, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt, releaseTurns, resetTurns, turnHold } from "./chat";
 import { handlePage, handleTimer, pageStateRoute, watches } from "./pages";
@@ -82,6 +82,7 @@ function reset() {
   teamUpdates.overrides.clear();
   for (const t of Object.values(topics)) delete t.team_updates;
   agentChoiceSets.length = 0;
+  for (const k of Object.keys(loginsOf)) delete loginsOf[k];
   for (const k of Object.keys(agentChoices)) delete agentChoices[k];
   managerSets.length = 0;
   deleteRequests.length = 0;
@@ -314,6 +315,11 @@ const served = Bun.serve<J>({
       const record = recordNamed(url.searchParams.get("project") ?? "");
       const set = record ? projectSet({ id: record.id, default_place: url.searchParams.get("place") }) : { error: "no such project" };
       return set.error ? new Response(set.error, { status: 400 }) : new Response("set");
+    }
+    if (url.pathname === "/login") {
+      // The login a chat's agent runs on.
+      runsOn(url.searchParams.get("topic")!, url.searchParams.get("provider") ?? "claude", url.searchParams.get("source")!);
+      return new Response("login");
     }
     if (url.pathname === "/on-workers") {
       // A coordinator's: acme-art.shop's Checkout copy runs on worker vm, in vm's own

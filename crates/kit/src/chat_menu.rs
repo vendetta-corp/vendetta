@@ -510,6 +510,13 @@ pub fn restart_offered(topic: &Chat, unreachable: bool) -> bool {
     restartable(topic, unreachable) && !topic.stopping
 }
 
+/// Whether an agent's details offer another login: where Restart is, on a
+/// server that takes one (`features.restart_login`), and not where a project
+/// file or a sandbox decides it.
+pub fn login_offered(topic: &Chat, unreachable: bool, restart_login: bool) -> bool {
+    restart_login && restart_offered(topic, unreachable) && !topic.sandbox && !topic.declared
+}
+
 /// The open chat's bar menu: a waiting update's Restart first; then what
 /// reads and drives it; then its pin, mute, and the plugins' items
 /// (`plugins`); then, for the owner's own chat in reach, what changes or
@@ -872,6 +879,29 @@ mod tests {
                 .flatten()
                 .any(|a| *a == "terminal")
         );
+    }
+
+    #[test]
+    fn another_login_is_offered_where_a_restart_can_take_one() {
+        let agent = Chat {
+            master: true,
+            ..Chat::default()
+        };
+        assert!(login_offered(&agent, false, true));
+        assert!(!login_offered(&agent, false, false));
+        assert!(!login_offered(&agent, true, true));
+        let fixed: [fn(&mut Chat); 5] = [
+            |chat| chat.sandbox = true,
+            |chat| chat.declared = true,
+            |chat| chat.exited = true,
+            |chat| chat.stopping = true,
+            |chat| chat.shared = Some(true),
+        ];
+        for change in fixed {
+            let mut chat = Chat::default();
+            change(&mut chat);
+            assert!(!login_offered(&chat, false, true), "{chat:?}");
+        }
     }
 
     #[test]

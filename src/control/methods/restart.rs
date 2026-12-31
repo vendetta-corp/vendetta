@@ -6,9 +6,13 @@
 use super::conversation::inbox;
 use super::*;
 use vendetta_agents::agents::handle::{BY_HAND, NO_LAUNCH, RestartBy};
-use vendetta_agents::agents::stopping;
+use vendetta_agents::agents::launch::{Switch, Switched};
+use vendetta_agents::agents::logins::{self, Taken};
+use vendetta_agents::agents::{master_start, stopping};
 use vendetta_harness::wire::Process;
 use vendetta_protocol::rpc::agents::{EndedBy, RestartAgent, Restarted};
+use vendetta_protocol::rpc::launch::LoginPick;
+use vendetta_protocol::rpc::projects::{HOST, refusals};
 
 pub(super) const METHODS: &[Method] = &[("restart_agent", restart_agent)];
 
@@ -17,8 +21,20 @@ fn restart_agent(control: &mut Control, _name: &str, arguments: Value) -> Result
     Ok(serde_json::to_value(control.restart(
         &args.id,
         RestartBy::Owner { force: args.force },
-        args.headless,
+        Change {
+            headless: args.headless,
+            login: args.login,
+        },
     )?)?)
+}
+
+/// What a restart changes of how the agent runs; what is absent stays.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Change {
+    /// Without a terminal, or in one.
+    pub(crate) headless: Option<bool>,
+    /// The login it goes on with.
+    pub(crate) login: Option<LoginPick>,
 }
 
 /// Why nothing was restarted, as a receipt: `reason` starts with a code.
@@ -48,14 +64,9 @@ const GOES_ON: &str = "busy: Something it started runs in the background, or wak
      nothing was restarted. Force restarts it anyway.";
 
 impl Control {
-    /// Restarts agent `id` for who asks ([`RestartBy`]), as it ran or, where given, `headless` or
-    /// in a terminal.
-    pub(crate) fn restart(
-        &mut self,
-        id: &str,
-        by: RestartBy,
-        headless: Option<bool>,
-    ) -> Result<Restarted> {
+    /// Restarts agent `id` for who asks ([`RestartBy`]), as it ran but for `change`.
+    pub(crate) fn restart(&mut self, id: &str, by: RestartBy, change: Change) -> Result<Restarted> {
+        let headless = change.headless;
         let force = by == RestartBy::Owner { force: true };
         let owners = matches!(by, RestartBy::Owner { .. });
         let repairs = matches!(by, RestartBy::Repair { .. });
@@ -82,16 +93,18 @@ impl Control {
                 "unsupported: Its conversation cannot be resumed; nothing was restarted.",
             ));
         }
-        if let Some(pane) = &pane
-            && vendetta_agents::agents::master_start::is_master(
-                vendetta_agents::agents::master_start::project(self.terminals.socket())?,
+        let master = match &pane {
+            Some(pane) => master_start::is_master(
+                master_start::project(self.terminals.socket())?,
                 pane.project(),
                 &agent.cwd,
-            )
-        {
+            ),
+            None => false,
+        };
+        if master && let Some(why) = self.master_stays(owners, change, &agent)? {
             return Ok(refused(
                 id,
-                "master: The Master is not restarted this way; nothing was restarted.",
+                &format!("master: {why}; nothing was restarted."),
             ));
         }
         if repairs
@@ -123,6 +136,13 @@ impl Control {
         if let Some(why) = headless.and_then(|to| self.unswitchable(id, to, force, &agent, &pane)) {
             return Ok(refused(id, &why));
         }
+        let login = match change.login {
+            None => None,
+            Some(pick) => match self.login_change(id, pick, &agent) {
+                Ok(taken) => Some(taken),
+                Err(why) => return Ok(refused(id, &format!("{why:#}; nothing was restarted."))),
+            },
+        };
         // What its resume reads: the exact conversation, durably recorded.
         let panes: Vec<Pane> = pane.iter().cloned().collect();
         let unplaced: Vec<_> = self
@@ -253,22 +273,31 @@ impl Control {
         } else if !stopping::restarts(keys[1]) {
             return Ok(stopped_first());
         }
-        let switched = match headless {
-            Some(to) => vendetta_agents::agents::launch::set_headless(&entry, to),
-            None => Ok(()),
-        };
-        if let Err(error) = switched.and_then(|()| process.terminate()) {
-            if let Some(to) = headless {
-                let _ = vendetta_agents::agents::launch::set_headless(&entry, !to);
+        let to = Switch { headless, login };
+        let switched = (to.headless.is_some() || to.login.is_some())
+            .then(|| vendetta_agents::agents::launch::switch(&entry, &to))
+            .transpose();
+        let terminated = switched.and_then(|switched| match process.terminate() {
+            Ok(()) => Ok(switched),
+            Err(error) => {
+                if let Some(switched) = &switched {
+                    let _ = switched.undo(&entry);
+                }
+                Err(error)
             }
-            stopping::forget(keys[1]);
-            stopping::set_ended(keys[1], before);
-            let _ = vendetta_agents::agents::bindings::unpause(
-                &paused,
-                &[keys[0].into(), keys[1].into()],
-            );
-            return Err(error);
-        }
+        });
+        let switched = match terminated {
+            Ok(switched) => switched,
+            Err(error) => {
+                stopping::forget(keys[1]);
+                stopping::set_ended(keys[1], before);
+                let _ = vendetta_agents::agents::bindings::unpause(
+                    &paused,
+                    &[keys[0].into(), keys[1].into()],
+                );
+                return Err(error);
+            }
+        };
         // A managed pane's root (a launch wrapper) ends just after its agent.
         let mut roots = vec![(agent.pid, identity.start.clone())];
         if pane
@@ -286,7 +315,7 @@ impl Control {
                 &roots,
                 entry,
                 declared.then_some(&keys),
-                headless,
+                switched.as_ref(),
                 || !owners && stopping::ended(keys[1]) == Some(EndedBy::Stopped),
             )
             .inspect_err(|_| stopping::set_ended(keys[1], Some(EndedBy::Unresumed)))?;
@@ -313,6 +342,84 @@ impl Control {
             continues: continues.map(str::to_owned),
             ..Restarted::default()
         })
+    }
+
+    /// Why the Master, `agent`, is not restarted with `change`.
+    fn master_stays(&self, owners: bool, change: Change, agent: &Agent) -> Result<Option<String>> {
+        if !owners {
+            return Ok(Some("The Master is not restarted this way".into()));
+        }
+        if self.require_owner_decision("restart_agent").is_err() {
+            return Ok(Some("Only its owner restarts the Master".into()));
+        }
+        if change.headless.is_some() {
+            return Ok(Some("The Master runs in a terminal".into()));
+        }
+        let settings = master_start::start()?;
+        if !master_start::resumes(&settings, &agent.provider)? {
+            return Ok(Some(format!(
+                "[master.start] can't go on with a {} conversation",
+                agent.provider
+            )));
+        }
+        if change.login.is_some() && master_start::harness(&settings)?.is_none() {
+            return Ok(Some(
+                "master.start.command starts the Master, on the login it names itself".into(),
+            ));
+        }
+        let guard = master_start::Guard::wait(
+            self.terminals.socket(),
+            vendetta_protocol::CHATS,
+            master_start::START_WAIT,
+        )?;
+        if guard.unknown()? {
+            return Ok(Some(
+                "What an earlier start of the Master ran is not known, so it would not start again"
+                    .into(),
+            ));
+        }
+        // As its start checks once it is gone.
+        let alone = vendetta_agents::agents::launch::check_master_alone(
+            &*self.terminals,
+            vendetta_protocol::CHATS,
+            agent.pid,
+        );
+        Ok(alone
+            .err()
+            .map(|why| format!("It would not start again: {why:#}")))
+    }
+
+    /// The logins agent `id` goes on with once `pick` is made: the rest as they are.
+    fn login_change(&self, id: &str, pick: LoginPick, agent: &Agent) -> Result<Taken> {
+        let provider = agent.provider.as_str();
+        ensure!(
+            !vendetta_base::settings::sandboxes::inside(),
+            "{}: A sandbox's agents take the logins its Sharing grants",
+            refusals::LOGIN_SANDBOX
+        );
+        let declared = self.identity_keys(id).is_ok_and(|(conversation, process)| {
+            vendetta_agents::agents::bindings::is_declared(&conversation, &process)
+        });
+        ensure!(
+            !declared,
+            "unsupported: A project file starts this agent, and can't say yet which login it takes"
+        );
+        ensure!(
+            logins::uses(provider).contains(&pick.provider),
+            "unsupported: {provider} runs on no {} login",
+            pick.provider.name()
+        );
+        let picked = vendetta_projects::rules::resolve(HOST, provider, Some(pick))?;
+        let runs = logins::of_process(provider, agent.pid);
+        let mut taken = runs.clone();
+        taken.login = Some(pick.provider);
+        if let Some(source) = picked.logins.get(&pick.provider) {
+            taken.logins.insert(pick.provider, *source);
+        }
+        ensure!(taken != runs, "already: It runs on this login already");
+        logins::check_served(provider, &taken)?;
+        vendetta_projects::rules::check(HOST, provider, &taken)?;
+        Ok(taken)
     }
 
     /// Why agent `id` can't change to `headless`, or to a terminal, now.
@@ -420,7 +527,7 @@ impl Control {
 
     /// Resumes the conversation of `entry` once its `process`, told to end, and
     /// the `roots` it ran in have: where it runs now. `declared`: the keys of a
-    /// declared agent; `headless`: what it changes to, and back from if it does not start so.
+    /// declared agent; `switched`: what it changes, and back from if it does not start so.
     /// `None` when `stopped` says meanwhile that it stays ended.
     fn resume_ended(
         &self,
@@ -428,7 +535,7 @@ impl Control {
         roots: &[(u32, String)],
         mut entry: history::Entry,
         declared: Option<&[&str; 2]>,
-        headless: Option<bool>,
+        switched: Option<&Switched>,
         stopped: impl Fn() -> bool,
     ) -> Result<Option<String>> {
         let exit = vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT);
@@ -437,8 +544,8 @@ impl Control {
             false => process.kill().and_then(|()| process.wait_for_exit(exit)),
         });
         if let Err(error) = ended {
-            if let Some(to) = headless {
-                let _ = vendetta_agents::agents::launch::set_headless(&entry, !to);
+            if let Some(switched) = switched {
+                let _ = switched.undo(&entry);
             }
             return Err(error);
         }
@@ -463,11 +570,11 @@ impl Control {
         // Its exit is confirmed: the entry is the exited conversation's.
         entry.exited = true;
         let mut receipt = self.terminals.restore(&entry);
-        if let (Some(to), Err(error)) = (headless, &receipt)
+        if let (Some(switched), Err(error)) = (switched, &receipt)
             && error.is::<vendetta_agents::agents::launch::NothingStarted>()
         {
             let why = format!("It runs as before, as it did not start the other way: {error:#}");
-            vendetta_agents::agents::launch::set_headless(&entry, !to)?;
+            switched.undo(&entry)?;
             receipt = self.terminals.restore(&entry);
             if receipt.is_ok() {
                 let key = vendetta_protocol::conversation_key(

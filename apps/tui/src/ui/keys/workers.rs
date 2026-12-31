@@ -141,6 +141,7 @@ pub(super) fn restart_agent(
                 id,
                 force,
                 headless,
+                login: None,
             }) {
                 Ok(reply) => reply,
                 Err(error) if !vendetta_protocol_rt::may_have_run(&error) => {

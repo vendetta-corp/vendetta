@@ -2,7 +2,7 @@
 // harness and its login, a project's row, and an agent's.
 import { Check, ChevronDown, Container } from "lucide-react";
 import { type ReactNode, useId, useRef } from "react";
-import { type LaunchProject, type Login, launchTitle } from "../kit/launch";
+import { type LaunchProject, type RowLogin, launchTitle } from "../kit/launch";
 import type { NewAgentForm, ProjectRow } from "../kit/newAgent";
 import type { Topic } from "../kit/models";
 import { picksPlace } from "../kit/places";
@@ -54,18 +54,18 @@ export function ProviderMenu({ form, field, disabled, onChange }: { form: NewAge
 }
 
 /** The login the harness runs on. */
-export function LoginMenu({ form, field, disabled, onPick }: { form: NewAgentForm; field?: boolean; disabled?: boolean; onPick: (login: Login) => void }) {
+export function LoginMenu({ logins, field, disabled, onPick }: { logins: readonly RowLogin[]; field?: boolean; disabled?: boolean; onPick: (login: RowLogin) => void }) {
   return (
     <MenuButton
       label="Login"
-      value={form.logins.find((l) => l.selected)?.label ?? "None allowed here"}
+      value={logins.find((l) => l.selected)?.label ?? "None allowed here"}
       field={field}
       disabled={disabled}
-      items={form.logins.map((l) => ({
+      items={logins.map((l) => ({
         label: l.label,
         selected: l.selected,
         ...(l.allowed ? {} : { disabled: true, detail: l.reason ?? undefined }),
-        onSelect: () => onPick({ provider: l.provider, source: l.source }),
+        onSelect: () => onPick(l),
       }))}
     />
   );

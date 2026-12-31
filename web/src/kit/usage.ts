@@ -3,6 +3,7 @@
 // The server reads them; the client only formats.
 import { arr, bool, num, obj, str } from "./models";
 import { knownHarnesses } from "./harnesses";
+import { parseLogin } from "./launch";
 import * as kit from "./rust";
 import type { AgentLogin } from "./wire";
 
@@ -63,6 +64,8 @@ export interface AgentInfo {
   credits?: Credits;
   /** Where its running agent takes each login it uses. */
   logins?: AgentLogin[];
+  /** The one it runs on. */
+  login?: AgentLogin;
 }
 
 const count = (value: unknown): number | undefined => {
@@ -144,6 +147,7 @@ export function parseAgentInfo(value: unknown): AgentInfo | undefined {
     plan: text(v.plan),
     credits: parseCredits(v.credits),
     ...(parseLogins(v.logins) ?? {}),
+    login: parseLogin(v.login),
   };
 }
 

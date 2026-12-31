@@ -119,7 +119,7 @@ struct ChatModalHost: ViewModifier {
         case .delete(let topic, let title): AgentDeletion.question([.chat(topic, title: title)])
         case .dissolve(_, let title): "Stop managing \(title)'s team?"
         case .restart(let ask):
-            restartQuestion(name: model.listing.displayName(ask.topic), headless: ask.headless)
+            restartQuestion(name: model.listing.displayName(ask.topic), headless: ask.headless, login: ask.login?.label)
         case nil: ""
         }
     }
@@ -159,7 +159,7 @@ struct ChatModalHost: ViewModifier {
                     Button(
                         ask.headless == true ? "Go on headless" : ask.headless == false ? "Go on in a terminal" : "Restart",
                         role: .destructive
-                    ) { Task { await model.restart(topic: ask.topic, force: true, headless: ask.headless) } }
+                    ) { Task { await model.restart(topic: ask.topic, force: true, headless: ask.headless, login: ask.login) } }
                 case nil:
                     EmptyView()
                 }
@@ -453,16 +453,23 @@ enum RestartSymbol {
     static let name = "arrow.triangle.2.circlepath"
 }
 
-/// A restart or switch to headless/terminal waiting for force confirmation.
+/// A restart, or a switch to headless, a terminal or another login, waiting for force confirmation.
 struct RestartAsk: Equatable {
     var topic: String
     var headless: Bool? = nil
+    var login: KitLoginEntry? = nil
 }
 
 /// Restarts the chat `topic`'s agent; a refusal as busy sets `asking`, for
 /// `RestartConfirmation` to ask before forcing it.
-@MainActor func requestRestart(_ topic: String, headless: Bool? = nil, asking: Binding<RestartAsk?>, model: AppModel) {
-    Task { if await model.restart(topic: topic, headless: headless) { asking.wrappedValue = RestartAsk(topic: topic, headless: headless) } }
+@MainActor func requestRestart(
+    _ topic: String, headless: Bool? = nil, login: KitLoginEntry? = nil, asking: Binding<RestartAsk?>, model: AppModel
+) {
+    Task {
+        if await model.restart(topic: topic, headless: headless, login: login) {
+            asking.wrappedValue = RestartAsk(topic: topic, headless: headless, login: login)
+        }
+    }
 }
 
 /// Asks before forcing a Restart the worker refused as busy (its agent works,
@@ -472,7 +479,7 @@ struct RestartConfirmation: ViewModifier {
     @Binding var ask: RestartAsk?
 
     private var title: String {
-        ask.map { restartQuestion(name: model.listing.displayName($0.topic), headless: $0.headless) } ?? ""
+        ask.map { restartQuestion(name: model.listing.displayName($0.topic), headless: $0.headless, login: $0.login?.label) } ?? ""
     }
 
     func body(content: Content) -> some View {
@@ -484,7 +491,7 @@ struct RestartConfirmation: ViewModifier {
                 Button(
                     ask.headless == true ? "Go on headless" : ask.headless == false ? "Go on in a terminal" : "Restart",
                     role: .destructive
-                ) { Task { await model.restart(topic: ask.topic, force: true, headless: ask.headless) } }
+                ) { Task { await model.restart(topic: ask.topic, force: true, headless: ask.headless, login: ask.login) } }
             }
         } message: {
             Text(ask?.headless.map { forceSwitchPrompt(headless: $0) } ?? forceRestartPrompt())

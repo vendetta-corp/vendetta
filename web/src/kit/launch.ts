@@ -61,7 +61,7 @@ const isProvider = (value: unknown): value is Wire.LoginProvider => typeof value
 const isSource = (value: unknown): value is Wire.LoginSource => value === "own" || value === "coordinator";
 
 /** A login as the wire names it, if well-formed. */
-function parseLogin(value: unknown): Login | undefined {
+export function parseLogin(value: unknown): Login | undefined {
   const l = (value ?? {}) as Record<string, unknown>;
   return isProvider(l.provider) && isSource(l.source) ? { provider: l.provider, source: l.source } : undefined;
 }
@@ -130,6 +130,22 @@ export function canHeadlessOn(
 }
 
 export const sameLogin = (a: Login | undefined, b: Login | undefined): boolean => !!a && !!b && a.provider === b.provider && a.source === b.source;
+
+/** A login as a picker lists it, one that cannot be picked with why. */
+export interface RowLogin extends Login {
+  label: string;
+  allowed: boolean;
+  reason: string | null;
+  selected: boolean;
+}
+
+/** The logins a running agent can go on with, the one it runs on selected; empty until that is known, or with no other. */
+export function runningLogins(
+  options: LaunchOptions | undefined,
+  agent: { provider: string; worker?: string; own?: string; login?: Login; logins?: readonly Login[]; host?: string },
+): RowLogin[] {
+  return options ? (JSON.parse(kit.runningLogins(JSON.stringify(options), JSON.stringify(agent))) as RowLogin[]) : [];
+}
 
 /** An agent's logins as `info` gives them, on `host`: "Claude on the coordinator · Codex on desk". */
 export function loginsLine(logins: readonly Wire.AgentLogin[] | undefined, host?: string): string | undefined {

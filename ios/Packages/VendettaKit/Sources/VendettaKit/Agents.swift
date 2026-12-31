@@ -471,6 +471,22 @@ public struct LaunchOptions: Equatable, Sendable {
         self = with(harnesses: harnesses)
     }
 
+    /// The logins a running agent can go on with, the one it runs on selected; empty until that is
+    /// known, or with no other. `worker` is its computer, `own` the one these options are of, `host`
+    /// its computer's name as shown.
+    public func logins(for agent: AgentInfo, worker: String?, own: String?, host: String?) -> [KitLoginEntry] {
+        struct Running: Encodable {
+            var provider: String
+            var worker, own, host: String?
+            var login: WireAgentLogin?
+            var logins: [WireAgentLogin]
+        }
+        let running = Running(
+            provider: agent.provider ?? "", worker: worker, own: own, host: host, login: agent.login, logins: agent.logins ?? [])
+        guard let data = try? JSONEncoder().encode(running) else { return [] }
+        return runningLogins(options: json, agent: String(decoding: data, as: UTF8.self))
+    }
+
     /// Whether `provider` can run headless on `worker` (or `"host"` when nil/empty).
     public func canHeadless(on worker: String?, own: String?, provider: String) -> Bool {
         guard !provider.isEmpty else { return false }
@@ -783,9 +799,11 @@ public struct AgentInfo: Decodable, Equatable, Sendable {
     public var credits: Credits?
     /// Where its running agent takes each login it uses.
     public var logins: [WireAgentLogin]?
+    /// The one it runs on.
+    public var login: WireAgentLogin?
 
     enum CodingKeys: String, CodingKey {
-        case provider, supported, model, context, session, limits, plan, credits, logins
+        case provider, supported, model, context, session, limits, plan, credits, logins, login
         case asOfMs = "as_of_ms"
     }
 

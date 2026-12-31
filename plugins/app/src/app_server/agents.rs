@@ -1,6 +1,7 @@
 //! Agent requests from the app, each a worker call: create with attachments,
 //! stop, interrupt, delete, rename, mute, pin, keep, teams, and a chat's agent.
 use super::*;
+use vendetta_protocol::rpc::launch::LoginPick;
 
 /// The agent tool behind an app action: projects to start in, history of live
 /// and exited conversations, starting a new agent, resuming an exited one, and
@@ -838,16 +839,24 @@ pub(super) fn force_stop_agent(shared: &Shared, conversation: &str) -> Result<(V
     )
 }
 
+/// What a restart changes of how the agent runs; what is absent stays.
+#[derive(Clone, Copy, Default)]
+pub(super) struct RestartChange {
+    /// Without a terminal, or in one.
+    pub(super) headless: Option<bool>,
+    /// The login it goes on with.
+    pub(super) login: Option<LoginPick>,
+}
+
 /// Restart: the core's `restart_agent`, the owner's. The exact process stops
 /// and its conversation resumes in the same chat on the harness build a
-/// launch starts now; messages it held are sent again once. `headless` switches
-/// it to headless (`true`) or a terminal (`false`), or keeps how it ran when
-/// absent. Refused mid-turn or with a question or approval open, unless `force`.
+/// launch starts now, as it ran but for `change`; messages it held are sent
+/// again once. Refused mid-turn or with a question or approval open, unless `force`.
 pub(super) fn restart_agent(
     shared: &Shared,
     conversation: &str,
     force: bool,
-    headless: Option<bool>,
+    change: RestartChange,
 ) -> Result<Value> {
     const UNDONE: &str = "Nothing was restarted.";
     ensure!(
@@ -862,8 +871,11 @@ pub(super) fn restart_agent(
         ))
     };
     let mut params = json!({"id": id, "force": force});
-    if let Some(headless) = headless {
+    if let Some(headless) = change.headless {
         params["headless"] = json!(headless);
+    }
+    if let Some(login) = change.login {
+        params["login"] = json!(login);
     }
     let receipt = client
         .call_timeout("restart_agent", params, run_time())
@@ -889,7 +901,7 @@ pub(super) fn restart_agent(
 }
 
 /// An error the worker answered on `restart_agent`: an older worker refusing
-/// `headless` gets `runs_older`, and any other answered refusal keeps its words
+/// `headless` or `login` gets `runs_older`, and any other answered refusal keeps its words
 /// with `undone`. None when the restart may have run ([`vendetta_protocol_rt::may_have_run`]).
 fn restart_error(
     shared: &Shared,
@@ -901,7 +913,7 @@ fn restart_error(
         return None;
     }
     let said = error.to_string();
-    if said.contains("unknown field `headless`") {
+    if said.contains("unknown field `headless`") || said.contains("unknown field `login`") {
         let worker = vendetta_protocol::worker_identity(conversation)
             .map(|(id, _)| format!("computer {id}"))
             .or_else(|| {

@@ -36,6 +36,7 @@ struct AgentInfoSheet: View {
     @State private var confirmForceStop = false
     @State private var stopNow = Date()
     @State private var restartAsking: RestartAsk?
+    @State private var logins = AgentLogins()
     @State private var detent: PresentationDetent
 
     /// Tall enough for its state, where it runs, what it runs with and its limits at once.
@@ -122,6 +123,10 @@ struct AgentInfoSheet: View {
             }
         }
         .onChange(of: feed.topic?.choiceMs) { Task { await reader.changed(model) } }
+        .onChange(of: model.restarting.contains(topic)) { _, restarting in
+            if !restarting { Task { await reader.changed(model) } }
+        }
+        .onChange(of: AgentLogins.Asked(model, feed.topic, reader.info), initial: true) { _, asked in logins = AgentLogins(asked) }
         // At once, then every 10 seconds while the sheet shows and the app is
         // active; again on coming back to the app or back online.
         .task(id: scenePhase == .active && model.link == .online) {
@@ -418,6 +423,7 @@ struct AgentInfoSheet: View {
                     if reader.info == nil { InfoUnread(reader: reader) } else { Text("Not recorded").foregroundStyle(Quiet.muted) }
                 }
             }
+            login
             if let mode = ComposerSettings.words(info.permissionMode) { FactRow("Permissions", mode) }
             if let figures = reader.info, figures.supported != false { InfoContext(context: figures.context) }
         }
@@ -468,6 +474,35 @@ struct AgentInfoSheet: View {
         } else {
             Text(name).lineLimit(1)
             if let effort = figures.model?.effort { Text(effort).foregroundStyle(Quiet.ink2) }
+        }
+    }
+
+    /// The login it runs on: a menu of those it can go on with, each of which restarts it, else in words.
+    @ViewBuilder private var login: some View {
+        if let current = logins.current {
+            FactRow(label: "Login", control: true) {
+                VStack(alignment: .leading, spacing: 0) {
+                    InfoPick { Text(current.label) }.accessibilityHidden(true).overlay {
+                        MenuAsOpened(label: current.label, hint: logins.note, identifier: "agent-info-login") {
+                            logins.entries.map { entry in
+                                UIAction(
+                                    title: entry.label, subtitle: entry.reason, attributes: entry.allowed ? [] : .disabled,
+                                    state: entry.selected ? .on : .off
+                                ) { _ in
+                                    if !entry.selected { requestRestart(topic, login: entry, asking: $restartAsking, model: model) }
+                                }
+                            }
+                        }
+                    }
+                    Text(logins.note).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                        .fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(model.restarting.contains(topic))
+            .opacity(model.restarting.contains(topic) ? 0.6 : 1)
+        } else if let line = logins.line {
+            FactRow("Login", line)
         }
     }
 

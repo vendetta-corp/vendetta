@@ -100,6 +100,13 @@ pub fn chat_restart_offered(topic: &str, unreachable: bool) -> bool {
     chat_menu::restart_offered(&menu_chat(Some(topic)), unreachable)
 }
 
+/// Whether an agent's details offer another login, from the chat's web JSON
+/// ([`chat_menu::login_offered`]).
+#[wasm_bindgen(js_name = chatLoginOffered)]
+pub fn chat_login_offered(topic: &str, unreachable: bool, restart_login: bool) -> bool {
+    chat_menu::login_offered(&menu_chat(Some(topic)), unreachable, restart_login)
+}
+
 /// The manager whose team Remove from manager leaves a chat, given as its web
 /// JSON, drawn beneath `under` ([`chat_menu::leaving`]); none for every team.
 #[wasm_bindgen(js_name = chatLeaving)]

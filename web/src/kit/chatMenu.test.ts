@@ -1,6 +1,6 @@
 // The kit decides the menu (fixtures/kit/chat_menu.json); these check what web passes it from a Topic.
 import { describe, expect, it } from "vitest";
-import { chatLeaving, chatMenu, restartOffered } from "./chatMenu";
+import { chatLeaving, chatMenu, loginOffered, restartOffered } from "./chatMenu";
 import { setKnownHarnesses } from "./harnesses";
 import { engineTopic } from "../test/topic";
 import type * as Wire from "./wire";
@@ -38,6 +38,9 @@ describe("a chat's menu from its topic", () => {
     expect(restartOffered(topic({ state: "running", stopping_ms: 1 }), false)).toBe(false);
     expect(restartOffered(topic({ state: "exited" }), false)).toBe(false);
     expect(restartOffered(topic({ state: "running", shared: { by: "Ana", state: "linked" } }), false)).toBe(false);
+    expect(loginOffered(topic(), false, true)).toBe(true);
+    expect(loginOffered(topic(), false, false)).toBe(false);
+    expect(loginOffered(topic(), true, true)).toBe(false);
   });
 
   it("offers Go on headless or Go on in a terminal beside Restart only when allowed", () => {

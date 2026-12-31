@@ -4,6 +4,7 @@ use super::{
     planning, queue, snooze, transcript, usage,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use vendetta_kit::logins::KitLoginEntry;
 use vendetta_kit::models::AgentState;
 use vendetta_kit::waiting;
 
@@ -191,6 +192,39 @@ impl ChatView {
             .clone();
         let choices = usage::choices(&provider, self.model.topic(topic)?)?;
         Some((choices, provider))
+    }
+
+    /// The logins Usage & context's chat's agent can go on with, the one it
+    /// runs on selected: none until its login is read, or where none is to pick.
+    pub(super) fn usage_logins(&self, topic: &str) -> Vec<KitLoginEntry> {
+        let read = self
+            .model
+            .infos
+            .get(topic)
+            .and_then(|info| info.read.as_ref());
+        let (Some((info, _)), Some(topic)) = (read, self.model.topic(topic)) else {
+            return Vec::new();
+        };
+        if !vendetta_kit::chat_menu::login_offered(
+            &vendetta_kit::chat_menu::Chat::of(topic),
+            self.model.unreachable(topic).is_some(),
+            self.model.chat.state.features.restart_login,
+        ) {
+            return Vec::new();
+        }
+        let host = topic.worker.as_ref().map(|worker| worker.name.clone());
+        crate::launch_options::running_logins(&vendetta_kit::logins::Running {
+            provider: info.provider.clone(),
+            worker: topic
+                .worker
+                .as_ref()
+                .filter(|worker| self.own_worker() != Some(worker.id.as_str()))
+                .and(host.clone()),
+            login: info.login,
+            logins: info.logins.clone(),
+            host,
+            ..Default::default()
+        })
     }
 
     /// The plugins' pages by letter, as the worker gives them.
@@ -775,7 +809,8 @@ impl ChatView {
             let topic = view.topic.clone();
             let mut view = view.clone();
             let choices = self.usage_choices(&topic);
-            let asked = view.key(key, choices.as_ref().map(|(c, _)| c));
+            let logins = self.usage_logins(&topic);
+            let asked = view.key(key, choices.as_ref().map(|(c, _)| c), &logins);
             self.dialog = Some(Dialog::Usage(view));
             match asked {
                 usage::Asked::Stay => {}
@@ -786,6 +821,7 @@ impl ChatView {
                         self.model.set_choice(&topic, &provider, &model, &effort);
                     }
                 }
+                usage::Asked::Login(login) => self.ask_login(&topic, &login),
             }
             return;
         }

@@ -40,6 +40,10 @@ pub const EFFORTS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh
 /// The built-in commands it lists before those its extension reports.
 const BUILTINS: &[(&str, &str)] = &[("model", "Switch the model"), ("compact", "Compact")];
 
+/// The logins it uses, by name between commas, where a test sets it before it
+/// starts anything; it uses none otherwise.
+pub const LOGINS: &str = "FIXTURE_LOGINS";
+
 pub struct Fixture;
 
 /// Signed out while `$FIXTURE_AGENT_DIR/signed-out` is there.
@@ -76,6 +80,7 @@ impl Plugin for Fixture {
             },
             capabilities: vec![
                 Launch,
+                Master,
                 Transcripts,
                 NativeImages,
                 NativeInteraction,
@@ -127,7 +132,11 @@ impl Plugin for Fixture {
             profile_tools: Vec::new(),
             refusals: Default::default(),
             status_source: "extension".into(),
-            logins: Vec::new(),
+            logins: std::env::var(LOGINS)
+                .iter()
+                .flat_map(|names| names.split(','))
+                .filter_map(vendetta_protocol::LoginProvider::parse)
+                .collect(),
             open_transcript_prefix: None,
             pane_title: PaneTitle {
                 steps: vec![
@@ -201,6 +210,20 @@ impl Plugin for Fixture {
         } else {
             resume_from_file(self.id(), target.session_file)
         }
+    }
+    fn master_command(
+        &self,
+        request: &vendetta_harness::wire::MasterRequest,
+    ) -> Result<vendetta_harness::wire::MasterCommand> {
+        let mut argv = request.program.clone();
+        argv.extend(request.arguments.iter().cloned());
+        if let Some(file) = &request.resume {
+            argv.extend(["--resume".to_owned(), file.display().to_string()]);
+        }
+        Ok(vendetta_harness::wire::MasterCommand {
+            argv,
+            env: Vec::new(),
+        })
     }
     fn usage(&self) -> Option<Box<dyn vendetta_harness::UsageRecords>> {
         Some(Box::<Usage>::default())

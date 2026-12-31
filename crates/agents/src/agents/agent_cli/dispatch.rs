@@ -683,10 +683,12 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
             force,
             headless,
             regular,
+            login,
         } => typed(RestartAgent {
             id: resolve_id(client, &agent, Scope::Live)?,
             force,
             headless: (headless || regular).then_some(headless),
+            login: login.map(serde_json::from_value).transpose()?,
         })?,
         Command::Info { agent } => typed(AgentInfo(Conversation {
             id: Some(resolve_id(client, &agent, Scope::Conversation)?),

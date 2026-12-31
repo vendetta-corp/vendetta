@@ -72,6 +72,46 @@ final class AgentInfoReader {
     }
 }
 
+/// The logins an agent's details show, asked of the kit only when what decides them changes.
+struct AgentLogins {
+    struct Asked: Equatable {
+        var info: AgentInfo?
+        var topic: Topic?
+        var options: LaunchOptions?
+        var unreachable, restartLogin: Bool
+        var own, host: String?
+
+        @MainActor init(_ model: AppModel, _ topic: Topic?, _ info: AgentInfo?) {
+            self.info = info
+            self.topic = topic
+            options = model.launchOptions
+            unreachable = model.outOfReach(topic) != nil
+            restartLogin = model.listing.restartLogin
+            own = model.ownWorkerName
+            host = topic.flatMap(model.hostName) ?? own
+        }
+    }
+
+    /// Those it can go on with; empty where it takes no other.
+    var entries: [KitLoginEntry] = []
+    /// What the choice says under it.
+    var note = ""
+    /// Its logins in words.
+    var line: String?
+    var current: KitLoginEntry? { entries.first(where: \.selected) }
+
+    init() {}
+
+    init(_ asked: Asked) {
+        guard let info = asked.info, info.supported != false else { return }
+        line = info.loginsLine(on: asked.host)
+        guard let topic = asked.topic, let options = asked.options,
+            topic.offersLogin(unreachable: asked.unreachable, restartLogin: asked.restartLogin) else { return }
+        entries = options.logins(for: info, worker: topic.worker?.name, own: asked.own, host: asked.host)
+        note = loginRestarts()
+    }
+}
+
 /// All an agent records about itself: its model, who serves it and its logins, its context, its plan
 /// and credits, and the session's tokens.
 struct UsageDetails: View {

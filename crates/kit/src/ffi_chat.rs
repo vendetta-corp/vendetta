@@ -531,6 +531,7 @@ pub struct KitScalars {
     pub web_push_key: Option<String>,
     pub admin: bool,
     pub restart_headless: bool,
+    pub restart_login: bool,
     pub awaiting_copies: u32,
 }
 
@@ -1000,6 +1001,7 @@ fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport 
             web_push_key: f.web_push_key.clone(),
             admin: f.admin,
             restart_headless: f.restart_headless,
+            restart_login: f.restart_login,
             awaiting_copies: state.awaiting.len() as u32,
         },
         topics,

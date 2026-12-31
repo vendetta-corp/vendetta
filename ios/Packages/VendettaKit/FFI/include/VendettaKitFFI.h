@@ -2032,6 +2032,17 @@ RustBuffer uniffi_vendetta_kit_fn_func_log_file_of(RustBuffer blob, RustCallStat
 int8_t uniffi_vendetta_kit_fn_func_log_is_shared(RustBuffer worker, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOGIN_OFFERED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOGIN_OFFERED
+int8_t uniffi_vendetta_kit_fn_func_login_offered(RustBuffer chat, int8_t unreachable, int8_t restart_login, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOGIN_RESTARTS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOGIN_RESTARTS
+RustBuffer uniffi_vendetta_kit_fn_func_login_restarts(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MANAGER_COLOR
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MANAGER_COLOR
 uint32_t uniffi_vendetta_kit_fn_func_manager_color(RustBuffer chat, RustBuffer project, RustCallStatus *_Nonnull out_status
@@ -2503,7 +2514,7 @@ int8_t uniffi_vendetta_kit_fn_func_restart_offers_force(RustBuffer message, Rust
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RESTART_QUESTION
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RESTART_QUESTION
-RustBuffer uniffi_vendetta_kit_fn_func_restart_question(RustBuffer name, RustBuffer headless, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_restart_question(RustBuffer name, RustBuffer headless, RustBuffer login, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RICH_INLINE
@@ -2544,6 +2555,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_row_right(RustBuffer json, RustCallStatus
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_ROW_WORDS
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_ROW_WORDS
 RustBuffer uniffi_vendetta_kit_fn_func_row_words(RustBuffer json, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RUNNING_LOGINS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RUNNING_LOGINS
+RustBuffer uniffi_vendetta_kit_fn_func_running_logins(RustBuffer options, RustBuffer agent, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SANDBOX_DOWN_NOTE
@@ -3964,6 +3980,18 @@ uint16_t uniffi_vendetta_kit_checksum_func_log_is_shared(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOGIN_OFFERED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOGIN_OFFERED
+uint16_t uniffi_vendetta_kit_checksum_func_login_offered(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOGIN_RESTARTS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOGIN_RESTARTS
+uint16_t uniffi_vendetta_kit_checksum_func_login_restarts(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MANAGER_COLOR
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MANAGER_COLOR
 uint16_t uniffi_vendetta_kit_checksum_func_manager_color(void
@@ -4567,6 +4595,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_row_right(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_ROW_WORDS
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_ROW_WORDS
 uint16_t uniffi_vendetta_kit_checksum_func_row_words(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_RUNNING_LOGINS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_RUNNING_LOGINS
+uint16_t uniffi_vendetta_kit_checksum_func_running_logins(void
     
 );
 #endif

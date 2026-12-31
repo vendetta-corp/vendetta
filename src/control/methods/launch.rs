@@ -162,12 +162,24 @@ fn master_started(control: &mut Control) -> Result<MasterStarted> {
         None => LaunchDestination::New { name: &project },
     };
     let cwd = folder.to_str().context("Invalid Master cwd")?;
-    let command = vendetta_agents::agents::master_start::command(&settings, &folder, None)?;
-    let command: Vec<&str> = command.iter().map(String::as_str).collect();
-    let receipt =
-        control
-            .terminals
-            .launch_master_command(&guard, &project, cwd, destination, &command)?;
+    let start = || {
+        vendetta_agents::agents::launch::fresh_master(
+            &*control.terminals,
+            &guard,
+            &settings,
+            cwd,
+            destination,
+        )
+    };
+    let receipt = match vendetta_agents::agents::master_start::harness(&settings)? {
+        // On the login a create of its harness takes here.
+        Some(harness) => {
+            let host = vendetta_protocol::rpc::projects::HOST;
+            let taken = vendetta_projects::rules::resolve(host, &harness, None)?;
+            vendetta_agents::agents::logins::with(taken, start)?
+        }
+        None => start()?,
+    };
     let target = receipt.target;
     let (session, rest) = target.split_once(':').context("Invalid launch target")?;
     let (window, pane) = rest.split_once('.').context("Invalid launch target")?;

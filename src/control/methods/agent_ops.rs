@@ -1496,7 +1496,11 @@ mod unread_tests {
                 let Some(entry) = runs.find(|entry| entry.server == own) else {
                     return false;
                 };
-                vendetta_agents::agents::launch::set_headless(&entry, true).unwrap();
+                let to = vendetta_agents::agents::launch::Switch {
+                    headless: Some(true),
+                    login: None,
+                };
+                vendetta_agents::agents::launch::switch(&entry, &to).unwrap();
                 true
             })
         });

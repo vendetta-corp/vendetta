@@ -1257,7 +1257,7 @@ fn restart_reaches_the_worker_and_a_busy_refusal_reads_in_words() {
 }
 
 #[test]
-fn restart_passes_headless_to_the_worker_and_omits_it_when_missing() {
+fn restart_passes_what_it_changes_to_the_worker_and_omits_it_when_missing() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
     let calls = Arc::new(Mutex::new(Vec::<Value>::new()));
@@ -1295,6 +1295,7 @@ fn restart_passes_headless_to_the_worker_and_omits_it_when_missing() {
     .unwrap();
     let (mut socket, _, snapshot) = pair(&fixture);
     assert_eq!(snapshot["features"]["restart_headless"], true);
+    assert_eq!(snapshot["features"]["restart_login"], true);
     let mut act = |request: &str, args: Value| {
         write(
             &mut socket,
@@ -1320,9 +1321,20 @@ fn restart_passes_headless_to_the_worker_and_omits_it_when_missing() {
         )["ok"],
         true
     );
+    let login = json!({"provider": "claude", "source": "coordinator"});
+    assert_eq!(
+        act("4", json!({"topic": thread, "login": login}))["ok"],
+        true
+    );
+    write(
+        &mut socket,
+        json!({"type": "agents", "request": "5", "action": "restart", "args": {"topic": thread, "login": {"provider": "x"}}}),
+    );
+    next_of(&mut socket, "error");
     let calls = calls.lock().unwrap();
-    assert_eq!(calls.len(), 3);
-    assert!(calls[0].get("headless").is_none());
+    assert_eq!(calls.len(), 4);
+    assert!(calls[0].get("headless").is_none() && calls[0].get("login").is_none());
+    assert_eq!(calls[3]["login"], login);
     assert_eq!(calls[1]["headless"], true);
     assert_eq!(calls[1]["force"], false);
     assert_eq!(calls[2]["headless"], false);
@@ -1351,9 +1363,11 @@ fn restart_translates_older_worker_and_answered_refusals_without_marking_uncerta
                         "unknown field `headless`, expected `id` or `force`".into()
                     ))
                 } else {
-                    Some(Err(
+                    Some(Err(if n == 1 {
+                        "unknown field `login`, expected `id` or `force`".into()
+                    } else {
                         "sandbox_unsupported: Sandboxes cannot run headless".into()
-                    ))
+                    }))
                 }
             }
             _ => Some(Err("unexpected".into())),
@@ -1386,17 +1400,25 @@ fn restart_translates_older_worker_and_answered_refusals_without_marking_uncerta
             }
         }
     };
-    let older = act("1", json!({"topic": thread, "headless": true}));
-    assert_eq!(older["ok"], false, "{older}");
-    assert_eq!(older["uncertain"], false, "{older}");
-    assert!(
-        older["message"]
-            .as_str()
-            .unwrap()
-            .contains("older Vendetta"),
-        "{older}"
-    );
-    let sandbox = act("2", json!({"topic": thread, "headless": true}));
+    for (request, args) in [
+        ("1", json!({"topic": thread, "headless": true})),
+        (
+            "2",
+            json!({"topic": thread, "login": {"provider": "claude"}}),
+        ),
+    ] {
+        let older = act(request, args);
+        assert_eq!(older["ok"], false, "{older}");
+        assert_eq!(older["uncertain"], false, "{older}");
+        assert!(
+            older["message"]
+                .as_str()
+                .unwrap()
+                .contains("older Vendetta"),
+            "{older}"
+        );
+    }
+    let sandbox = act("3", json!({"topic": thread, "headless": true}));
     assert_eq!(sandbox["ok"], false, "{sandbox}");
     assert_eq!(sandbox["uncertain"], false, "{sandbox}");
     assert!(

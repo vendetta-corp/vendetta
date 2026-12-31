@@ -451,7 +451,7 @@ fn report(
             "personalHub": f.personal_hub, "narration": f.narration, "narrationAway": f.narration_away,
             "narrationRewrite": f.narration_rewrite, "transcription": f.transcription,
             "transcriptionAway": f.transcription_away, "voiceMaxSeconds": f.voice_max_seconds, "webPushKey": f.web_push_key,
-            "admin": f.admin, "restartHeadless": f.restart_headless, "awaitingCopies": state.awaiting.len(),
+            "admin": f.admin, "restartHeadless": f.restart_headless, "restartLogin": f.restart_login, "awaitingCopies": state.awaiting.len(),
         }),
     );
     let (mut topics, mut removed) = (vec![], vec![]);

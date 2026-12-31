@@ -31,6 +31,10 @@ pub(super) fn forward(links: &Links, target: &Target, method: &str, args: Value)
         method != "restart_agent" || args["headless"] != true,
         "sandbox_unsupported: a sandbox's agents can't run without a terminal yet"
     );
+    ensure!(
+        method != "restart_agent" || args["login"].is_null(),
+        "sandbox_unsupported: a sandbox decides its agents' logins itself"
+    );
     WRAPPING.unwrap_prompts(&target.sandbox, method, &mut args);
     let mut result = forward_raw(links, target, method, args)?;
     WRAPPING.wrap_answer(&target.sandbox, method, &mut result);

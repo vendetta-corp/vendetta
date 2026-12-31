@@ -1040,14 +1040,14 @@ impl ChatView {
                 let topic = self.model.topic(&view.topic);
                 let title = topic.map(|t| t.title.clone()).unwrap_or_default();
                 let choices = self.usage_choices(&view.topic);
-                view.draw(
-                    frame,
-                    &title,
+                let lines = view.lines(
                     info.and_then(|i| i.read.as_ref()),
                     info.and_then(|i| i.error.as_deref()),
                     choices.as_ref().map(|(c, _)| c),
+                    &self.usage_logins(&view.topic),
                     now_ms(),
                 );
+                super::usage::UsageDialog::draw(frame, &title, lines);
                 return;
             }
             Dialog::DenyWords {

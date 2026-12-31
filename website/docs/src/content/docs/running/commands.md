@@ -2205,6 +2205,8 @@ Options:
           Connect to a specific tmux socket
       --client <CLIENT>
           Originating tmux client (set by the popup binding)
+      --login <PROVIDER[=SOURCE]>
+          On this login from now on, as `create --login` takes it (refused if it runs on that one already)
   -h, --help
           Print help (see a summary with '-h')
 ```

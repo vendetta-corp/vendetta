@@ -17456,11 +17456,12 @@ public struct KitScalars {
     public var webPushKey: String?
     public var admin: Bool
     public var restartHeadless: Bool
+    public var restartLogin: Bool
     public var awaitingCopies: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(epoch: String, seq: UInt64, rootRead: UInt64, device: String?, personalHub: Bool, narration: Bool, narrationAway: String?, narrationRewrite: Bool, transcription: Bool, transcriptionAway: String?, voiceMaxSeconds: UInt32?, webPushKey: String?, admin: Bool, restartHeadless: Bool, awaitingCopies: UInt32) {
+    public init(epoch: String, seq: UInt64, rootRead: UInt64, device: String?, personalHub: Bool, narration: Bool, narrationAway: String?, narrationRewrite: Bool, transcription: Bool, transcriptionAway: String?, voiceMaxSeconds: UInt32?, webPushKey: String?, admin: Bool, restartHeadless: Bool, restartLogin: Bool, awaitingCopies: UInt32) {
         self.epoch = epoch
         self.seq = seq
         self.rootRead = rootRead
@@ -17475,6 +17476,7 @@ public struct KitScalars {
         self.webPushKey = webPushKey
         self.admin = admin
         self.restartHeadless = restartHeadless
+        self.restartLogin = restartLogin
         self.awaitingCopies = awaitingCopies
     }
 }
@@ -17528,6 +17530,9 @@ extension KitScalars: Equatable, Hashable {
         if lhs.restartHeadless != rhs.restartHeadless {
             return false
         }
+        if lhs.restartLogin != rhs.restartLogin {
+            return false
+        }
         if lhs.awaitingCopies != rhs.awaitingCopies {
             return false
         }
@@ -17549,6 +17554,7 @@ extension KitScalars: Equatable, Hashable {
         hasher.combine(webPushKey)
         hasher.combine(admin)
         hasher.combine(restartHeadless)
+        hasher.combine(restartLogin)
         hasher.combine(awaitingCopies)
     }
 }
@@ -17576,6 +17582,7 @@ public struct FfiConverterTypeKitScalars: FfiConverterRustBuffer {
                 webPushKey: FfiConverterOptionString.read(from: &buf), 
                 admin: FfiConverterBool.read(from: &buf), 
                 restartHeadless: FfiConverterBool.read(from: &buf), 
+                restartLogin: FfiConverterBool.read(from: &buf), 
                 awaitingCopies: FfiConverterUInt32.read(from: &buf)
         )
     }
@@ -17595,6 +17602,7 @@ public struct FfiConverterTypeKitScalars: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.webPushKey, into: &buf)
         FfiConverterBool.write(value.admin, into: &buf)
         FfiConverterBool.write(value.restartHeadless, into: &buf)
+        FfiConverterBool.write(value.restartLogin, into: &buf)
         FfiConverterUInt32.write(value.awaitingCopies, into: &buf)
     }
 }
@@ -24390,6 +24398,10 @@ public struct ToastSubject {
      * For a restart that switched where the agent runs: headless, or in a terminal.
      */
     public var headless: Bool?
+    /**
+     * For a restart on another login: that login, as shown.
+     */
+    public var login: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -24413,13 +24425,17 @@ public struct ToastSubject {
          */unnotified: String?, 
         /**
          * For a restart that switched where the agent runs: headless, or in a terminal.
-         */headless: Bool?) {
+         */headless: Bool?, 
+        /**
+         * For a restart on another login: that login, as shown.
+         */login: String?) {
         self.name = name
         self.count = count
         self.on = on
         self.detail = detail
         self.unnotified = unnotified
         self.headless = headless
+        self.login = login
     }
 }
 
@@ -24448,6 +24464,9 @@ extension ToastSubject: Equatable, Hashable {
         if lhs.headless != rhs.headless {
             return false
         }
+        if lhs.login != rhs.login {
+            return false
+        }
         return true
     }
 
@@ -24458,6 +24477,7 @@ extension ToastSubject: Equatable, Hashable {
         hasher.combine(detail)
         hasher.combine(unnotified)
         hasher.combine(headless)
+        hasher.combine(login)
     }
 }
 
@@ -24475,7 +24495,8 @@ public struct FfiConverterTypeToastSubject: FfiConverterRustBuffer {
                 on: FfiConverterBool.read(from: &buf), 
                 detail: FfiConverterString.read(from: &buf), 
                 unnotified: FfiConverterOptionString.read(from: &buf), 
-                headless: FfiConverterOptionBool.read(from: &buf)
+                headless: FfiConverterOptionBool.read(from: &buf), 
+                login: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -24486,6 +24507,7 @@ public struct FfiConverterTypeToastSubject: FfiConverterRustBuffer {
         FfiConverterString.write(value.detail, into: &buf)
         FfiConverterOptionString.write(value.unnotified, into: &buf)
         FfiConverterOptionBool.write(value.headless, into: &buf)
+        FfiConverterOptionString.write(value.login, into: &buf)
     }
 }
 
@@ -33707,6 +33729,27 @@ public func logIsShared(worker: String) -> Bool  {
 })
 }
 /**
+ * Whether an agent's details offer another login ([`chat_menu::login_offered`]).
+ */
+public func loginOffered(chat: KitMenuChat, unreachable: Bool, restartLogin: Bool) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_login_offered(
+        FfiConverterTypeKitMenuChat_lower(chat),
+        FfiConverterBool.lower(unreachable),
+        FfiConverterBool.lower(restartLogin),$0
+    )
+})
+}
+/**
+ * What the Login choice of a running agent says under it.
+ */
+public func loginRestarts() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_login_restarts($0
+    )
+})
+}
+/**
  * A manager's colour index, from its chat id, apart from its project's colour.
  */
 public func managerColor(chat: String, project: UInt32?) -> UInt32  {
@@ -34640,14 +34683,15 @@ public func restartOffersForce(message: String) -> Bool  {
 })
 }
 /**
- * What the confirmation of a forced restart, or of a switch to headless or a
- * terminal, is titled.
+ * What the confirmation of a forced restart, of a switch to headless or a
+ * terminal, or of another login (as shown), is titled.
  */
-public func restartQuestion(name: String, headless: Bool?) -> String  {
+public func restartQuestion(name: String, headless: Bool?, login: String?) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_restart_question(
         FfiConverterString.lower(name),
-        FfiConverterOptionBool.lower(headless),$0
+        FfiConverterOptionBool.lower(headless),
+        FfiConverterOptionString.lower(login),$0
     )
 })
 }
@@ -34730,6 +34774,18 @@ public func rowWords(json: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_row_words(
         FfiConverterString.lower(json),$0
+    )
+})
+}
+/**
+ * The logins a running agent can go on with (`logins::running`); `agent`, a
+ * `Running`, and `options` are JSON.
+ */
+public func runningLogins(options: String, agent: String) -> [KitLoginEntry]  {
+    return try!  FfiConverterSequenceTypeKitLoginEntry.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_running_logins(
+        FfiConverterString.lower(options),
+        FfiConverterString.lower(agent),$0
     )
 })
 }
@@ -36214,6 +36270,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_log_is_shared() != 54617) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_func_login_offered() != 53264) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_login_restarts() != 7809) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_func_manager_color() != 63902) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -36490,7 +36552,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_restart_offers_force() != 1470) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_restart_question() != 3644) {
+    if (uniffi_vendetta_kit_checksum_func_restart_question() != 26111) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_rich_inline() != 34603) {
@@ -36515,6 +36577,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_row_words() != 58099) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_running_logins() != 11330) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_sandbox_down_note() != 4680) {
