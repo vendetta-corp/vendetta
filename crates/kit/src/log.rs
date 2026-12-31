@@ -17,8 +17,8 @@ use crate::models::Message;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use vendetta_app_wire::{
-    ChatInLog, LogArgs, LogChanges, LogChat, LogChats, LogComputers, LogPage, LogPlace, LogRow,
-    group_of_host, shared_by,
+    ChatInLog, LOG_OF_GROUPS, LogArgs, LogChanges, LogChat, LogChats, LogComputers, LogPage,
+    LogPlace, LogRow, group_of_host, shared_by,
 };
 
 /// Whether `worker` is a computer of the owner's: no person who shares chats, and no group that the
@@ -966,6 +966,12 @@ impl LogBook {
         }
     }
 
+    /// Whether `worker` has groups alone, and whoever keeps those can't be reached.
+    pub(crate) fn is_group_away(&self, worker: &str) -> bool {
+        (group_of_host(worker).is_some() || worker == LOG_OF_GROUPS)
+            && self.computers.get(worker).is_some_and(|of| of.failed)
+    }
+
     /// Every computer's chats are listed here, whatever of those people share.
     fn is_listed(&self) -> bool {
         let lists = |about: &About| match about {
@@ -1002,6 +1008,12 @@ impl LogBook {
         for listed in answer.computers {
             let computer = self.computers.entry(listed.worker.clone()).or_default();
             changed.list |= computer.failed != listed.failed;
+            if computer.failed && !listed.failed {
+                // What was refused meanwhile is read now.
+                let newest =
+                    |about: &About| matches!(about, About::Newest(of, _) if *of == listed.worker);
+                self.failed.retain(|about| !newest(about));
+            }
             computer.failed = listed.failed;
             // The changes say when it can be read again.
             computer.news |= listed.failed && computer.at.is_some();

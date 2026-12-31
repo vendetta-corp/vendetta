@@ -200,6 +200,10 @@ impl LogBook {
             Some(LogNotice::new("This chat was deleted").hint("Pick another from the list."))
         } else if stand.read {
             (empty && !stand.more).then(|| LogNotice::new("No messages"))
+        } else if online && self.is_group_away(worker) {
+            // It is read by itself then.
+            let hint = "Its messages show once it can be reached again.";
+            Some(LogNotice::new("The group can't be reached").hint(hint))
         } else if stand.failed {
             Some(LogNotice::new("This chat couldn't be read").again())
         } else if online {

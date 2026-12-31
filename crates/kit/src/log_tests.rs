@@ -1730,6 +1730,31 @@ fn a_group_kept_elsewhere_is_read_as_a_log_of_its_own_and_ends_with_it() {
     );
 }
 
+/// Opened first while who keeps it is away, as the server's list of logs says.
+#[test]
+fn a_group_opened_while_it_cannot_be_reached_says_so_and_is_read_once_it_can() {
+    for group in [LOG_OF_GROUPS, "group:planning"] {
+        let mut logs = Two::of(group);
+        let there = logs.person.clone();
+        logs.person = json!({"worker": group, "failed": true, "earlier": 0});
+        let mut app = logs.open();
+        let says = app.book.says(group, CHAT, true, true, "").instead.unwrap();
+        assert_eq!(says.title, "The group can't be reached");
+        assert!(says.hint.is_some() && !says.again && !says.loading);
+        assert_eq!(app.book.rows(group, CHAT).len(), 0);
+
+        // Nobody opens it again: the list is asked for after a pause, or as the server tells.
+        logs.person = there;
+        match group == LOG_OF_GROUPS {
+            true => app.book.again(),
+            false => app.book.told(Some(group)),
+        }
+        logs.settle(&mut app);
+        assert_eq!(app.book.rows(group, CHAT).len(), 4, "{group}");
+        assert_eq!(app.book.says(group, CHAT, true, false, "").instead, None);
+    }
+}
+
 #[test]
 fn what_a_person_shared_goes_once_they_share_nothing_and_not_before() {
     let mut logs = Two::new();
