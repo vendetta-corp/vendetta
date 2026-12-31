@@ -25,7 +25,7 @@ In the group's file: `people` `{no, worker, name, created_ms, from_n, asks, sent
   files, unread and what a reply quotes; a reply to an earlier row says "an earlier message". The owner can show all of it as they add someone.
 - Of a member that it waits, works or waits for the owner; never what it asks. Errors come from a short list, without name, path or computer. "Answered in its own chat" has no link.
 - Pictures of a reply; other files by name only.
-- While the keeper is away: what their app has. They read no copy at the coordinator.
+- While the keeper is away: what their device has. What they write waits there and goes once, [as the owner's](groups.md#while-something-is-out-of-reach).
 
 The sheet that adds someone says: "Ana can read what is said here from now on and ask these agents, which answer from all they know. Approvals stay
 yours." When the group has an agent outside a sandbox it adds: "These agents work with your files."
@@ -60,5 +60,5 @@ the host is out of every group.
 | P10 | A member has a question or an approval | "Waits for the owner"; no text, no button; a press is refused | people |
 | P11 | An error names a path or a computer | Short list only | people |
 | P12 | A send comes twice, or its answer is lost | One row, one count | K |
-| P13 | Their link's worker and the keeper are two computers, and one is away | Read-only, says so; sent once after | fleet |
+| P13 | Their link's worker, or the coordinator behind it, is away; more was written than a minute takes | Held on their device; then sent once, in order, as the limits let it | fleet |
 | P14 | They ask a member the owner paused | Stays paused, the ask waits | M |
