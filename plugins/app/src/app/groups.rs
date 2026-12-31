@@ -38,7 +38,7 @@ pub(crate) struct Groups {
 }
 
 /// Who keeps the groups has a file that went ahead for a day. A message its device cancelled is
-/// never heard of again.
+/// never heard of again. `VENDETTA_TEST_GROUP_FILES_MS` in a test.
 const ATTACHED: Duration = Duration::from_secs(24 * 60 * 60);
 
 impl Groups {
@@ -48,12 +48,15 @@ impl Groups {
         files.unwrap_or_default()
     }
 
-    pub(crate) fn attach(&mut self, id: &str, file: String) {
+    /// `files` are the first of the message `id`, all that went so far. Its own stay however old
+    /// they are: who keeps the groups refuses what it has no more, and all go anew.
+    pub(crate) fn attach(&mut self, id: &str, files: &[String]) {
+        let kept = vendetta_protocol::timer("GROUP_FILES", ATTACHED);
         self.attached
-            .retain(|_, (since, _)| since.elapsed() < ATTACHED);
+            .retain(|of, (since, _)| of == id || since.elapsed() < kept);
         let new = || (Instant::now(), Vec::new());
-        let (_, files) = self.attached.entry(id.to_owned()).or_insert_with(new);
-        files.push(file);
+        let (_, known) = self.attached.entry(id.to_owned()).or_insert_with(new);
+        *known = files.to_vec();
     }
 
     /// Whether any had gone.

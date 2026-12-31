@@ -8,6 +8,7 @@ use vendetta_base::link::{Lease, Unsent};
 use vendetta_protocol::rpc::{
     chat_log::{COORDINATOR, LogComputer},
     coordinator::{GROUP_LOG, GROUPS_PROTOCOL},
+    hosts::PROVISIONED_HOST,
 };
 use vendetta_protocol_rt::uncertain;
 
@@ -48,7 +49,11 @@ fn listed(read: Result<Value>) -> Option<LogComputer> {
     };
     match read {
         Ok(log) => Some(serde_json::from_value(log).unwrap_or(away)),
-        Err(error) => (!error.to_string().starts_with("group_off:")).then_some(away),
+        Err(error) => {
+            let text = error.to_string();
+            let lasts = matches!(text.split(':').next(), Some("group_off" | PROVISIONED_HOST));
+            (!lasts).then_some(away)
+        }
     }
 }
 
@@ -118,6 +123,11 @@ mod tests {
             let log = listed(Err(anyhow!(passes))).expect(passes);
             assert_eq!((&*log.worker, log.failed), (COORDINATOR, true));
         }
-        assert_eq!(listed(Err(anyhow!("group_off: Switched off"))), None);
+        for lasts in [
+            "group_off: Switched off",
+            "provisioned_host: Another's host",
+        ] {
+            assert_eq!(listed(Err(anyhow!(lasts))), None);
+        }
     }
 }

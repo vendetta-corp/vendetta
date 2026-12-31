@@ -636,14 +636,21 @@ fn a_message_waits_until_the_coordinator_answers_again() {
 /// Neither gets better by waiting: the words go back to the owner, and the groups from the list.
 #[test]
 fn a_coordinator_without_groups_gives_the_message_back() {
-    for why in [
-        "Group chats are switched off on the coordinator",
-        "The coordinator needs an update to keep group chats",
+    for (code, why) in [
+        (
+            "group_off",
+            "Group chats are switched off on the coordinator",
+        ),
+        (
+            "group_off",
+            "The coordinator needs an update to keep group chats",
+        ),
+        ("provisioned_host", "This is a host another worker made"),
     ] {
         let desk = Desk::new(vec![group("Shop")], rows());
         let (topic, mut socket) = desk.opened();
         desk.away(false);
-        let refusal = format!("group_off: {why}");
+        let refusal = format!("{code}: {why}");
         desk.keeper.lock().unwrap().once = Some(("group_send", refusal.clone()));
         write(&mut socket, hi(&topic, "a"));
         let failed = next_of(&mut socket, "send_failed");
@@ -754,6 +761,33 @@ fn a_message_goes_on_with_its_files_where_it_stopped() {
             .unwrap()
             .len();
     assert_eq!(end, LONG);
+}
+
+/// The first file went longer ago than such are remembered, and the link breaks after the second.
+#[test]
+fn a_message_that_waited_long_has_each_file_once_and_in_order() {
+    unsafe { std::env::set_var("VENDETTA_TEST_GROUP_FILES_MS", "0") };
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let (topic, mut socket) = desk.opened();
+    desk.away(false);
+    let file = |name: &str| {
+        json!({"kind": "document", "mime": "text/plain", "file_name": name,
+            "data": STANDARD.encode("plan")})
+    };
+    let mut send = hi(&topic, "a");
+    send["attachments"] = json!([file("a.txt"), file("b.csv"), file("c.md")]);
+    {
+        let mut kept = desk.keeper.lock().unwrap();
+        kept.once = Some(("group_attach", "group_away: Out of reach".into()));
+        kept.first = 2;
+    }
+    write(&mut socket, send.clone());
+    is_kept(&mut socket, "a");
+    goes(&mut socket, &send);
+    let files = json!(["/staged/txt", "/staged/csv", "/staged/md"]);
+    assert_eq!(desk.last("group_send")["files"], files);
+    // The three, and the third's try that broke.
+    assert_eq!(desk.worker.called("group_attach").len(), 4);
 }
 
 #[test]

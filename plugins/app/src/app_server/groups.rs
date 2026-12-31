@@ -26,7 +26,7 @@ use vendetta_groups::{Data, NoMember, Was};
 use vendetta_media::photo_cache::document_extension;
 use vendetta_protocol::{
     Topic,
-    rpc::{Request, group_chats as rpc, people::StageAgentFile},
+    rpc::{Request, group_chats as rpc, hosts::PROVISIONED_HOST, people::StageAgentFile},
 };
 use vendetta_protocol_rt::{Answered, Client, unanswered};
 
@@ -38,8 +38,14 @@ const AGAIN: Duration = Duration::from_secs(2);
 const REST: Duration = Duration::from_secs(1);
 /// The group has trouble of its own, and gets over it or says so (`out_of_use`).
 const TROUBLE: [&str; 2] = ["group_unusable", "group_failed"];
-/// What there is no group chat behind: the switch is off, or this Vendetta has none.
-const NONE_HERE: [&str; 3] = ["group_off", "owner_only", "Unknown method"];
+/// What there is no group chat behind: the switch is off, this Vendetta has none, or
+/// its host is another worker's.
+const NONE_HERE: [&str; 4] = [
+    "group_off",
+    PROVISIONED_HOST,
+    "owner_only",
+    "Unknown method",
+];
 
 /// How much of a file goes at once: well within [`CALL_TIMEOUT`] on a link of 256 kbit/s.
 const PIECE: u64 = 256 * 1024;
@@ -172,6 +178,7 @@ fn sentence(shared: &Shared, text: &str) -> Option<String> {
             let agent = said.strip_suffix(" can't be asked now")?;
             Some(format!("{} can't be reached now", title(agent)))
         }
+        PROVISIONED_HOST => Some(said.to_owned()),
         _ => code.starts_with("group_").then(|| said.to_owned()),
     }
 }
@@ -529,9 +536,8 @@ fn attach(shared: &Shared, client_id: &str, attached: &[Attachment]) -> Result<V
     };
     let mut files = shared.hub.lock().groups.attached(client_id);
     for it in attached.iter().skip(files.len()) {
-        let file = give(it)?;
-        shared.hub.lock().groups.attach(client_id, file.clone());
-        files.push(file);
+        files.push(give(it)?);
+        shared.hub.lock().groups.attach(client_id, &files);
     }
     Ok(files)
 }
