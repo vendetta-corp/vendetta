@@ -446,6 +446,9 @@ impl State {
 
     pub(crate) fn place_read(&mut self, topic: &str, log: &wire::ChatInLog, n: u64) {
         if self.logs.named.get(topic) == Some(log) {
+            // A reply said before what was read may have come since, and is still to be counted.
+            let counted = self.group_chat_of(topic).and_then(|it| it.counted);
+            let n = counted.map_or(n, |counted| counted.min(n));
             let read = self.logs.read.entry(topic.to_owned()).or_default();
             *read = n.max(*read);
             self.line_moved(topic);

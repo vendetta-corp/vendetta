@@ -147,6 +147,10 @@ fn stop_shows_while_something_waits_or_runs_and_nothing_is_offered_while_the_gro
             .iter()
             .all(|ask| ask.action.is_none() && !ask.cancels)
     );
+    one.rests = Some("It needs an update.".into());
+    let rests = group::view(&one, NOW);
+    assert_eq!(rests.note.as_deref(), Some("It needs an update."));
+    assert!(!rests.closed && !rests.stops, "what is written waits");
     one.away = false;
     one.out_of_use = Some("Its messages are gone.".into());
     let closed = group::view(&one, NOW);

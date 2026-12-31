@@ -9,6 +9,8 @@ const GROUP: &str = "00000000000000a1";
 /// What the stand-in keeps: how it answers for its groups, and one group's rows, oldest first.
 struct Kept {
     groups: Vec<Value>,
+    /// Whether the coordinator's are missing among them.
+    partial: bool,
     rows: Vec<Value>,
     /// Refuses every call for a group with this, or cuts it for an empty one.
     refuses: Option<String>,
@@ -132,6 +134,7 @@ fn answer(kept: &mut Kept, method: &str, params: &Value) -> Reply {
         "chat_log_row" => {
             json!({"row": kept.rows.iter().find(|row| row["key"] == params["key"])})
         }
+        "group_list" if kept.partial => json!({"groups": kept.groups, "partial": true}),
         "group_list" => json!({"groups": kept.groups}),
         "group_create" => {
             let mut made = group(params["title"].as_str().unwrap());
@@ -162,6 +165,7 @@ impl Desk {
         let path = directory.path().join("control.sock");
         let keeper = Arc::new(Mutex::new(Kept {
             groups,
+            partial: false,
             rows,
             refuses: None,
             once: None,
@@ -690,6 +694,89 @@ fn a_coordinator_without_groups_gives_the_message_back() {
     }
 }
 
+/// Its computer still brings it to the coordinator.
+#[test]
+fn what_is_written_while_a_group_goes_to_the_coordinator_waits_and_goes_once() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let (topic, mut socket) = desk.opened();
+    desk.away(false);
+    desk.change(|kept| kept.groups[0]["out_of_use"] = json!("joining"));
+    desk.away(true);
+    let shown = desk.chat("gone", |_| true);
+    assert_eq!(shown["group_chat"]["out_of_use"], Value::Null, "{shown}");
+    assert_eq!(shown["group_chat"]["rests"], Value::Null, "{shown}");
+    let why = "It can't go to the coordinator: it needs an update.";
+    desk.change(|kept| kept.groups[0]["rests"] = json!(why));
+    let shown = desk.chat("not why", |chat| chat["group_chat"]["rests"] == why);
+    assert_eq!(shown["group_chat"]["away"], true, "{shown}");
+    write(&mut socket, hi(&topic, "a"));
+    is_kept(&mut socket, "a");
+    assert!(desk.taken().is_empty());
+    desk.change(|kept| kept.groups = vec![group("Shop")]);
+    desk.away(false);
+    goes(&mut socket, &hi(&topic, "a"));
+    assert_eq!(desk.taken(), ["a"]);
+}
+
+/// A group of this computer's rests here while the coordinator can't list its own.
+#[test]
+fn a_list_without_the_coordinators_groups_drops_none_of_them() {
+    let coordinator = vendetta_protocol::rpc::chat_log::COORDINATOR;
+    let desk = Desk::new(vec![group("Shop")], rows());
+    desk.change(|kept| kept.log = (coordinator, false));
+    let log = json!({"worker": coordinator, "chat": "g"});
+    let id = desk.chat("no log", |chat| chat["log"] == log)["id"].clone();
+    let (topic, mut socket) = desk.opened();
+    let titled = |title: &'static str, away: bool| {
+        desk.joined("not so", |snapshot| {
+            let mut topics = snapshot["topics"].as_array()?.iter();
+            let chat = topics.find(|it| it["title"] == title)?;
+            (chat["group_chat"]["away"] == json!(away.then_some(true))).then(|| chat.clone())
+        })
+    };
+    titled("Shop", false);
+    let mut own = group("Own");
+    own["id"] = json!("00000000000000a2");
+    own["out_of_use"] = json!("joining");
+    desk.fixture.hub.lock().mute_group(&topic, true).unwrap();
+    let lists = || desk.worker.called("chat_log").len();
+    let before = lists();
+    desk.change(|kept| {
+        kept.partial = true;
+        kept.groups = vec![own];
+        kept.log = ("", false);
+        kept.rows.clear();
+    });
+    let chat = titled("Shop", true);
+    titled("Own", true);
+    assert_eq!(chat["id"], id);
+    wait_for("not listed", || (lists() > before + 1).then_some(()));
+    assert_eq!(
+        titled("Shop", true)["log"],
+        log,
+        "its messages are still there"
+    );
+    write(&mut socket, hi(&topic, "a"));
+    is_kept(&mut socket, "a");
+    assert!(desk.taken().is_empty());
+
+    desk.change(|kept| {
+        kept.partial = false;
+        kept.groups = vec![group("Shop")];
+        kept.log = (coordinator, false);
+        kept.rows = rows();
+    });
+    let chat = titled("Shop", false);
+    assert_eq!((&chat["id"], &chat["muted"]), (&id, &json!(true)));
+    goes(&mut socket, &hi(&topic, "a"));
+    assert_eq!(desk.taken(), ["a"]);
+    // A whole list that lacks one says that it is gone.
+    desk.change(|kept| kept.groups.clear());
+    desk.joined("still there", |snapshot| {
+        (!snapshot.to_string().contains("group_chat")).then_some(())
+    });
+}
+
 #[test]
 fn files_go_ahead_of_their_message_once() {
     let desk = Desk::new(vec![group("Shop")], rows());
@@ -1021,19 +1108,19 @@ fn two_devices_in_a_group_see_one_order_and_what_the_other_read() {
     }
 }
 
-/// Two people of this computer and one of another, as the owner's devices get them.
+/// One who is in it and one who left, as the owner's devices get them.
 #[test]
 fn what_people_write_in_a_group_is_theirs_and_unread() {
     let mut shop = group("Shop");
     shop["people"] = json!([{"no": 3, "name": "Ana", "person": "ana"},
-        {"no": 4, "name": "Bo", "person": "bo", "worker": "00112233aabbccdd", "left": true}]);
+        {"no": 4, "name": "Bo", "person": "bo", "left": true}]);
     shop["asks"] =
         json!([{"row": 3, "from": 3, "member": 1, "state": "cancelled", "why": "author"}]);
     let desk = Desk::new(vec![shop], rows());
     let (topic, mut socket) = desk.opened();
     let shown = &desk.chat("no group", |_| true)["group_chat"];
     let people = json!([{"no": 3, "name": "Ana", "person": "ana"},
-        {"no": 4, "name": "Bo", "left": true}]);
+        {"no": 4, "name": "Bo", "person": "bo", "left": true}]);
     assert_eq!((&shown["people"], &shown["you"]), (&people, &Value::Null));
     assert_eq!(shown["asks"][0]["why"], "author");
 

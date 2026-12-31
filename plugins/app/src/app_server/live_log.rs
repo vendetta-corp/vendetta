@@ -182,9 +182,14 @@ impl Follower {
             }
         }
         self.stands.retain(|worker, _| there.contains(worker));
-        let known = shared.hub.lock().logged_workers(self.of());
+        let (known, lacks_groups) = {
+            let state = shared.hub.lock();
+            (state.logged_workers(self.of()), state.lacks_groups())
+        };
         // Nothing but its log has a group's messages: the coordinator's keeps its chats meanwhile.
-        let waits = |worker: &str| worker == rpc::COORDINATOR && self.failing.contains(worker);
+        let waits = |worker: &str| {
+            worker == rpc::COORDINATOR && (lacks_groups || self.failing.contains(worker))
+        };
         let gone = |worker: &&String| !there.contains(*worker) && !waits(worker);
         for worker in known.iter().filter(gone) {
             shared.hub.lock().logs_listed(worker, Vec::new(), true);

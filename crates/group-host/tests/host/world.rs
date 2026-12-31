@@ -266,9 +266,10 @@ impl World {
                 return Err("sandbox_unsupported: no files".into());
             }
             let piece = STANDARD.decode(params["file"]["data"].as_str().unwrap());
-            self.staged.extend(piece.unwrap());
-            let size = params["file"]["size"].as_u64().unwrap();
-            let whole = params["file"]["offset"] != 0 || size < 4 * 1024 * 1024;
+            let piece = piece.unwrap();
+            let end = params["file"]["offset"].as_u64().unwrap() + piece.len() as u64;
+            self.staged.extend(piece);
+            let whole = params["file"]["size"] == end;
             let path = whole.then(|| {
                 let extension = params["file"]["extension"].as_str().unwrap();
                 format!("/files/{}.{extension}", self.staged.len())

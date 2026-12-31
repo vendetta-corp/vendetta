@@ -610,6 +610,20 @@ fn replies_that_land_in_a_group_while_the_app_is_off_are_unread() {
     assert_eq!(group_line(&state, &topic), (0, 5, 5));
 }
 
+/// It was said before what was read last, and landed after.
+#[test]
+fn a_reply_nobody_looked_at_is_unread_though_the_read_row_is_found_behind_it() {
+    let desk = Desk::new();
+    let mut state = desk.hub.lock();
+    let topic = read_group(&mut state);
+    list_group(&mut state, 5);
+    let log = state.topic_log(&topic).unwrap();
+    state.place_read(&topic, &log, 5);
+    assert_eq!(state.row_read_of(&topic), 3);
+    assert_eq!(count_replies(&mut state), [4, 5]);
+    assert_eq!(group_line(&state, &topic).0, 2);
+}
+
 #[test]
 fn a_reply_that_lands_while_a_group_s_log_is_gone_is_unread() {
     let desk = Desk::new();

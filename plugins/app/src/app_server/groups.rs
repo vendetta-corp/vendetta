@@ -59,9 +59,6 @@ const NONE_HERE: [&str; 4] = [
     "Unknown method",
 ];
 
-/// How much of a file goes at once: well within [`CALL_TIMEOUT`] on a link of 256 kbit/s.
-const PIECE: u64 = 256 * 1024;
-
 const AWAY: &str = "The groups can't be reached";
 
 pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
@@ -160,7 +157,10 @@ fn list(shared: &Shared, mut changes: u64) -> Result<()> {
                 partial: listed.partial,
             })
         } else {
-            call(shared, &rpc::GroupList {}).map(|listed| Listed::owners(listed.groups))
+            call(shared, &rpc::GroupList {}).map(|listed| Listed::All {
+                groups: listed.groups.into_iter().map(Group::Chat).collect(),
+                partial: listed.partial,
+            })
         };
         let listed = match all {
             Ok(listed) => listed,
@@ -565,7 +565,10 @@ fn said(
             return Ok(());
         }
         // What was refused before it goes first.
-        ensure!(!state.groups_away() && !state.group_rests(&group), AWAY);
+        ensure!(
+            !state.group_waits(&group) && !state.group_rests(&group),
+            AWAY
+        );
     }
     let sent = message(shared, device, &group, client_id, send);
     let sent = sent.map_err(|error| {
@@ -750,7 +753,7 @@ fn give(
 ) -> Result<String> {
     let (mut upload, mut offset) = (None, 0);
     loop {
-        let mut piece = vec![0; (size - offset).min(PIECE) as usize];
+        let mut piece = vec![0; (size - offset).min(rpc::GROUP_PIECE as u64) as usize];
         file.read_exact(&mut piece).map_err(|_| unreadable())?;
         let given = call(
             shared,

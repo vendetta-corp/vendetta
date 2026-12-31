@@ -1067,6 +1067,17 @@ public struct WireNote: Codable, Equatable, Sendable {
 	}
 }
 
+/// A file of a group's message that this person can't open.
+public struct WireGroupFile: Codable, Equatable, Sendable {
+	public let mime: String
+	public let size: UInt64
+
+	public init(mime: String, size: UInt64) {
+		self.mime = mime
+		self.size = size
+	}
+}
+
 /// What a message of a group says beside its words.
 public struct WireInGroup: Codable, Equatable, Sendable {
 	/// Its place in the group's chat, by which an ask names it.
@@ -1077,12 +1088,24 @@ public struct WireInGroup: Codable, Equatable, Sendable {
 	public let to: [UInt32]?
 	/// It was longer: the rest is in its writer's own chat.
 	public let cut: Bool?
+	/// What the group calls who wrote it, for a person: they are told only who is in it now.
+	public let name: String?
+	/// It answers a message from before this person came.
+	public let re_earlier: Bool?
+	/// Its files that stay with the owner.
+	public let withheld: [WireGroupFile]?
+	/// How many files an agent linked in it, which stay with the owner.
+	public let linked: UInt32?
 
-	public init(n: UInt64, by: UInt32, to: [UInt32]?, cut: Bool?) {
+	public init(n: UInt64, by: UInt32, to: [UInt32]?, cut: Bool?, name: String?, re_earlier: Bool?, withheld: [WireGroupFile]?, linked: UInt32?) {
 		self.n = n
 		self.by = by
 		self.to = to
 		self.cut = cut
+		self.name = name
+		self.re_earlier = re_earlier
+		self.withheld = withheld
+		self.linked = linked
 	}
 }
 
@@ -2094,17 +2117,19 @@ public struct WireGroupMember: Codable, Equatable, Sendable {
 	public let name: String
 	/// Its own chat; absent while there is none.
 	public let topic: String?
-	public let harness: String
+	/// Absent for a person.
+	public let harness: String?
 	public let left: Bool?
 	/// Something asked of it waits or runs.
 	public let busy: Bool?
 	/// What holds that up: `working` (on something else), `question` and `approval` (its own chat
-	/// has the card), `limit`, `exited`, `cleared` or `no_input`.
+	/// has the card), `limit`, `exited`, `cleared` or `no_input`. A person is told only `turn` (it
+	/// has not begun) and `owner` (it asks its owner something).
 	public let waits_for: String?
 	/// When the usage limit it waits for ends, where known.
 	public let resets_ms: Int64?
 
-	public init(no: UInt32, name: String, topic: String?, harness: String, left: Bool?, busy: Bool?, waits_for: String?, resets_ms: Int64?) {
+	public init(no: UInt32, name: String, topic: String?, harness: String?, left: Bool?, busy: Bool?, waits_for: String?, resets_ms: Int64?) {
 		self.no = no
 		self.name = name
 		self.topic = topic
@@ -2113,6 +2138,24 @@ public struct WireGroupMember: Codable, Equatable, Sendable {
 		self.busy = busy
 		self.waits_for = waits_for
 		self.resets_ms = resets_ms
+	}
+}
+
+/// A person of the host in a group.
+public struct WireGroupPerson: Codable, Equatable, Sendable {
+	/// Never another's or a member's in this group.
+	public let no: UInt32
+	/// What the group calls them.
+	public let name: String
+	/// Their name in the list of people here; for the owner alone, absent for one of another computer.
+	public let person: String?
+	public let left: Bool?
+
+	public init(no: UInt32, name: String, person: String?, left: Bool?) {
+		self.no = no
+		self.name = name
+		self.person = person
+		self.left = left
 	}
 }
 
@@ -2126,8 +2169,9 @@ public struct WireGroupAsk: Codable, Equatable, Sendable {
 	/// `waiting`, `held` (the owner lets it answer), `given`, `answered`, `own_chat` (it answered in
 	/// its own chat alone), `unanswered`, `cancelled` or `may_have_arrived`.
 	public let state: String
-	/// Why it ended without an answer: `owner`, `stopped`, `outdated`, `left`, `lost`,
-	/// `interrupted`, `error`, `exited`, `cleared`, `not_started`, `moved` or `deleted`.
+	/// Why it ended without an answer: `owner` or `author` (who took it back), `stopped`, `outdated`,
+	/// `left`, `lost`, `interrupted`, `error`, `exited`, `cleared`, `not_started`, `moved` or
+	/// `deleted`; for a person `failed` stands for the most of them.
 	public let why: String?
 	/// It can be asked again.
 	public let again: Bool?
@@ -2144,8 +2188,13 @@ public struct WireGroupAsk: Codable, Equatable, Sendable {
 
 /// A group as it is now.
 public struct WireTopicGroup: Codable, Equatable, Sendable {
-	/// Also those that left, by which their messages are named.
+	/// The number of who reads it here: 0 for the owner, else a person of the host, who changes
+	/// nobody in it and is told of no other's asks.
+	public let you: UInt32?
+	/// For the owner also those that left, by which their messages are named.
 	public let members: [WireGroupMember]?
+	/// The people beside the owner, for the owner also those that left.
+	public let people: [WireGroupPerson]?
 	/// Who was asked in its newest messages, and in any older one all that waits, runs or is held.
 	public let asks: [WireGroupAsk]?
 	/// The sandbox its agents work in; absent for one of agents outside every sandbox.
@@ -2153,14 +2202,19 @@ public struct WireTopicGroup: Codable, Equatable, Sendable {
 	/// Who keeps the group can't be reached: a message waits on the device, and nothing else can
 	/// be done with it.
 	public let away: Bool?
+	/// Why it is away for longer, as a sentence: it can't go to the coordinator.
+	public let rests: String?
 	/// Why nothing can be done with it but deleting it, as a sentence.
 	public let out_of_use: String?
 
-	public init(members: [WireGroupMember]?, asks: [WireGroupAsk]?, sandbox: String?, away: Bool?, out_of_use: String?) {
+	public init(you: UInt32?, members: [WireGroupMember]?, people: [WireGroupPerson]?, asks: [WireGroupAsk]?, sandbox: String?, away: Bool?, rests: String?, out_of_use: String?) {
+		self.you = you
 		self.members = members
+		self.people = people
 		self.asks = asks
 		self.sandbox = sandbox
 		self.away = away
+		self.rests = rests
 		self.out_of_use = out_of_use
 	}
 }
@@ -4103,6 +4157,26 @@ public struct WireLogFilePart: Codable, Equatable, Sendable {
 
 	public init(data: String?) {
 		self.data = data
+	}
+}
+
+public struct WireGroupInvite: Codable, Equatable, Sendable {
+	/// As `group_add_person` names them.
+	public let person: String
+	public let name: String
+
+	public init(person: String, name: String) {
+		self.person = person
+		self.name = name
+	}
+}
+
+/// `group_people`'s answer: whom the owner can add to a group.
+public struct WireGroupPeople: Codable, Equatable, Sendable {
+	public let people: [WireGroupInvite]?
+
+	public init(people: [WireGroupInvite]?) {
+		self.people = people
 	}
 }
 

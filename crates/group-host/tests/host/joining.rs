@@ -40,8 +40,8 @@ struct Road<'a> {
     steps: RefCell<Vec<&'static str>>,
     cut: Cell<bool>,
     files: RefCell<HashMap<String, Vec<u8>>>,
-    /// The coordinator is of before there were people in groups.
-    is_older: bool,
+    /// The group's file is of a later version than the coordinator.
+    is_newer: bool,
     /// What the coordinator answers instead.
     refuses: Option<&'static str>,
 }
@@ -70,7 +70,7 @@ impl Road<'_> {
         }
     }
 
-    fn answer(&self, method: &str, params: Value) -> Result<Value, String> {
+    fn answer(&self, method: &str, mut params: Value) -> Result<Value, String> {
         if let Some(refuses) = self.refuses {
             return Err(refuses.into());
         }
@@ -86,6 +86,9 @@ impl Road<'_> {
             bytes.extend(STANDARD.decode(file["data"].as_str().unwrap()).unwrap());
             let whole = file["size"] == bytes.len();
             return Ok(json!({"id": "", "upload": path, "path": whole.then_some(path.clone())}));
+        }
+        if self.is_newer && params["file"].is_object() {
+            params["file"]["later"] = json!(1);
         }
         let to = &self.pair.coordinator;
         let came = to.ask(|groups| match method {
@@ -119,10 +122,6 @@ impl Joined for &Road<'_> {
 
     fn ask(&self, method: &'static str, params: Value) -> Result<Value, String> {
         self.step(method, || self.answer(method, params))
-    }
-
-    fn takes_people(&self) -> bool {
-        !self.is_older
     }
 
     fn hand_members(&self, _: &str, worker: &str) -> Result<(), String> {
@@ -184,7 +183,7 @@ impl Pair {
             steps: RefCell::default(),
             cut: Cell::new(false),
             files: RefCell::default(),
-            is_older: false,
+            is_newer: false,
             refuses: None,
         }
     }
@@ -475,33 +474,6 @@ fn people_go_along_with_all_they_may_read_and_all_they_asked() {
 }
 
 #[test]
-fn a_group_with_people_rests_until_the_coordinator_knows_people() {
-    let pair = Pair::new();
-    {
-        let mut world = pair.worker.shared.0.lock().unwrap();
-        world.elsewhere = false;
-        world.people.insert("ana".into(), 5_000);
-    }
-    pair.worker
-        .ask(|groups| groups.add_person(ID, ("", "ana"), None, false))
-        .unwrap();
-    pair.worker.shared.0.lock().unwrap().elsewhere = true;
-    let mut road = pair.road(None);
-    road.is_older = true;
-    let pass = || Bringer::new(&road).pass(&pair.worker.groups);
-    assert_eq!(
-        pair.worker.instance.run(pass),
-        Some(Duration::from_secs(600))
-    );
-    assert!(road.steps.borrow().is_empty(), "nothing was brought");
-    let told = "It can't go to the coordinator: the coordinator needs an update. \
-                It rests on this computer.";
-    assert!(pair.worker.alerts().iter().any(|alert| alert == told));
-    pair.links(None);
-    assert_eq!(pair.coordinator.group().people.len(), 1);
-}
-
-#[test]
 fn a_group_that_was_deleted_there_meanwhile_stays_deleted() {
     for lists in [false, true] {
         let pair = Pair::new();
@@ -531,19 +503,22 @@ fn what_does_not_go_rests_whole_and_the_owner_is_told_once() {
             "the coordinator needs an update",
         ),
         ("no_room", "the coordinator's disk is almost full"),
+        ("newer", "the coordinator can't read it"),
     ] {
         let mut pair = Pair::new();
         let (rows, file) = (
             plain(pair.worker.rows()),
             std::fs::read(pair.worker.file()).unwrap(),
         );
+        let told = format!("It can't go to the coordinator: {why}. It rests on this computer.");
         if refuses == "no_room" {
             pair.coordinator.opens_log(u64::MAX / 4);
         }
         for _ in 0..2 {
             for _ in 0..2 {
                 let mut road = pair.road(None);
-                road.refuses = Some(refuses).filter(|refuses| *refuses != "no_room");
+                road.is_newer = refuses == "newer";
+                road.refuses = Some(refuses).filter(|refuses| refuses.contains(':'));
                 let rest = pair
                     .worker
                     .instance
@@ -551,9 +526,11 @@ fn what_does_not_go_rests_whole_and_the_owner_is_told_once() {
                 assert_eq!(rest, Some(Duration::from_secs(600)));
                 assert_eq!(*road.steps.borrow(), [GROUP_BRING], "no file was sent");
             }
+            let shown = pair.worker.groups.on_their_way(WORKER).unwrap();
+            assert_eq!(shown[0].out_of_use, Some(OutOfUse::Joining));
+            assert_eq!(shown[0].rests.as_ref(), Some(&told));
             pair.worker.restarts();
         }
-        let told = format!("It can't go to the coordinator: {why}. It rests on this computer.");
         let alerts = pair.worker.alerts();
         let about = alerts.iter().filter(|alert| alert.contains("coordinator"));
         assert_eq!(about.collect::<Vec<_>>(), [&told]);
@@ -566,6 +543,116 @@ fn what_does_not_go_rests_whole_and_the_owner_is_told_once() {
         assert!(pair.files().is_empty());
         assert_eq!(plain(pair.coordinator.rows()), rows);
     }
+}
+
+/// As on a computer set up from a copy of another's disk.
+#[test]
+fn a_copy_of_a_group_the_coordinator_has_stays_and_the_owner_is_told_once() {
+    let first = Pair::new();
+    first.links(None);
+    let Pair { worker, .. } = Pair::new();
+    worker.try_send("own", "Said since").unwrap();
+    let there = plain(first.coordinator.rows());
+    let (rows, file) = (plain(worker.rows()), std::fs::read(worker.file()).unwrap());
+    let mut copy = Pair {
+        worker,
+        coordinator: first.coordinator,
+    };
+    for _ in 0..2 {
+        let road = copy.road(None);
+        let pass = || Bringer::new(&road).pass(&copy.worker.groups);
+        let rest = copy.worker.instance.run(pass);
+        assert_eq!(rest, Some(Duration::from_secs(600)));
+        assert_eq!(*road.steps.borrow(), [GROUP_BRING]);
+        // The one of that id is the coordinator's.
+        assert!(copy.worker.groups.on_their_way(WORKER).unwrap().is_empty());
+        copy.worker.restarts();
+    }
+    assert_eq!(plain(copy.worker.rows()), rows);
+    assert_eq!(std::fs::read(copy.worker.file()).unwrap(), file);
+    assert_eq!(plain(copy.coordinator.rows()), there);
+    let told = "It can't go to the coordinator: the coordinator has this group already. \
+                It rests on this computer.";
+    let alerts = copy.worker.alerts();
+    let about = alerts.iter().filter(|alert| alert.contains("coordinator"));
+    assert_eq!(about.collect::<Vec<_>>(), [told]);
+}
+
+#[test]
+fn a_copy_that_cannot_be_read_keeps_no_call_from_the_coordinators_group() {
+    let first = Pair::new();
+    first.links(None);
+    let Pair { worker, .. } = Pair::new();
+    let there = plain(first.coordinator.rows());
+    let mut copy = Pair {
+        worker,
+        coordinator: first.coordinator,
+    };
+    let whole = std::fs::read(copy.worker.file()).unwrap();
+    let on_its_way = |pair: &Pair| pair.worker.groups.on_their_way(WORKER).unwrap().len();
+    for unread in ["damaged", "newer", "rows missing"] {
+        copy.worker.dies();
+        let file = match unread {
+            "damaged" => b"{".to_vec(),
+            "newer" => br#"{"version": 99}"#.to_vec(),
+            _ => whole.clone(),
+        };
+        std::fs::write(copy.worker.file(), &file).unwrap();
+        if unread == "rows missing" {
+            let folder = copy.worker.folder.path();
+            std::fs::rename(folder.join("log"), folder.join("lost")).unwrap();
+        }
+        copy.worker.lives();
+        let pass = |refuses| {
+            let mut road = copy.road(None);
+            road.refuses = refuses;
+            let pass = || Bringer::new(&road).pass(&copy.worker.groups);
+            let rest = copy.worker.instance.run(pass);
+            (rest, road.steps.into_inner())
+        };
+        assert_eq!(on_its_way(&copy), 1, "{unread}: nobody knows yet");
+        let rests = (Some(Duration::from_secs(600)), vec![GROUP_BRING]);
+        assert_eq!(pass(None), rests, "{unread}");
+        assert_eq!(on_its_way(&copy), 0, "{unread}");
+        // One link that fails makes it no news.
+        assert_ne!(pass(Some("group_failed: Not now")).0, rests.0, "{unread}");
+        assert_eq!(on_its_way(&copy), 0, "{unread}");
+        assert_eq!(std::fs::read(copy.worker.file()).unwrap(), file, "{unread}");
+        assert_eq!(plain(copy.coordinator.rows()), there, "{unread}");
+    }
+}
+
+/// The disk can only be read, say.
+#[test]
+fn a_group_that_cannot_be_noted_stays_whole_and_pauses_between_tries() {
+    let pair = Pair::new();
+    let note = pair.worker.file();
+    let note = note.with_file_name(format!("{ID}.{WORKER}.over"));
+    std::fs::create_dir(&note).unwrap();
+    let changes = || pair.worker.shared.0.lock().unwrap().changes;
+    let road = pair.road(None);
+    pair.worker.instance.run(|| {
+        let mut bringer = Bringer::new(&road);
+        let mut last = Duration::ZERO;
+        for _ in 0..4 {
+            let before = changes();
+            let rest = bringer
+                .pass(&pair.worker.groups)
+                .expect("it is tried again");
+            assert!(rest > last, "{rest:?} after {last:?}");
+            assert_eq!(changes(), before, "a change has it tried at once");
+            last = rest;
+        }
+    });
+    assert!(!road.steps.borrow().contains(&GROUP_HAND_OVER));
+    let here = pair.worker.groups.on_their_way(WORKER).unwrap();
+    assert_eq!(here[0].out_of_use, Some(OutOfUse::Joining));
+    assert_eq!(here[0].members.len(), 2);
+    std::fs::remove_dir(&note).unwrap();
+    let before = plain(pair.worker.rows());
+    pair.links(None);
+    assert_eq!(plain(pair.coordinator.rows()), before);
+    assert!(pair.files().is_empty());
 }
 
 #[test]
@@ -590,4 +677,8 @@ fn one_that_is_damaged_keeps_no_other_back() {
             .iter()
             .any(|alert| alert.contains("its file is damaged"))
     );
+    // Asked for, it left nothing there.
+    let log = pair.coordinator.shared.0.lock().unwrap().log.clone();
+    let joining = log.unwrap().lock().unwrap().chat_of("group-joining", other);
+    assert!(joining.unwrap().is_none());
 }

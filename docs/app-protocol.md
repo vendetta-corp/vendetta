@@ -1697,7 +1697,7 @@ conversation of its own and `harness` absent; `log` names its messages, which co
 [log](#the-message-log) alone, and no `message` event ever does. `state` is `running` while a member
 answers, `question` or `approval` while one waits for the owner in its own chat.
 
-`group_chat` `{members, asks, sandbox?, away?, out_of_use?}` is the group as it is now:
+`group_chat` `{members, asks, sandbox?, away?, rests?, out_of_use?}` is the group as it is now:
 
 - `members` `[{no, name, topic?, harness, left?, busy?, waits_for?, resets_ms?}]`, also those that left. `no`
   never becomes another's; the owner is 0. `topic` is the member's own chat, which has its picture, its
@@ -1708,7 +1708,8 @@ answers, `question` or `approval` while one waits for the owner in its own chat.
   `in_group.n`. `state` is `waiting`, `held` (until the owner lets it answer), `given`, `answered`,
   `own_chat`, `unanswered` (`why` it ended), `cancelled` or `may_have_arrived`. With `again` it can be asked
   again. A word a client does not know draws nothing.
-- `away`: who keeps the group can't be reached. What the owner writes waits on the device; the rest is refused.
+- `away`: who keeps the group can't be reached, or the group is on its way to the coordinator. What the owner writes waits on the device; the rest is refused.
+- `rests`: with `away`, why the group can't go to the coordinator, as a sentence to show in the chat. What is written waits all the same.
 - `out_of_use`: why nothing works in it but reading and Delete, as a sentence.
 
 A message has `in_group` `{n, by, to?, cut?}`: its place, who wrote it, whom it asks, and `cut` when the

@@ -271,7 +271,7 @@ fn with_files(life: &Life, files: &[(&str, usize)]) {
 #[test]
 fn a_member_is_given_the_files_of_what_it_is_asked_and_told_where_they_are() {
     let life = Life::group_of(&["Api"]);
-    let big = 4 * 1024 * 1024 + 7;
+    let big = 2 * vendetta_protocol::rpc::group_chats::GROUP_PIECE + 7;
     with_files(&life, &[("image/png", 5), ("application/pdf", big)]);
     let prompt = life.asked("Api", 1);
     let paths = ["/files/5.png".to_owned(), format!("/files/{}.pdf", 5 + big)];
@@ -281,7 +281,7 @@ fn a_member_is_given_the_files_of_what_it_is_asked_and_told_where_they_are() {
         .unwrap();
     assert_eq!(turn["files"], serde_json::json!(paths));
     assert!(paths.iter().all(|path| prompt.contains(path)), "{prompt}");
-    assert_eq!(world.count("group_file"), 3);
+    assert_eq!(world.count("group_file"), 4);
     assert_eq!(world.staged.len(), 5 + big);
 }
 

@@ -44,7 +44,11 @@ pub fn answer<H: Home>(groups: &Groups<H>, method: &str, params: Value) -> Resul
         return there;
     }
     let mut all: GroupChats = match there {
-        Err(error) if error.to_string().starts_with("group_off:") => GroupChats::default(),
+        // It may keep others all the same, which nobody may take for gone.
+        Err(error) if error.to_string().starts_with("group_off:") => GroupChats {
+            partial: true,
+            ..GroupChats::default()
+        },
         there => serde_json::from_value(there?)?,
     };
     own.retain(|own| all.groups.iter().all(|group| group.id != own.id));

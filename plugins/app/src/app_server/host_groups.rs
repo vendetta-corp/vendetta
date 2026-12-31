@@ -97,15 +97,17 @@ fn place(group: &PersonGroup) -> rpc::LogPlace {
 
 /// The logs of the groups, beside the computers'.
 pub(super) fn logs(shared: &Shared) -> Vec<wire::LogComputer> {
-    let away = shared.hub.lock().groups_away();
-    let groups = shared.hub.lock().host_groups().into_iter();
-    let logs = groups.map(|group| wire::LogComputer {
-        worker: wire::log_of_group(&group.id),
-        name: None,
-        at: (!away).then(|| log::place(place(&group))),
-        as_of: None,
-        failed: away,
-        earlier: 0,
+    let state = shared.hub.lock();
+    let logs = state.host_groups().into_iter().map(|group| {
+        let away = state.group_waits(&group.id);
+        wire::LogComputer {
+            worker: wire::log_of_group(&group.id),
+            name: None,
+            at: (!away).then(|| log::place(place(&group))),
+            as_of: None,
+            failed: away,
+            earlier: 0,
+        }
     });
     logs.collect()
 }

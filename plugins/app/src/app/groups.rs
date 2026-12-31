@@ -85,6 +85,8 @@ pub(crate) struct GroupRecord {
 pub(crate) struct Groups {
     /// Who keeps the groups can't be reached.
     away: bool,
+    /// The ids of those that the last list lacked while it was not whole.
+    missing: HashSet<String>,
     /// Counts the groups put and dropped by an owner's action, and the sends that found nobody: a
     /// list asked for before is older.
     pub(crate) changes: u64,
@@ -130,6 +132,7 @@ impl Default for Groups {
         Self {
             // Until they are first heard of.
             away: true,
+            missing: HashSet::new(),
             changes: 0,
             replied: HashMap::new(),
             resting: HashMap::new(),
@@ -201,6 +204,30 @@ impl State {
     /// Whether who keeps the groups can't be reached.
     pub(crate) fn groups_away(&self) -> bool {
         self.groups.away
+    }
+
+    /// Whether the last list lacked groups that may be there.
+    pub(crate) fn lacks_groups(&self) -> bool {
+        !self.groups.missing.is_empty()
+    }
+
+    /// Whether what is written to the group waits on its device.
+    pub(crate) fn group_waits(&self, group: &str) -> bool {
+        let mut topics = self.group_topics();
+        let found = topics.find(|(_, record)| record.group.id() == group);
+        found.map_or(self.groups.away, |(_, record)| match &record.group {
+            Group::Chat(group) => self.is_away(group),
+            Group::Person(group) => self.is_missing(&group.id),
+        })
+    }
+
+    /// Whoever keeps the group can't be reached, or it is on its way to the coordinator.
+    fn is_away(&self, group: &GroupChat) -> bool {
+        self.is_missing(&group.id) || group.out_of_use == Some(OutOfUse::Joining)
+    }
+
+    fn is_missing(&self, group: &str) -> bool {
+        self.groups.away || self.groups.missing.contains(group)
     }
 
     pub(crate) fn rest_group(&mut self, group: String, rest: Duration) {
@@ -295,8 +322,10 @@ impl State {
         let people = group.people.iter().map(|person| wire::GroupPerson {
             no: person.no,
             name: person.name.clone(),
-            person: (person.worker.is_empty() || self.own_id() == Some(&person.worker))
-                .then(|| person.person.clone()),
+            person: (self
+                .own_id()
+                .is_none_or(|own| person.worker.is_empty() || own == person.worker))
+            .then(|| person.person.clone()),
             left: person.left,
         });
         wire::TopicGroup {
@@ -308,18 +337,19 @@ impl State {
                 Some(Place::Sandbox { name, .. }) => Some(name.clone()),
                 _ => None,
             },
-            away: self.groups.away,
-            out_of_use: group.out_of_use.map(|why| {
-                match why {
+            away: self.is_away(group),
+            rests: group.rests.clone(),
+            out_of_use: group.out_of_use.and_then(|why| {
+                let why = match why {
                     OutOfUse::Damaged => "This group's file is damaged.",
                     OutOfUse::Newer => "A newer Vendetta changed this group. Update to use it.",
                     OutOfUse::Log => "This group's messages can't be read right now.",
                     OutOfUse::HandedOver => {
                         "This computer left the coordinator while it handed this group over."
                     }
-                    OutOfUse::Joining => "This group is on its way to the coordinator.",
-                }
-                .to_owned()
+                    OutOfUse::Joining => return None,
+                };
+                Some(why.to_owned())
             }),
         }
     }
@@ -358,7 +388,8 @@ impl State {
             people: people.collect(),
             asks: asks.collect(),
             sandbox: None,
-            away: self.groups.away,
+            away: self.is_missing(&group.id),
+            rests: None,
             out_of_use: None,
         }
     }
@@ -420,19 +451,34 @@ impl State {
             }
         }
         let away = listed == Listed::Away;
-        if self.groups.away != away {
+        let (groups, is_whole) = match listed {
+            Listed::All { groups, partial } => (Some(groups), !partial),
+            Listed::Off | Listed::Away => (None, false),
+        };
+        let lacks = |groups: &Vec<Group>| {
+            let there: HashSet<&str> = groups.iter().map(Group::id).collect();
+            let lacks = self.group_topics();
+            let lacks = lacks.filter(|(_, record)| !there.contains(record.group.id()));
+            lacks
+                .map(|(meta, record)| (meta.id.clone(), record.group.id().to_owned()))
+                .collect()
+        };
+        let lacks: Option<Vec<(String, String)>> = groups.as_ref().map(lacks);
+        let missing = match &lacks {
+            Some(lacks) if !is_whole => lacks.iter().map(|(_, group)| group.clone()).collect(),
+            Some(_) => HashSet::new(),
+            None => self.groups.missing.clone(),
+        };
+        if self.groups.away != away || self.groups.missing != missing {
             self.groups.away = away;
+            self.groups.missing = missing;
             self.emit_groups();
         }
-        let Listed::All { groups, partial } = listed else {
+        let (Some(groups), Some(lacks)) = (groups, lacks) else {
             return Ok(());
         };
-        let there: HashSet<&str> = groups.iter().map(Group::id).collect();
-        let gone = self.group_topics().filter(|_| !partial);
-        let gone = gone.filter(|(_, record)| !there.contains(record.group.id()));
-        let gone: Vec<String> = gone.map(|(meta, _)| meta.id.clone()).collect();
-        for topic in gone {
-            self.drop_group(&topic)?;
+        for (topic, _) in lacks.iter().filter(|_| is_whole) {
+            self.drop_group(topic)?;
         }
         for group in groups {
             self.put_group(group, None)?;
