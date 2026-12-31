@@ -195,6 +195,18 @@ vendetta group invite "Release plan" ana           # --all: with what was said s
 
 `vendetta group --help` lists the rest. It is for you alone: agents are refused.
 
+## Turn groups off
+
+Groups are on unless the config says otherwise. With a [coordinator](coordinator.md), set this in its
+`coordinator.toml` and restart it; without one, in the worker's `config.toml`:
+
+```toml
+[features]
+groups = false
+```
+
+Nothing shows them then. What was said stays, and is there once they are on again.
+
 ## What groups don't have
 
 - Telegram and Discord: groups are in the iPhone app, the web app and the terminal. The

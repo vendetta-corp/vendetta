@@ -109,7 +109,7 @@ Every top-level key and table of `config.toml`. Their keys and defaults:
 | `[claude]` | Where targets' Claude login comes from by default. | [Coordinator](coordinator.md#where-each-claude-login-comes-from) |
 | `[coordinator]` | The coordinator this worker joined; `vendetta coordinator join` writes it. Without it, the worker works alone. | [Coordinator](coordinator.md) |
 | `[deploy]` | Deploy round settings: checkout, hosts, roles, probes, TestFlight, and people updates. `scripts/deploy/` reads it, the worker does not. | [Deploy](deploy.md) |
-| `[features]` | Parts that are not ready for everyone yet, each off unless set. |  |
+| `[features]` | Parts that can be turned off. | [Group chats](groups.md#turn-groups-off) |
 | `[harnesses]` | How this host launches each harness (`[harnesses.NAME]`). | [Harnesses](configuration.md#harnesses) |
 | `[hosts.NAME]` | SSH hosts that run sandboxes. | [Sandboxes](sandboxes.md#on-another-host) |
 | `icons` | Glyphs for the chooser and HUD: `auto` checks the installed fonts per glyph, `nerd` or `text` force one. Use `nerd` or `text` when the terminal runs on another host. |  |
@@ -275,8 +275,8 @@ says how to run and reach it. It takes these keys, and refuses any other section
 | `[coordinator] master_worker` | string |  | The worker that runs the Master, by name; the first enrolled when unset. |
 | `[coordinator] public_url` | string |  | The URL workers join with, as they reach it. |
 | `[coordinator] updates` | string | `"notify"` | `auto` starts a rollout when a release arrives; `notify` waits for you. |
-| `[features]` | table |  | Parts that are not ready for everyone yet, each off unless set. |
-| `[features] groups` | boolean | `false` | Group chats: one chat with several agents. Not ready yet. |
+| `[features]` | table |  | Parts that can be turned off. |
+| `[features] groups` | boolean | `true` | Group chats: one chat with several agents. |
 | `[[placement]]` | list of table |  | The placement rules every joined worker takes instead of its own. |
 | `[[placement]] allow` | string or list of string |  | The harnesses it allows, as an exception to an earlier `deny`. |
 | `[[placement]] deny` | string or list of string |  | The harnesses it denies: an id, a list of ids, or `"*"` for all. |

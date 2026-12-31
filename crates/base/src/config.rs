@@ -72,7 +72,9 @@ pub struct Config {
     ///
     /// Guide: [Managers](master.md#managers)
     pub teams: crate::settings::teams::Settings,
-    /// Parts that are not ready for everyone yet, each off unless set.
+    /// Parts that can be turned off.
+    ///
+    /// Guide: [Group chats](groups.md#turn-groups-off)
     pub features: crate::settings::features::Settings,
     /// How this host launches each harness (`[harnesses.NAME]`).
     ///
@@ -418,6 +420,14 @@ impl Config {
     /// The tmux server Vendetta uses: `[plugins.terminal-tmux] socket`, else tmux's default.
     pub fn tmux_socket(&self) -> PathBuf {
         self.terminal_tmux().tmux_socket()
+    }
+
+    /// Whether this worker's owner has group chats: a person's are the host's, and a sandbox's agents
+    /// are in those of its owner.
+    pub fn has_groups(&self) -> bool {
+        self.features.groups
+            && self.person.is_none()
+            && vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_none()
     }
 
     pub fn load(path: Option<PathBuf>) -> Result<Self> {

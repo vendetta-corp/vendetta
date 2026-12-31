@@ -23,7 +23,6 @@ use vendetta_protocol::{
 use vendetta_protocol_rt::Client;
 
 const GROUP: &str = "7c1f09ab52e6d344";
-const ON: &str = "[features]\ngroups = true\n";
 const QUICK: &[(&str, &str)] = &[
     ("INBOX_AGAIN", "50"),
     ("INBOX_RARELY", "50"),
@@ -49,7 +48,7 @@ impl Keeper {
     fn start(plugins: &str) -> Self {
         let scratch = vendetta_layers_testing::tempdir().unwrap();
         let (app, socket) = bridge(scratch.path(), "app", None);
-        let toml = format!("{ON}{app}{plugins}");
+        let toml = format!("{app}{plugins}");
         Self {
             coordinator: Coordinator::start(&toml),
             toml,
@@ -176,7 +175,7 @@ impl Place {
 
     /// One that has not joined, and has no id.
     fn alone(name: &str) -> Self {
-        let worker = Worker::start(name, ON);
+        let worker = Worker::start(name, "");
         let (agent, own) = super::message_logs::agent(&worker, name, "OWN_BEFORE");
         Self {
             worker,
@@ -746,7 +745,7 @@ impl Boxed {
 
     fn join(coordinator: &Coordinator, name: &str) -> Self {
         let vars = [("VENDETTA_TEST_LINK_REFRESH_MS", "200")];
-        let host = Host::start_with(name, &[Self::NAME], ON, &vars);
+        let host = Host::start_with(name, &[Self::NAME], "", &vars);
         let code = coordinator.invite(name);
         let joined = host.worker.enroll(&coordinator.url, &code, Some(name), &[]);
         joined.unwrap();
@@ -985,7 +984,7 @@ fn a_persons_link_comes_up_while_the_coordinator_answers_no_hello() {
 #[test]
 fn a_group_that_cannot_go_is_still_shown_on_its_computer_and_takes_nothing() {
     timers(QUICK);
-    let coordinator = Coordinator::start("");
+    let coordinator = Coordinator::start("[features]\ngroups = false\n");
     let mut a = Place::alone("a");
     let members = json!([{"agent": a.own, "name": "api"}]);
     let new = json!({"group": GROUP, "title": "Launch", "agents": members});

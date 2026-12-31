@@ -1,7 +1,7 @@
 ---
 title: "Group chats"
 description: "A group is one chat with several of your agents, and with people of yours if you add them."
-lastUpdated: 2026-12-31
+lastUpdated: 2027-01-01
 lead: false
 ---
 
@@ -201,6 +201,18 @@ vendetta group invite "Release plan" ana           # --all: with what was said s
 ```
 
 `vendetta group --help` lists the rest. It is for you alone: agents are refused.
+
+## Turn groups off
+
+Groups are on unless the config says otherwise. With a [coordinator](/running/coordinator/), set this in its
+`coordinator.toml` and restart it; without one, in the worker's `config.toml`:
+
+```toml
+[features]
+groups = false
+```
+
+Nothing shows them then. What was said stays, and is there once they are on again.
 
 ## What groups don't have
 

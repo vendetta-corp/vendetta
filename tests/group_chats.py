@@ -48,7 +48,6 @@ from web_push import PushService, bun  # noqa: E402
 BINARY = build.BIN / 'vendetta'
 SAID = 'quillwort'
 WORD = re.compile(SAID + r'-\w+')
-GROUPS = '\n[features]\ngroups = true\n'
 SOON = 60
 PICTURE = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
 QUESTION = {'questions': [{'question': f'Which {SAID}-size?', 'header': 'Size', 'multiSelect': False,
@@ -420,13 +419,13 @@ class World:
 
 
 class Side(Claude):
-    """One of the owner's computers, with groups on and an app of its own."""
+    """One of the owner's computers, with an app of its own."""
 
     def lay_out(self):
         harness, _ = super().lay_out()
         self.port = waiting.free_port()
         return harness, (f'[plugins.app]\nlisten = "127.0.0.1:{self.port}"\n'
-                         f'public_url = "wss://{self.name}.example.invalid:{self.port}/v1"\n{GROUPS}')
+                         f'public_url = "wss://{self.name}.example.invalid:{self.port}/v1"\n')
 
     def tmux(self, *args):
         return subprocess.run(['tmux', '-S', self.socket, *args], env=self.env, check=True, capture_output=True,
@@ -446,7 +445,7 @@ class Side(Claude):
 
 
 class Fleet:
-    """The coordinator, with groups on and an app of its own."""
+    """The coordinator, with an app of its own."""
 
     def __init__(self, root):
         self.root = root / 'c'
@@ -464,7 +463,7 @@ class Fleet:
     def switch(self, on):
         (self.root / 'config/vendetta/coordinator.toml').write_text(
             f'[coordinator]\nlisten = "127.0.0.1:{self.port}"\n[plugins.app]\nlisten = "127.0.0.1:{self.app}"\n'
-            f'public_url = "wss://c.example.invalid:{self.app}/v1"\n[features]\ngroups = {str(on).lower()}\n')
+            f'public_url = "wss://c.example.invalid:{self.app}/v1"\n' + ('' if on else '[features]\ngroups = false\n'))
 
     def start(self):
         with open(self.log, 'ab') as log:

@@ -80,7 +80,9 @@ pub struct Config {
     ///
     /// Guide: [Shared settings](coordinator.md#shared-settings)
     pub shared: Vec<crate::settings::shared::Entry>,
-    /// Parts that are not ready for everyone yet, each off unless set.
+    /// Parts that can be turned off.
+    ///
+    /// Guide: [Group chats](groups.md#turn-groups-off)
     pub features: crate::settings::features::Settings,
 }
 
@@ -282,6 +284,12 @@ mod tests {
         // A harness only some workers run (a plugin's) is named freely.
         let plugin_harness = Config::parse("[[placement]]\nallow = ['harness-only-elsewhere']\n");
         assert_eq!(plugin_harness.unwrap().placement.len(), 1);
+        assert!(
+            config.features.groups,
+            "group chats are on unless turned off"
+        );
+        let off = Config::parse("[features]\ngroups = false\n").unwrap();
+        assert!(!off.features.groups);
         assert!(Config::parse("[[placement]]\nreason = 'shape'\n").is_err());
         for bad in [
             "[[shared]]\nsettings.worker.tags = ['x']\n",

@@ -148,7 +148,7 @@ fn stops(worker: &Worker, of: &GroupTurn, only_waiting: bool) -> StopState {
 
 /// Each of `names` at rest on one worker.
 fn team(names: &[&str]) -> Team {
-    team_with("", names)
+    team_with("[features]\ngroups = false\n", names)
 }
 
 fn team_with(toml: &str, names: &[&str]) -> Team {
@@ -862,7 +862,10 @@ fn a_clear_ends_the_turn_that_runs_and_leaves_the_one_that_waits_to_its_keeper()
 
 #[test]
 fn a_stopped_turn_is_not_gone_on_with_after_the_limit() {
-    let team = team_with("[harnesses]\nresume_after_limit = true\n", &["api", "web"]);
+    let team = team_with(
+        "[features]\ngroups = false\n[harnesses]\nresume_after_limit = true\n",
+        &["api", "web"],
+    );
     let turns = [("api", 1), ("web", 2)].map(|(name, no)| {
         let key = &team.key[name];
         ask(&team.worker, &joins(key, "g", no));

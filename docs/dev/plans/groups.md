@@ -326,4 +326,4 @@ quiet, members, asks, count and Stop. Dropped, as the inbox and the log do it: t
   neither: it needs a role of its own in the manifest, given to Vendetta's own plugins alone. A `Notification` of a group says `error` as what happened and has no chat to
   open, and the HUD opens panes alone.
   A person's apps are the same ones: `features.groups` is off there, and their groups show all the same. `vendetta group` is the owner's alone.
-- **7. Switch on:** `features.groups` by default, user docs, README, skill, pictures.
+- **7. Switch on:** `features.groups` by default, user docs, README. A person's worker and a sandbox's keep none (`Config::has_groups`).

@@ -735,14 +735,16 @@ mod tests {
         assert!(Plan::new(&old, &socket).restart.is_some());
         let person = loaded("[person]\nname = 'ana'\nadmin = 'admin'\nroot = '/r'\nlinks = '/l'\n");
         assert!(Plan::new(&loaded(""), &person).restart.is_some());
-        let groups = loaded("[features]\ngroups = true\n");
+        let groups = loaded("[features]\ngroups = false\n");
         assert!(
             Plan::new(&loaded("[features]\n"), &groups)
                 .restart
                 .is_some()
         );
         assert!(Plan::new(&groups, &groups).restart.is_none());
-        assert!(!loaded("").config.features.groups);
+        assert!(!groups.config.has_groups());
+        assert!(loaded("").config.has_groups() && loaded("[features]\n").config.has_groups());
+        assert!(!person.config.has_groups(), "a person's are the host's");
     }
 
     #[test]
