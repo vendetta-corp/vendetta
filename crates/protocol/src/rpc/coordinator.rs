@@ -31,12 +31,13 @@ use serde_json::Value;
 /// group chats, and tells a worker what is new in them (`group_*`, `groups`, `chat_log`).
 /// 21: a worker brings it the groups it kept itself (`group_bring`, `group_hand_over`).
 /// 22: people in groups (`group_people`, `group_for_person`, `group_add_person`, `group_person`).
+/// 23: it looks at the file of a group before that is handed over (`group_bring`).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 22;
+pub const LINK_PROTOCOL: u32 = 23;
 /// The first link protocol over which a worker's app reaches the groups the coordinator keeps.
 pub const GROUPS_PROTOCOL: u32 = 20;
 /// The first link protocol over which a worker brings its own groups (`group_joining`).
-pub const JOINING_PROTOCOL: u32 = 21;
+pub const JOINING_PROTOCOL: u32 = 23;
 /// The first link protocol over which a worker's people reach the groups they are in
 /// (`group_people`).
 pub const PEOPLE_PROTOCOL: u32 = 22;

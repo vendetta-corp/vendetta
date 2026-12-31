@@ -840,6 +840,8 @@ fn a_group_that_cannot_go_is_still_shown_on_its_computer_and_takes_nothing() {
         },
     );
     let group = a.group();
+    let listed = a.does("group_list", json!({}));
+    assert_eq!(listed["partial"], true, "the coordinator's are missing");
     assert_eq!(group.out_of_use, Some(OutOfUse::Joining));
     assert_eq!((group.title.as_str(), group.members.len()), ("Launch", 1));
     let send = json!({"group": GROUP, "client_id": "first", "text": "Hello"});
@@ -858,7 +860,8 @@ fn a_group_that_cannot_go_is_still_shown_on_its_computer_and_takes_nothing() {
         || {
             let listed = a.ask("group_list", json!({})).ok()?;
             let group = &listed["groups"][0];
-            (group["id"] == GROUP && group.get("out_of_use").is_none()).then_some(())
+            let is_whole = listed.get("partial").is_none();
+            (is_whole && group["id"] == GROUP && group.get("out_of_use").is_none()).then_some(())
         },
     );
     a.send("first", "Hello");

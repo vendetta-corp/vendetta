@@ -88,7 +88,8 @@ but also each whose file can't be read, by its id alone: nobody can tell where t
 A joined computer keeps no group. Its own go over at each link, one by one, until none is left; until then they can be read there and nothing of them runs.
 That computer lists them as on their way, so its app keeps their chats, and holds what the owner writes until they are over.
 
-1. Rows and files go up in order, appended under their sources: each keeps its number, and one sent again is the same. No list shows them there yet.
+1. The coordinator looks at the file: it takes no group whose file it can't read, that it has already (a copied disk), or that was deleted there.
+   Then rows and files go up in order, appended under their sources: each keeps its number, and one sent again is the same. No list shows them there yet.
 2. The memberships, all on this computer, take the coordinator for their keeper.
 3. The file is noted as handed over, then sent. One the coordinator has, or has deleted since, is not taken again.
 4. The computer deletes its rows and file.
@@ -97,8 +98,8 @@ Until 3 the coordinator lacks the group, so its `group_kept` cannot name it. The
 If a noted one is missing from the list, it answers `group_failed`, and the coordinator asks again with a new list. The coordinator takes no
 file while a list is on its way to that computer: no list made before a group came ends its memberships after 4.
 
-One that can't go (no room, switched off there, an older build, a damaged file) rests as it is and is tried every 10 minutes and at each link; the owner is told
-once for each coordinator joined. It holds no other back. One that keeps failing is tried on, and told of after six tries.
+One that can't go (no room, switched off there, an older build, a file that is damaged or can't be read there, a copy of one it has) rests as it is and is tried every 10 minutes and at each link; the owner is told
+once for each coordinator joined, and its chat says why. One that can't be read here is asked for first: if the coordinator has it, that one is shown and called. It holds no other back. One that keeps failing is tried on, and told of after six tries.
 
 Turns keep their ids, so the inbox gives each once. A computer that leaves before 3 has the group back, and the coordinator drops its rows; after 3, only to read and delete.
 

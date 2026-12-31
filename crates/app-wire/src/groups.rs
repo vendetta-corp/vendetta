@@ -29,6 +29,9 @@ pub struct TopicGroup {
     /// be done with it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub away: bool,
+    /// Why it is away for longer, as a sentence: it can't go to the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rests: Option<String>,
     /// Why nothing can be done with it but deleting it, as a sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub out_of_use: Option<String>,

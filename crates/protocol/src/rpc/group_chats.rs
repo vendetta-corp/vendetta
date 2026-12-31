@@ -19,6 +19,9 @@ pub use super::groups::{TurnEnd, TurnWait};
 /// The harness of a group's chat in the message log. No plugin can have this name.
 pub const HARNESS: &str = "group";
 
+/// How much of a file goes at once: well within a call's time on a link of 256 kbit/s.
+pub const GROUP_PIECE: usize = 256 * 1024;
+
 /// The owner's calls: nobody but them, and the app for them, makes any.
 pub const OWNERS: [&str; 12] = [
     GroupList::METHOD,
@@ -53,6 +56,10 @@ request!(GroupList = "group_list" => GroupChats);
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct GroupChats {
     pub groups: Vec<GroupChat>,
+    /// The coordinator's are missing: its group chats are switched off, or it needs an update. One
+    /// that is not listed may be there all the same.
+    #[serde(default, skip_serializing_if = "super::off")]
+    pub partial: bool,
 }
 
 /// A group as it is now.
@@ -68,6 +75,9 @@ pub struct GroupChat {
     /// message log is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub out_of_use: Option<OutOfUse>,
+    /// Why it can't go to the coordinator that its worker joined, as a sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rests: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub members: Vec<GroupMemberIs>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
