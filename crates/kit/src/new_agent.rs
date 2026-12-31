@@ -696,7 +696,8 @@ pub fn new_agent(
             effort: default
                 .effort
                 .clone()
-                .filter(|_| pick.effort.is_none() && !offers.is_empty()),
+                .filter(|_| pick.effort.is_none())
+                .filter(|effort| offers.contains(effort)),
         };
         let left = set(&left);
         if !left.is_empty() {

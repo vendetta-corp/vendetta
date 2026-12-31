@@ -589,11 +589,17 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         .and_then(|(_, role)| role.team.providers.get(provider))
         .cloned()
         .unwrap_or_default();
-    let chosen = vendetta_agents::agents::harnesses::Choice {
-        model: args.model.take().or(of_role.model),
-        effort: args.effort.take(),
-    };
-    let chosen = vendetta_agents::agents::harnesses::inheriting(provider, chosen, of_role.effort);
+    let layers = [
+        vendetta_agents::agents::harnesses::Choice {
+            model: args.model.take(),
+            effort: args.effort.take(),
+        },
+        vendetta_agents::agents::harnesses::Choice {
+            model: of_role.model,
+            effort: of_role.effort,
+        },
+    ];
+    let chosen = vendetta_agents::agents::harnesses::joined(provider, &layers);
     // An agent its manager starts runs as the owner configured for
     // teams, but for what its profile names.
     let choice = match &manager {
@@ -601,7 +607,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             let teams = vendetta_agents::agents::teams::current();
             let mut choice = vendetta_agents::agents::harnesses::team_choice(
                 provider,
-                chosen.clone(),
+                &layers,
                 teams.choice(launcher, provider),
                 workflow_project.as_deref(),
             );

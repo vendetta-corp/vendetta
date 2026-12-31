@@ -29,7 +29,7 @@ fn a_team_choice_takes_the_workflows_of_its_project_under_the_managers() {
     // In its project, the workflow's, under the manager's own.
     let chosen = vendetta_agents::agents::harnesses::team_choice(
         "fixture",
-        none.clone(),
+        std::slice::from_ref(&none),
         Some(&manager),
         Some("shop"),
     );
@@ -39,7 +39,7 @@ fn a_team_choice_takes_the_workflows_of_its_project_under_the_managers() {
     assert_eq!(
         vendetta_agents::agents::harnesses::team_choice(
             "fixture",
-            none.clone(),
+            std::slice::from_ref(&none),
             None,
             Some("other")
         ),
@@ -50,7 +50,7 @@ fn a_team_choice_takes_the_workflows_of_its_project_under_the_managers() {
         effort: None,
     };
     assert_eq!(
-        vendetta_agents::agents::harnesses::team_choice("fixture", named, None, Some("shop"))
+        vendetta_agents::agents::harnesses::team_choice("fixture", &[named], None, Some("shop"))
             .model
             .as_deref(),
         Some("m2")
@@ -65,13 +65,45 @@ fn a_team_choice_takes_the_workflows_of_its_project_under_the_managers() {
             let effort = effort.map(|effort| manager.map_or(effort, |_| "low"));
             let chosen = vendetta_agents::agents::harnesses::team_choice(
                 "fixture",
-                named.clone(),
+                std::slice::from_ref(&named),
                 manager,
                 Some("shop"),
             );
             assert_eq!(chosen.model.as_deref(), Some(model));
             assert_eq!(chosen.effort.as_deref(), effort, "{model}");
         }
+    }
+    // What each layer names, the create's first, and what starts.
+    for (layers, starts) in [
+        // An effort from above holds over the one an inherited model names.
+        (
+            [(None, Some("high")), (None, None), (Some("m2@low"), None)],
+            (Some("m2"), Some("high")),
+        ),
+        (
+            [(None, None), (None, Some("high")), (Some("m2@low"), None)],
+            (Some("m2"), Some("high")),
+        ),
+        // A role's goes where the team's model takes none; the create's own stays, to be refused.
+        (
+            [(None, None), (None, Some("high")), (Some("solo"), None)],
+            (Some("solo"), None),
+        ),
+        (
+            [(None, Some("high")), (None, None), (Some("solo"), None)],
+            (Some("solo"), Some("high")),
+        ),
+    ] {
+        let choice = |(model, effort): (Option<&str>, Option<&str>)| Choice {
+            model: model.map(str::to_owned),
+            effort: effort.map(str::to_owned),
+        };
+        let layers = layers.map(choice);
+        assert_eq!(
+            vendetta_agents::agents::harnesses::joined("fixture", &layers),
+            choice(starts),
+            "{layers:?}"
+        );
     }
     vendetta_projects::workflows::configure(&Default::default());
 }

@@ -561,26 +561,51 @@ pub(super) fn takes(provider: &str, model: &str, effort: &str) -> bool {
     taken(Some(model), Some(effort)) || !(taken(Some(model), None) && taken(None, Some(effort)))
 }
 
-/// `chosen`, at `inherited` where it names no effort and its model, as listed
-/// or as its harness starts it, takes that.
-pub fn inheriting(provider: &str, mut chosen: Choice, inherited: Option<String>) -> Choice {
-    if chosen.effort.is_none() {
-        chosen.effort = inherited.filter(|effort| {
-            let Some(model) = chosen.model.as_deref() else {
-                return true;
-            };
-            let listed = settings()
-                .harness(provider)
-                .map(|harness| offered(&harness, provider))
-                .unwrap_or_default();
-            let own = listed.into_iter().find(|listed| listed.id == model);
-            match own.and_then(|listed| listed.efforts) {
-                Some(efforts) => efforts.contains(effort),
-                None => takes(provider, model, effort),
-            }
-        });
+/// Whether `model`, as `provider` lists it or else starts it, takes `effort`.
+fn fits(provider: &str, model: &str, effort: &str) -> bool {
+    let listed = settings()
+        .harness(provider)
+        .map(|harness| offered(&harness, provider))
+        .unwrap_or_default();
+    let own = listed.into_iter().find(|listed| listed.id == model);
+    match own.and_then(|listed| listed.efforts) {
+        Some(efforts) => efforts.iter().any(|own| own == effort),
+        None => takes(provider, model, effort),
     }
-    chosen
+}
+
+/// The first model and the first effort that `layers` name, what the create
+/// names first. An effort from above the model holds over one the model's id
+/// names. An inherited one the model doesn't take is left out; the create's
+/// own stays, for the harness to refuse.
+pub fn joined(provider: &str, layers: &[Choice]) -> Choice {
+    let first = |part: fn(&Choice) -> &Option<String>| {
+        let mut named = layers.iter().enumerate();
+        named.find_map(|(at, layer)| Some((at, part(layer).clone()?)))
+    };
+    let model = first(|layer| &layer.model);
+    let effort = first(|layer| &layer.effort);
+    let (Some((of, model)), Some((from, effort))) = (&model, &effort) else {
+        return Choice {
+            model: model.map(|(_, model)| model),
+            effort: effort.map(|(_, effort)| effort),
+        };
+    };
+    let choice = |model: &str, effort: Option<&String>| Choice {
+        model: Some(model.to_owned()),
+        effort: effort.cloned(),
+    };
+    if (*of, *from) == (0, 0) || fits(provider, model, effort) {
+        return choice(model, Some(effort));
+    }
+    let apart = (from < of)
+        .then(|| crate::agents::launch::flags::model_apart(provider, model).ok()?)
+        .flatten()
+        .filter(|apart| apart != model && fits(provider, apart, effort));
+    match apart {
+        Some(apart) => choice(&apart, Some(effort)),
+        None => choice(model, (*from == 0).then_some(effort)),
+    }
 }
 
 /// The provider's own commands that move a running agent to `choice`'s
@@ -758,28 +783,23 @@ fn first_on(
         .map(|model| model.id.clone())
 }
 
-/// What an agent its manager creates in `project` runs with, each part on
-/// its own: what the create names, else the manager's team's for the
-/// provider, else the workflows' that apply there (every project's alone
-/// with no project). An effort the model doesn't take
-/// is left out.
+/// What an agent its manager creates in `project` runs with, [`joined`]:
+/// what the create and its role name, `chosen`, else the manager's team's for
+/// the provider, else the workflows' that apply there (every project's alone
+/// with no project).
 pub fn team_choice(
     provider: &str,
-    chosen: Choice,
+    chosen: &[Choice],
     manager: Option<&Choice>,
     project: Option<&str>,
 ) -> Choice {
-    let manager = manager.cloned().unwrap_or_default();
     let settings = crate::agents::above::above().team_settings(project.unwrap_or_default());
-    let chosen = Choice {
-        model: chosen
-            .model
-            .or(manager.model)
-            .or_else(|| settings.models.get(provider).map(|o| o.value.clone())),
-        effort: chosen.effort,
+    let workflows = Choice {
+        model: settings.models.get(provider).map(|o| o.value.clone()),
+        effort: settings.efforts.get(provider).map(|o| o.value.clone()),
     };
-    let workflows = || settings.efforts.get(provider).map(|o| o.value.clone());
-    inheriting(provider, chosen, manager.effort.or_else(workflows))
+    let manager = manager.cloned().unwrap_or_default();
+    joined(provider, &[chosen, &[manager, workflows]].concat())
 }
 
 /// Whether `[harnesses.PROVIDER]` defaults new launches of `provider` to headless

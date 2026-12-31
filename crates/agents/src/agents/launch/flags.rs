@@ -36,7 +36,23 @@ pub(super) fn still_taken(provider: &str, own: Vec<String>) -> Vec<String> {
     kept
 }
 
+/// `model` as `provider`'s harness writes it, without the effort its id may name.
+pub(crate) fn model_apart(provider: &str, model: &str) -> Result<Option<String>> {
+    let choice = crate::agents::harnesses::Choice {
+        model: Some(model.to_owned()),
+        effort: None,
+    };
+    let written = crate::agents::harnesses::arguments(provider, &choice)?;
+    Ok(ChoiceFlags::of(provider)?.parts().0.value(&written))
+}
+
 impl ChoiceFlags {
+    /// Those that give the model, and those that give the effort.
+    fn parts(self) -> (Self, Self) {
+        let (models, efforts) = self.0.into_iter().partition(|flag| flag.model);
+        (Self(models), Self(efforts))
+    }
+
     /// `kept`, flags that stay beside `own`, a launch's own arguments, as they
     /// fit those: where `own` picks an effort alone, a model among them is
     /// written without the effort its id may name; where it picks a model
@@ -48,8 +64,7 @@ impl ChoiceFlags {
         own: &[String],
     ) -> Result<Vec<String>> {
         use crate::agents::harnesses::{Choice, arguments, takes};
-        let (models, efforts): (Vec<_>, Vec<_>) = self.0.into_iter().partition(|flag| flag.model);
-        let (models, efforts) = (Self(models), Self(efforts));
+        let (models, efforts) = self.parts();
         match (models.value(own), efforts.value(own)) {
             (None, Some(_)) => {
                 let Some(model) = models.value(&kept) else {

@@ -2019,7 +2019,7 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             .map(str::to_owned);
         let choice = vendetta_agents::agents::harnesses::team_choice(
             &provider,
-            chosen,
+            &[chosen],
             teams.choice(manager, &provider),
             project.as_deref(),
         );
