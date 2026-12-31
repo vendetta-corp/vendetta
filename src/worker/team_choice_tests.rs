@@ -4,6 +4,7 @@ use vendetta_agents::agents::harnesses::Choice;
 
 #[test]
 fn a_team_choice_takes_the_workflows_of_its_project_under_the_managers() {
+    vendetta_layers_testing::serve();
     vendetta_projects::above::install();
     let folder = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -55,7 +56,6 @@ fn a_team_choice_takes_the_workflows_of_its_project_under_the_managers() {
         Some("m2")
     );
     // An effort the model named takes, and one it doesn't: then that model's own.
-    vendetta_layers_testing::serve();
     for (model, effort) in [("m2", Some("high")), ("solo", None), ("m2@low", None)] {
         let named = Choice {
             model: Some(model.into()),
