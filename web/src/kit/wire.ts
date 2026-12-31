@@ -786,6 +786,8 @@ export interface Message {
 	 * delivery, receipt, or Resend.
 	 */
 	note?: Note;
+	/** Of a message in a group chat, which only the message log has. */
+	in_group?: InGroup;
 }
 
 /**
@@ -1498,6 +1500,11 @@ export interface Topic {
 	 * worker knows them (the `diff` plugin's changes); live state, never history.
 	 */
 	git?: TopicGit;
+	/**
+	 * The chat is a group's: who is in it, and how what was asked of them stands. No agent has
+	 * this chat; it is drawn from its `log` alone.
+	 */
+	group_chat?: TopicGroup;
 }
 
 /**
@@ -1756,6 +1763,8 @@ export interface Features {
 	restart_headless?: boolean;
 	/** `agents` `restart` takes `login`. */
 	restart_login?: boolean;
+	/** Group chats can be made here: absent, an app shows nothing of them. */
+	groups?: boolean;
 }
 
 /** `voice_start`: opens a voice call; one at a time per owner. */
@@ -2654,7 +2663,8 @@ export interface LogRow {
 	name?: string;
 	/**
 	 * A tool call's whole line, `⏺ Bash(cargo test)`, as a running turn shows it but without its
-	 * key, which is the row's `source`. Absent where only the tool's name is known.
+	 * key, which is the row's `source`. Absent where only the tool's name is known. Of a group's
+	 * notice: what it says, as a sentence.
 	 */
 	line?: string;
 	/** How a tool call ended; absent while it runs. */

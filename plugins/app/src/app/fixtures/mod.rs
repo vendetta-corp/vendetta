@@ -76,6 +76,7 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
         snoozed_until_ms: None,
         settled: None,
         git: None,
+        group_chat: None,
     }
 }
 

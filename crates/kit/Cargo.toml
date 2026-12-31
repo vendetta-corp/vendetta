@@ -25,6 +25,7 @@ required-features = ["bindgen"]
 
 [dependencies]
 vendetta-app-wire = { path = "../app-wire" }
+vendetta-group-names = { path = "../group-names" }
 vendetta-list-order = { path = "../list-order" }
 vendetta-plugin-ui = { path = "../plugin-ui" }
 flate2.workspace = true

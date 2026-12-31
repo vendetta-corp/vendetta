@@ -1736,6 +1736,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         page_marks: parsed(&m.page_marks),
         mentions: parsed(&m.mentions),
         note: parsed(&m.note),
+        in_group: None,
         edits: Vec::new(),
         edit_lines: Vec::new(),
         parts: Vec::new(),
@@ -1793,6 +1794,7 @@ impl ChatEngine {
                     message.sources = held.sources.clone();
                     message.said_ms = held.said_ms.clone();
                     message.log_chat = held.log_chat.clone();
+                    message.in_group = held.in_group.clone();
                     message.call = held.call.clone();
                 }
             }

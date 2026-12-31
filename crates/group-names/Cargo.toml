@@ -1,0 +1,12 @@
+[package]
+name = "vendetta-group-names"
+version = "0.1.0"
+edition = "2024"
+description = "Whom a group chat's message names"
+license = "AGPL-3.0-only"
+
+[lib]
+name = "vendetta_group_names"
+
+[dependencies]
+pulldown-cmark.workspace = true

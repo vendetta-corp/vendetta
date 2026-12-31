@@ -710,7 +710,7 @@ impl Keeper {
         let now = self.group.agents().map(|one| (one.name.as_str(), one.no));
         let owner = names::RESERVED[..2].iter().map(|name| (*name, OWNER));
         let names: Vec<(&str, No)> = then.chain(now).chain(owner).collect();
-        let mut found = names::find(text, &names);
+        let mut found = vendetta_group_names::find(text, &names);
         found.retain(|no| *no != from && (*no == OWNER || self.group.is_agent(*no)));
         found
     }

@@ -6,7 +6,7 @@ description = "What a group chat's keeper decides: who is asked what, when, and 
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-group-names = { path = "../group-names" }
 vendetta-protocol = { path = "../protocol" }
-pulldown-cmark.workspace = true
 serde.workspace = true
 serde_json.workspace = true

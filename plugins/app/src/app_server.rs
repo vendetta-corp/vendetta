@@ -263,6 +263,7 @@ impl Shared {
             live_text: true,
             restart_headless: true,
             restart_login: true,
+            groups: false,
         }
     }
 }

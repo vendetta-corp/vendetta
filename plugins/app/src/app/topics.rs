@@ -128,6 +128,7 @@ impl State {
             snoozed_until_ms: topic.snoozed_until_ms,
             settled: topic.settled,
             git: self.git.get(&topic.id).copied(),
+            group_chat: None,
         }
     }
 

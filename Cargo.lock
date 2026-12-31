@@ -5135,12 +5135,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "vendetta-groups"
+name = "vendetta-group-names"
 version = "0.1.0"
 dependencies = [
  "pulldown-cmark",
+]
+
+[[package]]
+name = "vendetta-groups"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
+ "vendetta-group-names",
  "vendetta-protocol",
 ]
 
@@ -5376,6 +5383,7 @@ dependencies = [
  "unicode-segmentation",
  "uniffi",
  "vendetta-app-wire",
+ "vendetta-group-names",
  "vendetta-list-order",
  "vendetta-plugin-ui",
  "wasm-bindgen",

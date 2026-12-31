@@ -264,6 +264,9 @@ pub struct Topic {
     /// The message log keeps it: it is drawn from there (`live_log`).
     #[serde(default)]
     pub log: Option<wire::ChatInLog>,
+    /// The chat is a group's (`group.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_chat: Option<wire::TopicGroup>,
 }
 
 impl Topic {
@@ -355,6 +358,7 @@ impl Topic {
             settled: topic.settled,
             git: topic.git,
             log: topic.log.or(topic.shared_log),
+            group_chat: topic.group_chat,
         }
     }
 }
@@ -593,6 +597,9 @@ pub struct Message {
     /// A note between the people of a shared chat, never the agent's.
     #[serde(default)]
     pub note: Option<wire::Note>,
+    /// Of a message in a group chat: who wrote it and whom it asks (`group.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_group: Option<wire::InGroup>,
     pub rev: u64,
 }
 
@@ -764,6 +771,7 @@ impl Message {
             page_marks: some_vec(message.page_marks),
             mentions: None,
             note: message.note,
+            in_group: message.in_group,
             rev: message.rev,
         };
         shown.take_marks();
