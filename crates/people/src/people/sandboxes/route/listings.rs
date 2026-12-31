@@ -293,6 +293,7 @@ pub(super) fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
         .collect();
     vendetta_agents::agents::joining::rename(&named);
     vendetta_agents::agents::group_members::follow(added);
+    vendetta_agents::agents::message_log::turns::mark_quiet(added);
     let teams = vendetta_agents::agents::teams::current();
     let mutes = vendetta_agents::agents::mutes::current();
     let stored = |key: &str| !teams.managers_of(key).is_empty() || teams.is_manager(key);

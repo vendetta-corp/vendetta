@@ -523,6 +523,7 @@ mod coordinator;
 mod credentials;
 mod deletions;
 mod desktop;
+mod groups;
 mod handles;
 pub(crate) use handles::install_handles;
 mod hosts;
@@ -565,6 +566,7 @@ const METHODS: &[&[Method]] = &[
     credentials::METHODS,
     deletions::METHODS,
     desktop::METHODS,
+    groups::METHODS,
     hosts::METHODS,
     launch::METHODS,
     library::METHODS,

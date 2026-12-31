@@ -1,0 +1,297 @@
+//! A group's turn, as the log has it: where its prompt stands in the member's chat, and the final
+//! replies that came between that and the next message. A turn is quiet in the member's own chat: it
+//! alerts in the group.
+
+use super::{
+    Key,
+    copier::lock,
+    inbox::{self, Kept, kept_in, log},
+};
+use crate::agents::group_members::{self, Membership};
+use serde_json::Value;
+use std::collections::HashSet;
+use vendetta_message_log::{Error, Kind, Log, Row, State};
+use vendetta_protocol::{
+    group_prompt, logged_identity, logged_key,
+    prompt_lines::{self, Own},
+    rpc::groups::{TurnEnd, TurnReply},
+};
+
+/// Of one reply, and of one answer.
+const REPLY: usize = 256 * 1024;
+const REPLIES: usize = 512 * 1024;
+/// How many rows are read at once.
+const ROWS: usize = 500;
+/// Among how many messages the last one given is looked for.
+const LAST: usize = 20;
+
+/// A turn's message.
+#[derive(Debug)]
+pub struct Turn {
+    /// The conversation_key it went to, or waits for; none once that was deleted.
+    pub conversation: Option<String>,
+    /// [`State::Read`] once its prompt is in the chat; [`State::Given`] until then also where the
+    /// harness has saved nothing under its id.
+    pub state: State,
+    pub why: Option<String>,
+    /// Whose it is, while its row says so.
+    pub of: Option<inbox::GroupTurn>,
+    /// Its harness has it under no id: only its text can tell that it arrived.
+    pub unnamed: bool,
+    pub came: Came,
+}
+
+/// What came of a prompt so far.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Came {
+    /// Its final replies, but for those the keeper has.
+    pub replies: Vec<TurnReply>,
+    pub more: bool,
+    /// It has a final reply, handed over or not.
+    pub replied: bool,
+    /// What it ended with after the last of them.
+    pub end: Option<TurnEnd>,
+    /// Another message came after it: nothing later is its.
+    pub next: bool,
+    /// That came before it answered, or in one prompt with it.
+    pub own_chat: bool,
+}
+
+/// The turn `turn`, by its message, or by its prompt in `conversation`; none where there is neither.
+pub fn find(turn: &str, conversation: &str, have: &[String]) -> Result<Option<Turn>, Error> {
+    let log = log()?;
+    let log = lock(&log);
+    let row = log.sent(turn)?;
+    let chat = match &row {
+        Some(row) => Some(log.chat(&row.chat)?),
+        None => match logged_identity(conversation) {
+            Some((harness, session)) => log.chat_of(harness, session)?,
+            None => None,
+        },
+    };
+    let Some(chat) = chat else {
+        return Ok(None);
+    };
+    let session = chat.conversation.as_deref();
+    let conversation = session.map(|session| logged_key(&chat.harness, session));
+    let of = row.as_ref().and_then(|row| kept_in(row.data.as_deref()));
+    let mut found = Turn {
+        conversation,
+        state: State::Given,
+        why: None,
+        of: of.and_then(|kept: Kept| kept.group),
+        unnamed: row.as_ref().is_none_or(|row| row.erased),
+        came: Came::default(),
+    };
+    let prompt = match row {
+        Some(row) if !row.erased => {
+            found.state = row.state.unwrap_or(State::Read);
+            found.why.clone_from(&row.why);
+            (found.state == State::Read).then_some(row)
+        }
+        // Its harness saves no ids, or the log was made anew.
+        erased => match log.first_with(&chat.id, &group_prompt::last_line(turn))? {
+            Some(row) => {
+                found.state = State::Read;
+                Some(row)
+            }
+            None if erased.is_none() => return Ok(None),
+            None => None,
+        },
+    };
+    if let Some(prompt) = prompt {
+        found.came = came(&log, &prompt, turn, have)?;
+    }
+    Ok(Some(found))
+}
+
+fn came(log: &Log, prompt: &Row, turn: &str, have: &[String]) -> Result<Came, Error> {
+    let mut came = Came::default();
+    let Some(n) = prompt.n else {
+        return Ok(came);
+    };
+    let next = next(log, &prompt.chat, n)?;
+    came.next = next.is_some();
+    // Its harness made one prompt of it and another message.
+    if !group_prompt::is_whole(turn, &prompt.text) {
+        came.own_chat = true;
+        return Ok(came);
+    }
+    let before = next.unwrap_or(i64::MAX);
+    let finals = finals(log, &prompt.chat, (n, before), &mut came.end)?;
+    came.replied = !finals.is_empty();
+    came.own_chat = came.next && !came.replied && came.end.is_none();
+    let have: HashSet<&str> = have.iter().map(String::as_str).collect();
+    let mut size = 0;
+    for row in finals {
+        let part = part(&row);
+        if have.contains(part.as_str()) {
+            continue;
+        }
+        let text = &row.text[..row.text.floor_char_boundary(REPLY)];
+        size += text.len();
+        if size > REPLIES {
+            came.more = true;
+            break;
+        }
+        came.replies.push(TurnReply {
+            part,
+            at_ms: row.at_ms,
+            cut: text.len() < row.text.len(),
+            text: text.to_owned(),
+            files: row.files.len(),
+        });
+    }
+    Ok(came)
+}
+
+/// Whether a turn is this message's: not of one that never went, nor of what Vendetta itself says to
+/// have the agent go on.
+fn begins(row: &Row) -> bool {
+    let goes_on = [Own::UsageLimit.origin(), Own::Moved.origin()];
+    !matches!(row.state, Some(State::Cancelled | State::Refused))
+        && !prompt_lines::read(&row.text).is_some_and(|origin| goes_on.contains(&origin))
+}
+
+/// The place of the first message after `n` that is another's.
+fn next(log: &Log, chat: &str, n: i64) -> Result<Option<i64>, Error> {
+    let mut after = n;
+    loop {
+        let rows = log.between(chat, &[Kind::Message], (after, i64::MAX), 20)?;
+        let Some(last) = rows.last().and_then(|row| row.n) else {
+            return Ok(None);
+        };
+        if let Some(found) = rows.iter().find(|row| begins(row)) {
+            return Ok(found.n);
+        }
+        after = last;
+    }
+}
+
+/// The final replies between two places, and what came after the last.
+fn finals(
+    log: &Log,
+    chat: &str,
+    (mut after, before): (i64, i64),
+    end: &mut Option<TurnEnd>,
+) -> Result<Vec<Row>, Error> {
+    let mut finals: Vec<Row> = Vec::new();
+    loop {
+        let kinds = [Kind::Reply, Kind::Notice];
+        let rows = log.between(chat, &kinds, (after, before), ROWS)?;
+        let Some(last) = rows.last().and_then(|row| row.n) else {
+            return Ok(finals);
+        };
+        after = last;
+        for row in rows {
+            let data = row.data.as_deref();
+            let data: Value = data
+                .and_then(|data| serde_json::from_str(data).ok())
+                .unwrap_or_default();
+            match (row.kind, data["what"].as_str()) {
+                (Kind::Notice, Some("interrupted")) => *end = Some(TurnEnd::Interrupted),
+                (Kind::Notice, Some("sent_back")) => {
+                    finals.pop();
+                }
+                (Kind::Notice, Some("continued")) => *end = None,
+                (Kind::Reply, _) if data["error"] == true => *end = Some(TurnEnd::Error),
+                (Kind::Reply, _) if data["interim"] != true => {
+                    *end = None;
+                    finals.push(row);
+                }
+                _ => (),
+            }
+        }
+    }
+}
+
+/// A reply's name: its harness's own, which a log read anew has too.
+fn part(row: &Row) -> String {
+    match &row.source {
+        Some(source) => format!("{}/{}", source.id, source.part),
+        None => row.key.to_string(),
+    }
+}
+
+/// Marks the agents of a listing quiet whose turn is a group's.
+pub fn mark_quiet(agents: &mut [Value]) {
+    for agent in agents {
+        let updated_ms = agent["updated_ms"].as_i64().unwrap_or_default();
+        if agent["flagged"] != true
+            && let Some(key) = agent["conversation_key"].as_str()
+            && is_quiet(key, updated_ms)
+        {
+            agent["quiet"] = true.into();
+        }
+    }
+}
+
+/// Whether the turn of the agent in `conversation` that ran until `updated_ms`, or runs, is one of a
+/// group that it is a member of: then nothing but that was said to it last. Not where that can't be
+/// read.
+pub fn is_quiet(conversation: &str, updated_ms: i64) -> bool {
+    let Ok(groups) = group_members::checked() else {
+        return false;
+    };
+    let its = |member: &&Membership| member.conversation == conversation;
+    let mut its = groups.members.iter().filter(its).peekable();
+    if its.peek().is_none() {
+        return false;
+    }
+    let of = match last_until(conversation, updated_ms) {
+        Ok(Some(row)) => of_group(&row),
+        _ => None,
+    };
+    of.is_some_and(|of| match of {
+        Some(of) => its.any(|member| member.group == of.group && member.no == of.no),
+        None => true,
+    })
+}
+
+/// The last message the agent in `conversation` was given by `until_ms`.
+fn last_until(conversation: &str, until_ms: i64) -> Result<Option<Row>, Error> {
+    let Some((harness, session)) = logged_identity(conversation) else {
+        return Ok(None);
+    };
+    let log = log()?;
+    let log = lock(&log);
+    let Some(chat) = log.chat_of(harness, session)? else {
+        return Ok(None);
+    };
+    let mut rows = log.open_messages(&chat.id)?;
+    rows.retain(|row| row.n.is_none() && row.state == Some(State::Given));
+    rows.reverse();
+    rows.extend(log.last_messages(&chat.id, LAST)?);
+    let at = |row: &Row| {
+        let kept = kept_in(row.data.as_deref());
+        kept.and_then(|kept| kept.given_ms).unwrap_or(row.at_ms)
+    };
+    let last = rows.into_iter();
+    let mut last = last.filter(|row| !row.erased && begins(row) && at(row) <= until_ms);
+    Ok(last.next())
+}
+
+/// Whether `row` is the prompt of a group's turn and nothing more, and whose that is while its row
+/// says so.
+#[expect(
+    clippy::option_option,
+    reason = "a prompt known by its words alone is one too"
+)]
+fn of_group(row: &Row) -> Option<Option<inbox::GroupTurn>> {
+    let turn = row
+        .text
+        .trim()
+        .lines()
+        .next()
+        .and_then(group_prompt::turn_of)?;
+    let whole = group_prompt::is_whole(turn, &row.text);
+    whole.then(|| kept_in(row.data.as_deref()).and_then(|kept: Kept| kept.group))
+}
+
+/// Whether all that the conversation's transcript says now is in the log.
+pub fn is_read(conversation: &str) -> bool {
+    logged_identity(conversation).is_some_and(|(harness, session)| {
+        let key: Key = (harness.to_owned(), session.to_owned());
+        super::is_read(&key)
+    })
+}

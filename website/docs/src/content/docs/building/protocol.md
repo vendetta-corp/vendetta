@@ -849,6 +849,8 @@ quiet or not: Telegram and Discord get it without a sound, and the apps no push.
   when anyone but the relay or the quiet schedule that marked it prompts it through `send_message` or `send_image` (so a
   turn the owner joins alerts), and when the update starts no turn within 60 s.
 - The worker keeps it in memory: after a restart it is false.
+- A turn of a [group](#group-members) is quiet here for as long as nothing else was said to its agent after it, also after
+  a restart: its reply alerts in the group. Its managers hear nothing of it.
 
 A final reply is quiet when the listing that first shows its turn over says
 `quiet: true`; any later listing says the same until the next turn starts, so a reply
@@ -2499,6 +2501,41 @@ through (a reveal's: what covers that item), their word, for the admin's audit. 
 to its audit with `person`, their agent's key wrapped as theirs
 ([`peer_key`](#keys-and-entries)), and passes the provider `Shared with NAME: REASON`.
 `secret_status` on the person's worker lists the admin's provider as plugin `admin`.
+
+## Group members
+
+A group chat's agents are its members. Whoever keeps the group asks the worker that runs a member's agent, with calls that
+are that keeper's alone: the coordinator itself over its link to a worker that is joined to one, else the worker itself.
+Anyone else is refused `owner_only`, and the coordinator routes these calls for no worker.
+
+A group has one place, and all its members work there: `{kind: "own"}`, outside every sandbox, or `{kind: "sandbox", name,
+created_ms}`, one sandbox until it is made anew.
+
+| Method | Notes |
+|---|---|
+| `group_member {agent, join?}` | Whether the agent, by its conversation or process key, can be a member: `{ok, place?, name?, harness?, conversation?, asks_first?, shared_with?}`, `asks_first` when it asks the owner before it acts and `shared_with` the people who read its own chat; else `{ok: false, reason}`, `shared` (another person's), `gone`, `no_transcripts`, or `place` (not the group's). `join: {group, no, place}` makes it member `no` of that group, a number that is one agent's for good; asked again it is the same member. A member is kept, not deleted once idle. |
+| `group_turn {agent, group, no, turn, text, starts?}` | Gives member `no` the prompt `text` as the turn `turn`, 16 new random lowercase hex digits. It is saved before the answer, and once under that id: asked again it answers how that turn stands, as `group_read` does. It is given when the agent is idle and nothing else waits for it. With `starts` it starts an agent that has exited; else it waits for one. |
+| `group_read {agent, group, no, turn, have?}` | How that turn stands, and its final replies but for those named in `have`: `{state, why?, waits_for?, resets_ms?, conversation, replies?: [{part, at_ms, text, cut?, files?}], more?, own_chat?, closed?}`. |
+
+`state` is `unknown` (the turn never arrived here), `waiting`, `given` (the harness has not stored it yet), `running`, `over`,
+`cancelled`, `refused`, or `may_have_arrived`: handed over, and nobody can say what became of it; it is never given again.
+`waits_for` is `working`, `question`, `approval`, `limit` (`resets_ms` when it ends), `exited`, `cleared` (its agent is in another
+conversation), or `no_input`. `why` is `interrupted`, `error`, `exited`, `cleared`, `not_started`, `moved`, or `deleted`.
+
+A turn is over once its agent rests and its transcript was read, or once something else was said to it. Work in the background
+may still bring a reply, until `closed`. `own_chat` says that something else was said to the agent before it answered: that
+answer is in its own chat alone. A reply's `part` is its name for good; `files` is how many it has, `cut` that its text was
+longer than 256 KiB, and `more` that the next call has more.
+
+A member stays one through `/clear` and a resume, and `conversation` is the one it has now. A turn that waits for a
+conversation its agent left is not given.
+
+### The group's prompt
+
+A turn's prompt opens with `Vendetta group: "TITLE", turn ID` and closes with `[ID end]`; between them the members, who
+reads the group, and each message under a line `[ID N] From WHO, TIME:`. What the owner asks this member stands as they
+wrote it; all else is quoted, each line after `  > `, with one `\` more where the member's harness would act on it. A
+prompt is at most 64 KiB.
 
 ## Claude proxy
 
