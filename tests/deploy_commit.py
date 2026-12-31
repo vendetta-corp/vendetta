@@ -46,7 +46,7 @@ case "$1" in
     list-units) for unit in *; do for name in "$@"; do [[ "$unit" != $name ]] || echo "$unit loaded active running"; done; done;;
     is-enabled) [ -e "$2" ];;
     show) cut -d' ' -f1 "$2";;
-    stop) [ -e "$T/stays up" ] || rm "$2";;
+    stop) [ -e "$T/stays up" ] || rm "${@: -1}";;
     disable) rm "$3";;
     restart) [ ! -e "$T/cut" ] || { rm "$T/cut"; kill -9 -- "-$(ps -o pgid= -p $$ | tr -d ' ')"; }
         rm -f "$2"; [ ! -e "$T/dead" ] || exit 1; [[ "$2" == *schedule* ]] && grep -q CRASHES ../.local/bin/vendetta || echo "$RANDOM$RANDOM $(ls -i ../.local/bin/vendetta | awk '{ print $1 }')" > "$2";;
@@ -553,7 +553,7 @@ def main() -> None:
         with sqlite3.connect(lap / f".cache/vendetta-deploy/{NEW}/before/chats/log_log.db") as db:
             assert db.execute("SELECT text FROM row").fetchall() == [("kept",)]
         db.close()
-        assert f"stop {NOTIFY}" in (lap / "calls").read_text()
+        assert f"stop --job-mode=ignore-dependencies {NOTIFY}" in (lap / "calls").read_text()
         said()
         # The web app came after it: going back takes its program, and the service that would look for it.
         write(lap / ".local/bin/vendetta-web", NEW)
@@ -759,6 +759,8 @@ def main() -> None:
         stops = [line.split()[-1] for line in back_calls if " stop " in line]
         restarts = [line.split()[-1] for line in back_calls if " restart " in line]
         assert stops.index(NOTIFY) < stops.index("vendetta-coordinator.service"), back_calls
+        # A plain stop would end the panes of a tmux server that lives in the service.
+        assert all("--job-mode=ignore-dependencies" in line for line in back_calls if " stop " in line), back_calls
         assert restarts.index("vendetta-coordinator.service") < restarts.index(NOTIFY), back_calls
         assert f'revision = "{OLD}"' in (edge / ".config/vendetta/install.toml").read_text()
 

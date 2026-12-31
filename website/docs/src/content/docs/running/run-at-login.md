@@ -19,7 +19,7 @@ vendetta notify stop
 systemctl --user enable --now vendetta-notify.service
 ```
 
-The unit runs `vendetta notify run` with `Restart=always` and `RestartSec=5`, and `KillMode=process`, so agents and tmux servers outlive a worker restart.
+The unit runs `vendetta notify run` with `Restart=always` and `RestartSec=5`, and `KillMode=process`, so agents, tmux servers and their panes go on when the worker restarts or stops.
 
 The worker finds provider executables (`claude`, `codex`, `omp`, …) through that `PATH`. An existing unit is kept as it is, so after your `PATH` changes, set it in a drop-in:
 

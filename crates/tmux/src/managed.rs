@@ -659,7 +659,11 @@ pub(crate) fn launch(
     args.push(gate);
     args.extend(["vendetta-launch", socket, &channel].map(std::ffi::OsString::from));
     args.extend(command.iter().map(|arg| std::ffi::OsString::from(*arg)));
-    let mut launch = tmux.command();
+    let mut launch = if current.is_some() {
+        tmux.command()
+    } else {
+        tmux.starting_command()
+    };
     launch.env_clear().envs(environment);
     if let Some(server) = &current {
         let (_, pid, _, _) = server_parts(server).context("Invalid public server identity")?;

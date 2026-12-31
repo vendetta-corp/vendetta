@@ -32,7 +32,7 @@ ssh = "me@coordinator.example"
 - **Checked after the install:** the programs and what runs are the commit's, the worker, the scheduler, the
   coordinator and people's workers run if they did before, plugins run and the worker is linked as before, its
   agents are listed, the coordinator sees each worker it saw before, and the web app at an address of its own answers.
-- **What restarts:** those services alone. Agents go on, those in micro VMs too.
+- **What restarts:** those services alone. Agents and open panes go on, those in micro VMs too.
 - **A check fails:** that machine goes back to what it ran. By hand: `deploy.py --back COMMIT`, the last one
   deployed there; the coordinator goes back first.
 - **Nobody is left to check:** a machine goes back by itself when the deploy has not said within 15 minutes of the
