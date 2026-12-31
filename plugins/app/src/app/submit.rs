@@ -41,7 +41,7 @@ pub(crate) struct Attachment {
 }
 
 impl Attachment {
-    fn size(&self) -> u64 {
+    pub(crate) fn size(&self) -> u64 {
         match &self.video {
             Some(staged) => staged.meta().size,
             None => self.bytes.len() as u64,

@@ -117,6 +117,8 @@ pub(crate) struct Options {
     pub watch_worker: bool,
     /// The coordinator's own app (`coordinator::own_app`).
     pub coordinator: bool,
+    /// A person of the host: the groups are the ones the host keeps and they are in.
+    pub person: bool,
 }
 
 /// The endpoint's state, once it runs, for the service's owner methods.
@@ -154,6 +156,8 @@ struct Shared {
     idle: Duration,
     /// The coordinator's own app, where every key names its computer.
     coordinator: bool,
+    /// `Options::person`.
+    person: bool,
     /// The voice that reads replies aloud, while the speech service offers
     /// one: this worker's, or, for a person without one, the admin's.
     narrator: Mutex<Option<Arc<crate::narration::Narrator>>>,
@@ -263,7 +267,8 @@ impl Shared {
             live_text: true,
             restart_headless: true,
             restart_login: true,
-            groups: self.hub.groups.load(Ordering::Relaxed),
+            // Who makes groups: a person is only in those of the host.
+            groups: !self.person && self.hub.groups.load(Ordering::Relaxed),
         }
     }
 }
@@ -350,6 +355,7 @@ pub(crate) fn start(
         hub,
         idle: options.idle,
         coordinator: options.coordinator,
+        person: options.person,
         narrator: Mutex::new(narrator),
         narration_away: Mutex::new(None),
         transcription_away: Mutex::new(None),
@@ -430,6 +436,7 @@ mod fleet_pages;
 mod groups;
 mod handle;
 mod harnesses;
+mod host_groups;
 mod live_log;
 mod live_text;
 mod log;

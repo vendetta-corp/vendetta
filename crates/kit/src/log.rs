@@ -18,8 +18,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use vendetta_app_wire::{
     ChatInLog, LogArgs, LogChanges, LogChat, LogChats, LogComputers, LogPage, LogPlace, LogRow,
-    shared_by,
+    group_of_host, shared_by,
 };
+
+/// Whether `worker` is a computer of the owner's: no person who shares chats, and no group that the
+/// host keeps for this person. Those come and go, may be away for long, and end.
+fn is_computer(worker: &str) -> bool {
+    shared_by(worker).is_none() && group_of_host(worker).is_none()
+}
 
 /// The chats held of one person, and how often in a row their changes are asked for more.
 const MOST_SHARED: usize = 5_000;
@@ -582,6 +588,10 @@ impl LogBook {
     /// again: [`LogBook::says`] says it.
     fn mend(&mut self, worker: &str) -> BTreeSet<(String, String)> {
         let mut changed = BTreeSet::new();
+        // Some numbers there are of rows that a person is not shown.
+        if group_of_host(worker).is_some() {
+            return changed;
+        }
         let Some(computer) = self.computers.get_mut(worker) else {
             return changed;
         };
@@ -851,8 +861,8 @@ impl LogBook {
             About::Computers | About::Chats(_) => {
                 self.listed &= about != About::Computers;
                 // Whose chats someone shares can't be listed says nothing of the owner's own.
-                let is_persons = about.worker().and_then(shared_by).is_some();
-                if let Some(why) = why.filter(|_| !is_persons) {
+                let is_own = about.worker().is_none_or(is_computer);
+                if let Some(why) = why.filter(|_| is_own) {
                     self.unlisted = Some(why.to_owned());
                     changed.list = true;
                 }
@@ -927,7 +937,7 @@ impl LogBook {
                 }
                 // Of a person who is away, their coming back tells.
                 let unread = |(worker, of): (&String, &Computer)| {
-                    of.failed && of.at.is_none() && shared_by(worker).is_none()
+                    of.failed && of.at.is_none() && is_computer(worker)
                 };
                 let partly = std::mem::take(&mut self.partly);
                 if about == About::Computers && (partly || self.computers.iter().any(unread)) {
@@ -958,13 +968,15 @@ impl LogBook {
 
     /// Every computer's chats are listed here, whatever of those people share.
     fn is_listed(&self) -> bool {
-        let is_own = |worker: &str| shared_by(worker).is_none();
         let lists = |about: &About| match about {
             About::Computers => true,
-            About::Chats(worker) => is_own(worker),
+            About::Chats(worker) => is_computer(worker),
             _ => false,
         };
-        let mut own = self.computers.iter().filter(|(worker, _)| is_own(worker));
+        let mut own = self
+            .computers
+            .iter()
+            .filter(|(worker, _)| is_computer(worker));
         self.listed
             && !self.failed.iter().any(lists)
             && own.all(|(_, known)| known.listing.is_none())
@@ -974,7 +986,7 @@ impl LogBook {
         self.partly = answer.partly;
         let there = |worker: &str| answer.computers.iter().any(|of| of.worker == worker);
         let known = self.computers.keys();
-        let ended = known.filter(|worker| shared_by(worker).is_some() && !there(worker));
+        let ended = known.filter(|worker| !is_computer(worker) && !there(worker));
         let ended: Vec<_> = ended.filter(|_| !answer.partly).cloned().collect();
         let mut changed = Changed::default();
         for person in ended {
@@ -1326,7 +1338,7 @@ impl LogBook {
     /// person's, who may be away for long.
     pub fn unreadable(&self) -> Vec<&str> {
         let computers = self.computers.iter();
-        let computers = computers.filter(|(worker, _)| shared_by(worker).is_none());
+        let computers = computers.filter(|(worker, _)| is_computer(worker));
         let failed = computers.map(|(_, of)| of).filter(|of| of.failed);
         failed
             .map(|of| of.name.as_deref().unwrap_or("an unknown computer"))

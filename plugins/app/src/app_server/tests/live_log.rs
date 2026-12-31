@@ -403,7 +403,12 @@ fn a_quiet_chat_names_its_log_once_the_computer_s_own_id_is_known() {
         (method == "chat_log").then_some(Reply::Ok(computers))
     });
     wait_for("its log is not listed", || {
-        (desk.hub().lock().logged_workers(false).contains(OWN)).then_some(())
+        (desk
+            .hub()
+            .lock()
+            .logged_workers(crate::app::LogOf::Computer)
+            .contains(OWN))
+        .then_some(())
     });
     let named = |snapshot: &Value| {
         let log = &snapshot["topics"][0]["log"];

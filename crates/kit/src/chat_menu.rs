@@ -98,6 +98,8 @@ pub struct Chat {
     pub group_away: bool,
     /// The group takes nothing more (`TopicGroup.out_of_use`): it is only read or deleted.
     pub group_closed: bool,
+    /// Another keeps the group and this person is in it (`TopicGroup.you`): they may only leave.
+    pub group_guest: bool,
 }
 
 impl Chat {
@@ -142,6 +144,8 @@ impl Chat {
             group: topic.group_chat.is_some(),
             group_away: topic.group_chat.as_ref().is_some_and(|group| group.away),
             group_closed: (topic.group_chat.as_ref()).is_some_and(|g| g.out_of_use.is_some()),
+            group_guest: (topic.group_chat.as_ref())
+                .is_some_and(|g| g.you != vendetta_app_wire::GROUP_OWNER),
         }
     }
 }
@@ -254,6 +258,7 @@ pub fn title(action: &str) -> &'static str {
         "refresh" => "Refresh",
         "search" => "Search in chat",
         "agents" => "Agents",
+        "leaveGroup" => "Leave group…",
         "newInTeam" => "New agent in team…",
         _ => "",
     }
@@ -308,12 +313,15 @@ fn group_stop(topic: &Chat) -> Option<&'static str> {
     (!topic.group_away && !topic.group_closed).then_some("interrupt")
 }
 
-/// Rename and Delete of a group, where they are taken now.
+/// Rename and Delete of a group, or for who is only in it Leave, where they are taken now.
 fn group_changes(topic: &Chat) -> Vec<&'static str> {
     match topic {
         Chat {
             group_away: true, ..
         } => vec![],
+        Chat {
+            group_guest: true, ..
+        } => vec!["leaveGroup"],
         Chat {
             group_closed: true, ..
         } => vec!["delete"],
@@ -529,7 +537,7 @@ fn item(
     Item {
         action,
         title,
-        destructive: matches!(action, "stop" | "pause" | "delete"),
+        destructive: matches!(action, "stop" | "pause" | "delete" | "leaveGroup"),
         enabled,
         badge: update.then(|| "1".to_owned()),
         checked: None,
@@ -716,7 +724,7 @@ pub fn swipes(topic: &Chat, c: &Context) -> [Vec<Item>; 2] {
     let leading = if c.unread { vec!["read"] } else { vec![] };
     let mut trailing = vec![];
     if topic.group {
-        trailing.extend(group_changes(topic).into_iter().filter(|a| *a == "delete"));
+        trailing.extend(group_changes(topic).into_iter().filter(|a| *a != "rename"));
     } else if manages && !topic.master && (!away || c.host_away || topic.delete_waits) {
         trailing.extend(deletion(topic));
     }
@@ -740,6 +748,7 @@ pub fn swipes(topic: &Chat, c: &Context) -> [Vec<Item>; 2] {
                 item.title = match action {
                     "read" => "Read",
                     "delete" => "Delete",
+                    "leaveGroup" => "Leave",
                     "stop" => "Stop",
                     "pause" => "Pause",
                     "voiceNote" => "Voice note",

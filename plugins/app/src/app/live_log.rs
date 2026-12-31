@@ -3,7 +3,10 @@
 //! of names none, and is drawn from its messages. Nothing here is saved: how much is unread and up
 //! to where a chat was read is what `reads.rs` keeps, whichever way the chat is drawn.
 
-use super::{log::is_shared, *};
+use super::{
+    log::{LogOf, is_shared, log_of},
+    *,
+};
 use crate::media_store::{FilesOf, Noted};
 use std::borrow::Cow;
 use vendetta_kit::models::{AgentState, Message};
@@ -121,11 +124,11 @@ impl State {
         self.sync_logs(|key| keys.contains(key));
     }
 
-    /// The computers whose logs are known here, or the people.
-    pub(crate) fn logged_workers(&self, people: bool) -> HashSet<String> {
+    /// Those whose logs are known here.
+    pub(crate) fn logged_workers(&self, of: LogOf) -> HashSet<String> {
         let kept = self.logs.kept.values();
         let workers = kept.map(|kept| &kept.log.worker);
-        let workers = workers.filter(|worker| is_shared(worker) == people);
+        let workers = workers.filter(|worker| log_of(worker) == of);
         workers.cloned().collect()
     }
 
@@ -184,7 +187,7 @@ impl State {
     }
 
     /// The kept chat of the conversation a chat has now.
-    pub(super) fn kept_of(&self, topic: &str) -> Option<&KeptChat> {
+    pub(crate) fn kept_of(&self, topic: &str) -> Option<&KeptChat> {
         self.kept_with_queue(topic).filter(|kept| !kept.queue_only)
     }
 
@@ -416,15 +419,15 @@ impl State {
         self.logs.read.get(topic).copied().unwrap_or(0)
     }
 
-    /// The chats whose read row is to be found, with when what was read last landed: those of
-    /// computers, or of people.
-    pub(crate) fn unplaced_reads(&mut self, people: bool) -> Vec<(String, wire::ChatInLog, i64)> {
+    /// The chats whose read row is to be found, with when what was read last landed, in the
+    /// logs `of`.
+    pub(crate) fn unplaced_reads(&mut self, of: LogOf) -> Vec<(String, wire::ChatInLog, i64)> {
         let named = &self.logs.named;
-        let of = |topic: &String| {
+        let is_of = |topic: &String| {
             let log = named.get(topic);
-            log.is_some_and(|log| is_shared(&log.worker)) == people
+            log.map_or(LogOf::Computer, |log| log_of(&log.worker)) == of
         };
-        let topics: Vec<_> = self.logs.unplaced.extract_if(of).collect();
+        let topics: Vec<_> = self.logs.unplaced.extract_if(is_of).collect();
         let topics = topics.into_iter();
         let place = |topic: String| {
             let read = self.topic(&topic)?.read;

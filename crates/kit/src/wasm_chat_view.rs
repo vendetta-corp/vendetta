@@ -89,13 +89,14 @@ pub fn chat_menu(kind: &str, topic: Option<String>, context: &str, names: &str) 
 }
 
 /// What the screens of a group say that never changes, as JSON `{adding, asksNobody, agents,
-/// cut, deleting}` ([`crate::group`]).
+/// deleting, leaving, noPeople, fromNow, all}` ([`crate::group`]).
 #[wasm_bindgen(js_name = groupWords)]
 pub fn group_words() -> String {
-    use crate::group::{ADDING, AGENTS, ASKS_NOBODY, CUT, DELETING};
+    use crate::group::{ADDING, AGENTS, ALL, ASKS_NOBODY, DELETING, FROM_NOW, LEAVING, NO_PEOPLE};
     serde_json::json!({
-        "adding": ADDING, "asksNobody": ASKS_NOBODY, "agents": AGENTS, "cut": CUT,
-        "deleting": DELETING,
+        "adding": ADDING, "asksNobody": ASKS_NOBODY, "agents": AGENTS,
+        "deleting": DELETING, "leaving": LEAVING, "noPeople": NO_PEOPLE, "fromNow": FROM_NOW,
+        "all": ALL,
     })
     .to_string()
 }

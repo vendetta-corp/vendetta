@@ -47,7 +47,7 @@ wire_types! {
     OverviewTask, ProjectColors, ProjectColor, TodoProgress,
     LogPlace, LogEpoch, LogComputer, LogComputers, LogChat, LogChats, LogRow, LogDecision,
     ChatInLog, ChatLine, LogFile, LogPage, LogChanges, LogFilePart,
-    TopicGroup, GroupMember, GroupAsk, InGroup,
+    TopicGroup, GroupMember, GroupPerson, GroupAsk, InGroup, GroupFile, GroupPeople, GroupInvite,
 }
 
 /// A frame by its `type`, and the wire type it is read or written as.

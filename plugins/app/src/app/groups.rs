@@ -1,22 +1,82 @@
 //! The group chats (docs/app-protocol.md, "Group chats"): each is a chat of its own here, made from
 //! what the worker lists, with its messages in the log alone. The router knows none of them.
 
-use super::{live_log::KeptChat, *};
+use super::{live_log::KeptChat, reads::notify_group, *};
 use std::borrow::Cow;
 use vendetta_protocol::{
     logged_key,
     rpc::{
         group_chats::{GroupChat, HARNESS, OutOfUse},
+        group_people::{PersonAskEnd, PersonGroup, PersonMemberIs},
         groups::{Place, TurnWait},
     },
 };
 
+/// A group as it was last listed: shown while who keeps it is away, as after a restart.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Group {
+    /// The owner's.
+    Chat(GroupChat),
+    /// One of the host's that this person is in: all that they are told of it.
+    Person(PersonGroup),
+}
+
+impl Group {
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Self::Chat(group) => &group.id,
+            Self::Person(group) => &group.id,
+        }
+    }
+
+    pub(crate) fn title(&self) -> &str {
+        match self {
+            Self::Chat(group) => &group.title,
+            Self::Person(group) => &group.title,
+        }
+    }
+
+    fn created_ms(&self) -> i64 {
+        match self {
+            Self::Chat(group) => group.created_ms,
+            // Nobody tells them.
+            Self::Person(_) => vendetta_protocol::now_ms().cast_signed(),
+        }
+    }
+
+    /// Its number of who reads it here.
+    pub(crate) fn you(&self) -> u32 {
+        match self {
+            Self::Chat(_) => wire::GROUP_OWNER,
+            Self::Person(group) => group.you,
+        }
+    }
+
+    /// What it calls `no`, as the reader is told.
+    pub(crate) fn name_of(&self, no: u32) -> Option<&str> {
+        let name = match self {
+            Self::Chat(group) => {
+                let members = group.members.iter().map(|it| (it.no, &it.name));
+                let people = group.people.iter().map(|it| (it.no, &it.name));
+                members.chain(people).find(|(of, _)| *of == no)
+            }
+            Self::Person(_) if no == wire::GROUP_OWNER => return Some("The owner"),
+            Self::Person(group) => {
+                let members = group.members.iter().map(|it| (it.no, &it.name));
+                let people = group.people.iter().map(|it| (it.no, &it.name));
+                members.chain(people).find(|(of, _)| *of == no)
+            }
+        };
+        name.map(|(_, name)| name.as_str())
+    }
+}
+
 /// What a chat keeps of the group it is.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct GroupRecord {
-    /// As it was last listed: shown while who keeps it is away, as after a restart.
-    pub chat: GroupChat,
+    #[serde(flatten)]
+    pub group: Group,
     /// The place of the newest row looked at for what is unread; none before the first look.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counted: Option<u64>,
@@ -85,15 +145,32 @@ pub(crate) enum Listed {
     Off,
     /// They can't be reached now.
     Away,
-    All(Vec<GroupChat>),
+    All {
+        groups: Vec<Group>,
+        /// Not all could be read: one that is missing is not gone.
+        partial: bool,
+    },
+}
+
+impl Listed {
+    /// All of the owner's.
+    pub(crate) fn owners(groups: Vec<GroupChat>) -> Self {
+        Self::All {
+            groups: groups.into_iter().map(Group::Chat).collect(),
+            partial: false,
+        }
+    }
 }
 
 /// A row of a group, as its unread are counted.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct GroupRow {
     pub n: u64,
     pub at_ms: i64,
-    pub is_reply: bool,
+    /// A reply, or what another person wrote.
+    pub counts: bool,
+    /// Who names or answers a person in it, whose devices are told so, and whether it is an answer.
+    pub to_you: Option<(String, bool)>,
 }
 
 /// A chat with rows not looked at yet.
@@ -117,7 +194,7 @@ impl State {
 
     pub(crate) fn group_topic(&self, group: &str) -> Option<String> {
         let mut topics = self.group_topics();
-        let topic = topics.find(|(_, record)| record.chat.id == group);
+        let topic = topics.find(|(_, record)| record.group.id() == group);
         topic.map(|(meta, _)| meta.id.clone())
     }
 
@@ -140,12 +217,25 @@ impl State {
     /// Whether the group takes nothing any more, as it is or by this Vendetta.
     pub(crate) fn group_is_lost(&self, group: &str) -> bool {
         let mut topics = self.group_topics();
-        let found = topics.find(|(_, record)| record.chat.id == group);
-        let why = found.and_then(|(_, record)| record.chat.out_of_use);
+        let found = topics.find(|(_, record)| record.group.id() == group);
+        let why = found.and_then(|(_, record)| match &record.group {
+            Group::Chat(group) => group.out_of_use,
+            Group::Person(_) => None,
+        });
         matches!(
             why,
             Some(OutOfUse::Damaged | OutOfUse::Newer | OutOfUse::HandedOver)
         )
+    }
+
+    /// Those of the host that this person is in, with their logs once they were read.
+    pub(crate) fn host_groups(&self) -> Vec<PersonGroup> {
+        let groups = self.group_topics().filter(|_| self.groups_shown());
+        let groups = groups.filter_map(|(_, record)| match &record.group {
+            Group::Chat(_) => None,
+            Group::Person(group) => Some(group.clone()),
+        });
+        groups.collect()
     }
 
     fn group_topics(&self) -> impl Iterator<Item = (&TopicMeta, &GroupRecord)> {
@@ -162,20 +252,26 @@ impl State {
 
     /// The conversation a group's rows are kept under.
     pub(super) fn group_key(&self, topic: &str) -> Option<Cow<'_, str>> {
-        let group = &self.group_chat_of(topic)?.chat.id;
+        let group = self.group_chat_of(topic)?.group.id();
         Some(Cow::Owned(logged_key(HARNESS, group)))
     }
 
     /// The chat of the group whose rows are kept under `conversation`.
     pub(crate) fn topic_of_group_key(&self, conversation: &str) -> Option<String> {
         let mut topics = self.group_topics();
-        let topic = topics.find(|(_, it)| logged_key(HARNESS, &it.chat.id) == conversation);
+        let topic = topics.find(|(_, it)| logged_key(HARNESS, it.group.id()) == conversation);
         topic.map(|(meta, _)| meta.id.clone())
     }
 
     /// The group as the devices see it.
     pub(super) fn group_now(&self, meta: &TopicMeta) -> Option<wire::TopicGroup> {
-        let group = &meta.group_chat.as_ref()?.chat;
+        Some(match &meta.group_chat.as_ref()?.group {
+            Group::Chat(group) => self.owners_now(group),
+            Group::Person(group) => self.persons_now(group),
+        })
+    }
+
+    fn owners_now(&self, group: &GroupChat) -> wire::TopicGroup {
         let members = group.members.iter().map(|member| wire::GroupMember {
             no: member.no,
             name: member.name.clone(),
@@ -196,8 +292,17 @@ impl State {
             why: ask.why.and_then(word),
             again: ask.again,
         });
-        Some(wire::TopicGroup {
+        let people = group.people.iter().map(|person| wire::GroupPerson {
+            no: person.no,
+            name: person.name.clone(),
+            person: (person.worker.is_empty() || self.own_id() == Some(&person.worker))
+                .then(|| person.person.clone()),
+            left: person.left,
+        });
+        wire::TopicGroup {
+            you: wire::GROUP_OWNER,
             members: members.collect(),
+            people: people.collect(),
             asks: asks.collect(),
             sandbox: match &group.place {
                 Some(Place::Sandbox { name, .. }) => Some(name.clone()),
@@ -216,7 +321,46 @@ impl State {
                 }
                 .to_owned()
             }),
-        })
+        }
+    }
+
+    fn persons_now(&self, group: &PersonGroup) -> wire::TopicGroup {
+        let members = group.members.iter().map(|member| wire::GroupMember {
+            no: member.no,
+            name: member.name.clone(),
+            busy: member.state != PersonMemberIs::Rests,
+            waits_for: match member.state {
+                PersonMemberIs::Waits => Some("turn".to_owned()),
+                PersonMemberIs::WaitsForOwner => Some("owner".to_owned()),
+                PersonMemberIs::Rests | PersonMemberIs::Works => None,
+            },
+            ..Default::default()
+        });
+        let people = group.people.iter().map(|person| wire::GroupPerson {
+            no: person.no,
+            name: person.name.clone(),
+            ..Default::default()
+        });
+        let asks = group.asks.iter().map(|ask| wire::GroupAsk {
+            row: ask.row.cast_unsigned(),
+            from: group.you,
+            member: ask.member,
+            state: word(ask.state).unwrap_or_default(),
+            why: ask.why.and_then(|why| match why {
+                PersonAskEnd::You => Some("author".to_owned()),
+                why => word(why),
+            }),
+            again: ask.again,
+        });
+        wire::TopicGroup {
+            you: group.you,
+            members: members.collect(),
+            people: people.collect(),
+            asks: asks.collect(),
+            sandbox: None,
+            away: self.groups.away,
+            out_of_use: None,
+        }
     }
 
     /// Every group shown as the devices see it, to tell what a change around them changed.
@@ -228,7 +372,18 @@ impl State {
 
     /// What a group's members do for it.
     pub(super) fn group_state(record: &GroupRecord) -> TopicState {
-        let here = || record.chat.members.iter().filter(|member| !member.left);
+        let group = match &record.group {
+            Group::Chat(group) => group,
+            // What waits for the owner is no question of this person's.
+            Group::Person(group) => {
+                let rests = |member: PersonMemberIs| member == PersonMemberIs::Rests;
+                return match group.members.iter().all(|member| rests(member.state)) {
+                    true => TopicState::Idle,
+                    false => TopicState::Running,
+                };
+            }
+        };
+        let here = || group.members.iter().filter(|member| !member.left);
         let waits = |on: TurnWait| here().any(|member| member.waits_for == Some(on));
         if waits(TurnWait::Approval) {
             TopicState::Approval
@@ -254,7 +409,7 @@ impl State {
             Listed::Off => false,
             // Which way the switch stands is not known.
             Listed::Away => self.groups_shown(),
-            Listed::All(_) => true,
+            Listed::All { .. } => true,
         };
         let turned = self.groups_shown() != shown;
         if turned {
@@ -269,12 +424,12 @@ impl State {
             self.groups.away = away;
             self.emit_groups();
         }
-        let Listed::All(groups) = listed else {
+        let Listed::All { groups, partial } = listed else {
             return Ok(());
         };
-        let there: HashSet<&str> = groups.iter().map(|group| group.id.as_str()).collect();
-        let gone = self.group_topics();
-        let gone = gone.filter(|(_, record)| !there.contains(record.chat.id.as_str()));
+        let there: HashSet<&str> = groups.iter().map(Group::id).collect();
+        let gone = self.group_topics().filter(|_| !partial);
+        let gone = gone.filter(|(_, record)| !there.contains(record.group.id()));
         let gone: Vec<String> = gone.map(|(meta, _)| meta.id.clone()).collect();
         for topic in gone {
             self.drop_group(&topic)?;
@@ -299,22 +454,22 @@ impl State {
     pub(crate) fn group_made(&mut self, group: GroupChat) -> Result<String> {
         self.groups.changes += 1;
         // All that is said in it is new.
-        self.put_group(group, Some(0))
+        self.put_group(Group::Chat(group), Some(0))
     }
 
-    /// The owner deleted the group: its chat goes at once.
-    pub(crate) fn group_deleted(&mut self, topic: &str) -> Result<()> {
+    /// The owner deleted the group, or this person left it: its chat goes at once.
+    pub(crate) fn group_over(&mut self, topic: &str) -> Result<()> {
         self.groups.changes += 1;
         self.drop_group(topic)
     }
 
-    fn put_group(&mut self, group: GroupChat, counted: Option<u64>) -> Result<String> {
-        if let Some(topic) = self.group_topic(&group.id) {
+    fn put_group(&mut self, group: Group, counted: Option<u64>) -> Result<String> {
+        if let Some(topic) = self.group_topic(group.id()) {
             let meta = self.persisted.topics.get_mut(&topic).expect("found above");
             let record = meta.group_chat.as_mut().expect("found by it");
-            if record.chat != group {
-                meta.name.clone_from(&group.title);
-                record.chat = group;
+            if record.group != group {
+                group.title().clone_into(&mut meta.name);
+                record.group = group;
                 let meta = meta.clone();
                 self.save()?;
                 self.emit_topic(&meta);
@@ -329,9 +484,9 @@ impl State {
         let id = format!("t{}", self.next_id());
         let topic = TopicMeta {
             id: id.clone(),
-            name: group.title.clone(),
+            name: group.title().to_owned(),
             group: None,
-            created_ms: group.created_ms,
+            created_ms: group.created_ms(),
             deleted: false,
             read: 0,
             avatar: None,
@@ -352,10 +507,7 @@ impl State {
             pr_settled: None,
             woke_at_ms: None,
             last_active_ms: None,
-            group_chat: Some(GroupRecord {
-                chat: group,
-                counted,
-            }),
+            group_chat: Some(GroupRecord { group, counted }),
         };
         self.persisted.topics.insert(id.clone(), topic.clone());
         self.save()?;
@@ -453,7 +605,8 @@ impl State {
         }
     }
 
-    /// Counts the replies among a group's new `rows`, in their order, that no device has read.
+    /// Counts what is said to the reader among a group's new `rows`, in their order, that no device has
+    /// read, and tells a person's devices of the last that names or answers them.
     pub(crate) fn count_group(&mut self, topic: &str, log: &wire::ChatInLog, rows: &[GroupRow]) {
         let Some(newest) = rows.last() else {
             return;
@@ -466,7 +619,7 @@ impl State {
         let Some(meta) = self.persisted.topics.get_mut(topic) else {
             return;
         };
-        for row in rows.iter().filter(|row| row.is_reply) {
+        for row in rows.iter().filter(|row| row.counts) {
             self.groups.replied.insert(topic.to_owned(), row.n);
             if muted || row.n <= read_n {
                 continue;
@@ -481,6 +634,16 @@ impl State {
         self.counted_to(topic, newest.n);
         self.place_all_read(topic);
         self.line_moved(topic);
+        let to_you = rows.iter().rev().filter(|row| row.n > read_n && !muted);
+        if let Some((row, (name, answers))) = to_you
+            .filter_map(|row| Some((row, row.to_you.as_ref()?)))
+            .next()
+        {
+            let how = if *answers { "replied" } else { "wrote" };
+            // As the devices name the row.
+            let id = format!("{}.{}", log.chat, row.n);
+            notify_group(self, topic, id, format!("{name} {how} to you."));
+        }
     }
 
     /// What last happened in a group and its newest reply, for the sweep that settles chats.
@@ -493,12 +656,11 @@ impl State {
         ))
     }
 
-    /// What a list says of a group's newest message: who wrote it, but of the owner's own.
+    /// What a list says of a group's newest message: who wrote it, but of the reader's own.
     pub(super) fn group_said(&self, topic: &str, kept: &KeptChat, said: &str) -> Option<String> {
-        let group = &self.group_chat_of(topic)?.chat;
-        let by = kept.by.filter(|by| *by != wire::GROUP_OWNER)?;
-        let member = group.members.iter().find(|member| member.no == by)?;
-        Some(format!("{}: {said}", member.name))
+        let group = &self.group_chat_of(topic)?.group;
+        let by = kept.by.filter(|by| *by != group.you())?;
+        Some(format!("{}: {said}", group.name_of(by)?))
     }
 }
 

@@ -350,7 +350,7 @@ fn what_was_unread_before_a_restart_is_unread_after_it_and_read_by_its_rows() {
     desk.list("one", kept("log", 9, landed(&second), "words of c"));
     let line = desk.line(0);
     assert_eq!((line.unread, line.read_n), (2, 0));
-    let unplaced = desk.hub.lock().unplaced_reads(false);
+    let unplaced = desk.hub.lock().unplaced_reads(LogOf::Computer);
     let read_ms = (read / 1000).cast_signed();
     assert_eq!(unplaced.len(), 1);
     assert_eq!(
@@ -358,7 +358,7 @@ fn what_was_unread_before_a_restart_is_unread_after_it_and_read_by_its_rows() {
         ("log", read_ms)
     );
     assert!(
-        desk.hub.lock().unplaced_reads(false).is_empty(),
+        desk.hub.lock().unplaced_reads(LogOf::Computer).is_empty(),
         "asked once"
     );
     let log = unplaced[0].1.clone();
@@ -463,7 +463,7 @@ fn a_chat_of_another_computer_names_that_one_s_log() {
     let own = vec![(conversation("one"), on("00112233aabbccdd", "own"))];
     state.logs_listed("00112233aabbccdd", own, true);
     state.logs_listed(WORKER, vec![(there, on(WORKER, "theirs"))], true);
-    assert_eq!(state.logged_workers(false).len(), 2);
+    assert_eq!(state.logged_workers(LogOf::Computer).len(), 2);
     drop(state);
     assert_eq!(desk.log(0).as_deref(), Some("theirs"));
     // One computer's logs gone, the other's stay.
@@ -553,7 +553,8 @@ fn count_replies(state: &mut State) -> Vec<u64> {
             .map(|n| crate::app::groups::GroupRow {
                 n,
                 at_ms: n.cast_signed() * 1_000,
-                is_reply: true,
+                counts: true,
+                to_you: None,
             })
             .collect();
         state.count_group(&group.topic, &group.log, &rows);
@@ -570,7 +571,7 @@ fn group_line(state: &State, topic: &str) -> (u32, u64, u64) {
 /// A group looked at up to row 3, with nothing unread.
 fn read_group(state: &mut State) -> String {
     list_group(state, 3);
-    let listed = crate::app::groups::Listed::All(vec![a_group()]);
+    let listed = crate::app::groups::Listed::owners(vec![a_group()]);
     state.groups_listed(listed).unwrap();
     let topic = state.group_topic("00000000000000a1").unwrap();
     assert_eq!(group_line(state, &topic), (0, 3, 3));
@@ -630,7 +631,7 @@ fn a_reply_that_lands_while_a_group_s_log_is_gone_is_unread() {
 fn the_first_reply_in_a_group_just_made_is_unread_though_the_log_had_it_before() {
     let desk = Desk::new();
     let mut state = desk.hub.lock();
-    let none = crate::app::groups::Listed::All(Vec::new());
+    let none = crate::app::groups::Listed::owners(Vec::new());
     state.groups_listed(none).unwrap();
     list_group(&mut state, 1);
     let topic = state.group_made(a_group()).unwrap();
@@ -666,7 +667,7 @@ fn a_reply_that_lands_as_a_group_is_first_listed_is_looked_at() {
     let desk = Desk::new();
     let mut state = desk.hub.lock();
     list_group(&mut state, 2);
-    let listed = crate::app::groups::Listed::All(vec![a_group()]);
+    let listed = crate::app::groups::Listed::owners(vec![a_group()]);
     state.groups_listed(listed).unwrap();
     list_group(&mut state, 3);
     let uncounted = state.uncounted_groups();

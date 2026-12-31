@@ -20,7 +20,7 @@ impl State {
             shared_log,
             id: topic.id.clone(),
             title: match &topic.group_chat {
-                Some(group) => group.chat.title.clone(),
+                Some(group) => group.group.title().to_owned(),
                 None => wire::clean_title(name, project.as_deref()),
             },
             state,

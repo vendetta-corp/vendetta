@@ -327,7 +327,13 @@ fn a_group_is_a_chat_with_who_is_in_it_and_how_each_ask_stands() {
 #[test]
 fn a_group_listed_after_its_log_says_who_wrote_its_newest_message() {
     let desk = Desk::new(Vec::new(), rows());
-    let known = || desk.fixture.hub.lock().logged_workers(false).contains("");
+    let known = || {
+        desk.fixture
+            .hub
+            .lock()
+            .logged_workers(crate::app::LogOf::Computer)
+            .contains("")
+    };
     wait_for("no log", || known().then_some(()));
     desk.keeper.lock().unwrap().groups = vec![group("Shop")];
     desk.worker.emit("groups");
@@ -389,6 +395,12 @@ fn the_owner_makes_changes_and_deletes_a_group() {
             json!({"agent": desk.agent}),
             "group_add",
             json!({"agent": agent_key()}),
+        ),
+        (
+            "group_add_person",
+            json!({"person": "ana", "name": " ", "all": true}),
+            "group_add_person",
+            json!({"person": "ana", "all": true}),
         ),
         (
             "group_remove",
@@ -1007,4 +1019,37 @@ fn two_devices_in_a_group_see_one_order_and_what_the_other_read() {
     for socket in [&mut one, &mut two] {
         while next_of(socket, "chat_line")["unread"] != 0 {}
     }
+}
+
+/// Two people of this computer and one of another, as the owner's devices get them.
+#[test]
+fn what_people_write_in_a_group_is_theirs_and_unread() {
+    let mut shop = group("Shop");
+    shop["people"] = json!([{"no": 3, "name": "Ana", "person": "ana"},
+        {"no": 4, "name": "Bo", "person": "bo", "worker": "00112233aabbccdd", "left": true}]);
+    shop["asks"] =
+        json!([{"row": 3, "from": 3, "member": 1, "state": "cancelled", "why": "author"}]);
+    let desk = Desk::new(vec![shop], rows());
+    let (topic, mut socket) = desk.opened();
+    let shown = &desk.chat("no group", |_| true)["group_chat"];
+    let people = json!([{"no": 3, "name": "Ana", "person": "ana"},
+        {"no": 4, "name": "Bo", "left": true}]);
+    assert_eq!((&shown["people"], &shown["you"]), (&people, &Value::Null));
+    assert_eq!(shown["asks"][0]["why"], "author");
+
+    desk.line(&topic, |line| line["unread"] == 0);
+    desk.change(|kept| {
+        let mut said = row(3, "message", "@Ada and mine?", from(3, &[1]));
+        said["source"] = json!("send:3:hers");
+        kept.rows.push(said);
+    });
+    let line = desk.line(&topic, |line| line["unread"] == 1);
+    assert_eq!(line["preview"], "Ana: @Ada and mine?");
+    let page = json!({"type": "log", "request": "p", "action": "page",
+        "args": {"chat": "g", "limit": 9}});
+    write(&mut socket, page);
+    let rows = next_of(&mut socket, "log_result")["value"]["rows"].clone();
+    let origin = |at: usize| rows[at]["message"]["origin"].clone();
+    assert_eq!(origin(2), json!({"kind": "person", "name": "Ana"}));
+    assert_eq!((origin(0), origin(1)), (Value::Null, Value::Null));
 }
