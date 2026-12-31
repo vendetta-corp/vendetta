@@ -18,7 +18,6 @@ use vendetta_agents::agents::{
     group_members::{self, Membership},
     harness, history, homes, kept,
     message_log::{
-        attached,
         inbox::{self, State},
         turns::{self, Turn},
     },
@@ -393,6 +392,11 @@ fn of(member: &Membership) -> inbox::GroupTurn {
     }
 }
 
+/// The files that were staged for turn `turn`.
+fn files_of<'a>(group: &'a str, no: u32, turn: &'a str) -> staged::Turn<'a> {
+    staged::Turn { group, no, turn }
+}
+
 /// Files are this computer's, and an agent in a sandbox has none of them.
 fn takes_files(member: &Membership) -> Result<()> {
     ensure!(
@@ -531,7 +535,7 @@ fn group_turn(control: &mut Control, name: &str, arguments: Value) -> Result<Val
             "The prompt of this turn does not name its files"
         );
         ensure!(
-            attached::are_kept(&args.files),
+            files_of(&args.group, args.no, &args.turn).has(&staged::folder(), &args.files),
             "group_files: a file of this turn is not here: stage them again"
         );
     }
@@ -649,8 +653,8 @@ fn group_file(control: &mut Control, name: &str, arguments: Value) -> Result<Val
     let member = control.member(name, &args.agent, &args.group, args.no)?;
     ensure!(group_prompt::turn_id(&args.turn), "Not a turn's id");
     takes_files(&member)?;
-    let whose = format!("group:{}:{}:{}", args.group, args.no, args.turn);
-    let staged = staged::stage(&staged::folder(), &args.file, &whose, SystemTime::now())?;
+    let of = files_of(&args.group, args.no, &args.turn);
+    let staged = of.stage(&staged::folder(), &args.file, SystemTime::now())?;
     Ok(serde_json::to_value(staged)?)
 }
 

@@ -1,11 +1,13 @@
 //! Files the owner sends from an app whose disk is not the one they are needed on: written in
 //! pieces in a private media folder, and kept a day. A worker's is in its notifications directory
 //! ([`folder`]), which marks them as the owner's uploads; the message that names them goes on its
-//! own. The photos of a first message saved here are kept beside them ([`keep_image`]).
+//! own. The photos of a first message saved here are kept beside them ([`keep_image`]), and the files
+//! of a group's turn, whose names say which turn has them ([`Turn`]).
 
 use super::message_log::attached;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
@@ -55,11 +57,59 @@ pub fn folder() -> PathBuf {
     )
 }
 
+/// The turn of a group's member that a file is staged for.
+pub struct Turn<'a> {
+    pub group: &'a str,
+    pub no: u32,
+    pub turn: &'a str,
+}
+
+impl Turn<'_> {
+    /// What the names of its files begin with, no other turn's do.
+    fn prefix(&self) -> String {
+        let whose = format!("{}:{}:{}", self.no, self.turn, self.group);
+        format!("turn-{:x}", Sha256::digest(whose.as_bytes()))
+    }
+
+    /// [`stage`] for this turn alone.
+    pub fn stage(
+        &self,
+        folder: &Path,
+        args: &StageAgentFile,
+        now: SystemTime,
+    ) -> Result<StagedAgentFile> {
+        let prefix = self.prefix();
+        stage_as(folder, args, &prefix, Some(&prefix), now)
+    }
+
+    /// Whether each of `files` was staged in `folder` for this turn, and is still there.
+    pub fn has(&self, folder: &Path, files: &[String]) -> bool {
+        let prefix = format!("{}-", self.prefix());
+        let is_its = |file: &String| {
+            let path = Path::new(file);
+            let name = path.file_name().and_then(|name| name.to_str());
+            name.is_some_and(|name| name.starts_with(&prefix) && folder.join(name) == path)
+        };
+        files.iter().all(is_its) && attached::are_kept(files)
+    }
+}
+
 /// Writes one piece of `args`' file in `folder`. All pieces of a file name the same `process`.
 pub fn stage(
     folder: &Path,
     args: &StageAgentFile,
     process: &str,
+    now: SystemTime,
+) -> Result<StagedAgentFile> {
+    stage_as(folder, args, process, None, now)
+}
+
+/// [`stage`], the file's name beginning with `prefix`, or with what it is.
+fn stage_as(
+    folder: &Path,
+    args: &StageAgentFile,
+    process: &str,
+    prefix: Option<&str>,
     now: SystemTime,
 ) -> Result<StagedAgentFile> {
     let piece = &STANDARD
@@ -85,7 +135,7 @@ pub fn stage(
         Some(token) => token.clone(),
         None => {
             ensure!(args.offset == 0, "A new upload starts at 0");
-            let (token, upload) = begin(folder, args, process, &uploads, now)?;
+            let (token, upload) = begin(folder, args, (process, prefix), &uploads, now)?;
             uploads.insert(token.clone(), upload);
             token
         }
@@ -207,7 +257,7 @@ fn finish(file: &File, path: &Path) -> Result<()> {
 fn begin(
     folder: &Path,
     args: &StageAgentFile,
-    process: &str,
+    (process, prefix): (&str, Option<&str>),
     uploads: &HashMap<String, Upload>,
     now: SystemTime,
 ) -> Result<(String, Upload)> {
@@ -221,7 +271,8 @@ fn begin(
         !args.video || matches!(extension.as_str(), "mp4" | "mov"),
         "A video is mp4 or mov"
     );
-    let prefix = if args.video { "video" } else { "document" };
+    let kind = if args.video { "video" } else { "document" };
+    let prefix = prefix.unwrap_or(kind);
     let (token, path, file) = create(folder, (prefix, extension), args.size, uploads, now)?;
     Ok((
         token,

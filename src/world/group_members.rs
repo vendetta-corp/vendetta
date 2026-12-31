@@ -602,6 +602,63 @@ fn a_turn_goes_with_its_files_or_not_at_all() {
     assert_eq!(taken(team.agent("api")), [&*whole.text]);
 }
 
+/// A turn takes the files staged for it, also after a restart, and no other of this computer's.
+#[test]
+fn a_turn_takes_only_its_own_files() {
+    let team = team(&["api", "web"]);
+    let (key, web) = (team.key["api"].clone(), team.key["web"].clone());
+    for (agent, group, no) in [(&key, "g", 1), (&key, "h", 1), (&web, "g", 2)] {
+        ask(&team.worker, &joins(agent, group, no));
+    }
+    let piece = json!({"id": "", "offset": 0, "size": 3, "data": "YWJj", "extension": "txt"});
+    let staged = |agent: &str, member: (&str, u32), n: u64| {
+        let file = GroupFile {
+            agent: agent.into(),
+            group: member.0.into(),
+            no: member.1,
+            turn: turn(agent, member, n, "").turn,
+            file: serde_json::from_value(piece.clone()).unwrap(),
+        };
+        let path = ask(&team.worker, &file).path.unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let names = |file: &str| {
+        let mut of = turn(&key, ("g", 1), 1, &format!("See {file}"));
+        of.files = vec![file.to_owned()];
+        of
+    };
+    let upload = |id: &str| {
+        let mut args = piece.clone();
+        args["id"] = json!(id);
+        let staged = team.worker.as_agent(&team.owner, "stage_agent_file", args);
+        staged.unwrap()["path"].as_str().unwrap().to_owned()
+    };
+    let others = [
+        ("the owner's", upload(&key)),
+        ("another turn's", staged(&key, ("g", 1), 2)),
+        ("another member's", staged(&web, ("g", 2), 1)),
+        ("another group's", staged(&key, ("h", 1), 1)),
+    ];
+    works_for_the_owner(&team, "api");
+    for (whose, file) in &others {
+        let refused = try_ask(&team.worker, &names(file)).unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("group_files"),
+            "{whose}: {refused:#}"
+        );
+    }
+    let own = staged(&key, ("g", 1), 1);
+    let of = names(&own);
+    let team = team.restarted();
+    assert_eq!(ask(&team.worker, &of).state, TurnState::Waiting);
+    assert_eq!(ask(&team.worker, &of).state, TurnState::Waiting);
+    assert_eq!(stops(&team.worker, &of, false), StopState::Cancelled);
+    assert!(!std::path::Path::new(&own).exists());
+    for (whose, file) in &others {
+        assert!(std::path::Path::new(file).exists(), "{whose}");
+    }
+}
+
 /// What waited for the old conversation goes into no other, and what ran in it is over.
 #[test]
 fn a_clear_ends_the_turn_that_runs_and_leaves_the_one_that_waits_to_its_keeper() {
