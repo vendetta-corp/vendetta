@@ -3,14 +3,15 @@
 //! lists (`GET /v1/models` through the socket its agents use); on this host's
 //! own, the catalog Claude Code caches, which Claude renews when asked for.
 //! An agent never does either for the proxied login: it runs without
-//! nonessential traffic, so its Claude fetches no catalog.
+//! nonessential traffic, so its Claude fetches no catalog. What that login
+//! starts on, and each model's own effort, only a started Claude tells.
 
-use crate::usage::account_json;
+use crate::usage::{EFFORTS, Listed, account_json};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs,
     io::{BufReader, Read, Write},
     path::{Path, PathBuf},
@@ -40,6 +41,11 @@ const CLAUDE_ALIASES: [(&str, &str); 3] = [
     ("haiku", "Haiku (latest)"),
 ];
 
+/// Whether `model` is one of those, which no list names.
+pub(crate) fn is_alias(model: &Model) -> bool {
+    CLAUDE_ALIASES.iter().any(|(id, _)| *id == model.id)
+}
+
 /// The families in the order Claude's own picker shows them; the API lists by
 /// age. Any other comes after, newest first.
 const LINES: [&str; 4] = ["opus", "fable", "sonnet", "haiku"];
@@ -68,6 +74,16 @@ const NO_CATALOG: [&str; 4] = [
 const INITIALIZE: &str = "{\"type\":\"control_request\",\"request_id\":\"catalog\",\"request\":{\"subtype\":\"initialize\"}}\n";
 /// What a worker an agent started may hold of that agent's login.
 const UNSET: [&str; 3] = ["ANTHROPIC_", "CLAUDECODE", "CLAUDE_CODE_"];
+
+/// What the owner sets for their agents, which hides what Claude itself chooses.
+const CHOSEN: [&str; 4] = [
+    "ANTHROPIC_MODEL=",
+    "ANTHROPIC_DEFAULT_",
+    "CLAUDE_CODE_EFFORT_LEVEL=",
+    "CLAUDE_CONFIG_DIR=",
+];
+/// The most models a started Claude is asked about.
+const MOST_ASKED: usize = 64;
 
 static KEEPER: Keeper<List> = Keeper::new();
 
@@ -144,7 +160,11 @@ fn sign_in_with(request: &ModelsRequest, inherited: impl Fn(&str) -> bool) -> Si
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum List {
     /// A proxied login's, asked for on `socket` and kept in `kept`.
-    Shared { socket: PathBuf, kept: PathBuf },
+    Shared {
+        socket: PathBuf,
+        kept: PathBuf,
+        request: ModelsRequest,
+    },
     /// The login of Claude's configuration folder `config`.
     Own {
         config: PathBuf,
@@ -156,8 +176,20 @@ pub(crate) enum List {
 #[derive(Serialize, Deserialize)]
 struct Kept {
     socket: PathBuf,
-    fetched_ms: i64,
     models: Vec<(String, String)>,
+    told: Option<Told>,
+}
+
+/// What a started Claude told of a proxied login.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Told {
+    fetched_ms: i64,
+    /// The model it starts on.
+    pub(crate) default: Option<String>,
+    /// The model each alias stands for.
+    pub(crate) aliases: BTreeMap<String, String>,
+    /// Every model of the login, by its id without a date.
+    pub(crate) models: Vec<Listed>,
 }
 
 impl List {
@@ -166,6 +198,7 @@ impl List {
             return Some(Self::Shared {
                 socket: socket.into(),
                 kept: state.join("claude-models.json"),
+                request: request.clone(),
             });
         }
         Some(Self::Own {
@@ -193,11 +226,16 @@ impl List {
 
     /// What was last read of this proxied login.
     fn kept(&self) -> Option<Kept> {
-        let Self::Shared { socket, kept } = self else {
+        let Self::Shared { socket, kept, .. } = self else {
             return None;
         };
         let kept: Kept = serde_json::from_value(read_json(kept, LIST_BYTES)?).ok()?;
         (kept.socket == *socket && !kept.models.is_empty()).then_some(kept)
+    }
+
+    /// What Claude last told of this proxied login.
+    pub(crate) fn told(&self) -> Option<Told> {
+        self.kept()?.told
     }
 }
 
@@ -206,7 +244,8 @@ impl Listing for List {
         let now = now_ms();
         let (fetched, stale) = match self {
             Self::Shared { .. } => {
-                let fetched = self.kept().map_or(0, |kept| kept.fetched_ms);
+                // Never newer than the list, which is read before Claude is asked.
+                let fetched = self.told().map_or(0, |told| told.fetched_ms);
                 (fetched, fetched.saturating_add(millis(listing::fresh())))
             }
             Self::Own { config, request } => {
@@ -234,15 +273,28 @@ impl Listing for List {
 
     fn renew(&self) -> Result<()> {
         match self {
-            Self::Shared { socket, kept } => {
-                let models = newest_of_each_line(&ask(socket, Instant::now() + ASK)?);
+            Self::Shared {
+                socket,
+                kept,
+                request,
+            } => {
+                let deadline = Instant::now() + RUN;
+                let answer = ask(socket, Instant::now() + ASK)?;
+                let models = newest_of_each_line(&answer);
                 ensure!(!models.is_empty(), "The login's model list names none");
+                let config = kept.with_file_name("claude-models");
+                let told = tell(request, &config, &answer, deadline);
+                let (told, failed) = match told {
+                    Ok(told) => (Some(told), None),
+                    Err(error) => (self.told(), Some(error)),
+                };
                 let kept_now = Kept {
                     socket: socket.clone(),
-                    fetched_ms: now_ms(),
                     models,
+                    told,
                 };
-                vendetta_protocol_rt::write_private(kept, &serde_json::to_vec(&kept_now)?)
+                vendetta_protocol_rt::write_private(kept, &serde_json::to_vec(&kept_now)?)?;
+                failed.map_or(Ok(()), Err)
             }
             Self::Own { config, request } => {
                 let command = request.command("claude", &CATALOG_ARGS, &UNSET);
@@ -293,6 +345,87 @@ fn ask(socket: &Path, deadline: Instant) -> Result<Value> {
     serde_json::from_slice(&body).context("The login's model list is no JSON")
 }
 
+/// Asks a Claude started as `request` says, on its login alone, what it starts
+/// on, what its aliases stand for, and at which effort each model of `answer`
+/// runs. `config` is a configuration folder for this alone: the user's own holds
+/// their choices and another login. No model runs, not for a single token.
+fn tell(request: &ModelsRequest, config: &Path, answer: &Value, deadline: Instant) -> Result<Told> {
+    fs::create_dir_all(config)?;
+    let mut request = request.clone();
+    request
+        .environment
+        .retain(|set| !CHOSEN.iter().any(|name| set.starts_with(name)));
+    let config = config.to_str().context("Its folder's name is no text")?;
+    request
+        .environment
+        .push(format!("CLAUDE_CONFIG_DIR={config}"));
+    let arguments = [&CATALOG_ARGS[..], &["--setting-sources", ""]].concat();
+    let command = request.command("claude", &arguments, &UNSET);
+    let limit = deadline.saturating_duration_since(Instant::now());
+    let mut claude = probe::asked(command, "claude-models", limit)?;
+    let mut asked = 0;
+    // One at a time: Claude answers those sent together out of their order.
+    let mut control = |request: Value| {
+        asked += 1;
+        let id = format!("models-{asked}");
+        let line = json!({"type": "control_request", "request_id": id, "request": request});
+        claude.ask(&line.to_string(), |printed| {
+            let mut printed: Value = serde_json::from_str(printed).ok()?;
+            let answer = &mut printed["response"];
+            (answer["request_id"] == id.as_str()).then(|| answer.take())
+        })
+    };
+    let offered = control(json!({"subtype": "initialize"}))?;
+    let offered = offered["response"]["models"].as_array();
+    let mut targets: BTreeMap<_, _> = offered
+        .into_iter()
+        .flatten()
+        .filter_map(|model| {
+            let target = label(&model["resolvedModel"])?;
+            vendetta_harness::valid_model(&target).then_some((label(&model["value"])?, target))
+        })
+        .collect();
+    let default = targets.remove("default");
+    ensure!(default.is_some(), "Claude did not tell its default model");
+    let mut models = Vec::new();
+    let listed = answer["data"].as_array().into_iter().flatten();
+    for (id, name, model) in listed.filter_map(named).take(MOST_ASKED) {
+        // Not `set_model`, for which Claude sends the model a request.
+        control(json!({"subtype": "apply_flag_settings", "settings": {"model": id}}))?;
+        let settings = control(json!({"subtype": "get_settings"}))?;
+        let applied = &settings["response"]["applied"];
+        let effort = (applied["model"] == id.as_str())
+            .then(|| label(&applied["effort"]))
+            .flatten();
+        let takes = &model["capabilities"]["effort"];
+        models.push(Listed {
+            id: crate::defaults::plain(&id).to_owned(),
+            name,
+            effort,
+            efforts: EFFORTS
+                .into_iter()
+                .filter(|level| takes[level]["supported"] == true)
+                .map(str::to_owned)
+                .collect(),
+            ..Listed::default()
+        });
+    }
+    Ok(Told {
+        fetched_ms: now_ms(),
+        default,
+        aliases: targets,
+        models,
+    })
+}
+
+/// A listed model's id and name, beside itself.
+fn named(model: &Value) -> Option<(String, String, &Value)> {
+    let id = label(&model["id"]).filter(|id| vendetta_harness::valid_model(id))?;
+    let name = label(&model["display_name"]).unwrap_or_else(|| id.clone());
+    let name = name.strip_prefix("Claude ").unwrap_or(&name).to_owned();
+    Some((id, name, model))
+}
+
 /// What Claude's picker shows of an account's models: the newest of each
 /// family that is not on its way out, by id and name.
 fn newest_of_each_line(answer: &Value) -> Vec<(String, String)> {
@@ -317,14 +450,12 @@ fn newest_of_each_line(answer: &Value) -> Vec<(String, String)> {
     let mut newest: Vec<(usize, String, String)> = listed
         .into_iter()
         .filter_map(|model| {
-            let id = label(&model["id"]).filter(|id| vendetta_harness::valid_model(id))?;
+            let (id, name, _) = named(model)?;
             let line = label(&model["line"]).unwrap_or_else(|| id.clone());
             let place = LINES
                 .iter()
                 .position(|known| *known == line)
                 .unwrap_or(LINES.len());
-            let name = label(&model["display_name"]).unwrap_or_else(|| id.clone());
-            let name = name.strip_prefix("Claude ").unwrap_or(&name).to_owned();
             lines.insert(line).then_some((place, id, name))
         })
         .collect();
@@ -613,7 +744,9 @@ mod tests {
             let (line, version) = (parts.next().unwrap(), parts.next().unwrap());
             let name = format!("Claude {line} {}", version.replace('-', "."));
             json!({"type": "model", "id": id, "display_name": name, "line": line,
-                "created_at": format!("{day}T18:00:00Z"), "lifecycle": "active"})
+                "created_at": format!("{day}T18:00:00Z"), "lifecycle": "active",
+                "capabilities": {"effort": {"low": {"supported": true},
+                    "medium": {"supported": false}, "high": {"supported": true}}}})
         });
         json!({"data": rows.collect::<Vec<_>>(), "has_more": false})
     }
@@ -660,14 +793,55 @@ mod tests {
         })
     }
 
+    /// A stand-in `claude` that answers as Claude Code does: Sonnet is its
+    /// default, Opus runs at high, any other at low, and it doesn't take Haiku 4.5.
+    fn telling(directory: &Path) -> String {
+        let models = json!([
+            {"value": "default", "resolvedModel": "claude-sonnet-5-6"},
+            {"value": "opus", "resolvedModel": "claude-opus-5-6"},
+        ]);
+        format!(
+            r#"echo "$CLAUDE_CONFIG_DIR ${{ANTHROPIC_MODEL:--}} ${{CLAUDE_CODE_EFFORT_LEVEL:--}}" > '{}/ran'
+while read -r line; do
+  id=${{line#*request_id\":\"}}; id=${{id%%\"*}}
+  said='{{}}'
+  echo '{{"type":"system","subtype":"status"}}'
+  case $line in
+    *set_model*) exit 1 ;;
+    *initialize*) said='{{"models":{models}}}' ;;
+    *claude-haiku-4-5*) ;;
+    *apply_flag_settings*)
+      model=${{line#*\"model\":\"}}; model=${{model%%\"*}}
+      case $model in *opus*) effort=high ;; *) effort=low ;; esac ;;
+    *get_settings*) said="{{\"applied\":{{\"model\":\"$model\",\"effort\":\"$effort\"}}}}" ;;
+  esac
+  echo "{{\"type\":\"control_response\",\"response\":{{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":$said}}}}"
+done"#,
+            directory.display()
+        )
+    }
+
     #[test]
     fn a_proxied_logins_list_is_renewed_and_any_failure_keeps_it() {
         let directory = tempfile::tempdir().unwrap();
         let directory = directory.path();
         let socket = directory.join("claude.sock");
+        let program = directory.join("claude");
+        let claude = |script: &str| {
+            fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+            fs::set_permissions(&program, mode).unwrap();
+        };
+        claude(&telling(directory));
         let of = |socket: &Path| {
             let request = ModelsRequest {
-                environment: vec![format!("ANTHROPIC_UNIX_SOCKET={}", socket.display())],
+                environment: vec![
+                    format!("ANTHROPIC_UNIX_SOCKET={}", socket.display()),
+                    "CLAUDE_CONFIG_DIR=/the/users".into(),
+                    "ANTHROPIC_MODEL=haiku".into(),
+                    "CLAUDE_CODE_EFFORT_LEVEL=max".into(),
+                ],
+                program: vec![program.to_str().unwrap().into()],
                 ..ModelsRequest::default()
             };
             List::of(&request, directory).unwrap()
@@ -686,14 +860,41 @@ mod tests {
         let mut answers = vec![
             (200, answer(&[]).to_string()),
             (200, answer(&NEW).to_string()),
+            (200, answer(&NEW).to_string()),
         ];
         answers.extend(refused.map(|(status, body)| (status, body.to_owned())));
         let proxy = proxy(&socket, answers);
         Keeper::new().renew(&list);
         assert_eq!(shown(list.models()), OLD_LIST);
         assert!(list.stale_ms().unwrap() > now_ms());
+        // A Claude that fails leaves what was told before, and the new list.
+        let last = |list: &List| list.told().unwrap().models.last().unwrap().id.clone();
+        assert_eq!(last(&list), "claude-haiku-4-5");
+        claude("exit 1");
+        assert!(list.renew().is_err());
+        assert_eq!(shown(list.models()), NEW_LIST);
+        assert_eq!(list.told().unwrap().models.len(), 5);
+        claude(&telling(directory));
         list.renew().unwrap();
         assert_eq!(shown(list.models()), NEW_LIST);
+        let told = list.told().unwrap();
+        assert_eq!(told.default.as_deref(), Some("claude-sonnet-5-6"));
+        assert_eq!(told.aliases["opus"], "claude-opus-5-6");
+        assert!(!told.aliases.contains_key("default"));
+        // Each model's own effort, asked for one after another; none of one
+        // Claude doesn't take.
+        let of_model = |id: &str| told.models.iter().find(|model| model.id == id).unwrap();
+        let opus = of_model("claude-opus-5-6");
+        assert_eq!(opus.name, "opus 5.6");
+        assert_eq!(opus.effort.as_deref(), Some("high"));
+        assert_eq!(opus.efforts, ["low", "high"]);
+        let sonnet = of_model("claude-sonnet-5-6");
+        assert_eq!(sonnet.effort.as_deref(), Some("low"));
+        assert_eq!(of_model("claude-haiku-4-5").effort, None);
+        // Neither the user's folder nor what they chose is there.
+        let ran = fs::read_to_string(directory.join("ran")).unwrap();
+        let config = directory.join("claude-models");
+        assert_eq!(ran, format!("{} - -\n", config.display()));
         for refusal in refused {
             assert!(list.renew().is_err(), "{refusal:?}");
             assert_eq!(shown(list.models()), NEW_LIST);

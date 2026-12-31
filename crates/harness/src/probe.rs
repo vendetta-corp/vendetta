@@ -4,15 +4,16 @@
 
 use anyhow::{Context, Result, ensure};
 use std::{
-    io::{Read, Write},
-    process::{Command, Stdio},
+    io::{BufRead, BufReader, Read, Write},
+    process::{ChildStdin, Command, Stdio},
+    sync::mpsc::{Receiver, channel},
     time::{Duration, Instant},
 };
 
 use vendetta_protocol_rt::child::exited;
 
-/// The most of its output kept.
-const MAX_OUTPUT: u64 = 1024 * 1024;
+/// The most of its output kept: Codex prints a megabyte for its models.
+const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
 /// How long it may take to end once its input closed.
 const CLOSING: Duration = Duration::from_secs(5);
 /// How often it is looked at while it runs.
@@ -150,6 +151,53 @@ pub fn until(
     drop(stdin);
     group.wait(Instant::now() + CLOSING);
     Ok(met || done())
+}
+
+/// A command that is asked one line after another, and ends as this is dropped.
+pub struct Asked {
+    stdin: ChildStdin,
+    lines: Receiver<String>,
+    deadline: Instant,
+    _group: ProbeGroup,
+}
+
+/// Runs `command` as [`output`] does, to be asked until `limit` passed.
+pub fn asked(command: Command, unit: &str, limit: Duration) -> Result<Asked> {
+    let mut group = start(command, unit, Stdio::piped(), Stdio::piped())?;
+    let stdin = group.child.stdin.take().context("Its input")?;
+    let stdout = group.child.stdout.take().context("Its output")?;
+    let (tell, lines) = channel();
+    std::thread::spawn(move || {
+        let printed = BufReader::new(stdout.take(MAX_OUTPUT)).lines();
+        for line in printed.map_while(Result::ok) {
+            if tell.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    Ok(Asked {
+        stdin,
+        lines,
+        deadline: Instant::now() + limit,
+        _group: group,
+    })
+}
+
+impl Asked {
+    /// Writes `line`, then reads what it prints up to the first line that is
+    /// an `answer`, and returns that.
+    pub fn ask<T>(&mut self, line: &str, answer: impl Fn(&str) -> Option<T>) -> Result<T> {
+        // A few bytes, which a pipe takes whole whether or not they are read.
+        ensure!(line.len() <= 4096, "Its input is too long");
+        self.stdin.write_all(format!("{line}\n").as_bytes())?;
+        loop {
+            let left = self.deadline.saturating_duration_since(Instant::now());
+            let printed = self.lines.recv_timeout(left).context("It did not answer")?;
+            if let Some(answer) = answer(&printed) {
+                return Ok(answer);
+            }
+        }
+    }
 }
 
 fn start(inner: Command, unit: &str, stdin: Stdio, stdout: Stdio) -> Result<ProbeGroup> {
@@ -352,5 +400,29 @@ mod tests {
         let started = Instant::now();
         assert!(!until(command("exit 3"), "test-probe", limit, "", || false).unwrap());
         assert!(started.elapsed() < limit);
+    }
+
+    #[test]
+    fn it_is_asked_line_by_line_until_it_ends_or_its_time_passed() {
+        let run = |script: &str, limit: Duration| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            asked(command, "test-probe", limit).unwrap()
+        };
+        let is = |wanted: &'static str| move |line: &str| (line == wanted).then_some(());
+        let limit = Duration::from_secs(20);
+        let echo = "while read line; do echo noise; echo \"got $line\"; done";
+        let mut asked = run(echo, limit);
+        asked.ask("one", is("got one")).unwrap();
+        asked.ask("two", is("got two")).unwrap();
+        let started = Instant::now();
+        assert!(run("read line", limit).ask("one", is("never")).is_err());
+        assert!(started.elapsed() < limit);
+        // One that says nothing is gone once it is dropped, with what it started.
+        let mut silent = run("sleep 30 & echo $!; wait", Duration::from_secs(3));
+        let helper = silent.ask("", |line| line.parse().ok()).unwrap();
+        assert!(silent.ask("one", is("never")).is_err());
+        drop(silent);
+        wait_gone(helper);
     }
 }
