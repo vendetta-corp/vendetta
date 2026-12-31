@@ -72,7 +72,7 @@ CALLS = {
     'LOOP': ('Bash', {'command': 'D="$PWD/owned-pictures"; for a in one two; do rm -f "$D/$a.png"; done',
                       'description': 'Owned fixture'}),
     'NAMED': ('Bash', {'command': 'rm -rf "$(echo "$PWD/owned-pictures/three.png")"', 'description': 'Owned fixture'}),
-    'SCRIPT': ('Bash', {'command': 'bash -c \'D="$PWD/owned-pictures"; rm -rf "$D/$0.png"\' four',
+    'SCRIPT': ('Bash', {'command': 'bash -c \'D="$PWD/owned-pictures"; for a in four; do rm -f "$D/$a.png"; done\'',
                         'description': 'Owned fixture'}),
     'DENIED': removal('denied'),
     'RULED': removal('ruled'),
@@ -156,7 +156,8 @@ def reply(text, request):
         PLAN_FILES.append(path)
         return anthropic_model.tool(f'toolu_owned_{word}_{results}', 'ExitPlanMode', {})
     if word in CALLS and not results:
-        return anthropic_model.tool(f'toolu_owned_{word}', *CALLS[word])
+        # A word may come again, and Claude drops the result of a call whose id it has seen.
+        return anthropic_model.tool(f'toolu_owned_{word}_{at}', *CALLS[word])
     return f'SYNTHETIC REPLY {word}'
 
 
