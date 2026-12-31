@@ -31,6 +31,14 @@ impl KitLoginEntry {
     pub(crate) fn is(&self, login: &AgentLogin) -> bool {
         self.provider == login.provider.name() && self.source == wire_name(login.source)
     }
+
+    /// It as `create` names one.
+    pub(crate) fn login(&self) -> Option<AgentLogin> {
+        Some(AgentLogin {
+            provider: LoginProvider::parse(&self.provider)?,
+            source: serde_json::from_value(self.source.as_str().into()).ok()?,
+        })
+    }
 }
 
 /// The place an app passes for "no place chosen": this worker's host.
