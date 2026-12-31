@@ -2419,21 +2419,24 @@ test('Send now interrupts only while a prompt is still held: one that joined the
   }
 
   // Send now names its message: A joined the turn, B came after and is
-  // held. Pressed on B, the turn goes on and B waits for its end, said so;
-  // pressed on A, it was taken.
+  // held. Pressed on A, it was taken and the turn goes on; pressed on B, the
+  // turn ends and B stays held for the next.
   {
     const { bridge, $, calls } = fixture();
     const held = storeOf([heldOf(5, 'A')]);
     $.held = held.held;
-    $.turn = { abort: async () => { throw new Error('nothing is aborted'); } };
+    const aborts = [];
+    $.turn = { abort: async args => { aborts.push(args); bridge.currentTurn = null; } };
     running(bridge, $);
     await bridge.deliverHeld($, row, async e => e);
     const store = await held.held.get();
     await held.held.set([heldOf(6, 'B')], store.version);
-    await bridge.dispatch($, { ...sendNow, prompt: heldOf(6).id }, bridge.socket);
     await bridge.dispatch($, { ...sendNow, prompt: heldOf(5).id }, bridge.socket);
-    assert.deepEqual(settled(calls), ['after_turn', 'taken']);
     assert.equal(bridge.refusesCall({ tool_use_id: 'next' }), null, 'the turn goes on');
+    assert.deepEqual(aborts, []);
+    await bridge.dispatch($, { ...sendNow, prompt: heldOf(6).id }, bridge.socket);
+    assert.deepEqual(aborts, [{ turnId: 'turn' }]);
+    assert.deepEqual(settled(calls), ['taken', 'accepted']);
     assert.deepEqual(held.value().map(({ text }) => text), ['B']);
   }
 

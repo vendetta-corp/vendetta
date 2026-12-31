@@ -1499,7 +1499,6 @@ fn http_rejects_ambiguous_framing() {
 fn what_was_left_unsent_is_refused_with_why() {
     for (status, error) in [
         ("taken", "taken"),
-        ("after_turn", "after_turn"),
         ("stopped", "stopped"),
         ("busy", "typing"),
     ] {

@@ -739,7 +739,7 @@ export class NativeBridge {
     this.keepHeld = null;
     // A held prompt's join into a tool result, while its write is in flight.
     this.joining = null;
-    // The turn a held prompt last joined: Send now never stops it.
+    // The turn a held prompt last joined.
     this.joinedTurn = null;
   }
   cleared(id) {
@@ -2142,9 +2142,8 @@ export class NativeBridge {
     if (!running) return this.settle(api, command, asked.length ? 'accepted' : 'rejected', socket);
     this.pending = command;
     this.keepHeld = turnId;
-    // Send now stops the turn only for prompts still held, and never a turn
-    // that took one: stopping it would leave that prompt unanswered, so the
-    // turn goes on with it, and what is still held goes once it ends.
+    // Send now stops the turn only for a prompt still held: one the turn took
+    // goes on with it.
     const refused = command.held === true ? await this.sendNowRefused(api, turnId, command.prompt) ?? (this.asking() ? 'rejected' : null) : null;
     if (refused) {
       if (this.keepHeld === turnId) this.keepHeld = null;
@@ -2177,16 +2176,15 @@ export class NativeBridge {
     await this.settle(api, command, status, socket);
   }
   // Why Send now stops nothing, once a join already taking some has written:
-  // `taken` when its prompt (by command id; else any) is held no more,
-  // `after_turn` when it is but `turnId` took an earlier one; else null.
+  // `taken` when its prompt (by command id) is held no more; else null. For one
+  // not named, also when `turnId` took any, which may have been it.
   async sendNowRefused(api, turnId, prompt) {
     await this.joining;
     let value = null;
     try { ({ value = [] } = await api.held.get()); } catch {}
-    if (typeof prompt === 'string') {
-      if (value && !value.some(held => held?.id === prompt)) return 'taken';
-    } else if (this.joinedTurn === turnId || (value && !value.some(heldPrompt))) return 'taken';
-    return this.joinedTurn === turnId ? 'after_turn' : null;
+    const named = typeof prompt === 'string';
+    if (!named && this.joinedTurn === turnId) return 'taken';
+    return value && !value.some(named ? held => held?.id === prompt : heldPrompt) ? 'taken' : null;
   }
   // The owner's answer to an open permission dialog from Vendetta: the call
   // ends, which closes the dialog. Declined, it is refused; approved, it ends
