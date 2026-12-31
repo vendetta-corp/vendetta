@@ -202,6 +202,8 @@ pub(crate) fn run(
     crate::control::server::begin_listing();
     vendetta_agents::agents::message_log::begin();
     vendetta_agents::agents::homes::started();
+    // The owner's open question is there for the first client that asks.
+    vendetta_people::secrets::worker().check_pending();
     let control = match Server::start(config.tmux_socket(), supervision.clone()) {
         Ok(server) => {
             server.offer_actions(crate::chooser::shortcut::actions(config_path.as_deref())?);

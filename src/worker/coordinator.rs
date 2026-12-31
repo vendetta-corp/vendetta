@@ -509,6 +509,15 @@ fn set(publish: &Publish, state: LinkState, url: Option<&str>, worker_id: Option
     }
 }
 
+/// Whether this worker has been linked for `time`, or joined no coordinator.
+pub fn linked_for(time: Duration) -> bool {
+    let linked = (STATUS.lock().unwrap().as_ref())
+        .filter(|status| status.state == LinkState::Linked)
+        .and_then(|status| status.since_ms);
+    enrollment().is_none()
+        || linked.is_some_and(|since| now_ms() - since >= time.as_millis() as i64)
+}
+
 /// Starts the link's thread; the worker calls this once.
 pub fn start(config: Option<PathBuf>, publish: Publish, hooks: crate::worker::fleet::Hooks) {
     let Ok(path) = config_file(config) else {

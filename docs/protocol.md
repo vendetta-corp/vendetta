@@ -2320,7 +2320,8 @@ lines it shows (and for `secrets`, the pending policy too), so another change is
 yes to the older one is `secrets_expired`. It ends once decided, or when nothing waits. A denied
 change raises no card again until it changes. Where no app with a `public_url` runs, the
 coordinator's or the worker's own, the worker also tells the owner of each new card, once per
-pending change, by a `posted` alert.
+pending change, by a `posted` alert. A restart or update of the worker leaves the card, its `id`, and a
+denial as they were.
 
 Of another worker's requests no agent asked, a worker passes on these cards alone (at most one per
 subject and worker). It takes the lines, and only those in the forms it writes itself for

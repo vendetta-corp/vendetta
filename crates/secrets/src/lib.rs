@@ -41,16 +41,16 @@ use std::{
 };
 use store::Store;
 #[cfg(test)]
-use vendetta_protocol::secrets::{ConfirmSubject, ProviderClaim, ProviderState};
+use vendetta_protocol::secrets::{ConfirmSubject, ProviderState};
 use vendetta_protocol::{
     Event,
     secrets::{
         Access, Actor, AgentRef, AllowEntry, AuditAction, AuditEntry, AuditItem, Changed,
         ConfigChange, ConfigReference, DEFAULT_WAIT_MS, DecideArgs, Described, ErrorCode, Grant,
         GrantItem, GrantedBy, Item, MAX_REASON, MAX_WAIT_MS, PluginReference, Policy,
-        ProviderStatus, REQUEST_LIFETIME_MS, RequestState, RequestedItem, RevealArgs, SaveArgs,
-        SaveTarget, Saved, Scope, SearchArgs, SearchResult, SecretRef, SecretRequest, SecretValue,
-        Subject, UrlsArgs,
+        ProviderClaim, ProviderStatus, REQUEST_LIFETIME_MS, RequestState, RequestedItem,
+        RevealArgs, SaveArgs, SaveTarget, Saved, Scope, SearchArgs, SearchResult, SecretRef,
+        SecretRequest, SecretValue, Subject, UrlsArgs,
     },
 };
 
@@ -251,6 +251,10 @@ pub type Notify = Box<dyn Fn(&str, &str) + Send + Sync>;
 pub type Tell = Arc<dyn Fn(&str) + Send + Sync>;
 pub type ReadConfig = Box<dyn Fn() -> Result<policy::FromConfig> + Send + Sync>;
 
+/// How long plugins, providers and the coordinator have after a start to tell
+/// the worker what they read.
+pub const TOLD_LATE: Duration = Duration::from_secs(120);
+
 pub struct Secrets {
     pub(crate) store: Mutex<Option<Store>>,
     pub(crate) dir: std::path::PathBuf,
@@ -275,6 +279,11 @@ pub struct Secrets {
     /// The references each plugin of this worker reads that it did not save
     /// (`plugin_secret_references`), as config references the owner confirms.
     pub(crate) declared: Mutex<std::collections::BTreeMap<String, Vec<ConfigReference>>>,
+    /// When each provider that waits for the owner last served.
+    pub(crate) served: Mutex<Vec<(ProviderClaim, Instant)>>,
+    pub(crate) started: Instant,
+    /// How long what was told before a restart stands with nobody telling it again.
+    pub(crate) late: Duration,
 }
 
 /// What the worker gives the card confirming `[owner] agents_may` and the
@@ -292,6 +301,11 @@ pub trait OwnerAgents: Send + Sync {
     fn deny(&self, hash: Option<&str>);
     /// Whether an app shows the owner the worker's own card, and pushes it.
     fn in_an_app(&self) -> bool;
+    /// Whether the coordinator, had it references, would have told them by
+    /// now: linked for [`TOLD_LATE`], or none is joined.
+    fn coordinator_told(&self) -> bool {
+        false
+    }
     /// This worker's name, as the owner knows it.
     fn worker(&self) -> String;
     /// What the card names, after "asks you to confirm", for `changes`.
@@ -420,6 +434,9 @@ impl Secrets {
             deciding: Mutex::new(()),
             owner_agents: Mutex::new(None),
             declared: Mutex::default(),
+            served: Mutex::default(),
+            started: Instant::now(),
+            late: vendetta_protocol::deadline("SECRETS_TOLD", TOLD_LATE),
         }
     }
 
@@ -870,6 +887,8 @@ mod handing_tests;
 mod open_tests;
 #[cfg(test)]
 mod plugin_tests;
+#[cfg(test)]
+mod restart_tests;
 #[cfg(test)]
 mod save_tests;
 #[cfg(test)]

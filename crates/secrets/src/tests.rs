@@ -213,7 +213,7 @@ impl Providers for Fixture {
     }
 }
 
-const CONFIG: &str = r#"
+pub(crate) const CONFIG: &str = r#"
 [secrets]
 agent_vaults = ["test://Agents"]
 
@@ -240,6 +240,33 @@ pub(crate) struct Setup {
     pub(crate) alerts: Arc<Mutex<Vec<String>>>,
     pub(crate) notices: Arc<Mutex<Vec<(String, String)>>>,
     pub(crate) dir: tempfile::TempDir,
+}
+
+impl Setup {
+    /// The worker started anew on the same state directory and config.
+    pub(crate) fn restart(&mut self) {
+        let config = self.config.clone();
+        let secrets = Secrets::new(
+            self.dir.path().join("secrets"),
+            Box::new(Fixture {
+                served: self.served.clone(),
+                calls: self.calls.clone(),
+                state: self.state.clone(),
+                slow: self.slow.clone(),
+                others: self.others.clone(),
+                fails: self.fails.clone(),
+                unwritable: self.unwritable.clone(),
+                given: self.given.clone(),
+                admin: self.admin.clone(),
+            }),
+            Box::new(move || policy::parse_config(&config.lock().unwrap())),
+        );
+        let heard = self.alerts.clone();
+        *secrets.alert.lock().unwrap() = Some(Arc::new(move |title: &str, text: &str| {
+            heard.lock().unwrap().push(format!("{title}: {text}"));
+        }));
+        self.secrets = secrets;
+    }
 }
 
 /// A worker's secrets with the fixture serving `test`, the config confirmed.
@@ -1663,7 +1690,7 @@ const TELEGRAM: fn() -> Who = || Who::Plugin {
     approves: true,
     apps: false,
 };
-const APP: fn() -> Who = || Who::Plugin {
+pub(crate) const APP: fn() -> Who = || Who::Plugin {
     name: "app".into(),
     approves: true,
     apps: true,
@@ -1967,11 +1994,12 @@ fn a_confirmation_ends_when_config_changes_or_is_confirmed_elsewhere() {
 
 /// `[owner] agents_may` as a test worker keeps it: configured and confirmed.
 #[derive(Default)]
-struct FakeOwnerAgents {
+pub(crate) struct FakeOwnerAgents {
     configured: Mutex<Vec<String>>,
     confirmed: Mutex<Vec<String>>,
     denied: Mutex<Option<String>>,
-    in_an_app: std::sync::atomic::AtomicBool,
+    pub(crate) in_an_app: std::sync::atomic::AtomicBool,
+    pub(crate) coordinator_told: std::sync::atomic::AtomicBool,
 }
 
 impl OwnerAgents for FakeOwnerAgents {
@@ -2005,6 +2033,11 @@ impl OwnerAgents for FakeOwnerAgents {
 
     fn in_an_app(&self) -> bool {
         self.in_an_app.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn coordinator_told(&self) -> bool {
+        self.coordinator_told
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn worker(&self) -> String {

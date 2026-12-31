@@ -378,8 +378,13 @@ pub(crate) fn pending(
         approvals: added.approvals,
         ..current.policy.clone()
     };
+    // What is confirmed already may come and go under the same question.
+    let new: Vec<ConfigReference> = (references.iter())
+        .filter(|reference| reference.new)
+        .cloned()
+        .collect();
     Some(PendingConfig {
-        hash: hash(&waits, &references, &providers),
+        hash: hash(&waits, &new, &providers),
         policy: current.policy.clone(),
         references,
         providers,
@@ -396,7 +401,7 @@ pub(crate) fn confirmed_at(confirmed: &Confirmed, reference: &ConfigReference) -
     })
 }
 
-/// What `secret_policy_confirm` names: the pending view, as shown.
+/// What `secret_policy_confirm` names: what of the pending view waits.
 pub(crate) fn hash(
     policy: &Policy,
     references: &[ConfigReference],

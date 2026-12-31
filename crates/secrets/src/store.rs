@@ -54,13 +54,41 @@ struct GrantsFile {
 }
 
 /// What the owner was already told or denied for pending config secrets,
-/// by pending hash, so a restart never alerts anew for what still waits.
+/// by pending hash, and what others told the worker they read, so a restart
+/// never alerts anew for what still waits.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct PendingState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alerted: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub denied: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<Told>,
+    /// What of it nobody told again in time: the question that went with it is
+    /// the same one once they do.
+    #[serde(default, skip_serializing_if = "Told::is_empty")]
+    pub silent: Told,
+}
+
+/// What others told the worker last, which they tell late after a restart:
+/// until then the owner's question stays as it was.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Told {
+    /// The coordinator's references; `None` when it told none.
+    #[serde(default)]
+    pub coordinator: Option<Vec<ConfigReference>>,
+    /// Each plugin's declared references, with the command it ran.
+    #[serde(default)]
+    pub declared: BTreeMap<String, Vec<ConfigReference>>,
+    /// The providers that wait for the owner.
+    #[serde(default)]
+    pub providers: Vec<ProviderClaim>,
+}
+
+impl Told {
+    pub(crate) fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 pub(crate) struct Store {

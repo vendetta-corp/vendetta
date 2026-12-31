@@ -233,7 +233,9 @@ history, so they never list them.
 - `secret_confirm` (agents): a card listing `config_pending`'s changes
   (`page::confirm_changes`); its allow confirms that hash as `secret_policy_confirm` does.
   The same pending hash reuses its card; a hash that changed or was confirmed elsewhere
-  ends it (`end_stale_confirmations`, from `check_pending`). With nothing pending it
+  ends it (`end_stale_confirmations`, from `check_pending`). The hash covers only what
+  waits, and `pending.json` keeps what the coordinator, plugins and providers told last,
+  so a restart or update leaves the card, its one alert and a denial as they were. With nothing pending it
   answers Granted with no request.
 
 Approvals that stay off the agent's card: synced credentials' "Give to WORKER"
