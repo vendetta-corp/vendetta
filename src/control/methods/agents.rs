@@ -883,6 +883,7 @@ fn place_in_teams(agents: &mut [Value]) {
         })
         .collect();
     vendetta_agents::agents::early_keys::follow(&keys);
+    vendetta_agents::agents::group_members::follow(agents);
     let teams = vendetta_agents::agents::teams::current();
     let stored = || {
         teams

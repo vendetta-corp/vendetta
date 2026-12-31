@@ -592,6 +592,15 @@ impl Prompts {
     }
 
     /// Something shown changed outside a pass.
+    /// Lists the prompt `id` no more: nothing says any longer how it stands.
+    pub fn forget(&mut self, id: &str) {
+        let before = self.prompts.len();
+        self.prompts.retain(|prompt| prompt.id != id);
+        if self.prompts.len() != before {
+            self.moved();
+        }
+    }
+
     fn moved(&mut self) {
         self.changes += 1;
         stir();
