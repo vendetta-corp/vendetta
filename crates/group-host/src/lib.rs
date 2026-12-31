@@ -23,11 +23,12 @@ mod taking;
 mod view;
 
 pub use error::Error;
+pub use follow::Retry;
 pub use moving::{Bringer, Joined, not_over_in};
 pub use owner::Message;
 pub use vendetta_groups::PersonIs;
 
-use follow::{Follow, Retry};
+use follow::Follow;
 use noted::Noted;
 use serde_json::Value;
 use std::{
@@ -647,7 +648,8 @@ impl<H: Home> Groups<H> {
         self.take_out(state, NoMember::Computer, |agent| {
             self.home.has_left(&self.home.line(agent))
         });
-        self.take_out_people(state, |person| self.home.has_left(&person.worker));
+        // Asked at every look: what failed is done by the next.
+        let _ = self.take_out_people(state, |person| self.home.has_left(&person.worker));
     }
 
     /// Takes the members out whose conversations `which` names.
@@ -839,14 +841,20 @@ fn held_since(keeper: &Keeper, before: &HashSet<(i64, u32)>) -> Vec<(i64, u32)> 
     new
 }
 
-/// Tells the owner of a reply that is to them, and of a person's message to them. Of another reply
-/// it gives the member: they are told once nothing else runs.
+/// Tells the owner of a reply that is to them, of a person's message to them, and of a person who
+/// stopped what they had asked. Of another reply it gives the member: they are told once nothing
+/// else runs.
 fn tell_said(
     keeper: &Keeper,
     said: &vendetta_groups::Data,
     alerts: &mut Vec<Alert>,
 ) -> Option<u32> {
     let group = keeper.group();
+    if said.by.is_some() && said.to.contains(&OWNER) {
+        let text = format!("{}.", said.notice()?);
+        alerts.push(alert(keeper, text));
+        return None;
+    }
     let from = said.from?;
     if group.person(from).is_some() {
         if said.to.contains(&OWNER) {
@@ -856,7 +864,7 @@ fn tell_said(
         return None;
     }
     let turn = said.turn.as_deref().unwrap_or_default();
-    // They stopped it: they know.
+    // They stopped it, or were told who did.
     if group.turn(turn).is_some_and(|turn| turn.stopped) {
         return None;
     }

@@ -56,7 +56,7 @@ impl fmt::Display for Error {
             Self::NoPerson => "group_no_person: There is no such person on that computer",
             Self::ManyPeople => "group_people_full: A group has at most 32 people",
             Self::TooFast => "group_too_fast: A person writes at most 10 messages a minute",
-            Self::TooManyWait => "group_too_many: At most 8 messages of a person wait",
+            Self::TooManyWait => "group_too_many: At most 8 messages of a person wait, and 8 more are held",
             Self::TooLarge => {
                 "group_too_large: The files of a person's message are 8 MiB together at most"
             }

@@ -5,7 +5,7 @@ use super::{
     group_chats::{GROUP, answers, asked, create, group, owner, send, team, works},
     people::{Linked, registry},
     team_relay::Team,
-    worker_agents::scripted_plugin,
+    worker_agents::{scripted_app, scripted_plugin},
     *,
 };
 use vendetta_protocol::rpc::{
@@ -203,6 +203,55 @@ fn a_person_who_is_removed_is_out_at_once_and_a_namesake_is_somebody_else() {
     });
 }
 
+/// Their worker starts without them while its log can't be opened: nothing changes any more that
+/// would have it told again.
+#[test]
+fn one_removed_while_the_log_is_in_use_is_out_once_it_opens() {
+    use vendetta_message_log::{Log, Room};
+    let mut team = with_people();
+    let no = add_ana(&team, false);
+    // `api` has its own work, so that what she asks waits.
+    team.worker.prompt_record(team.agent("api"), "Go on");
+    team.run("api");
+    let new = in_group(json!({"client_id": "hers", "text": "@api How far is it?"}));
+    let sent = link(&team, "ana").call("person_group_send", new).unwrap();
+    let n = sent["n"].as_i64().unwrap();
+    asked(&team, (n, 1), AskIs::Waiting);
+
+    let runtime = PathBuf::from(team.worker.instance.var_os("XDG_RUNTIME_DIR").unwrap());
+    let state = team.worker.state();
+    let folder = state.join("log");
+    let next = team.worker.leave(&[]).unwrap();
+    people::links_end(&runtime, &people::admin());
+    registry(&state, &[("bob", "Bob")]);
+    let mut held = None;
+    wait("the log is let go", || {
+        held = Log::open(
+            &folder,
+            Room {
+                accept: 0,
+                delete: 0,
+            },
+        )
+        .ok();
+        held.is_some()
+    });
+    team.worker.come_back(next).unwrap();
+    team.worker.seen_running(team.agent("api"));
+    wait("the group is out of use", || {
+        let listed = team.as_owner("group_list", json!({}));
+        listed.is_ok_and(|listed| listed["groups"][0]["out_of_use"] == "log")
+    });
+    assert!(!group(&team).people[0].left);
+    drop(held);
+    wait("ana is out", || {
+        let people = group(&team).people;
+        people.iter().any(|one| one.no == no && one.left)
+    });
+    let after = asked(&team, (n, 1), AskIs::Cancelled);
+    assert_eq!(after.asks[0].why, Some(AskEnd::Author));
+}
+
 #[test]
 fn a_persons_app_asks_through_their_worker_and_nothing_else_there_does() {
     let mut team = with_people();
@@ -210,24 +259,27 @@ fn a_persons_app_asks_through_their_worker_and_nothing_else_there_does() {
     let ana = people::person(&team.worker, "ana", |ana, path| {
         // Her link notices soon that its other end is gone.
         ana.set_var("VENDETTA_TEST_PEER_REFRESH_MS", "500");
-        scripted_plugin(ana, path)
+        scripted_app(ana, path) + &scripted_plugin(ana, path)
     });
     let app = |ana: &super::worker::Worker, method: &str, params: Value| {
-        let answer = ana.plugin_call(Some((method, params)));
+        let answer = ana.app_call(method, params);
         answer.map_err(|error| format!("{error:#}"))
     };
     wait("her app is answered", || {
         app(&ana, "person_groups", json!({})).is_ok_and(|groups| groups["groups"][0]["you"] == no)
     });
-    // Whoever else calls there, as an agent does.
+    // Whoever else calls there, as an agent or another plugin does.
     let other = ana.owner();
     for method in PERSONS {
         let answer = ana.as_agent(&other, method, in_group(json!({})));
-        refused(
-            method,
-            answer.map_err(|error| format!("{error:#}")),
-            "owner_only:",
-        );
+        let another = ana.plugin_call(Some((method, in_group(json!({})))));
+        for answer in [answer, another] {
+            let answer = answer.map_err(|error| format!("{error:#}"));
+            refused(method, answer, "owner_only:");
+        }
+        // Hers is answered, or told what is wrong with it.
+        let hers = app(&ana, method, json!({"group": "0c1f09ab52e6d344"}));
+        assert!(!hers.is_err_and(|error| error.starts_with("owner_only:")));
     }
 
     let new = in_group(json!({"client_id": "first", "text": "@web Is it done?"}));
@@ -248,11 +300,23 @@ fn a_persons_app_asks_through_their_worker_and_nothing_else_there_does() {
     wait("her app is answered again", || {
         app(&ana, "person_group_send", new.clone()).is_ok_and(|sent| sent["n"] == n)
     });
-    app(&ana, "person_group_leave", in_group(json!({}))).unwrap();
-    app(&ana, "person_group_leave", in_group(json!({}))).unwrap();
-    assert_eq!(
-        app(&ana, "person_groups", json!({})).unwrap(),
-        json!({"groups": []})
-    );
+    // Just back, its link may still go once more: what is `group_away` is asked again.
+    let again = |method: &str, params: Value| {
+        let mut last = Value::Null;
+        wait(&format!("{method} is answered"), || {
+            match app(&ana, method, params.clone()) {
+                Ok(answer) => last = answer,
+                Err(error) => {
+                    assert!(error.starts_with("group_away:"), "{method}: {error}");
+                    return false;
+                }
+            }
+            true
+        });
+        last
+    };
+    again("person_group_leave", in_group(json!({})));
+    again("person_group_leave", in_group(json!({})));
+    assert_eq!(again("person_groups", json!({})), json!({"groups": []}));
     assert!(group(&team).people[0].left);
 }

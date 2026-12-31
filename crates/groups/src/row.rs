@@ -104,6 +104,10 @@ pub struct Data {
     pub what: Option<Was>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub who: Option<Who>,
+    /// The person who stopped it, by their name then. Such a notice is `to` the owner when it ended
+    /// what they had asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 impl Data {
@@ -130,8 +134,11 @@ impl Data {
             },
             Was::Renamed => format!("{} is now {name}", who.was),
             Was::Cleared => format!("{name} began a new conversation and reads the group anew"),
-            Was::Stopped if name.is_empty() => "You stopped the group".to_owned(),
-            Was::Stopped => format!("You stopped {name}"),
+            Was::Stopped => {
+                let by = self.by.as_deref().unwrap_or("You");
+                let what = if name.is_empty() { "the group" } else { name };
+                format!("{by} stopped {what}")
+            }
             Was::OwnChat => format!("{name} answered in its own chat"),
         })
     }

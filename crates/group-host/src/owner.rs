@@ -272,7 +272,7 @@ impl<H: Home> Groups<H> {
 
     /// Ends what waits and runs, of all or of one member.
     pub fn stop(&self, id: &str, no: Option<u32>) -> Result<GroupChat> {
-        self.change(id, |keeper, step| keeper.stop(step, no))
+        self.change(id, |keeper, step| keeper.stop(step, OWNER, no))
     }
 
     pub fn ask_again(&self, id: &str, row: i64, no: u32) -> Result<GroupChat> {

@@ -27,8 +27,8 @@ pub const AGENT_ASKS: u32 = 6;
 pub const MAX_PEOPLE: usize = 32;
 /// How many asks of one person go on by themselves after a message of the owner's.
 pub const PERSON_ASKS: u32 = 20;
-/// How many messages a person writes in a minute, how many of theirs wait at once, and how large
-/// the files of one are together.
+/// How many messages a person writes in a minute, how many of theirs wait at once and how many more
+/// are held, and how large the files of one are together.
 pub const PERSON_MINUTE: usize = 10;
 pub const PERSON_WAITING: usize = 8;
 pub const PERSON_BYTES: usize = 8 * 1024 * 1024;
@@ -51,7 +51,7 @@ pub enum Refused {
     ManyPeople,
     /// A person wrote [`PERSON_MINUTE`] messages in the last minute.
     TooFast,
-    /// [`PERSON_WAITING`] of theirs wait.
+    /// [`PERSON_WAITING`] of theirs wait, or are held.
     TooManyWait,
     /// More than [`PERSON_BYTES`] of files.
     TooLarge,
@@ -270,15 +270,27 @@ impl Keeper {
         let person = self.person(send.from)?;
         // A clock that went back holds nobody up.
         let lately = |at: &&i64| (0..MINUTE_MS).contains(&(now_ms - **at));
-        let asks = to.iter().any(|no| self.group.is_agent(*no));
+        let asks = to.iter().filter(|no| self.group.is_agent(**no)).count();
         if send.bytes > PERSON_BYTES {
-            Err(Refused::TooLarge)
-        } else if asks && self.group.waiting_of(send.from) >= PERSON_WAITING {
-            Err(Refused::TooManyWait)
-        } else if person.sent_ms.iter().filter(lately).count() >= PERSON_MINUTE {
+            return Err(Refused::TooLarge);
+        }
+        self.has_room(person, asks)?;
+        if person.sent_ms.iter().filter(lately).count() >= PERSON_MINUTE {
             Err(Refused::TooFast)
         } else {
             Ok(())
+        }
+    }
+
+    /// Refuses that `person` asks `asks` more while too many of their messages wait, or, when some
+    /// of these would be held, while too many are.
+    fn has_room(&self, person: &crate::Person, asks: usize) -> Result<(), Refused> {
+        let left = PERSON_ASKS.saturating_sub(person.asks) as usize;
+        let waits = self.group.waiting_of(person.no) >= PERSON_WAITING;
+        let is_held = asks > left && self.group.held_of(person.no) >= PERSON_WAITING;
+        match asks > 0 && (waits || is_held) {
+            true => Err(Refused::TooManyWait),
+            false => Ok(()),
         }
     }
 
@@ -398,9 +410,13 @@ impl Keeper {
     }
 
     /// Ends all that waits and runs, or what one member has.
-    pub fn stop(&mut self, host: &mut impl Host, no: Option<No>) -> Result<(), Refused> {
+    pub fn stop(&mut self, host: &mut impl Host, by: No, no: Option<No>) -> Result<(), Refused> {
         self.step(host, |it, host| {
             it.change(host, |_| ())?;
+            let person = match by {
+                OWNER => None,
+                by => Some(it.person(by)?.name.clone()),
+            };
             let who = match no {
                 Some(no) if !it.group.is_agent(no) => return Err(Refused::NotIn),
                 Some(no) => Some(Who {
@@ -413,7 +429,13 @@ impl Keeper {
             if !it.group.stops(no) {
                 return Ok(());
             }
-            it.tell(host, Was::Stopped, who)
+            let mut row = notice(host, Was::Stopped, who);
+            if person.is_some() && it.group.stops_owners(no) {
+                row.data.to.push(OWNER);
+            }
+            row.data.by = person;
+            host.append(&row)?;
+            Ok(it.change(host, |_| ())?)
         })
     }
 
@@ -439,8 +461,8 @@ impl Keeper {
             if ask.state == AskState::Waiting || held || !over {
                 return Err(Refused::NotNow);
             }
-            if by != OWNER && it.group.waiting_of(by) >= PERSON_WAITING {
-                return Err(Refused::TooManyWait);
+            if by != OWNER {
+                it.has_room(it.person(by)?, 1)?;
             }
             it.change(host, |group| {
                 let state = match by {
@@ -832,6 +854,12 @@ impl Keeper {
             let mut to = self.named(turn.member, &turn.names, &reply.text.0);
             if turn.stopped {
                 to.retain(|no| !self.group.is_agent(*no));
+            }
+            // It answers the people whose asks it has, named or not.
+            for ask in self.group.asks_in(&turn.id) {
+                if self.group.person(ask.from).is_some() && !to.contains(&ask.from) {
+                    to.push(ask.from);
+                }
             }
             rows.push(Draft {
                 kind: Kind::Reply,

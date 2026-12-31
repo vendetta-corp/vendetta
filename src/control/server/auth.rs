@@ -103,7 +103,9 @@ pub(super) fn refuse_linked(control: &Control, method: &str) -> Result<()> {
 /// own app. The coordinator's reads the copies there, not this log through its relay; only what
 /// others share with this person it reads here, as no copy has that.
 pub(super) fn refuse_log(peer: &Peer, method: &str, params: &serde_json::Value) -> Result<()> {
-    use vendetta_protocol::rpc::chat_log::log_person;
+    use vendetta_protocol::rpc::{
+        chat_log::log_person, group_chats::OWNERS, group_people::PERSONS,
+    };
     let of_people = || match method {
         "chat_log" => params["people"] == true,
         _ => params["worker"].as_str().and_then(log_person).is_some(),
@@ -113,7 +115,7 @@ pub(super) fn refuse_log(peer: &Peer, method: &str, params: &serde_json::Value) 
     };
     let may = match method {
         _ if method.starts_with("chat_log") => peer.plugin().is_none_or(app),
-        _ if vendetta_protocol::rpc::group_chats::OWNERS.contains(&method) => {
+        _ if OWNERS.contains(&method) || PERSONS.contains(&method) => {
             peer.plugin().is_none_or(|plugin| plugin == "app")
         }
         _ => true,
@@ -420,7 +422,8 @@ mod tests {
 
     #[test]
     fn of_plugins_only_this_workers_app_has_its_groups() {
-        for method in vendetta_protocol::rpc::group_chats::OWNERS {
+        use vendetta_protocol::rpc::{group_chats::OWNERS, group_people::PERSONS};
+        for method in OWNERS.into_iter().chain(PERSONS) {
             assert!(refuse_log(&relayed("app"), method, &json!({})).is_ok());
             for other in ["coordinator-app", "telegram", "discord", "ntfy"] {
                 let refused = refuse_log(&relayed(other), method, &json!({}));

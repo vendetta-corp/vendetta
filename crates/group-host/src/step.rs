@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 use vendetta_groups::{
-    Call, Data, Draft, Failed, Group, Host, Kind, No, OWNER, Row, Source, Words,
+    Call, Data, Draft, Failed, Group, Host, Kind, No, OWNER, Row, Source, Was, Words,
 };
 use vendetta_message_log as log;
 use vendetta_message_log::{Content, Entry, Log, NewFile};
@@ -139,7 +139,8 @@ impl Host for Step<'_> {
         })?;
         self.wrote |= new;
         let by_person = row.kind == Kind::Message && row.data.from != Some(OWNER);
-        if new && (row.kind == Kind::Reply || by_person) {
+        let stopped = row.data.what == Some(Was::Stopped);
+        if new && (row.kind == Kind::Reply || by_person || stopped) {
             self.said.push(row.data.clone());
         }
         n.ok_or_else(|| {

@@ -65,7 +65,7 @@ way to take one. `fleet_key` is of the group's id alone, so what is read on one 
 | message of the owner or a person | `send:ID`, the client's id of it | `from`, `to` (whom it asks), `re` (the row it answers) |
 | reply of a member | `turn:ID/PART`, the part as its worker names it | `from`, `turn`, `to`, `re`; `cut` when it was too long |
 | answered in its own chat | `turn:ID:own` | `from`, `turn` |
-| joined, left, renamed, cleared, stopped | `event:ID` | `what`, `who` |
+| joined, left, renamed, cleared, stopped | `event:ID` | `what`, `who`; `by`, the person who stopped it, and then `to` the owner if they had asked it |
 
 **Deleting a group** takes its rows, then its file, and then tells each computer with members which groups are left (`group_kept`), again at every link until it
 answered. No `group_leave` a member goes out for it: that is for one taken out.

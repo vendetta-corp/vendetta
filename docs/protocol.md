@@ -2540,7 +2540,7 @@ resets_ms?}`; the owner is number 0. A person is `{no, name, person, worker?, le
 alone), `unanswered`, `cancelled`, or `may_have_arrived`; with `again` it can be asked again.
 
 The owner is alerted, with the target `{kind: "group", name: ID}`, when a member or a person replies to them or names them, when an ask
-is held, and by the last reply once nothing else runs. A member's own question or approval alerts as it does without a
+is held, when a person stops what the owner had asked, and by the last reply once nothing else runs. A member's own question or approval alerts as it does without a
 group.
 
 Refusals: `group_none`, `group_invalid`, `group_unusable`, `group_deleted`, `group_failed` (nothing was saved),
@@ -2554,20 +2554,20 @@ update), `group_unreachable`, `group_no_person` (that worker has no such person,
 
 People of the host read and write in the groups the owner added them to. Their worker's app calls these there; it asks
 over its link to the admin's worker, which says who they are by the socket the link came over and its registry, never by
-the call, and asks the coordinator when joined to one. Anyone else is refused, agents first. One removed and made again under the
+the call, and asks the coordinator when joined to one. Any other plugin or caller there, and anyone else, is refused `owner_only`. One removed and made again under the
 same name is another person.
 
 | Method | Notes |
 |---|---|
 | `person_groups {}` | `{groups: [{id, title, you, members: [{no, name, state}], people: [{no, name}], asks?, first, last}], partial?}`: the groups they are in, as number `you`. A member `rests`, `waits`, `works`, or `waits_for_owner`. `first` is the first row they may read and `last` the newest. `asks` are their own, `{row, member, state, why?, again?}`: `why` is `owner`, `you`, `stopped`, `left`, or `failed`. `partial`: some group can't be read now and may be theirs. |
-| `person_group_read {group, before?, after?, limit?}` | A page of at most 100 rows: `{rows, first, last, more?}`, each `{n, at_ms, kind, from, name?, text?, cut?, to_you?, re?, re_earlier?, files?, linked?}`, `kind` `message`, `reply`, `joined`, `left`, or `own_chat`. `re_earlier`: it answers a row from before they came. `linked` counts the files an agent linked in a reply, which stay with the owner. What is for the owner alone leaves a gap in the numbers. |
+| `person_group_read {group, before?, after?, limit?}` | A page of at most 100 rows: `{rows, first, last, more?}`, each `{n, at_ms, kind, from, name?, text?, cut?, to_you?, re?, re_earlier?, files?, linked?}`, `kind` `message`, `reply`, `joined`, `left`, or `own_chat`. `to_you`: it names them, or answers a message or an ask of theirs. `re_earlier`: it answers a row from before they came. `linked` counts the files an agent linked in a reply, which stay with the owner. What is for the owner alone leaves a gap in the numbers. |
 | `person_group_file {group, n, file, offset?}` | A piece, at most 4 MiB, of a picture of row `n`, `file` its place among the row's `files` (`{media_type, size, picture?}`): `{media_type, size, data}`, `data` in base64. Any other file is only named by its type and size. |
 | `person_group_send {group, client_id, text, re?, files?, again?}` | Writes their message as `group_send` does the owner's: `{n}`. `files` are up to 20 `{extension, data}` in base64, 8 MiB together. With `again {row, no}` instead it writes nothing: member `no` is asked once more what their message `row` asked. |
 | `person_group_stop {group, no?, row?}` | Stop, as `group_interrupt`. With `row` it only takes back what that message of theirs asks member `no`, while it waits or is held. |
 | `person_group_leave {group}` | They leave; done also when they are not in it. |
 
 A person has 20 asks until the owner writes again, one for each member a message asks and each `again`; what is over that
-is `held`. They can write 10 messages a minute (`group_too_fast`), while at most 8 of theirs wait (`group_too_many`), each
+is `held`. They can write 10 messages a minute (`group_too_fast`), while at most 8 of theirs wait and 8 more are held (`group_too_many`), each
 with 8 MiB of files (`group_too_large`). What they ask starts an agent that has exited, but none the owner paused. Every
 refusal is one of `group_none` (also for a group they are not in), `group_invalid`, `group_deleted`, `group_no_room`,
 `group_too_long`, `group_no_message`, `group_not_now`, `group_not_in`, `group_too_fast`, `group_too_many`,
@@ -2575,7 +2575,7 @@ refusal is one of `group_none` (also for a group they are not in), `group_invali
 `group_failed`, in fixed words.
 
 A joined worker passes such a call on as `group_for_person {person: {name, created_ms}, method, params}`, and tells the
-coordinator all its people with `group_people {people, as_of_ms}` at each link and change: who is not among them is out of
+coordinator all its people with `group_people {people, as_of_ms}` at each link and change, and again after `group_failed`: who is not among them is out of
 every group. Both are from link protocol 22 and for the owner's workers alone, each for its own people. The keeper asks a worker who a person is with `group_person {person}`: `{name, display_name, created_ms}`.
 
 ## Group members
