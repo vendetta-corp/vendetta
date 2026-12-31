@@ -170,7 +170,7 @@ tier = "nightly"
 takes = 30
 paths = ["src/fleet_tests/groups.rs", "crates/{groups,group-host}/src/**", "crates/coordinator/src/coordinator/groups.rs", "crates/agents/src/agents/{group_calls,group_keeper,group_link,group_members}.rs", "src/control/methods/{groups,group_chats}.rs", "src/worker/fleet.rs", "crates/people/src/people/sandboxes/route/{mod,groups}.rs"]
 test_code = true
-note = "A coordinator, two workers and a sandbox in one process: a group over both workers, links cut with a turn on its way, a coordinator restart; each reply once, no prompt twice, the sandbox's agent refused."
+note = "A coordinator, two workers and a sandbox in one process: a group that one worker brought as it joined, then over both, links cut while a turn runs, a coordinator restart; each reply once, no prompt twice, the sandbox's agent refused."
 
 [[test]]
 run = "cargo nextest run -p vendetta-agents a_line_of_very_many_blocks_never_keeps_the_log_from_others_for_long"
