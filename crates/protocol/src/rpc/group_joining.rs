@@ -19,6 +19,10 @@ pub struct GroupBring {
     pub group: String,
     pub title: String,
     pub created_ms: i64,
+    /// The group's file as it is now, with the first call: one that the coordinator could not take
+    /// is refused before anything of it goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<BroughtRow>,
 }
@@ -63,9 +67,6 @@ pub struct BroughtFile {
 pub struct GroupBrought {
     /// The last row that is there.
     pub n: i64,
-    /// The coordinator has the group, or has deleted it: it takes no more rows.
-    #[serde(default, skip_serializing_if = "super::off")]
-    pub over: bool,
 }
 
 /// The group's file, once all its rows are there: from now on the coordinator keeps the group.

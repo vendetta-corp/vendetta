@@ -6,6 +6,7 @@ use crate::{
     Error, Groups, HARNESS, Home, Retry, State,
     step::{KINDS, answered, lock},
 };
+use serde_json::Value;
 use std::time::Instant;
 use vendetta_groups::{Data, Group, Place};
 use vendetta_message_log::{self as log, Chat, Content, Entry, Log, NewFile};
@@ -44,9 +45,6 @@ impl<H: Home> Groups<H> {
         }
         let mut stands = self.brought(asked, None)?;
         for row in &asked.rows {
-            if stands.over {
-                break;
-            }
             if row.n > stands.n {
                 // Read without the lock: they may be large.
                 stands = self.brought(asked, Some((row, files(row)?)))?;
@@ -67,8 +65,18 @@ impl<H: Home> Groups<H> {
         }
         let shared = self.home.log().ok_or(Error::Failed)?;
         let mut log = lock(&shared);
-        if state.groups.contains_key(&asked.group) || log.was_deleted(HARNESS, &asked.group)? {
-            return Ok(GroupBrought { n: 0, over: true });
+        // Its worker noted a group as handed over before it was taken here, and brings no such one
+        // again. So this is a copy of it, as of a copied disk, and may have rows of its own.
+        if state.groups.contains_key(&asked.group) {
+            return Err(Error::There);
+        }
+        if log.was_deleted(HARNESS, &asked.group)? {
+            return Err(Error::Deleted);
+        }
+        if row.is_none()
+            && let Some(file) = &asked.file
+        {
+            group_from(&asked.worker, &asked.group, file)?;
         }
         if !log.has_room()? {
             return Err(Error::NoRoom);
@@ -95,9 +103,8 @@ impl<H: Home> Groups<H> {
             }
         };
         let n = last_row(&log, &chat)?;
-        let over = false;
         let Some((row, files)) = row.filter(|(row, _)| row.n > n) else {
-            return Ok(GroupBrought { n, over });
+            return Ok(GroupBrought { n });
         };
         let kind = KINDS.into_iter().find(|kind| kind_name(*kind) == row.kind);
         let kind = kind.ok_or(Error::Invalid("a row is a message, a reply or a notice"))?;
@@ -125,7 +132,7 @@ impl<H: Home> Groups<H> {
         };
         log.append(&chat, &[entry], None)?;
         match last_row(&log, &chat)? {
-            now if now == row.n => Ok(GroupBrought { n: now, over }),
+            now if now == row.n => Ok(GroupBrought { n: now }),
             // Its source is that of a row before it.
             _ => Err(Error::Invalid("a row was brought twice")),
         }
@@ -156,26 +163,7 @@ impl<H: Home> Groups<H> {
         if listing || self.open().lists(from) {
             return Err(Error::Failed);
         }
-        let file = serde_json::to_vec(&asked.file).map_err(|_| Error::Unusable)?;
-        let mut group = Group::read(&file).map_err(|_| Error::Unusable)?;
-        if group.id != *id {
-            return Err(Error::Unusable);
-        }
-        for member in &mut group.members {
-            member.agent = worker_key(from, &member.agent).ok_or(Error::Unusable)?;
-        }
-        // They are that worker's, whose word it takes for who they are.
-        for person in &mut group.people {
-            if !person.is.worker.is_empty() {
-                return Err(Error::Unusable);
-            }
-            person.is.worker.clone_from(from);
-        }
-        match &mut group.place {
-            Place::Own {} => {}
-            Place::Sandbox { worker, .. } => worker.clone_from(from),
-            Place::Host { .. } => return Err(Error::Unusable),
-        }
+        let group = group_from(from, id, &asked.file)?;
         let has = {
             let log = lock(&shared);
             match log.chat_of(JOINING, id)? {
@@ -206,7 +194,11 @@ impl<H: Home> Groups<H> {
 
     /// Lets go of what workers brought of groups that they have still, once they left.
     pub(crate) fn drop_left(&self, state: &mut State) {
-        let Some(log) = self.home.log() else { return };
+        state.drop_left = None;
+        // Until the folder is read none is known to be a group, and after that this comes again.
+        let Some(log) = self.home.log().filter(|_| state.read) else {
+            return;
+        };
         let dropped = (|| -> log::Result<()> {
             let mut log = lock(&log);
             for chat in log.chats()? {
@@ -229,6 +221,32 @@ impl<H: Home> Groups<H> {
             Err(_) => Some(state.drop_retry.after(Instant::now())),
         };
     }
+}
+
+/// The group `id` from its `file` on worker `from`, with its agents and people as they are known
+/// here.
+fn group_from(from: &str, id: &str, file: &Value) -> Result<Group> {
+    let file = serde_json::to_vec(file).map_err(|_| Error::Unusable)?;
+    let mut group = Group::read(&file).map_err(|_| Error::Unusable)?;
+    if group.id != *id {
+        return Err(Error::Unusable);
+    }
+    for member in &mut group.members {
+        member.agent = worker_key(from, &member.agent).ok_or(Error::Unusable)?;
+    }
+    // They are that worker's, whose word it takes for who they are.
+    for person in &mut group.people {
+        if !person.is.worker.is_empty() {
+            return Err(Error::Unusable);
+        }
+        from.clone_into(&mut person.is.worker);
+    }
+    match &mut group.place {
+        Place::Own {} => {}
+        Place::Sandbox { worker, .. } => from.clone_into(worker),
+        Place::Host { .. } => return Err(Error::Unusable),
+    }
+    Ok(group)
 }
 
 /// The number of a chat's last row; 0 when it has none.

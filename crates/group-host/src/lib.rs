@@ -127,6 +127,9 @@ struct Slot {
     out_of_use: Option<OutOfUse>,
     /// Its file is noted as handed over: the id by which the coordinator knew this worker then.
     over: Option<String>,
+    /// The coordinator that knows this worker by this id keeps a group of the same id: this one is a
+    /// copy, and stays here.
+    there: Option<String>,
     /// Its chat in the log that is open now, once the two were compared.
     chat: Option<String>,
     follow: HashMap<u32, Follow>,
@@ -212,6 +215,8 @@ impl<H: Home> Groups<H> {
         };
         state.read = true;
         state.read_again = None;
+        // What a worker brought is told from a group only now.
+        state.drop_left = Some(now);
         for (id, worker) in noted {
             let slot = self.over(&id, worker);
             state.groups.insert(id, slot);

@@ -11,6 +11,8 @@ pub enum Error {
     /// It is out of use: a damaged file, or a log that can't be read.
     Unusable,
     Deleted,
+    /// A worker brings a group that is kept here already.
+    There,
     Failed,
     NoRoom,
     TooLong,
@@ -45,6 +47,7 @@ impl fmt::Display for Error {
                 "group_unusable: This group can't be used: its file or the message log can't be read"
             }
             Self::Deleted => "group_deleted: This group was deleted",
+            Self::There => "group_there: This group is kept here already",
             Self::Failed => "group_failed: That could not be saved. Try again",
             Self::NoRoom => "group_no_room: The disk is almost full: nothing new is kept",
             Self::TooLong => "group_too_long: The message is too long for a group",

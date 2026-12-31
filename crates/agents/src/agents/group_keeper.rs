@@ -23,10 +23,7 @@ use vendetta_group_host::{Alert, Bringer, Groups, Home, Joined};
 use vendetta_message_log::Log;
 use vendetta_protocol::{
     Event,
-    rpc::{
-        coordinator::PEOPLE_PROTOCOL,
-        group_people::{WorkersPeople, WorkersPerson},
-    },
+    rpc::group_people::{WorkersPeople, WorkersPerson},
 };
 
 /// All members' calls go to one worker, this one.
@@ -222,10 +219,6 @@ impl Joined for Coordinator {
 
     fn ask(&self, method: &'static str, params: Value) -> Result<Value, String> {
         group_link::bring(method, params).map_err(|error| format!("{error:#}"))
-    }
-
-    fn takes_people(&self) -> bool {
-        vendetta_base::link::link().is_some_and(|link| link.protocol() >= PEOPLE_PROTOCOL)
     }
 
     fn hand_members(&self, group: &str, worker: &str) -> Result<(), String> {

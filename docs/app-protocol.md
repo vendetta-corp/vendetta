@@ -1708,7 +1708,7 @@ answers, `question` or `approval` while one waits for the owner in its own chat.
   `in_group.n`. `state` is `waiting`, `held` (until the owner lets it answer), `given`, `answered`,
   `own_chat`, `unanswered` (`why` it ended), `cancelled` or `may_have_arrived`. With `again` it can be asked
   again. A word a client does not know draws nothing.
-- `away`: who keeps the group can't be reached. What the owner writes waits on the device; the rest is refused.
+- `away`: who keeps the group can't be reached, or the group is on its way to the coordinator. What the owner writes waits on the device; the rest is refused.
 - `out_of_use`: why nothing works in it but reading and Delete, as a sentence.
 
 A message has `in_group` `{n, by, to?, cut?}`: its place, who wrote it, whom it asks, and `cut` when the

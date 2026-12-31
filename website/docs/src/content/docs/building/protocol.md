@@ -2526,7 +2526,7 @@ where the coordinator keeps it: its `conversation` is the conversation key of th
 
 | Method | Notes |
 |---|---|
-| `group_list {}` | `{groups: [GROUP]}`, every group kept here. |
+| `group_list {}` | `{groups: [GROUP], partial?}`, every group kept here. `partial`: the coordinator's are missing, as its group chats are switched off or it needs an update; one that is not listed may be there all the same. |
 | `group_create {group, title, agents: [{agent, name?}]}` | Makes a group of 1 to 8 agents, by their conversation or process keys, in the place of the first: all outside sandboxes, or all in one. `group` is its new id, 16 random lowercase hex digits; asked again it is the same group. Nothing is made when one of them can't be a member. A `name` left out is the agent's title. |
 | `group_delete {group}` | Deletes the group and all that was said in it. Its members keep their own chats. |
 | `group_add {group, agent, name?}`, `group_remove {group, no}` | Adds an agent, or takes member or person `no` out. What it said stays. |
@@ -2623,17 +2623,17 @@ conversation its agent left is not given. A chat that goes to another computer i
 ### Joining a coordinator
 
 A worker that kept groups itself brings them to the coordinator it joins, one by one, each time it links until none is left.
-It makes these calls over its link (from link protocol 21), the owner's workers alone, and each can be made again. Until a group
+It makes these calls over its link (from link protocol 23), the owner's workers alone, and each can be made again. Until a group
 is over nothing of it runs, and its people come along as that worker's: that worker's `group_list` has it as `joining`, the coordinator's lacks it, and any other call for it
 there is `group_failed`, to be made again later.
 
 | Method | Notes |
 |---|---|
-| `group_bring {worker, group, title, created_ms, rows}` | Adds the next rows of the group's chat, each `{n, source, kind, at_ms, text, data?, files?: [{path, media_type}]}` with its number and its files' paths from `group_attach`: `{n, over}`, the last row the coordinator has, and whether it keeps the group already or it was deleted there. `rows` may be empty, to ask that. |
+| `group_bring {worker, group, title, created_ms, file?, rows}` | Adds the next rows of the group's chat, each `{n, source, kind, at_ms, text, data?, files?: [{path, media_type}]}` with its number and its files' paths from `group_attach`: `{n}`, the last row the coordinator has. The first call has no `rows` and the group's `file`: a group whose file the coordinator can't read is refused `group_unusable` before anything of it goes, one it keeps already `group_there`, and one deleted there `group_deleted`. |
 | `group_hand_over {worker, group, file}` | Gives the group's file, once all rows are there: from then on the coordinator keeps the group. `{deleted}`, true when it was deleted there: the worker then deletes its own too. |
 
-One that can't go (the coordinator's disk is almost full, its group chats are switched off, it needs an update, as one before link protocol 22 does for a group with people, or the group's
-file is damaged) rests on its worker, whose owner is alerted once, and is tried again.
+One that can't go (the coordinator's disk is almost full, its group chats are switched off, it needs an update, the group's
+file is damaged or can't be read there, or it has a group of that id already, as from a copy of another computer's disk, or deleted one) rests on its worker, whose owner is alerted once, and is tried again.
 
 ### The group's prompt
 
@@ -2893,7 +2893,7 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-A link speaks link protocol 6 to 22 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
+A link speaks link protocol 6 to 23 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
 that range is refused. The coordinator works with workers over 12 alone (`WORKERS_PROTOCOL`): one that
 speaks an older one is linked for its update.
 

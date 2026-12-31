@@ -38,6 +38,7 @@ impl<H: Home> Groups<H> {
         let groups = state.groups.values().map(|slot| slot.shown.clone());
         Ok(GroupChats {
             groups: groups.collect(),
+            partial: false,
         })
     }
 

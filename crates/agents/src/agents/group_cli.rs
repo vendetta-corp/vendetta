@@ -248,12 +248,19 @@ fn is_same(a: &str, b: &str) -> bool {
 
 /// The group whose id or title is `name`.
 fn named(call: Call, name: &str) -> Result<GroupChat> {
-    let mut groups = ask(call, &GroupList {})?.groups;
+    let GroupChats {
+        mut groups,
+        partial,
+    } = ask(call, &GroupList {})?;
     if let Some(at) = groups.iter().position(|group| group.id == name) {
         return Ok(groups.swap_remove(at));
     }
     groups.retain(|group| is_same(&group.title, name));
     match groups.len() {
+        0 if partial => bail!(
+            "There is no group {name:?} on this computer, and the coordinator's can't be listed: its \
+             group chats are switched off, or it needs an update"
+        ),
         0 => bail!("There is no group {name:?}: `vendetta group list` shows them"),
         1 => Ok(groups.remove(0)),
         _ => {
@@ -420,6 +427,16 @@ mod tests {
             let error = asked(line).unwrap_err().to_string();
             assert!(error.contains(says), "{line}: {error}");
         }
+    }
+
+    #[test]
+    fn a_group_is_not_said_to_be_gone_while_the_coordinators_are_missing() {
+        let call =
+            |_: &str, _: Value| Ok(json!({"groups": [group("a", "Launch")], "partial": true}));
+        let words = ["group", "stop", "Site"];
+        let parsed = <Group as clap::Parser>::try_parse_from(words).unwrap();
+        let error = run(&call, parsed.command).unwrap_err().to_string();
+        assert!(error.contains("can't be listed"), "{error}");
     }
 
     #[test]
