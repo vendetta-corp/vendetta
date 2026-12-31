@@ -539,6 +539,16 @@ fn what_does_not_go_rests_whole_and_the_owner_is_told_once() {
         assert_eq!(pair.members(), [Some(1), Some(2)]);
 
         pair.coordinator.opens_log(0);
+        // Its first call is answered, the next one not: it goes on, and says so no more.
+        let mut road = pair.road(Some(Stop {
+            step: 1,
+            done: true,
+        }));
+        road.is_newer = false;
+        (pair.worker.instance).run(|| Bringer::new(&road).pass(&pair.worker.groups));
+        drop(road);
+        let shown = pair.worker.groups.on_their_way(WORKER).unwrap();
+        assert_eq!((shown.len(), shown[0].rests.as_ref()), (1, None), "{why}");
         pair.links(None);
         assert!(pair.files().is_empty());
         assert_eq!(plain(pair.coordinator.rows()), rows);
