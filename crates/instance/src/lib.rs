@@ -277,16 +277,30 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
 /// that started it, page cache included. The child is the same process, its
 /// pipes and exit status as before; elsewhere `command` is returned as it is.
 pub fn own_unit(command: Command, name: &str) -> Command {
-    scope(command, name, Some("vendetta-jobs.slice"))
+    scope(command, name, &["--slice=vendetta-jobs.slice".to_owned()])
 }
 
-/// As [`own_unit`], for what goes on when this service ends and is no job of its: under no slice
-/// that bounds jobs.
+/// The innermost slice of the user manager's that a process runs in, from its
+/// `/proc/PID/cgroup`.
+pub fn slice_of(cgroup: &str) -> Option<&str> {
+    let path = cgroup.lines().find_map(|line| line.strip_prefix("0::"))?;
+    let (_, inside) = path.split_once(".service/")?;
+    inside
+        .split('/')
+        .take_while(|part| part.ends_with(".slice"))
+        .last()
+}
+
+/// As [`own_unit`], for what goes on when this service ends and is no job of its: in the slice
+/// this process is in. As in the service, one process that runs out of memory there ends no other.
 pub fn own_scope(command: Command, name: &str) -> Command {
-    scope(command, name, None)
+    let cgroup = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    let mut properties = vec!["--property=KillMode=process".to_owned()];
+    properties.extend(slice_of(&cgroup).map(|slice| format!("--slice={slice}")));
+    scope(command, name, &properties)
 }
 
-fn scope(command: Command, name: &str, slice: Option<&str>) -> Command {
+fn scope(command: Command, name: &str, properties: &[String]) -> Command {
     if !scopes_work() {
         return command;
     }
@@ -306,8 +320,10 @@ fn scope(command: Command, name: &str, slice: Option<&str>) -> Command {
     let mut scoped = Command::new("systemd-run");
     scoped
         .args(["--user", "--scope", "--quiet", "--collect"])
-        .args(slice.map(|slice| format!("--slice={slice}")))
+        .args(properties)
         .arg(format!("--unit={unit}"))
+        // Else it is the whole command line.
+        .arg(format!("--description={unit}"))
         .arg("--")
         .arg(command.get_program())
         .args(command.get_args());

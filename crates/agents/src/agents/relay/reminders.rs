@@ -1,9 +1,10 @@
 //! Manager reminders, idle-waiting members, `[teams]` timing configuration,
 //! and action settling.
 
-use super::{Event, Kind};
+use super::{Event, Kind, stands_still};
+use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{
         Mutex,
         atomic::{AtomicI64, Ordering},
@@ -136,26 +137,35 @@ pub fn names(manager: &str, key: &str) -> bool {
 }
 
 /// What `manager` was told of and has not acted on, oldest first: members
-/// still in its team, idle now (`idle`, by conversation key), but those in
-/// `shown`, whose news the notice carries.
-pub(super) fn waiting(
-    manager: &str,
-    idle: &HashSet<String>,
-    shown: &[Event<()>],
-) -> Vec<Event<()>> {
+/// still in its team and idle now, as `agents` lists them, but those in `shown`,
+/// whose news the notice carries, and a question that is over.
+pub(super) fn waiting(manager: &str, agents: &[Value], shown: &[Event<()>]) -> Vec<Event<()>> {
     let teams = crate::agents::teams::current();
+    let is_idle = |key: &str| {
+        agents.iter().any(|agent| {
+            agent["conversation_key"] == key
+                && agent["state"] == "idle"
+                && agent["team_member"].is_null()
+        })
+    };
     WAITING
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .iter()
         .filter(|(to, event)| {
             to == manager
-                && idle.contains(&event.member)
+                && is_idle(&event.member)
+                && !is_answered(event, agents)
                 && teams.manages(manager, &event.member)
                 && !shown.iter().any(|news| news.member == event.member)
         })
         .map(|(_, event)| event.copy())
         .collect()
+}
+
+/// Whether `event` is a question that its member no longer stands at.
+pub(super) fn is_answered(event: &Event<()>, agents: &[Value]) -> bool {
+    event.kind == Kind::Question && !stands_still(event, agents)
 }
 
 /// How long after a team update its member's news reminds the manager in

@@ -184,18 +184,6 @@ fn agent_of<'a>(prefix: &str, unit: &'a str) -> Option<(u32, &'a str)> {
     Some((pid.parse().ok()?, start))
 }
 
-/// The innermost slice of the user manager's that `pid` runs in, from its
-/// `/proc/PID/cgroup`: a scope stays where its agent was, so a test's agents
-/// keep the tests' slice and its limits.
-fn slice_of(cgroup: &str) -> Option<&str> {
-    let path = cgroup.lines().find_map(|line| line.strip_prefix("0::"))?;
-    let (_, inside) = path.split_once(".service/")?;
-    inside
-        .split('/')
-        .take_while(|part| part.ends_with(".slice"))
-        .last()
-}
-
 /// Whether `pid` runs in scope `unit`; a process gone counts as in.
 fn in_unit(pid: u32, unit: &str) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
@@ -373,7 +361,8 @@ impl Scopes {
         arguments.push(format!("Vendetta {} agent {}", agent.provider, agent.pid));
         let cgroup =
             std::fs::read_to_string(format!("/proc/{}/cgroup", agent.pid)).unwrap_or_default();
-        let slice = slice_of(&cgroup).unwrap_or(SLICE);
+        // It stays where its agent was, so a test's agents keep the tests' slice and its limits.
+        let slice = vendetta_instance::slice_of(&cgroup).unwrap_or(SLICE);
         arguments.extend(["Slice".into(), "s".into(), slice.into()]);
         arguments.extend(["PIDs".into(), "au".into(), pids.len().to_string()]);
         arguments.extend(pids.iter().map(u32::to_string));
@@ -588,23 +577,6 @@ mod tests {
         assert_eq!(agent_of(prefix, &name), Some((42, "1234")));
         assert_eq!(agent_of("vendetta-agent-ffffffff-", &name), None);
         assert_eq!(agent_of(prefix, "vendetta-agent-0000abcd-x-1.scope"), None);
-    }
-
-    #[test]
-    fn a_scope_stays_in_its_agents_slice() {
-        let user = "0::/user.slice/user-1000.slice/user@1000.service";
-        assert_eq!(
-            slice_of(&format!("{user}/app.slice/tmux-spawn-1.scope\n")),
-            Some("app.slice")
-        );
-        assert_eq!(
-            slice_of(&format!(
-                "{user}/vendetta_tests.slice/vendetta_tests-a.slice/run-1.scope\n"
-            )),
-            Some("vendetta_tests-a.slice")
-        );
-        assert_eq!(slice_of(&format!("{user}/init.scope\n")), None);
-        assert_eq!(slice_of("0::/system.slice/sshd.service\n"), None);
     }
 
     #[test]

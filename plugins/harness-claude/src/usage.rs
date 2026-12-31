@@ -1,6 +1,7 @@
 //! What Claude Code's root records, and the files it keeps beside them, say
 //! about a conversation's model, context, usage, and account limits.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fs,
@@ -401,17 +402,19 @@ pub fn config_root(transcript: &Path) -> Option<PathBuf> {
         .flatten()
 }
 
-/// One model of Claude Code's cached catalog.
+/// One model of Claude Code's cached catalog, or of a proxied login's list.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct Listed {
     pub(crate) id: String,
     pub(crate) name: String,
-    window: Option<u64>,
+    pub(crate) window: Option<u64>,
     /// Its default effort, and those it takes.
-    effort: Option<String>,
-    efforts: Vec<String>,
+    pub(crate) effort: Option<String>,
+    pub(crate) efforts: Vec<String>,
     /// Of the catalog Claude publishes, not the account's own.
     pub(crate) published: bool,
-    fetched: i64,
+    pub(crate) fetched: i64,
 }
 
 /// The models Claude Code's cached catalogs list: the account's own first, which may

@@ -113,6 +113,23 @@ fn heavy_work_runs_in_its_own_scope_where_systemd_runs_it_and_as_it_was_elsewher
     }
 }
 
+#[test]
+fn a_scope_is_made_in_its_makers_slice() {
+    let user = "0::/user.slice/user-1000.slice/user@1000.service";
+    assert_eq!(
+        super::slice_of(&format!("{user}/app.slice/tmux-spawn-1.scope\n")),
+        Some("app.slice")
+    );
+    assert_eq!(
+        super::slice_of(&format!(
+            "{user}/vendetta_tests.slice/vendetta_tests-a.slice/run-1.scope\n"
+        )),
+        Some("vendetta_tests-a.slice")
+    );
+    assert_eq!(super::slice_of(&format!("{user}/init.scope\n")), None);
+    assert_eq!(super::slice_of("0::/system.slice/sshd.service\n"), None);
+}
+
 fn scoped_output(mut command: std::process::Command) -> Vec<u8> {
     let out = command.output().unwrap();
     assert!(out.status.success(), "{out:?}");

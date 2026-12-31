@@ -85,6 +85,20 @@ impl std::fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
+/// Runs one command queue with the client `command`, waiting `limit` at most; `None`
+/// waits for as long as it runs, as a popup does until the owner closes it.
+fn call_within(mut command: Command, args: &[&str], limit: Option<Duration>) -> Result<String> {
+    command.args(args);
+    let output = match limit {
+        Some(limit) => bounded(command, limit)?,
+        None => command.stdin(Stdio::null()).output()?,
+    };
+    if !output.status.success() {
+        return Err(failure(args, &output));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 /// What the tmux command `args` that did not succeed comes to. Lines
 /// `source-file` cannot parse are named on stdout; any other command's stdout
 /// may be a pane's text, which no error repeats.
@@ -275,6 +289,13 @@ impl Tmux {
         cmd
     }
 
+    /// As [`Self::command`], for what may start the server: in a scope of its
+    /// own, not in the worker's service. tmux makes each pane's scope part of the
+    /// unit its server runs in, so stopping that service would end the panes.
+    fn starting_command(&self) -> Command {
+        vendetta_instance::own_scope(self.command(), "tmux")
+    }
+
     /// The server at exactly `socket`, as the worker names it to its plugins.
     pub fn exact(socket: impl Into<PathBuf>) -> Self {
         Self {
@@ -285,22 +306,7 @@ impl Tmux {
     /// Run one command queue, killed if tmux has not answered within [`CALL`].
     /// What tmux itself said no to is [`Refused`].
     pub fn call(&self, args: &[&str]) -> Result<String> {
-        self.call_within(args, Some(CALL))
-    }
-
-    /// Run one command queue, waiting `limit` at most; `None` waits for as long
-    /// as the command runs, as a popup does until the owner closes it.
-    fn call_within(&self, args: &[&str], limit: Option<Duration>) -> Result<String> {
-        let mut command = self.command();
-        command.args(args);
-        let output = match limit {
-            Some(limit) => bounded(command, limit)?,
-            None => command.stdin(Stdio::null()).output()?,
-        };
-        if !output.status.success() {
-            return Err(failure(args, &output));
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        call_within(self.command(), args, Some(CALL))
     }
 
     /// Pane `pane`'s input revision, which changes whenever someone types
@@ -806,9 +812,14 @@ impl Tmux {
     pub fn create_session(&self, name: &str, cwd: &str) -> Result<TerminalRef> {
         validate_session(name, cwd)?;
         self.prepare_socket_folder()?;
+        let command = if self.server_running()? {
+            self.command()
+        } else {
+            self.starting_command()
+        };
         // Creation rejects duplicate names atomically; never attach to or reuse
         // an existing project as a fallback. Capture identity in the same queue.
-        let receipt = self.call(&[
+        let args = [
             "new-session",
             "-d",
             "-P",
@@ -818,7 +829,8 @@ impl Tmux {
             &literal_format_arg(name),
             "-c",
             &literal_format_arg(cwd),
-        ])?;
+        ];
+        let receipt = call_within(command, &args, Some(CALL))?;
         let (server, target) = receipt
             .trim_end()
             .split_once('\t')
@@ -918,7 +930,7 @@ impl Tmux {
             "--",
         ];
         args.extend_from_slice(command);
-        self.call_within(&args, None)?;
+        call_within(self.command(), &args, None)?;
         Ok(())
     }
 
