@@ -30,6 +30,8 @@ const OPENS: Duration = Duration::from_secs(5);
 /// How long a log that does not open is waited for at all: past one more try (`AGAIN`), nobody can
 /// say when it will.
 const GIVEN_UP: Duration = Duration::from_secs(120);
+/// The longest text a message can be given with.
+pub const MAX_TEXT: usize = 64 * 1024;
 /// Why a message is over here that waits at the computer its chat moved to.
 pub const HANDED_ON: &str = "handed_on";
 /// In a row's data: what giving it needs besides its words.
@@ -365,36 +367,48 @@ fn accept_as(
     if is_never_taken(request) {
         return Err(Error::Settled(State::Cancelled));
     }
-    let (mut text, mut kept) = (text.to_owned(), kept.clone());
-    // The owner attached them, or a group that they have the agent in: it may read them.
-    let named = match kept.owners || kept.group.is_some() {
-        true => {
-            let (folder, key) = (staged::folder(), (&*key.0, &*key.1));
-            staged::name_for(&folder, key, &mut kept.files, SystemTime::now())
+    let (named, saying) = name_files(key, text, kept);
+    match accept_new(&mut log, key, request, saying, (before, back)) {
+        Ok(row) => read(&log, row)?.ok_or(Error::NoRow),
+        Err(error) => {
+            named.undo();
+            Err(error)
         }
-        false => Default::default(),
-    };
+    }
+}
+
+/// Gives the files of a message that its agent may read unasked, as the owner attached them, or a
+/// group that they have the agent in, that agent's names, in what it says too. They keep their own
+/// where its text would be too long to be given.
+fn name_files(key: &super::Key, text: &str, kept: &Kept) -> (staged::Named, (String, Kept)) {
+    let as_it_was = (text.to_owned(), kept.clone());
+    if !kept.owners && kept.group.is_none() {
+        return (Default::default(), as_it_was);
+    }
+    let mut kept = kept.clone();
+    let (folder, key) = (staged::folder(), (&*key.0, &*key.1));
+    let named = staged::name_for(&folder, key, &mut kept.files, SystemTime::now());
+    let renamed = named.text(text);
+    if renamed.len() > MAX_TEXT {
+        named.undo();
+        return (Default::default(), as_it_was);
+    }
     for recording in &mut kept.recordings {
         if let Some(before) = text.get(..recording.at) {
             recording.at = named.text(before).len();
         }
     }
-    text = named.text(&text);
-    let taken = accept_new(&mut log, key, request, (text, kept), (before, back));
-    if taken.is_err() {
-        named.undo();
-    }
-    taken
+    (named, (renamed, kept))
 }
 
-/// [`accept_as`], once it is known to be a new one; `before` is its row where it was handed on.
+/// Saves a message known to be a new one: its row. `before` is that where it was handed on.
 fn accept_new(
     log: &mut Log,
     key: &super::Key,
     request: &str,
     (text, mut kept): (String, Kept),
     (before, back): (Option<Row>, bool),
-) -> Result<Message, Error> {
+) -> Result<Row, Error> {
     let at_ms = chrono::Utc::now().timestamp_millis();
     let chat = chat_in(log, key, at_ms)?;
     let origin = Some(&kept.origin).filter(|origin| super::part::another(origin));
@@ -434,7 +448,7 @@ fn accept_new(
         None => log.accept(&chat, &message)?,
     };
     attached::follow(State::Waiting, &kept.files);
-    read(log, row)?.ok_or(Error::NoRow)
+    Ok(row)
 }
 
 /// Has the turn `request` of a group never be taken, over a restart too. False when it came before.

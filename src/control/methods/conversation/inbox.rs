@@ -616,8 +616,8 @@ fn written(
         return Ok(Err(InputBlockReason::NativeInspection));
     }
     let takes = match hears {
-        true => text.len() <= 64 * 1024 && hearing::fit(&text, &args.recordings),
-        false => vendetta_protocol::text_ok(&text, 64 * 1024),
+        true => text.len() <= inbox::MAX_TEXT && hearing::fit(&text, &args.recordings),
+        false => vendetta_protocol::text_ok(&text, inbox::MAX_TEXT),
     };
     if !takes {
         return Ok(Err(InputBlockReason::Unavailable));
@@ -2719,6 +2719,41 @@ pub(super) mod tests {
         assert!(message.text.contains(photo), "{}", message.text);
         assert_eq!(std::fs::read(photo).unwrap(), image.bytes());
         assert_eq!(std::fs::read(staged.path.unwrap()).unwrap(), b"notes");
+    }
+
+    #[test]
+    fn a_file_keeps_its_name_where_its_agents_would_make_the_text_too_long() {
+        use vendetta_agents::agents::staged;
+        let desk = Desk::new("long-with-file");
+        let _entered = desk.instance.enter();
+        save(&mut desk.begin(), BRIDGED, true).unwrap();
+        let mut kept = inbox::find(CHAT).unwrap().unwrap().kept;
+        kept.starts_by = None;
+        kept.owners = true;
+        let key = (BRIDGED.to_owned(), CHAT.to_owned());
+        let prefix = vendetta_protocol_rt::agent_files_prefix(BRIDGED, CHAT);
+        for (request, spare, renamed) in [
+            ("fits", prefix.len(), true),
+            ("one-over", prefix.len() - 1, false),
+        ] {
+            let args = vendetta_protocol::rpc::people::StageAgentFile {
+                size: 5,
+                extension: "txt".into(),
+                data: "bm90ZXM=".into(),
+                ..Default::default()
+            };
+            let now = std::time::SystemTime::now();
+            let staged = staged::stage(&staged::folder(), &args, "7:11", now).unwrap();
+            let path = staged.path.unwrap().to_str().unwrap().to_owned();
+            let words = "x".repeat(inbox::MAX_TEXT - spare - path.len() - 1);
+            let text = format!("{words} {path}");
+            kept.files = vec![path.clone()];
+            let taken = inbox::accept(&key, request, &text, &kept).unwrap();
+            assert!(vendetta_protocol::text_ok(&taken.text, inbox::MAX_TEXT));
+            assert_eq!(taken.kept.files[0] != path, renamed, "{request}");
+            assert!(taken.text.ends_with(&taken.kept.files[0]));
+            assert_eq!(std::fs::read(&taken.kept.files[0]).unwrap(), b"notes");
+        }
     }
 
     #[test]

@@ -18,7 +18,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant, SystemTime},
 };
-use vendetta_message_log::NewFile;
+use vendetta_message_log::{NewFile, State};
 use vendetta_protocol::rpc::{
     group_chats::MAX_FILES as MAX_ATTACHED,
     people::{MAX_STAGED_PIECE, StageAgentFile, StagedAgentFile},
@@ -303,6 +303,8 @@ pub fn name_for(folder: &Path, key: (&str, &str), files: &mut [String], now: Sys
             continue;
         }
         let path = is.to_string_lossy().into_owned();
+        // From now, or the room made for the next one would take an old one.
+        attached::follow(State::Given, std::slice::from_ref(&path));
         named.push((std::mem::replace(file, path.clone()), path));
     }
     Named(named)
@@ -520,13 +522,20 @@ mod tests {
         fs::DirBuilder::new().mode(0o700).create(&app).unwrap();
         let photo = app.join("image-1.png");
         fs::write(&photo, b"b").unwrap();
+        // Both were there for days.
+        let another = app.join("image-3.png");
+        fs::write(&another, b"d").unwrap();
+        for old in [&photo, &another] {
+            let file = File::open(old).unwrap();
+            file.set_modified(now - LIFETIME * 2).unwrap();
+        }
         // A link, and a file of nobody's, are left alone.
         let link = app.join("image-2.png");
         std::os::unix::fs::symlink(&photo, &link).unwrap();
         let outside = directory.path().join("notes.txt");
         fs::write(&outside, b"c").unwrap();
 
-        let paths = [&staged, &photo, &link, &outside];
+        let paths = [&staged, &photo, &another, &link, &outside];
         let before = paths.map(|path| path.to_str().unwrap().to_owned());
         let quoted = |path: &String| vendetta_protocol::prompt_lines::quoted_json(path);
         let says = |files: &[String]| files.iter().map(quoted).collect::<Vec<_>>().join(", ");
@@ -535,9 +544,9 @@ mod tests {
         let named = name_for(&folder, key, &mut files, now);
         assert_eq!(named.text(&says(&before)), says(&files));
         assert_eq!(named.text(&before[1]), files[1]);
-        assert_eq!(files[2..], before[2..]);
+        assert_eq!(files[3..], before[3..]);
         let prefix = vendetta_protocol_rt::agent_files_prefix("claude", "one");
-        for (file, holds) in files.iter().zip([b"a", b"b"]) {
+        for (file, holds) in files.iter().zip([b"a", b"b", b"d"]) {
             let path = Path::new(file);
             assert_eq!(path.parent(), Some(&*folder));
             assert!(
@@ -549,13 +558,13 @@ mod tests {
             );
             assert_eq!(fs::read(path).unwrap(), holds);
         }
-        assert!(!staged.exists() && !photo.exists());
+        assert!(!staged.exists() && !photo.exists() && !another.exists());
         // Named again they stay.
         let names = files.clone();
         name_for(&folder, key, &mut files, now).undo();
         assert_eq!(files, names);
         named.undo();
-        assert!(staged.exists() && photo.exists());
+        assert!(staged.exists() && photo.exists() && another.exists());
         // No other conversation's begin so, one whose id begins alike neither.
         let other = vendetta_protocol_rt::agent_files_prefix("claude", "one-more");
         assert!(!other.starts_with(&prefix) && !prefix.starts_with(&other));

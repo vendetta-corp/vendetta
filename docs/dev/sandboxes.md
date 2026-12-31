@@ -26,7 +26,7 @@
 
 ## Attached sandboxes
 
-A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sandboxes, through its provisioner. Here an attached sandbox serves no sockets, copies nothing in, skips ownership labels, and never reaps . Proxies, sharing, project files, and `update-all` leave it out; the CLI refuses what only its host does.
+A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sandboxes, through its provisioner. Here an attached sandbox serves no sockets, copies nothing in, skips ownership labels, and never reaps. Proxies, sharing, project files, and `update-all` leave it out; the CLI refuses what only its host does.
 
 ## Updates
 

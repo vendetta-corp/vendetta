@@ -4,7 +4,7 @@ On Linux ([Apps](apps.md) holds the area's rules).
 
 - `ios/scripts/kit-test.sh`: VendettaKit's `swift test` on the kit's Linux library, with the swift.org toolchain (`~/.local/share/swift-toolchains`, `IOS_SWIFT`, or `swift` on `PATH`). On a Mac run `ios/scripts/kit.sh apple` first.
 - App changes (`ios/App`, `ios/Share`, `ios/Widgets`, the kit, the project) also run `ios/scripts/linux-check.sh`, with `--isim` for VendettaTests: its header.
-- `tests/run.py --tier deploy --changed` runs only the VendettaTests that ran what changed ; a change to VendettaKit, the kit, the project, or test helpers outside a test function runs them all.
+- `tests/run.py --tier deploy --changed` runs only the VendettaTests that ran what changed; a change to VendettaKit, the kit, the project, or test helpers outside a test function runs them all.
 
 ## Setup on this host
 
