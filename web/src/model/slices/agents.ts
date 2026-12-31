@@ -66,8 +66,8 @@ export class AgentsSlice {
 
   // MARK: Agents
 
-  /** What the message box can @mention: every chat, and the open tasks. History supplies the harness a chat lacks. */
-  mentionable(this: AppStore): Mentionable {
+  /** What the message box can @mention: every agent's chat, but those of a group's `members`, who go by their names there, and the open tasks. History supplies the harness a chat lacks. */
+  mentionable(this: AppStore, members?: readonly { topic: string | null }[]): Mentionable {
     // The list as the projects' pages show it, a move still on its way included.
     const { list, topics, groups } = this.view;
     const entries = new Map<string, HistoryEntry>();
@@ -77,6 +77,7 @@ export class AgentsSlice {
       const master = topic.id === list.master;
       // One Master, as the list has it.
       if (topic.master && !master) continue;
+      if (topic.groupChat || members?.some((member) => member.topic === topic.id)) continue;
       const group = topic.group ? groups[topic.group] : undefined;
       const provider = topic.provider ?? entries.get(topic.id)?.provider;
       chats.push({
@@ -661,10 +662,33 @@ export class AgentsSlice {
     this.interrupting = interrupting;
     if (outcome.kind !== "done") this.sayAgent("interrupt", outcome);
     else {
-      const last = this.state.messages[topic]?.at(-1);
+      // A group's members say themselves that theirs stopped.
+      const last = this.state.topics[topic]?.groupChat ? undefined : this.state.messages[topic]?.at(-1);
       if (last) this.interrupted = new Map(this.interrupted).set(topic, last.id);
     }
     this.changed();
+    return outcome;
+  }
+
+  // MARK: Groups
+
+  /** Makes a group of `agents`, each by its chat, and opens it. Its id is made here, so asking again never makes a second one. */
+  async createGroup(this: AppStore, group: string, title: string, agents: { topic: string; name: string }[]): Promise<RequestOutcome> {
+    const from = location.hash;
+    const outcome = await this.call("agents", "group_create", { group, title, agents }, 60);
+    const topic = outcome.kind === "done" ? str(obj(outcome.value).topic) : undefined;
+    if (topic && location.hash === from) {
+      if (!this.state.topics[topic]) this.opening = new Set(this.opening).add(topic);
+      this.show({ kind: "topic", topic });
+      this.changed();
+    }
+    return outcome;
+  }
+
+  /** Changes a group's agents, or what one of them is asked; what it became comes with the chat's own event. */
+  async changeGroup(this: AppStore, action: "group_add" | "group_remove" | "group_rename_member" | "group_ask_again" | "group_cancel_ask" | "interrupt", args: { topic: string; [key: string]: unknown }): Promise<RequestOutcome> {
+    const outcome = await this.call("agents", action, args, 30);
+    if (outcome.kind !== "done") this.sayAgent(action, outcome);
     return outcome;
   }
 

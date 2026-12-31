@@ -18,6 +18,8 @@ const OWNER_NAMES: [&str; 2] = ["owner", "the owner"];
 
 /// The title of the sheet that shows and changes who is in a group, and of its menu row.
 pub const AGENTS: &str = "Agents";
+/// Under a message too long for the group.
+pub const CUT: &str = "The rest is in its writer's own chat.";
 /// What asks before a group is deleted.
 pub const DELETING: &str = "Its messages go for good. The agents and their own chats stay.";
 

@@ -1,8 +1,9 @@
 // The message box: text with drafts, attachments, queue mode, and voice notes.
-import { ArrowUp, Camera, ImagePlus, ListPlus, Maximize2, Minimize2, Paperclip, Plus, Square, UsersRound, X } from "lucide-react";
+import { ArrowUp, Camera, Clock, ImagePlus, Info, ListPlus, Maximize2, Minimize2, Paperclip, Plus, Square, UsersRound, X } from "lucide-react";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pasteReaches, readPaste } from "../kit/clipboard";
 import { type SlashCommand, matchCommands, slashQuery } from "../kit/commands";
+import { GROUP_WORDS, type GroupView, asksNobody } from "../kit/group";
 import { displayName, key as chatKey, quote } from "../kit/chatState";
 import { type Mention, insertMention, mentionRefs, noteWarning, peopleNamed, photoName, photoNumbers, photoRefs, photoRemoved, typingMention } from "../kit/mentions";
 import type { Message } from "../kit/models";
@@ -67,6 +68,7 @@ export function Composer({
   setReplyTo,
   progressReply,
   running,
+  group,
   pending,
   clearPending,
   line,
@@ -79,6 +81,8 @@ export function Composer({
   progressReply?: ProgressReply;
   /** The agent's turn runs: Send still sends now; Queue keeps a message for after the turn, and Stop ends it. */
   running: boolean;
+  /** The chat is a group: @ names its agents, and only text and files go in it. */
+  group?: GroupView;
   pending: Outgoing[];
   clearPending: () => void;
   /** Its model and context open the agent's details over what was pressed. */
@@ -122,7 +126,7 @@ export function Composer({
   if (dismissed !== null && !text.startsWith(dismissed)) setDismissed(null);
   const closed = dismissed !== null && !text.includes("@", dismissed.length);
   // A name ends what an @ types: one picked, a photo's, or a person's.
-  const finished = () => [...mentioned.map((m) => m.name), ...photoNumbers(attachments).map(photoName), ...people.map((p) => p.display_name)];
+  const finished = () => [...mentioned.map((m) => m.name), ...photoNumbers(attachments).map(photoName), ...(group?.members ?? []).map((m) => m.name), ...people.map((p) => p.display_name)];
   const term = before?.includes("@") && !recording && !closed ? typingMention(before, finished()) : undefined;
   const pickMention = (mention: Mention) => {
     if (before === null) return;
@@ -132,14 +136,14 @@ export function Composer({
     while (same < before.length && same < head.length && before[same] === head[same]) same++;
     field.current?.replaceBefore(before.length - same, head.slice(same));
     // A photo shows as a chip; its reference comes from the text when it goes.
-    // A person makes the message a note, from the text alone.
+    // A person makes the message a note, and a group's agent is asked, from the text alone.
     if (mention.kind === "photo") field.current?.redraw();
-    else if (mention.kind !== "person") setMentioned((m) => [...m, mention]);
+    else if (mention.kind !== "person" && mention.kind !== "member") setMentioned((m) => [...m, mention]);
   };
-  const mentions = useMentions(topic, term, attachments, people, pickMention);
+  const mentions = useMentions(topic, term, attachments, people, group?.members, pickMention);
 
   // The agent's slash commands while a command name is typed; not in replies, which refuse them.
-  const typingCommand = !!topic && !replyTo && !progressReply && !recording && slashQuery(text) !== undefined;
+  const typingCommand = !!topic && !group && !replyTo && !progressReply && !recording && slashQuery(text) !== undefined;
   const chatCommands = useApp((s) => (topic ? s.commands.get(topic) : undefined));
   const commandsAsked = !!chatCommands;
   useEffect(() => {
@@ -323,13 +327,15 @@ export function Composer({
   const canSend = !!text.trim() || attachments.length > 0;
   // One message for after this turn, never a mode: only while the turn runs, and only text. To an agent still starting, Send waits here by itself.
   const starting = useApp((s) => !!topic && !!s.state.topics[topic]?.start);
-  const queues = running && !starting && !!topic && !attachments.length && !!text.trim() && !noting;
+  const queues = running && !group && !starting && !!topic && !attachments.length && !!text.trim() && !noting;
   const interrupting = useApp((s) => !!topic && s.interrupting.has(topic));
   /** The draft is on its way to the queue: it goes once. */
   const queueing = useApp((s) => !!topic && s.queueing.has(topic));
   const stops = running && !!topic && !recording && !canSend;
   // The mic, while nothing is typed; it keeps its place through a recording.
-  const speaks = recording || (voiceOn && !canSend);
+  const speaks = recording || (voiceOn && !canSend && !group);
+  /** What a group's owner should know before it goes: that it waits here, or that nobody will answer. */
+  const groupSays = group?.note ?? (group && canSend && topic && asksNobody(store.state, topic, text, replyTo?.id) ? GROUP_WORDS.asksNobody : undefined);
 
   const send = () => {
     if (topic && store.queueing.has(topic)) return;
@@ -404,6 +410,12 @@ export function Composer({
             {noteWarning()}
             {noteHeld && <> {noteHeld}</>}
           </span>
+        </p>
+      )}
+      {groupSays && (
+        <p className="composer__note" role="status">
+          {group?.note ? <Clock size={14} aria-hidden /> : <Info size={14} aria-hidden />}
+          <span>{groupSays}</span>
         </p>
       )}
       <div className="composer__write">
@@ -482,7 +494,7 @@ export function Composer({
                 if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !text.trim() && !attachments.length) return;
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
-                  if ((event.ctrlKey || event.metaKey) && topic && !noting) enqueue();
+                  if ((event.ctrlKey || event.metaKey) && topic && !noting && !group) enqueue();
                   else send();
                 }
                 if (event.key === "Escape" && expanded) {
@@ -515,7 +527,7 @@ export function Composer({
       </div>
       <div className={cx("composer__row", running && "is-running")}>
         {!recording && <Button variant="ghost" size="sm" label="Attach" icon={<Plus size={17} />} onClick={attachMenu.fromButton} className="composer__attach" />}
-        {topic && !recording && !noting && <ComposerFacts topic={topic} running={running} line={line} onDetails={onDetails} />}
+        {topic && !group && !recording && !noting && <ComposerFacts topic={topic} running={running} line={line} onDetails={onDetails} />}
         <span className="composer__gap" />
         {/* While Alt is held over an empty box: the key that reaches it from outside, or Esc that leaves it once inside. */}
         {!recording && !text && !expanded && hintsShown && (
@@ -531,7 +543,7 @@ export function Composer({
           </span>
         )}
         {/* Nothing typed: talk instead, live or as a voice note. */}
-        {!recording && !starting && !canSend && <VoiceModeButton topic={topic} />}
+        {!recording && !starting && !canSend && !group && <VoiceModeButton topic={topic} />}
         {speaks && <VoiceButton recorder={recorder} onNote={sendNote} cancelling={cancelling} setCancelling={setCancelling} />}
         {/* While the turn runs with text typed: Queue beside Send. */}
         {queues && !recording && (
@@ -548,7 +560,7 @@ export function Composer({
         )}
         {/* At the end what ends the message or the turn: Send, or Stop while the turn runs with nothing typed (in the chat's menu too). */}
         {recording ? null : stops ? (
-          <button type="button" className="stop-button" onClick={() => void store.interruptAgent(topic!)} disabled={interrupting} aria-label="Stop" title="Stop: end the agent's turn">
+          <button type="button" className="stop-button" onClick={() => void store.interruptAgent(topic!)} disabled={interrupting} aria-label="Stop" title={group ? "Stop all: end what the agents do for the group" : "Stop: end the agent's turn"}>
             <Square size={13} fill="currentColor" />
           </button>
         ) : canSend ? (
@@ -558,7 +570,7 @@ export function Composer({
             onClick={send}
             disabled={queueing || (noting && (!!noteHeld || writingNote))}
             aria-label={noting ? "Send note" : "Send"}
-            title={noting ? (noteHeld ?? "Send to the people of this chat (Enter)") : topic && !attachments.length ? `Send (Enter). Queue for after the turn with ${mod}+Enter` : "Send (Enter)"}
+            title={noting ? (noteHeld ?? "Send to the people of this chat (Enter)") : topic && !group && !attachments.length ? `Send (Enter). Queue for after the turn with ${mod}+Enter` : "Send (Enter)"}
           >
             <ArrowUp size={18} />
           </button>

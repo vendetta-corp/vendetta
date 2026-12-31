@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { type ChatAction, type ChatMenuItem, chatLeaving, chatMenu } from "../kit/chatMenu";
 import { useChatMenuItems, withPluginItems } from "./plugin/slots";
 import * as chat from "../kit/chatState";
+import { GROUP_WORDS } from "../kit/group";
 import { canHeadlessOn, deletionWords, resumeNote } from "../kit/launch";
 import { useOwnName } from "./newAgentForm";
 import { fileKey } from "../kit/projectFiles";
@@ -149,19 +150,24 @@ export function stopItem(topic: string, control: StopControl, stop: MenuItem, fo
 /** Asks once, where Delete was chosen, then deletes: no chat opens, nothing is sent into one. */
 export const deleteConfirmation = (targets: DeleteTarget[]): Confirmation => {
   const words = deletionWords(targets.map((t) => t.title));
-  return { title: words.question, message: words.message, confirm: "Delete", danger: true, onConfirm: () => void store.deleteAgents(targets) };
+  // A group alone takes no conversation of an agent with it.
+  const group = targets.length === 1 && targets[0].topic && store.state.topics[targets[0].topic]?.groupChat;
+  return { title: words.question, message: group ? GROUP_WORDS.deleting : words.message, confirm: "Delete", danger: true, onConfirm: () => void store.deleteAgents(targets) };
 };
 
 /** A chat as a deletion's target. */
 export const chatTarget = (topic: string): DeleteTarget => ({ topic, title: chat.displayName(store.state, topic) });
 
-export const renameConfirmation = (topic: string): Confirmation => ({
-  title: "Rename agent",
-  message: "Every app shows this name. Leave it empty for the agent's own title.",
-  confirm: "Save",
-  field: { label: "Name", value: chat.displayName(store.state, topic) },
-  onConfirm: (name) => store.renameAgent(topic, name),
-});
+export const renameConfirmation = (topic: string): Confirmation => {
+  const group = !!store.state.topics[topic]?.groupChat;
+  return {
+    title: group ? "Rename group" : "Rename agent",
+    message: group ? "Every app shows this name." : "Every app shows this name. Leave it empty for the agent's own title.",
+    confirm: "Save",
+    field: { label: "Name", value: chat.displayName(store.state, topic), needed: group },
+    onConfirm: (name) => store.renameAgent(topic, name),
+  };
+};
 
 /** Ends a manager's team; its members keep running on their own. */
 export const stopManagingConfirmation = (topic: Topic): Confirmation => {

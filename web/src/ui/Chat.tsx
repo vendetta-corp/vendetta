@@ -30,6 +30,7 @@ import { VoicePanel, VoicePill } from "./Voice";
 import { SharedInputLine } from "./Sharing";
 import { chatTarget, deleteConfirmation } from "./chatActions";
 import { Button, type Confirmation, ConfirmDialog, Empty, Spinner, UnreadBadge, cx, useShown } from "./common";
+import { AskLines, GroupSheet, GroupStrip, useGroup } from "./Group";
 import { SnoozeDialog } from "./lifecycle";
 import { OPENING_TEXT, filling } from "./opening";
 import { usePullUpToRefresh } from "./touch";
@@ -206,6 +207,9 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   /** How the window counts rows, for a jump to an older reply. */
   const counting = useRef({ showThinking, showToolCalls, showLiveDiffs, mode: chatMode });
   counting.current = { showThinking, showToolCalls, showLiveDiffs, mode: chatMode };
+  const group = useGroup(topic);
+  /** How it stands with the agents a row's message asks. */
+  const asksUnder = (row: chat.ChatRows["rows"][number]) => rowMessages(row).flatMap((m) => group!.asks.filter((ask) => ask.row === m.inGroup?.n));
   const lines = useMemo(() => linesUnder(drawn.lines), [drawn]);
   const pictures = useRef<ViewerItem[]>(undefined);
   const gallery = useMemo(() => (pictures.current = kept(pictures.current, chatMedia(logged ? chat.drawnMedia(store.state, topic) : (all ?? []), topic))), [list, topic]);
@@ -304,6 +308,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     if (refocus && from instanceof HTMLElement) from.focus({ preventScroll: true });
   }, []);
 
+  const closeSheet = useCallback(() => closeDetails(true), [closeDetails]);
+
   const { menu, block, toggle, menuItems, barBadge, updateLabel } = useChatBarMenu({
     topic,
     info,
@@ -399,6 +405,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         info={info}
         name={name}
         provider={provider}
+        names={group && (group.names || "No agents")}
         away={!!away}
         busy={busy}
         starting={starting}
@@ -485,7 +492,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
           {nothing && away && <Empty title={`${away.name} can't be reached`}>Its messages show once it can be reached again.</Empty>}
           {nothing && !info?.start && !away && (
             <Empty title="No messages yet">
-              {!topic ? "Vendetta commands go here." : info?.ended ? null : "Send a prompt to start."}
+              {!topic ? "Vendetta commands go here." : group ? (group.closed ? null : "Name an agent with @ to ask it.") : info?.ended ? null : "Send a prompt to start."}
             </Empty>
           )}
           <LogLines lines={lines.get(null)} />
@@ -530,6 +537,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
                   {rowMessages(row).some((m) => m.unlogged) && <p className="row-mark">Not in the message log</p>}
                   {rowMessages(row).some((m) => marked.has(m.id)) && <InterruptedMark />}
                 </div>
+                {topic && group && <AskLines topic={topic} asks={asksUnder(row)} />}
                 <LogLines lines={lines.get(row.id)} />
                 </Fragment>
               );
@@ -556,7 +564,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         {refreshPull.indicator}
         {voiceElsewhere && <VoicePill />}
         {speakingHere && !voiceHere && !command && !beside && <ListenBar />}
-        <MessageBox topic={topic} info={info} away={unheard} terminal={standing === "approval" && !shared ? terminalApproval(messages, (m) => showsButtons(m, shared)) : undefined}>
+        <MessageBox topic={topic} info={info} away={unheard} terminal={standing === "approval" && !shared && !group ? terminalApproval(messages, (m) => showsButtons(m, shared)) : undefined}>
+          {group && info && !voiceHere && <GroupStrip view={group} state={info.state} onOpen={openDetails} />}
           {topic && info?.deletion && !info.deletion.instead && !voiceHere && <DeletionLine topic={topic} note={info.deletion} />}
           {topic && movingHere?.state === "waiting" && !voiceHere && <MovingLine topic={topic} move={movingHere} />}
           {voiceHere ? (
@@ -565,9 +574,9 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
             <MovingLine topic={topic} move={movingHere} />
           ) : topic && info?.deletion?.instead ? (
             <DeletionLine topic={topic} note={info.deletion} />
-          ) : topic && info?.ended && info.state === "exited" ? (
+          ) : topic && (group?.closed || (info?.ended && info.state === "exited")) ? (
             <div className="shared-line ended-line" role="status">
-              <span>{info.ended}</span>
+              <span>{group ? group.note : info?.ended}</span>
               <Button size="sm" variant="danger" icon={<Trash2 size={14} />} onClick={() => setConfirm(deleteConfirmation([chatTarget(topic)]))}>
                 Delete
               </Button>
@@ -585,7 +594,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
               replyTo={replyTo}
               setReplyTo={setReplyTo}
               progressReply={progressReply}
-              running={running}
+              running={group ? group.stops : running}
+              group={group}
               pending={pending}
               clearPending={clearPending}
               line={line}
@@ -598,7 +608,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
       {reading && <Reader message={reading} onClose={() => setReading(undefined)} />}
       {photos && <ChatPhotos items={gallery} onClose={() => setPhotos(false)} />}
       {picture && topic && <ChatPictureDialog topic={topic} onClose={closePicture} />}
-      {info && topic && details?.topic === topic && <AgentInfoWindow topic={topic} info={info} name={name} provider={provider} away={!!away} under={block} over={details.over ? line : undefined} onClose={closeDetails} onUsage={openUsage} onChanges={inspectorRoom ? openChanges : undefined} onConfirm={setConfirm} />}
+      {topic && group && details?.topic === topic && <GroupSheet topic={topic} view={group} onClose={closeSheet} />}
+      {info && topic && !group && details?.topic === topic && <AgentInfoWindow topic={topic} info={info} name={name} provider={provider} away={!!away} under={block} over={details.over ? line : undefined} onClose={closeDetails} onUsage={openUsage} onChanges={inspectorRoom ? openChanges : undefined} onConfirm={setConfirm} />}
       {usage && topic && <UsageDialog topic={topic} onClose={closeUsage} />}
       {teamChoices && topic && <TeamChoicesDialog topic={topic} onClose={closeTeamChoices} />}
       {snoozing && topic && <SnoozeDialog topic={topic} onClose={() => setSnoozing(false)} />}

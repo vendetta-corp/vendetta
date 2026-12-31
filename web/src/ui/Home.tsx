@@ -4,20 +4,16 @@ import { type ReactNode, useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
 import { when } from "../kit/overview";
 import { fileNeed, fileNeedSpoken, homeTree } from "../kit/projects";
-import { questionCard } from "../kit/question";
 import { type Schedule, scheduleName } from "../kit/schedules";
 import { type PersonalTask, agenda, taskSections } from "../kit/tasks";
 import { formatTime, validZone } from "../kit/time";
-import { ago } from "../kit/words";
-import { type PriorityCard, awayHosts, openCards } from "../model/priority";
-import { routePath, store, useApp } from "../model/store";
-import { useAnswerGuard } from "./answerGuard";
-import { AskCard } from "./AskCard";
-import { useStrip } from "./chat/strip";
-import { Button, type Confirmation, ConfirmDialog, SectionLabel, cx, useShown } from "./common";
+import { awayHosts, openCards } from "../model/priority";
+import { routePath, useApp } from "../model/store";
+import { Asking, Waiting } from "./AskCard";
+import { type Confirmation, ConfirmDialog, SectionLabel, cx } from "./common";
 import { useMinute } from "./minute";
 import { useMasterUsage } from "./plugin/UsagePart";
-import { standing, useCardWords } from "./rowWords";
+import { standing } from "./rowWords";
 import { WaitingCards, useWaitingCards } from "./SecretCard";
 import { sectionOf, useSections } from "./sections";
 import { TopicRow } from "./TopicRow";
@@ -26,8 +22,6 @@ import { Limits, limitsTitle } from "./Usage";
 /** How many unread replies show before the rest are left to the list, and how many runs and tasks. */
 const UNREAD = 6;
 const ROWS = 5;
-
-const hrefOfTopic = (topic: string) => `#/topic/${encodeURIComponent(topic)}`;
 
 /** A section, its name with its count over what it holds. */
 function Part({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
@@ -90,74 +84,6 @@ function Notices() {
         </li>
       )}
     </ul>
-  );
-}
-
-const OpenChat = ({ topic }: { topic: string }) => (
-  <div className="card__actions">
-    <Button size="sm" onClick={() => store.show({ kind: "topic", topic })}>
-      Open
-    </Button>
-  </div>
-);
-
-/** A question with its options, or a call with every button its dialog has where all of it shows. */
-function Asking({ card }: { card: PriorityCard }) {
-  useMinute();
-  const [held, answers] = useAnswerGuard(card.message);
-  const approval = card.kind === "approval";
-  const message = () => chat.find(store.state, card.topic, card.message);
-  // Not all of its call shows: Open stands where allowing it would.
-  const opens = approval && !card.allow;
-  const buttons = opens ? (card.deny ? [card.deny] : []) : approval ? (message()?.buttons.flat() ?? []) : card.options;
-  const asked = approval ? undefined : message();
-  // What the agent recommends is filled, as Allow is.
-  const first = approval ? card.allow?.data : asked && questionCard(asked)?.options.find((option) => option.recommended)?.button.data;
-  return (
-    <AskCard topic={card.topic} state={approval ? "approval" : "question"} href={hrefOfTopic(card.topic)} says={card.text} call={card.call} end={<span className="num">{ago(card.ts)}</span>}>
-      {buttons.length === 0 ? (
-        <OpenChat topic={card.topic} />
-      ) : (
-        <div ref={answers} className="card__actions">
-          {opens && (
-            <Button size="sm" onClick={() => store.show({ kind: "topic", topic: card.topic })}>
-              Open
-            </Button>
-          )}
-          {buttons.map((button) => (
-            <Button
-              key={button.data}
-              size="sm"
-              variant={button.data === first ? "primary" : "secondary"}
-              held={held}
-              onClick={() => {
-                const m = message();
-                if (m) store.press(button, m);
-              }}
-            >
-              {button.text}
-            </Button>
-          ))}
-        </div>
-      )}
-    </AskCard>
-  );
-}
-
-/** One that waits with nothing to press here: out of usage, out of reach, or a dialog only its chat or terminal answers. */
-function Waiting({ topic }: { topic: string }) {
-  const info = useApp((s) => s.state.topics[topic]);
-  const since = useApp((s) => chat.activity(s.state, s.state.topics[topic]));
-  const { state } = useShown(info);
-  const words = useCardWords(info, state);
-  // Out of reach, it says why, as its chat does.
-  const strip = useStrip(topic);
-  useMinute();
-  if (!info) return null;
-  return (
-    <AskCard topic={topic} state={state} href={hrefOfTopic(topic)} says={(state === "unknown" ? strip?.text : words.ask) ?? undefined} end={since ? <span className="num">{ago(since)}</span> : undefined}>
-      {state !== "limited" && <OpenChat topic={topic} />}
-    </AskCard>
   );
 }
 

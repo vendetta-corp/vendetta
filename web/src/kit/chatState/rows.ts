@@ -2,6 +2,7 @@
 import * as kit from "../rust";
 import { type AgentState, type ChatRow, type Message, type Resolution, type Topic, needsAttention } from "../models";
 import { kept } from "../kept";
+import type { Writer } from "../group";
 import type * as Wire from "../wire";
 import type { LogLine } from "../log";
 import { type ChatState, ROOT_KEY, engineReading } from "./engine";
@@ -221,6 +222,8 @@ export interface MessageLook {
   /** The one-line preview of the message it replies to, while the chat holds it, and who wrote that. */
   quote: string | null;
   quoteFrom: string | null;
+  /** In a group, who wrote it, at the first message of a run of theirs. */
+  writer?: Writer | null;
   /** An answered question's one line (`question::Receipt`). */
   receipt?: AnswerReceipt;
   /** A live question's options numbered with the digit key that picks each; none when it shows no buttons. */

@@ -1,13 +1,14 @@
-// The menu @ opens above the message box: a shared chat's people and the message's photos, then chats and tasks
+// The menu @ opens above the message box: a group's agents, a shared chat's people and the message's photos, then chats and tasks
 // under a bar of projects. The kit orders and narrows it (kit/mentions.ts).
 import { ChevronRight, ListChecks, User } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import type { MemberRow } from "../../kit/group";
 import { rowRight } from "../../kit/lists";
-import { ALL_PROJECTS, type Mention, type MentionChat, type MentionMenu, agentMention, mentionMenu, personMention, photoMention, photoNumbers, taskMention } from "../../kit/mentions";
+import { ALL_PROJECTS, type Mention, type MentionChat, type MentionMenu, agentMention, mentionMenu, personMention, memberMention, photoMention, photoNumbers, taskMention } from "../../kit/mentions";
 import { mentionMarks } from "../../kit/rust";
 import type { NotePerson } from "../../kit/wire";
 import { type Outgoing, store, useApp } from "../../model/store";
-import { ProviderIcon, Spinner, TopicGlyph, cx } from "../common";
+import { ChatPicture, ProviderIcon, Spinner, TopicGlyph, cx } from "../common";
 import { useMinute } from "../minute";
 import { HintChip, useHintsAllowed } from "../shortcuts";
 import { usePhotoUrls } from "./attachments";
@@ -34,7 +35,7 @@ export interface Mentions extends Pick<MentionMenu, "projects" | "chosen"> {
 const START: { chosen?: string; older: boolean } = { older: false };
 
 /** What `term` after the @ lists, kept current while it shows; none without one, or past a sentence that names nothing. */
-export function useMentions(topic: string | undefined, term: string | undefined, attachments: Outgoing[], people: NotePerson[], pick: (mention: Mention) => void): Mentions | undefined {
+export function useMentions(topic: string | undefined, term: string | undefined, attachments: Outgoing[], people: NotePerson[], members: MemberRow[] | undefined, pick: (mention: Mention) => void): Mentions | undefined {
   const open = term !== undefined;
   const view = useApp((s) => (open ? s.view : undefined));
   const history = useApp((s) => (open ? s.history : undefined));
@@ -45,10 +46,10 @@ export function useMentions(topic: string | undefined, term: string | undefined,
   useEffect(() => {
     if (!open) setAt(START);
   }, [open]);
-  const all = useMemo(() => (open ? store.mentionable() : undefined), [open, view, history, tasks, workers, harnesses]);
+  const all = useMemo(() => (open ? store.mentionable(members) : undefined), [open, members, view, history, tasks, workers, harnesses]);
   const shown = useMemo(() => {
     if (!all || term === undefined) return undefined;
-    const first = [...people.map(personMention), ...photoNumbers(attachments).map(photoMention)];
+    const first = [...(members ?? []).map(memberMention), ...people.map(personMention), ...photoNumbers(attachments).map(photoMention)];
     const menu = mentionMenu({ ...all, first: first.map((m) => m.name), open: topic, ...at, term, nowMs: Date.now() });
     const rows = menu.rows.map((row): Row => {
       if ("count" in row) return { key: row.kind, opens: row.kind, count: row.count };
@@ -58,10 +59,10 @@ export function useMentions(topic: string | undefined, term: string | undefined,
       }
       const task = row.kind === "task" ? all.tasks[row.index] : undefined;
       const mention = task ? taskMention(task) : first[row.index];
-      return { key: `${mention.kind}:${mention.id}`, mention, detail: task ? task.project : mention.kind === "person" ? "Person" : undefined };
+      return { key: `${mention.kind}:${mention.id}`, mention, detail: task ? task.project : mention.kind === "person" ? "Person" : mention.kind === "member" ? "In this group" : undefined };
     });
     return { ...menu, rows };
-  }, [all, term, topic, people, attachments, at]);
+  }, [all, term, topic, people, members, attachments, at]);
   const rows = shown?.rows ?? [];
   const [active, highlight] = useHighlight(rows, `${shown?.chosen}\n${term}`);
   if (!shown || shown.over || term === undefined) return undefined;
@@ -149,6 +150,11 @@ const ChatRow = memo(function ChatRow({ topic, title, projectTitle, computer, ma
   );
 });
 
+function MemberIcon({ topic }: { topic: string }) {
+  const own = useApp((s) => s.view.topics[topic]);
+  return <span className="mention__icon">{own?.avatar ? <ChatPicture avatar={own.avatar} size={16} /> : own && <TopicGlyph topic={own} />}</span>;
+}
+
 /** The menu: its rows, then the bar of projects, beside the message box whatever the rows come to. */
 export function MentionPicker({ menu, attachments }: { menu: Mentions; attachments: Outgoing[] }) {
   const { term, rows, active, projects, chosen } = menu;
@@ -199,7 +205,9 @@ export function MentionPicker({ menu, attachments }: { menu: Mentions; attachmen
                 <ChatRow {...row.chat} term={term} named={chosen === ALL_PROJECTS} />
               ) : (
                 <>
-                  {row.mention.kind === "person" ? (
+                  {row.mention.kind === "member" ? (
+                    <MemberIcon topic={row.mention.id} />
+                  ) : row.mention.kind === "person" ? (
                     <User size={16} className="mention__icon" aria-hidden />
                   ) : row.mention.kind === "task" ? (
                     <ListChecks size={16} className="mention__icon" aria-hidden />

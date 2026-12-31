@@ -14,6 +14,7 @@ export function ChatHeader({
   info,
   name,
   provider,
+  names,
   away,
   busy,
   starting,
@@ -37,6 +38,8 @@ export function ChatHeader({
   info?: Topic;
   name: string;
   provider?: string;
+  /** A group's agents, in place of where one runs. */
+  names?: string;
   away: boolean;
   busy?: string;
   starting: boolean;
@@ -102,7 +105,7 @@ export function ChatHeader({
           </div>
           {info ? (
             <span className="place-marks">
-              <PlaceLine parts={place} provider={provider} className="chat__place" />
+              {names ? <span className="place chat__place">{names}</span> : <PlaceLine parts={place} provider={provider} className="chat__place" />}
               {phone && <ChatMarks topic={info} untitled only="stays" />}
             </span>
           ) : (

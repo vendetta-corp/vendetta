@@ -1,6 +1,6 @@
 // New agent: the message box with, under its text, where the agent starts and what it runs on as one row of
 // quiet choices. Start starts an agent with the text as its first message; To Master sends it to the Master's
-// chat instead.
+// chat instead. With groups on, it makes one too (`NewGroup`).
 import { Camera, ChevronDown, Crown, ImagePlus, Mic, Paperclip, Plus, Search, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readPaste } from "../kit/clipboard";
@@ -19,6 +19,7 @@ import { AttachmentTray, RecordingBar, VoiceButton, attachAll, prepareFiles } fr
 import { PhotoEditor } from "./PhotoEditor";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 import { PlacePicker } from "./Places";
+import { NewGroup } from "./NewGroup";
 import { type NewAgentPicks, useChosenProject, useNewAgent, useProjectRows } from "./newAgentForm";
 import { ChoicePicker } from "./TeamChoices";
 import { HostPick, LoginMenu, MenuButton, ProjectOption, ProjectSquare, ProviderMenu, RunName, HeadlessPick } from "./picks";
@@ -34,7 +35,7 @@ interface Held {
   text: string;
   attachments: Outgoing[];
   note?: VoiceNote;
-  kind: "agent" | "manager";
+  kind: "agent" | "manager" | "group";
   ephemeral: boolean;
   /** Where it was opened, and what it was to start. */
   opened: string;
@@ -92,7 +93,7 @@ export function NewChat({ project: from, draft, inTeam: joins, onClose }: { proj
   /** A voice note whose start was refused, kept to be sent once one can. */
   const [note, setNote] = useState<VoiceNote | undefined>(back?.note);
   const [ephemeral, setEphemeral] = useState((draft === undefined && back?.ephemeral) || false);
-  const [kind, setKind] = useState<"agent" | "manager">((draft === undefined && back?.kind) || "agent");
+  const [kind, setKind] = useState<"agent" | "manager" | "group">((draft === undefined && back?.kind) || "agent");
   const [pickingPlace, setPickingPlace] = useState(false);
   const [busy, setBusy] = useState<"start" | "master" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -132,6 +133,8 @@ export function NewChat({ project: from, draft, inTeam: joins, onClose }: { proj
 
   const project = useChosenProject(projects, picked, projects && defaultProject(projects, from), from !== undefined);
   const managing = kind === "manager";
+  const groupChats = useApp((s) => s.state.groupChats);
+  const grouping = kind === "group" && groupChats && !inTeam;
   const { form, provider, choices, choice, team, picked: picks, lostPlace, runs, pickPlace, runName, nameRun, pickProvider, pickHeadless, pickLogin, setChoice, setTeam } = useNewAgent({ project, manager: managing, inTeam, back: resumed?.picks });
   const rowOf = useProjectRows(projects, provider, form.provider, managing);
   const after = idleWords(options?.ephemeral_after_ms ?? 30 * 60_000);
@@ -218,7 +221,7 @@ export function NewChat({ project: from, draft, inTeam: joins, onClose }: { proj
     <dialog
       ref={dialog}
       className="new-chat"
-      aria-label={managing ? "New manager" : "New agent"}
+      aria-label={grouping ? "New group" : managing ? "New manager" : "New agent"}
       onCancel={(event) => {
         // React passes on the places' own Escape, which closes them alone.
         if (event.target !== event.currentTarget) return;
@@ -228,6 +231,7 @@ export function NewChat({ project: from, draft, inTeam: joins, onClose }: { proj
         onClose();
       }}
       onPaste={(event) => {
+        if (grouping) return;
         // Photos and files pasted anywhere here attach; the field takes the text.
         const pasted = readPaste(event.clipboardData);
         if (!pasted.files.length) return;
@@ -240,12 +244,13 @@ export function NewChat({ project: from, draft, inTeam: joins, onClose }: { proj
           <h2>
             <MenuButton
               label="Type"
-              value={managing ? "Manager" : "Agent"}
-              shown={managing ? "New manager" : "New agent"}
+              value={grouping ? "Group" : managing ? "Manager" : "Agent"}
+              shown={grouping ? "New group" : managing ? "New manager" : "New agent"}
               className="new-chat__type"
               items={[
-                { label: "Agent", detail: "Does what you ask itself", selected: !managing, onSelect: () => setKind("agent") },
+                { label: "Agent", detail: "Does what you ask itself", selected: !managing && !grouping, onSelect: () => setKind("agent") },
                 { label: "Manager", detail: "Runs a team of agents in the project", selected: managing, onSelect: () => setKind("manager") },
+                ...(groupChats && !inTeam ? [{ label: "Group", detail: "Several agents in one chat", selected: grouping, onSelect: () => setKind("group") }] : []),
               ]}
             />
           </h2>
@@ -255,134 +260,144 @@ export function NewChat({ project: from, draft, inTeam: joins, onClose }: { proj
             </p>
           )}
           <span className="new-chat__spacer" />
-          {ephemeral && (
-            <span className="new-chat__deletes" role="status">
-              Deletes after {after} idle
-            </span>
+          {!grouping && (
+            <>
+              {ephemeral && (
+                <span className="new-chat__deletes" role="status">
+                  Deletes after {after} idle
+                </span>
+              )}
+              <span className="new-chat__ephemeral">
+                {!ephemeral && <span aria-hidden>Ephemeral</span>}
+                <Switch checked={ephemeral} label="Ephemeral" onChange={setEphemeral} />
+              </span>
+            </>
           )}
-          <span className="new-chat__ephemeral">
-            {!ephemeral && <span aria-hidden>Ephemeral</span>}
-            <Switch checked={ephemeral} label="Ephemeral" onChange={setEphemeral} />
-          </span>
           {/* While it starts, the screen may close: the agent still gets its message once ready. */}
           <Button variant="ghost" size="sm" onClick={onClose} disabled={recording}>
             {busy === "start" ? "Close" : "Cancel"}
           </Button>
         </header>
-        {attachments.length > 0 && (
-          <AttachmentTray
-            attachments={attachments}
-            onRemove={(i) => {
-              setAttachments((a) => a.filter((_, j) => j !== i));
-              setEditing(undefined);
-            }}
-            onEdit={setEditing}
-          />
-        )}
-        {editing !== undefined && attachments[editing]?.kind === "photo" && (
-          <PhotoEditor
-            photo={attachments[editing]}
-            onCancel={() => setEditing(undefined)}
-            onDone={(edited) => {
-              // In its place, as the chat composer does.
-              const at = editing;
-              setAttachments((a) => a.map((x, j) => (j === at ? edited : x)));
-              setEditing(undefined);
-            }}
-          />
-        )}
-        <div className="new-chat__editor">
-          {recording ? (
-            <RecordingBar recorder={recorder} cancelling={cancelling} />
-          ) : (
-            <RichField
-              ref={field}
-              className="new-chat__field"
-              value={text}
-              onChange={setText}
-              label={managing ? "Request" : "First message"}
-              placeholder={managing ? "What should the team get done?" : "What should it do?"}
-              onKeyDown={(event) => {
-                // Enter starts it, as Enter sends in a chat; Shift+Enter is a new line.
-                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  if (canStart) void start();
-                }
-              }}
-            />
-          )}
-        </div>
-        {note && busy !== "start" && (
-          <div className="tray new-chat__note" aria-label="Voice note">
-            <span className="new-chat__spoken">
-              <Mic size={14} aria-hidden /> Voice note, {duration(note.duration * 1000)}
-            </span>
-            <button type="button" className="new-chat__unsay" onClick={() => setNote(undefined)} aria-label="Remove the voice note">
-              <X size={14} />
-            </button>
-          </div>
-        )}
-        <div className="new-chat__choices">
-          <ProjectPicker projects={projects} chosen={project} rowOf={rowOf} onPick={setPicked} />
-          {project && <HostPick project={project} form={form} runs={runs} onOpen={() => setPickingPlace(true)} />}
-          <RunName form={form} value={runName} onChange={nameRun} onEnter={toMessage} />
-          <div className="new-chat__agent" role="group" aria-label="Agent">
-            <ProviderMenu form={form} onChange={pickProvider} />
-            {form.logins.length > 1 && <LoginMenu logins={form.logins} onPick={pickLogin} />}
-            {choices && <ChoicePicker key={choices.provider} quiet provider={choices} efforts={form.efforts} start={form.default} choice={choice} onChange={setChoice} onModelEnter={toMessage} />}
-          </div>
-          <HeadlessPick form={form} disabled={busy !== null} onChange={pickHeadless} />
-          {managing && choices && (
-            <div className="new-chat__team-row" role="group" aria-label="Its team">
-              <span className="new-chat__whose" aria-hidden>
-                Its team runs on
-              </span>
-              <ChoicePicker key={`team-${choices.provider}`} quiet team provider={choices} efforts={form.team_efforts} start={form.team_default} choice={team} onChange={setTeam} onModelEnter={toMessage} names={{ model: "Team model", effort: "Team effort" }} />
+        {grouping ? (
+          <NewGroup onClose={onClose} />
+        ) : (
+          <>
+            {attachments.length > 0 && (
+              <AttachmentTray
+                attachments={attachments}
+                onRemove={(i) => {
+                  setAttachments((a) => a.filter((_, j) => j !== i));
+                  setEditing(undefined);
+                }}
+                onEdit={setEditing}
+              />
+            )}
+            {editing !== undefined && attachments[editing]?.kind === "photo" && (
+              <PhotoEditor
+                photo={attachments[editing]}
+                onCancel={() => setEditing(undefined)}
+                onDone={(edited) => {
+                  // In its place, as the chat composer does.
+                  const at = editing;
+                  setAttachments((a) => a.map((x, j) => (j === at ? edited : x)));
+                  setEditing(undefined);
+                }}
+              />
+            )}
+            <div className="new-chat__editor">
+              {recording ? (
+                <RecordingBar recorder={recorder} cancelling={cancelling} />
+              ) : (
+                <RichField
+                  ref={field}
+                  className="new-chat__field"
+                  value={text}
+                  onChange={setText}
+                  label={managing ? "Request" : "First message"}
+                  placeholder={managing ? "What should the team get done?" : "What should it do?"}
+                  onKeyDown={(event) => {
+                    // Enter starts it, as Enter sends in a chat; Shift+Enter is a new line.
+                    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                      event.preventDefault();
+                      if (canStart) void start();
+                    }
+                  }}
+                />
+              )}
             </div>
-          )}
-        </div>
-        <div className="new-chat__notes">
-          {form.note && (
-            <p className={blocked ? "new-chat__where is-refused" : "new-chat__where"} role={blocked ? "alert" : undefined}>
-              {form.note}
-            </p>
-          )}
-          {form.notes.length > 0 && (
-            <div className="placement" data-testid="new-chat-placement">
-              {form.notes.map((note) => (
-                <p key={note}>{note}</p>
-              ))}
+            {note && busy !== "start" && (
+              <div className="tray new-chat__note" aria-label="Voice note">
+                <span className="new-chat__spoken">
+                  <Mic size={14} aria-hidden /> Voice note, {duration(note.duration * 1000)}
+                </span>
+                <button type="button" className="new-chat__unsay" onClick={() => setNote(undefined)} aria-label="Remove the voice note">
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+            <div className="new-chat__choices">
+              <ProjectPicker projects={projects} chosen={project} rowOf={rowOf} onPick={setPicked} />
+              {project && <HostPick project={project} form={form} runs={runs} onOpen={() => setPickingPlace(true)} />}
+              <RunName form={form} value={runName} onChange={nameRun} onEnter={toMessage} />
+              <div className="new-chat__agent" role="group" aria-label="Agent">
+                <ProviderMenu form={form} onChange={pickProvider} />
+                {form.logins.length > 1 && <LoginMenu logins={form.logins} onPick={pickLogin} />}
+                {choices && <ChoicePicker key={choices.provider} quiet provider={choices} efforts={form.efforts} start={form.default} choice={choice} onChange={setChoice} onModelEnter={toMessage} />}
+              </div>
+              <HeadlessPick form={form} disabled={busy !== null} onChange={pickHeadless} />
+              {managing && choices && (
+                <div className="new-chat__team-row" role="group" aria-label="Its team">
+                  <span className="new-chat__whose" aria-hidden>
+                    Its team runs on
+                  </span>
+                  <ChoicePicker key={`team-${choices.provider}`} quiet team provider={choices} efforts={form.team_efforts} start={form.team_default} choice={team} onChange={setTeam} onModelEnter={toMessage} names={{ model: "Team model", effort: "Team effort" }} />
+                </div>
+              )}
             </div>
-          )}
-          {busy === "start" && uploading !== undefined && <p role="status">Uploading {Math.floor(uploading * 100)}%</p>}
-          {busy === "start" && uploading === undefined && text.trim() && <p>It gets your message once it is ready.</p>}
-          {both && <p className="new-chat__refused">A voice note goes alone: clear the message, or remove the note.</p>}
-          {error && error !== form.note && (
-            <p className="new-chat__error" role="alert">
-              {error}
-            </p>
-          )}
-        </div>
-        <footer className="new-chat__foot">
-          <Button variant="ghost" label="Attach" icon={<Plus size={18} />} onClick={attachMenu.fromButton} disabled={recording || busy !== null} />
-          <FormatBar field={field} className="new-chat__format" />
-          <span className="new-chat__spacer" />
-          {/* Always there for an agent, waiting for something to send. */}
-          {master && !managing && !inTeam && (
-            <Button variant="ghost" className="new-chat__master" icon={<Crown size={15} />} onClick={toMaster} disabled={!(filled || note) || both || busy !== null || preparing > 0 || recording} label={NEW_AGENT_WORDS.to_master_said} title="Send this to the Master's chat instead">
-              {NEW_AGENT_WORDS.to_master}
-            </Button>
-          )}
-          {/* A voice note goes alone: with something typed or attached the mic waits. */}
-          {(voiceOn || recording) && (
-            <span className="new-chat__mic">
-              <VoiceButton waits={recording ? undefined : busy !== null ? "It is starting" : note ? "Send or remove the voice note first" : filled ? "A voice note goes alone: clear the message to record one" : refused} recorder={recorder} onNote={onNote} cancelling={cancelling} setCancelling={setCancelling} />
-            </span>
-          )}
-          <Button variant="primary" className="new-chat__start" busy={busy === "start"} disabled={!canStart || recording} onClick={() => void start()} label={busy === "start" ? "Starting" : project ? `Start the ${managing ? "manager" : "agent"} in ${project.name}` : "Start"} title={`Start the ${managing ? "manager" : "agent"} (Enter)`}>
-            Start
-          </Button>
-        </footer>
+            <div className="new-chat__notes">
+              {form.note && (
+                <p className={blocked ? "new-chat__where is-refused" : "new-chat__where"} role={blocked ? "alert" : undefined}>
+                  {form.note}
+                </p>
+              )}
+              {form.notes.length > 0 && (
+                <div className="placement" data-testid="new-chat-placement">
+                  {form.notes.map((note) => (
+                    <p key={note}>{note}</p>
+                  ))}
+                </div>
+              )}
+              {busy === "start" && uploading !== undefined && <p role="status">Uploading {Math.floor(uploading * 100)}%</p>}
+              {busy === "start" && uploading === undefined && text.trim() && <p>It gets your message once it is ready.</p>}
+              {both && <p className="new-chat__refused">A voice note goes alone: clear the message, or remove the note.</p>}
+              {error && error !== form.note && (
+                <p className="new-chat__error" role="alert">
+                  {error}
+                </p>
+              )}
+            </div>
+            <footer className="new-chat__foot">
+              <Button variant="ghost" label="Attach" icon={<Plus size={18} />} onClick={attachMenu.fromButton} disabled={recording || busy !== null} />
+              <FormatBar field={field} className="new-chat__format" />
+              <span className="new-chat__spacer" />
+              {/* Always there for an agent, waiting for something to send. */}
+              {master && !managing && !inTeam && (
+                <Button variant="ghost" className="new-chat__master" icon={<Crown size={15} />} onClick={toMaster} disabled={!(filled || note) || both || busy !== null || preparing > 0 || recording} label={NEW_AGENT_WORDS.to_master_said} title="Send this to the Master's chat instead">
+                  {NEW_AGENT_WORDS.to_master}
+                </Button>
+              )}
+              {/* A voice note goes alone: with something typed or attached the mic waits. */}
+              {(voiceOn || recording) && (
+                <span className="new-chat__mic">
+                  <VoiceButton waits={recording ? undefined : busy !== null ? "It is starting" : note ? "Send or remove the voice note first" : filled ? "A voice note goes alone: clear the message to record one" : refused} recorder={recorder} onNote={onNote} cancelling={cancelling} setCancelling={setCancelling} />
+                </span>
+              )}
+              <Button variant="primary" className="new-chat__start" busy={busy === "start"} disabled={!canStart || recording} onClick={() => void start()} label={busy === "start" ? "Starting" : project ? `Start the ${managing ? "manager" : "agent"} in ${project.name}` : "Start"} title={`Start the ${managing ? "manager" : "agent"} (Enter)`}>
+                Start
+              </Button>
+            </footer>
+          </>
+        )}
       </div>
       <input ref={photos} type="file" accept="image/*,video/*" multiple hidden onChange={(e) => void attach([...(e.target.files ?? [])]).then(() => (e.target.value = ""))} />
       <input ref={files} type="file" multiple hidden onChange={(e) => void attach([...(e.target.files ?? [])]).then(() => (e.target.value = ""))} />
