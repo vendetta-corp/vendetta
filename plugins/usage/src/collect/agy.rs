@@ -1,8 +1,8 @@
 //! The Antigravity limits of the owner's other computers, and which readings are
-//! one login's. A reading names no login, so its windows tell: one login's end
-//! at the same moment wherever they are read.
+//! one login's: their emails tell, else their windows, as one login's end at the
+//! same moment wherever they are read.
 
-use super::{accounts::add_harness, agy_from_limits, caches::parse_limits, one_line};
+use super::{accounts::add_harness, agy_from_limits, caches::parse_limits, email_of, one_line};
 use crate::model::{AgyReading, AgyUsage, LimitWindow, UsageSnapshot};
 use serde_json::Value;
 
@@ -24,6 +24,7 @@ impl Elsewhere {
         let reading = |worker: &Value| AgyReading {
             computer: name(worker).unwrap_or_default(),
             harness: ANTIGRAVITY.to_owned(),
+            email: email_of(worker),
             limits: parse_limits(&worker["limits"], now_ms),
         };
         let workers = answer["workers"].as_array().into_iter().flatten();
@@ -54,6 +55,7 @@ impl Elsewhere {
 struct Login {
     /// The computers whose agy itself read it.
     agy_of: Vec<String>,
+    email: Option<String>,
     harnesses: Vec<String>,
     limits: Vec<LimitWindow>,
 }
@@ -65,6 +67,7 @@ pub fn logins(snapshot: &UsageSnapshot) -> Vec<AgyUsage> {
     if !here.tiers.is_empty() {
         logins.push(Login {
             agy_of: Vec::new(),
+            email: here.email.clone(),
             harnesses: here.harnesses.clone(),
             limits: here.tiers.iter().flat_map(|t| t.limits.clone()).collect(),
         });
@@ -73,11 +76,13 @@ pub fn logins(snapshot: &UsageSnapshot) -> Vec<AgyUsage> {
         let AgyReading {
             computer,
             harness,
+            email,
             limits,
         } = reading;
         let at = card_of(&logins, reading).unwrap_or_else(|| {
             logins.push(Login {
                 agy_of: Vec::new(),
+                email: None,
                 harnesses: Vec::new(),
                 limits: limits.clone(),
             });
@@ -87,6 +92,7 @@ pub fn logins(snapshot: &UsageSnapshot) -> Vec<AgyUsage> {
         if harness == ANTIGRAVITY {
             login.agy_of.push(computer.clone());
         }
+        login.email = login.email.take().or_else(|| email.clone());
         add_harness(&mut login.harnesses, harness);
         // The same pools under other names, when no window is in common.
         if one_login(&login.limits, limits).is_some() {
@@ -95,14 +101,20 @@ pub fn logins(snapshot: &UsageSnapshot) -> Vec<AgyUsage> {
     }
     logins
         .into_iter()
-        .map(|login| agy_from_limits(login.limits, login.harnesses))
+        .map(|login| AgyUsage {
+            email: login.email,
+            ..agy_from_limits(login.limits, login.harnesses)
+        })
         .collect()
 }
 
 /// The card a reading belongs to: that of its computer's agy, unless a window
 /// says otherwise, else the only one with its windows.
 fn card_of(logins: &[Login], reading: &AgyReading) -> Option<usize> {
-    let fits = |login: &Login| one_login(&login.limits, &reading.limits);
+    let fits = |login: &Login| match (&login.email, &reading.email) {
+        (Some(one), Some(other)) => Some(one.eq_ignore_ascii_case(other)),
+        _ => one_login(&login.limits, &reading.limits),
+    };
     let its = |login: &Login| login.agy_of.contains(&reading.computer);
     if let Some(at) = (logins.iter()).position(|login| its(login) && fits(login) != Some(false)) {
         return Some(at);

@@ -631,6 +631,7 @@ pub(crate) fn merge_live_limits(
         current: AccountLimits {
             plan: info.plan.clone(),
             limits: info.limits.clone(),
+            email: None,
         },
         config,
         readings,
