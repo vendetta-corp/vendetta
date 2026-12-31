@@ -356,7 +356,18 @@ pub(super) fn action(shared: &Shared, action: &str, args: &Value) -> Result<Opti
     };
     Ok(Some(match action {
         "snooze" | "unsnooze" | "settle" | "unsettle" => return Ok(None),
-        "mute" => mute(topic, args)?,
+        "mute" => {
+            let muted = args["muted"].as_bool().context("Missing muted")?;
+            Box::new(move |shared| {
+                let now = ask(shared, &rpc::GroupMute { group, muted })?;
+                let mut state = shared.hub.lock();
+                state.groups.changes += 1;
+                state.mute_group(&topic, now.muted)?;
+                drop(state);
+                shared.hub.changed.notify_all();
+                Ok(json!({}))
+            })
+        }
         "delete" => Box::new(move |shared| {
             ask(shared, &rpc::GroupDelete { group })?;
             shared.hub.lock().group_over(&topic)?;
@@ -451,6 +462,7 @@ fn persons_action(topic: String, group: String, action: &str, args: &Value) -> R
     }))
 }
 
+/// A person's own, which nobody else is told of.
 fn mute(topic: String, args: &Value) -> Result<Act> {
     let muted = args["muted"].as_bool().context("Missing muted")?;
     Ok(Box::new(move |shared| {

@@ -249,3 +249,31 @@ fn a_host_vendetta_made_hears_of_no_group_but_its_own_agents() {
     assert_eq!(kept("made"), serde_json::json!([]));
     assert_eq!(kept("another"), serde_json::json!([ID]));
 }
+
+#[test]
+fn a_muted_group_tells_the_owner_nothing_until_it_is_muted_no_more() {
+    let mut life = Life::group_of(&["Api", "Web"]);
+    let muted = |life: &Life, muted| life.ask(|groups| groups.mute(ID, muted)).unwrap().muted;
+    assert!(muted(&life, true));
+    life.restarts();
+    life.until_group(|group| group.out_of_use.is_none());
+    assert!(life.group().muted, "it is the group's own");
+    // A reply to the owner, asks up to one that is held, and the last reply of all.
+    life.send("@Api go");
+    for round in 0..7 {
+        let (name, other) = [("Api", "Web"), ("Web", "Api")][round % 2];
+        life.asked(name, round / 2 + 1);
+        life.replies(name, &format!("@{other} @owner go"));
+        life.until_group(|group| group.asks.len() == round + 2);
+    }
+    assert_eq!(life.asks().pop().unwrap().state, AskIs::Held);
+    life.until_nothing_waits();
+    assert!(life.alerts().is_empty(), "{:?}", life.alerts());
+    // What came meanwhile is not told later.
+    assert!(!muted(&life, false));
+    life.send("@Api and now?");
+    life.asked("Api", 5);
+    life.replies("Api", "Now it is.");
+    life.until(|world| !world.alerts.is_empty());
+    assert_eq!(life.alerts(), ["Api replied to you."]);
+}

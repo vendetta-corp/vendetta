@@ -52,6 +52,10 @@ pub struct TopicGroup {
     /// The sandbox its agents work in; absent for one of agents outside every sandbox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<String>,
+    /// For the owner, whom the project its agents work in is shared with, by display name: they read
+    /// those agents' own chats, with what the group asks them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_by: Vec<String>,
     /// Who keeps the group can't be reached: a message waits on the device, and nothing else can
     /// be done with it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

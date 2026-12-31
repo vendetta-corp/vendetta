@@ -1391,6 +1391,11 @@ export interface TopicGroup {
 	/** The sandbox its agents work in; absent for one of agents outside every sandbox. */
 	sandbox?: string;
 	/**
+	 * For the owner, whom the project its agents work in is shared with, by display name: they read
+	 * those agents' own chats, with what the group asks them.
+	 */
+	read_by?: string[];
+	/**
 	 * Who keeps the group can't be reached: a message waits on the device, and nothing else can
 	 * be done with it.
 	 */

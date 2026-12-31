@@ -60,6 +60,8 @@ export interface GroupView {
   stops: boolean;
   /** Why nothing but reading works now. */
   note: string | null;
+  /** Who else reads what it asks its agents, in their own chats. */
+  readBy: string | null;
   /** Nothing can be written in it. */
   closed: boolean;
   /** Who reads it here may add, rename and remove: the owner alone, while it can be reached. */

@@ -2534,6 +2534,7 @@ where the coordinator keeps it: its `conversation` is the conversation key of th
 | `group_add {group, agent, name?}`, `group_remove {group, no}` | Adds an agent, or takes member or person `no` out. What it said stays. |
 | `group_add_person {group, person, worker?, name?, all?}` | Adds a person of the host, `person` as `list_people` names them, so that they read and write in the group ([People in group chats](#people-in-group-chats)): what is said from then on, with `all` everything. `worker` is whose person they are; left out, the worker that is asked, or for the coordinator's own app the one whose people it lists. A `name` left out is their display name. |
 | `group_rename {group, no?, name}` | Renames a member or a person, or without `no` the group. |
+| `group_mute {group, muted}` | Mutes the group for the owner, or no more: it raises none of the alerts below, on any device or channel, and their app counts nothing in it as unread. A person's mute is their own app's. |
 | `group_attach {file}` | Writes a piece of a file for a message to come: `file` and the answer are those of `stage_agent_file`, with an empty `id`. |
 | `group_send {group, client_id, text, re?, files?}` | Writes the owner's message: `{n}`, its number in the group's chat, once it is saved. It asks the members it names as `@NAME` and whose message it answers (`re`, that message's number); with neither it asks nobody. `client_id` is 1 to 64 letters, digits, `-`, or `_`; sent again it is the same message. `files` are up to 20 paths `group_attach` answered, 256 MB together. |
 | `group_interrupt {group, no?}` | Stop: cancels what waits and ends what runs, of all or of one member. |
@@ -2541,14 +2542,14 @@ where the coordinator keeps it: its `conversation` is the conversation key of th
 | `group_cancel_ask {group, row, no}` | Takes back what waits or is held. |
 
 All but `group_list`, `group_delete`, `group_attach`, and `group_send` answer the group as it is now, a `GROUP`: `{id, title, created_ms,
-place?, out_of_use?, rests?, members, people?, asks}`. `out_of_use` is `damaged` or `newer` (its file), `log` (the message log can't be
+muted?, place?, out_of_use?, rests?, members, people?, asks}`. `out_of_use` is `damaged` or `newer` (its file), `log` (the message log can't be
 read, or lacks what was said), or `handed_over` (the worker left the coordinator just as it handed the group over): it can
 only be deleted. While it is `joining` (on its way to the coordinator) it can only be read; `rests` is why it can't go there, as a sentence. A member is `{no, name, agent, harness, left?, busy?, waits_for?,
 resets_ms?}`; the owner is number 0. A person is `{no, name, person, worker?, left?}`. An ask is `{row, from, member, state, why?, again?}`, one member asked by one message:
 `waiting`, `held` (an agent's or a person's, until the owner lets it be answered), `given`, `answered`, `own_chat` (in its own chat
 alone), `unanswered`, `cancelled`, or `may_have_arrived`; with `again` it can be asked again.
 
-The owner is alerted, with the target `{kind: "group", name: ID}`, when a member or a person replies to them or names them, when an ask
+Unless the group is muted, the owner is alerted, with the target `{kind: "group", name: ID}`, when a member or a person replies to them or names them, when an ask
 is held, when a person stops what the owner had asked, and by the last reply once nothing else runs. A member's own question or approval alerts as it does without a
 group.
 

@@ -27,6 +27,9 @@ pub struct Group {
     pub place: Place,
     pub title: String,
     pub created_ms: i64,
+    /// The owner is alerted of nothing in it.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub muted: bool,
     /// The last row whose asks were made and whose change was.
     pub taken: i64,
     /// How often agents asked agents since the owner last wrote.
@@ -229,6 +232,7 @@ impl Group {
             place,
             title,
             created_ms,
+            muted: false,
             taken: 0,
             agent_asks: 0,
             members: Vec::new(),

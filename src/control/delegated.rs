@@ -62,6 +62,7 @@ pub(crate) const NEVER_ASKED: &[&str] = &[
     "group_delete",
     "group_interrupt",
     "group_list",
+    "group_mute",
     "group_remove",
     "group_rename",
     "group_send",

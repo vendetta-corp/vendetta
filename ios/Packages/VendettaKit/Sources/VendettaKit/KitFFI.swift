@@ -7312,6 +7312,10 @@ public struct GroupView {
      */
     public var note: String?
     /**
+     * Who else reads what it asks its agents, in their own chats; none while nobody does.
+     */
+    public var readBy: String?
+    /**
      * Nothing can be written in it, not even to wait.
      */
     public var closed: Bool
@@ -7346,6 +7350,9 @@ public struct GroupView {
          * Why nothing but reading works now.
          */note: String?, 
         /**
+         * Who else reads what it asks its agents, in their own chats; none while nobody does.
+         */readBy: String?, 
+        /**
          * Nothing can be written in it, not even to wait.
          */closed: Bool, 
         /**
@@ -7362,6 +7369,7 @@ public struct GroupView {
         self.says = says
         self.stops = stops
         self.note = note
+        self.readBy = readBy
         self.closed = closed
         self.full = full
         self.fullOfPeople = fullOfPeople
@@ -7399,6 +7407,9 @@ extension GroupView: Equatable, Hashable {
         if lhs.note != rhs.note {
             return false
         }
+        if lhs.readBy != rhs.readBy {
+            return false
+        }
         if lhs.closed != rhs.closed {
             return false
         }
@@ -7420,6 +7431,7 @@ extension GroupView: Equatable, Hashable {
         hasher.combine(says)
         hasher.combine(stops)
         hasher.combine(note)
+        hasher.combine(readBy)
         hasher.combine(closed)
         hasher.combine(full)
         hasher.combine(fullOfPeople)
@@ -7443,6 +7455,7 @@ public struct FfiConverterTypeGroupView: FfiConverterRustBuffer {
                 says: FfiConverterOptionString.read(from: &buf), 
                 stops: FfiConverterBool.read(from: &buf), 
                 note: FfiConverterOptionString.read(from: &buf), 
+                readBy: FfiConverterOptionString.read(from: &buf), 
                 closed: FfiConverterBool.read(from: &buf), 
                 full: FfiConverterOptionString.read(from: &buf), 
                 fullOfPeople: FfiConverterOptionString.read(from: &buf)
@@ -7458,6 +7471,7 @@ public struct FfiConverterTypeGroupView: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.says, into: &buf)
         FfiConverterBool.write(value.stops, into: &buf)
         FfiConverterOptionString.write(value.note, into: &buf)
+        FfiConverterOptionString.write(value.readBy, into: &buf)
         FfiConverterBool.write(value.closed, into: &buf)
         FfiConverterOptionString.write(value.full, into: &buf)
         FfiConverterOptionString.write(value.fullOfPeople, into: &buf)

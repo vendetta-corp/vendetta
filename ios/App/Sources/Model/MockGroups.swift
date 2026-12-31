@@ -21,6 +21,8 @@ final class MockGroups: @unchecked Sendable {
         /// The reader's number: 0 for the owner, who keeps it.
         var you = 0
         var members: [Member] = [], people: [Person] = [], asks: [Ask] = []
+        /// Whom the project of its agents is shared with.
+        var readBy: [String] = []
         var away = false, outOfUse: String?
 
         var next: Int { (members.map(\.no) + people.map(\.no)).max().map { $0 + 1 } ?? 1 }
@@ -93,6 +95,7 @@ final class MockGroups: @unchecked Sendable {
             return .object(one)
         })
         if group.you != 0 { chat["you"] = .number(Double(group.you)) }
+        if !group.readBy.isEmpty { chat["read_by"] = .array(group.readBy.map { .string($0) }) }
         if group.away { chat["away"] = true }
         if let why = group.outOfUse { chat["out_of_use"] = .string(why) }
         return [
