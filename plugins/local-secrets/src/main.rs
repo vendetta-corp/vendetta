@@ -26,7 +26,7 @@ use vendetta_protocol::{
     Event, MethodDeclaration, ServiceCall, ServiceDeclaration, Topic,
     secrets::{DESCRIBE, REVEAL, SAVE, SEARCH, STATUS, UPDATE, service_for},
 };
-use vendetta_protocol_rt::{Client, Heartbeat, QUIET};
+use vendetta_protocol_rt::{Client, Heartbeat, QUIET, plugin_programs::Programs};
 
 /// The scheme this provider serves: `local://VAULT/ITEM[/FIELD]`.
 const SCHEME: &str = "local";
@@ -49,7 +49,8 @@ struct Settings {
     /// The `systemd-creds` program: an absolute path or a name on `PATH`.
     /// Unset, `systemd-creds` on `PATH`. Changing it, or the plugin's command,
     /// asks for your confirmation again.
-    systemd_creds: Option<String>,
+    #[serde(rename = "systemd_creds")]
+    _systemd_creds: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
@@ -59,12 +60,13 @@ enum KeySource {
     File,
 }
 
-fn creds(settings: &Settings) -> key::Creds {
+/// `systemd-creds` as this was started with: the file may name another by now.
+fn creds(settings: &Settings, programs: &Programs) -> key::Creds {
     if settings.key == Some(KeySource::File) {
         return key::Creds(None);
     }
     key::Creds(Some(PathBuf::from(
-        settings.systemd_creds.as_deref().unwrap_or("systemd-creds"),
+        programs.get("systemd_creds").unwrap_or("systemd-creds"),
     )))
 }
 
@@ -171,8 +173,12 @@ fn run() -> Result<()> {
     vendetta_protocol_rt::supervise()?;
     let config = plugin_table::<Settings>(explicit.as_deref(), "local-secrets")?;
     let settings = config.settings.unwrap_or_default();
+    let programs = Programs::given()?;
     let root = vendetta_protocol_rt::state_directory().join("local-secrets");
-    let provider = Arc::new(Mutex::new(provider::Provider::new(root, creds(&settings))));
+    let provider = Arc::new(Mutex::new(provider::Provider::new(
+        root,
+        creds(&settings, &programs),
+    )));
     let client = Arc::new(Client::connect(&control_socket()?, "local-secrets")?);
     let service = service_for(SCHEME);
     client.subscribe(&[Topic::ServiceCalls])?;

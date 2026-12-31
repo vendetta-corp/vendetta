@@ -17,6 +17,7 @@ pub mod keychain;
 mod lasting;
 mod open_files;
 pub mod page_state;
+pub mod plugin_programs;
 pub mod poller;
 pub mod process;
 pub mod programs;

@@ -948,6 +948,50 @@ fn a_plugins_table_is_known_from_its_start_to_its_end() {
     assert!(settings().is_empty());
 }
 
+/// The programs a plugin's table sets come from the table it is started with, on a restart
+/// too, not from what the file says by then.
+#[test]
+fn a_plugin_is_given_the_programs_of_the_table_it_starts_with() {
+    use vendetta_protocol_rt::plugin_programs::{PROGRAMS_ENV, Programs};
+    let directory = tempfile::tempdir().unwrap();
+    let (given, file) = (
+        directory.path().join("given"),
+        directory.path().join("config.toml"),
+    );
+    let plugin = |name: &str, setting: &str| {
+        let script = format!("echo \"${PROGRAMS_ENV}\" >> {}; exit 1", given.display());
+        format!("[plugins.{name}]\ncommand = ['/bin/sh', '-c', '{script}']\n{setting}")
+    };
+    let start = |text: &str| {
+        // The file names another by the time it starts.
+        fs::write(&file, plugin("one", "pass_cli = '/opt/other'\n")).unwrap();
+        let _ = fs::remove_file(&given);
+        let supervisor = Supervisor::start(
+            &load(text).unwrap(),
+            &text.parse::<toml::Table>().unwrap(),
+            &directory.path().join("control.sock"),
+            Some(&file),
+            &Supervision::default(),
+            Vec::new(),
+        )
+        .unwrap();
+        let lines = || fs::read_to_string(&given).unwrap_or_default();
+        wait_for("plugin did not restart", || lines().lines().count() > 1);
+        drop(supervisor);
+        lines()
+            .lines()
+            .map(|line| Programs::parse(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    for programs in start(&plugin("one", "")) {
+        assert_eq!(programs, Programs::default());
+    }
+    for programs in start(&plugin("one", "pass_cli = '/opt/own'\n")) {
+        assert_eq!(programs.get("pass_cli"), Some("/opt/own"));
+        assert_eq!(programs.get("systemd_creds"), None);
+    }
+}
+
 #[test]
 fn a_replaced_executable_keeps_its_directory() {
     assert!(sibling("vendetta-app").unwrap().is_absolute());

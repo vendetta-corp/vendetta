@@ -27,7 +27,7 @@ use vendetta_protocol::{
     CallerKind, Event, MethodDeclaration, ServiceCall, ServiceDeclaration, Topic,
     secrets::{DESCRIBE, ErrorCode, REVEAL, SAVE, SEARCH, STATUS, URLS, service_for},
 };
-use vendetta_protocol_rt::{Client, Heartbeat};
+use vendetta_protocol_rt::{Client, Heartbeat, plugin_programs::Programs};
 
 /// How long the worker waits for each method, and the longest a call is worked on.
 const DEADLINE: Duration = Duration::from_secs(60);
@@ -46,7 +46,8 @@ struct Settings {
     /// The `pass-cli` program: an absolute path, `~/` for your home, or a name on
     /// `PATH`. Unset, `pass-cli` on `PATH`, else `~/.local/bin/pass-cli`: those
     /// are trusted as shipped, and any other program waits for `vendetta secret confirm`.
-    pass_cli: Option<String>,
+    #[serde(rename = "pass_cli")]
+    _pass_cli: Option<String>,
     /// The attributes the plugin's Proton Pass token is stored under in the
     /// GNOME keyring, as `secret-tool store` took them: one to eight. On macOS,
     /// the login keychain item's `service` and `account`, by default `vendetta`
@@ -134,11 +135,12 @@ fn pass_cli(
     }
 }
 
-fn build(settings: Settings) -> Result<pass::Provider> {
+/// The provider, running the program it was started with: the file may name another by now.
+fn build(settings: Settings, programs: &Programs) -> Result<pass::Provider> {
     let keyring = keyring(settings.keyring, cfg!(target_os = "macos"))?;
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let program = pass_cli(
-        settings.pass_cli.as_deref(),
+        programs.get("pass_cli"),
         home.as_deref(),
         std::env::var_os("PATH").as_deref(),
     )?;
@@ -266,7 +268,10 @@ fn run() -> Result<()> {
     );
     vendetta_protocol_rt::supervise()?;
     let config = plugin_table::<Settings>(explicit.as_deref(), "proton-pass")?;
-    let provider = Arc::new(Mutex::new(build(config.settings.unwrap_or_default())?));
+    let provider = Arc::new(Mutex::new(build(
+        config.settings.unwrap_or_default(),
+        &Programs::given()?,
+    )?));
     let client = Arc::new(Client::connect(&control_socket()?, "proton-pass")?);
     let service = service_for(pass::SCHEME);
     // Subscribed before declaring, so no call is missed.

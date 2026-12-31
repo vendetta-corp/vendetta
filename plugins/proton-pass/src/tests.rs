@@ -1043,3 +1043,16 @@ fn its_table_is_checked_whole() {
             .is_absolute()
     );
 }
+
+#[test]
+fn it_runs_the_program_it_was_started_with_whatever_the_file_names() {
+    let file = "[plugins.proton-pass]\npass_cli = '/opt/other'\n";
+    let runs = |given: &str| {
+        let table = vendetta_plugin_rt::parse_plugin_table::<Settings>(file, "proton-pass");
+        let settings = table.unwrap().settings.unwrap();
+        let provider = build(settings, &Programs::parse(given).unwrap()).unwrap();
+        provider.session.tools.pass_cli
+    };
+    assert_ne!(runs("{}"), ["/opt/other"]);
+    assert_eq!(runs(r#"{"pass_cli":"/opt/own"}"#), ["/opt/own"]);
+}

@@ -19,7 +19,11 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::SOCKET_ENV;
-use vendetta_protocol_rt::{error_line, last_error_file, take_last_error};
+use vendetta_protocol_rt::{
+    error_line, last_error_file,
+    plugin_programs::{PROGRAMS_ENV, Programs},
+    take_last_error,
+};
 
 const CONFIG_ENV: &str = "VENDETTA_CONFIG";
 const FIRST_RESTART: Duration = Duration::from_secs(1);
@@ -756,6 +760,8 @@ fn build_plugin_command(
         command.env(CONFIG_ENV, config);
     }
     command.envs(launch.env.iter().map(|(key, value)| (key, value)));
+    let programs = Programs::of((*launch.table).as_ref());
+    command.env(PROGRAMS_ENV, programs.text());
     let mut command = if scoped {
         vendetta_instance::own_unit(command, &format!("plugin-{}", launch.name))
     } else {
