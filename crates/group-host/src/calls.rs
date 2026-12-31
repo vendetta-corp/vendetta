@@ -32,7 +32,7 @@ pub(crate) fn request(group: &str, call: &Call) -> (&'static str, Value) {
             let join = Some(wire::Join { group, no, place });
             typed(&wire::GroupMember { agent, join })
         }
-        What::Leave => (LEAVE, json!({"agent": agent, "group": group, "no": no})),
+        What::Leave => (LEAVE, json!({"group": group, "no": no})),
         What::Turn { turn, text, starts } => typed(&wire::GroupTurn {
             agent,
             group,

@@ -114,6 +114,14 @@ impl World {
             }
             return Ok(json!({}));
         }
+        if method == "group_leave" {
+            assert!(params.get("agent").is_none());
+            let agents = self.agents.values_mut();
+            for agent in agents.filter(|agent| agent.member == params["no"].as_u64()) {
+                agent.member = None;
+            }
+            return Ok(json!({}));
+        }
         let key = params["agent"].as_str().unwrap();
         let agent = self.agents.get_mut(key).ok_or("no such agent")?;
         if method == "group_member" {
@@ -131,10 +139,6 @@ impl World {
                 "ok": true, "name": key.trim_start_matches("test:"), "harness": "test",
                 "conversation": key, "place": place,
             }));
-        }
-        if method == "group_leave" {
-            agent.member = None;
-            return Ok(json!({}));
         }
         if agent.member != params["no"].as_u64() {
             return Err("group_member: not this one".into());
