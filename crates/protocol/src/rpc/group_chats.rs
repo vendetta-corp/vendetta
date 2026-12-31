@@ -259,7 +259,7 @@ pub struct GroupSend {
     /// The number of the message it answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub re: Option<i64>,
-    /// Files on this computer that `stage_agent_file` wrote for it, 20 at most.
+    /// Files on this computer, each in a private media folder (`stage_agent_file`), 20 at most.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
 }

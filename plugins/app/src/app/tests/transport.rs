@@ -601,3 +601,30 @@ fn a_settled_approval_offers_nothing_for_good_and_takes_no_words() {
         assert_ne!(shown["deny_words"], true, "{shown}");
     }
 }
+
+#[test]
+fn a_groups_alert_opens_its_chat_and_adds_no_message() {
+    let (_directory, hub, mut app) = hub();
+    let (sender, pushed) = std::sync::mpsc::sync_channel(4);
+    let group = json!({"id": "00000000000000a1", "title": "Shop", "created_ms": 1,
+        "members": [], "asks": []});
+    let topic = {
+        let mut state = hub.lock();
+        state.push = vec![sender];
+        state
+            .groups_listed(groups::Listed::All(Vec::new()))
+            .unwrap();
+        let group = serde_json::from_value(group).unwrap();
+        state.group_made(group).unwrap()
+    };
+    let notice = json!({"target": {"kind": "group", "name": "00000000000000a1"}});
+    let notice: crate::app_wire::Notice = serde_json::from_value(notice).unwrap();
+    let sound = crate::app_wire::AlertSound::Bell;
+    app.alert(None, 7, "Ada: Looked", sound, None, Some(&notice))
+        .unwrap();
+    let alert = pushed.try_recv().unwrap();
+    assert_eq!(alert.topic.as_deref(), Some(&*topic));
+    assert_eq!((alert.title.as_str(), alert.sound), ("Shop", Some(sound)));
+    let text = hub.lock().snapshot_text("d", Default::default());
+    assert!(!text.contains("Looked"));
+}

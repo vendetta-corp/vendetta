@@ -314,6 +314,7 @@ fn serve_control(
 
 mod agents;
 mod connections;
+mod groups;
 mod handle;
 mod histories;
 mod live_activity;

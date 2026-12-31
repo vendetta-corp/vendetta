@@ -3,7 +3,7 @@
 //! copies of every computer's. The apps draw every chat from them.
 
 use super::{CALL_TIMEOUT, Lane, Shared, run_time, spawn_request};
-use crate::app::{log_anchor, log_is_shared as is_shared, sent_as};
+use crate::app::{log_anchor, log_is_shared as is_shared, request_of, sent_as};
 use crate::app_wire as wire;
 use crate::media_store::FilesOf;
 use anyhow::{Context, Result, bail};
@@ -14,7 +14,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vendetta_protocol::{Event, Topic, rpc::chat_log as rpc};
+use vendetta_protocol::{
+    Event, Topic,
+    rpc::{chat_log as rpc, group_chats::HARNESS as GROUP},
+};
 use vendetta_protocol_rt::{Answered, Client, deadline};
 
 /// The control connections' name: the coordinator reads the copies for it, and passes on nothing.
@@ -177,6 +180,9 @@ fn delete(shared: &Shared, worker: &str, chat: &str) -> Result<Value> {
     anyhow::ensure!(!is_shared(worker), "Only who shares it can delete it");
     let kept = kept(shared, worker, |kept| kept.id == chat)?.context("That chat is not kept")?;
     let conversation = kept.conversation.context("That chat has no conversation")?;
+    if kept.harness == GROUP {
+        return super::groups::delete(shared, &conversation);
+    }
     let agent = match shared.coordinator {
         true => vendetta_protocol::worker_key(worker, &conversation).context("Unknown computer")?,
         false => conversation,
@@ -273,7 +279,9 @@ fn chats(shared: &Shared, worker: &str, chats: Vec<rpc::LogChat>) -> Vec<wire::L
         true => shared.hub.lock().own_id().map(str::to_owned),
         false => (!worker.is_empty()).then(|| worker.to_owned()),
     };
+    let groups = shared.hub.lock().groups_shown();
     let chats = chats.into_iter().filter(|chat| !chat.queue_only);
+    let chats = chats.filter(|chat| groups || chat.harness != GROUP);
     let chats = chats.map(|chat| wire::LogChat {
         fleet_key: (chat.conversation.as_ref())
             .map(|key| vendetta_protocol::reference::place_hash(key, own.as_deref())),
@@ -315,6 +323,7 @@ fn rows(shared: &Shared, worker: &str, rows: Vec<rpc::LogRow>) -> Vec<wire::LogR
         let rows = rows.iter().filter(|row| row.chat == *chat);
         shared.hub.name_sent(topic, rows);
     }
+    let is_group = |topic: &str| shared.hub.lock().group_chat_of(topic).is_some();
     let drawn = rows.into_iter().map(|row| {
         // Let go between rows: a page of long ones takes a while to draw.
         let message = (shared.hub).log_message(&shared.hub.lock(), &topics[&row.chat], &row);
@@ -327,6 +336,7 @@ fn rows(shared: &Shared, worker: &str, rows: Vec<rpc::LogRow>) -> Vec<wire::LogR
             "notice" => text("what"),
             _ => None,
         };
+        let request = request_of(&row);
         wire::LogRow {
             source: row.source,
             decision: (data("allowed").and_then(|allowed| allowed.as_bool()))
@@ -336,7 +346,12 @@ fn rows(shared: &Shared, worker: &str, rows: Vec<rpc::LogRow>) -> Vec<wire::LogR
                     allowed,
                     by: text("by").unwrap_or_default(),
                 }),
-            line: text("line"),
+            line: match topics[&row.chat].as_deref() {
+                Some(topic) if row.kind == "notice" && is_group(topic) => {
+                    super::groups::notice(row.data.as_ref())
+                }
+                _ => text("line"),
+            },
             message,
             name,
             failed: data("failed").and_then(|failed| failed.as_bool()),
@@ -348,7 +363,7 @@ fn rows(shared: &Shared, worker: &str, rows: Vec<rpc::LogRow>) -> Vec<wire::LogR
             state: row.state,
             why: row.why,
             about: row.about.map(i64::cast_unsigned),
-            request: row.request,
+            request,
             ts: row.at_ms,
             erased: row.erased,
             files: (row.files.into_iter())

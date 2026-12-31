@@ -19,7 +19,10 @@ impl State {
             log,
             shared_log,
             id: topic.id.clone(),
-            title: wire::clean_title(name, project.as_deref()),
+            title: match &topic.group_chat {
+                Some(group) => group.chat.title.clone(),
+                None => wire::clean_title(name, project.as_deref()),
+            },
             state,
             group: topic.group.clone(),
             // The worker's flag, never the chat's name; without a Master,
@@ -128,7 +131,7 @@ impl State {
             snoozed_until_ms: topic.snoozed_until_ms,
             settled: topic.settled,
             git: self.git.get(&topic.id).copied(),
-            group_chat: None,
+            group_chat: self.group_now(topic),
         }
     }
 
@@ -171,6 +174,9 @@ impl State {
     /// its agent is ready, then the worker's newest state before the router's
     /// name shows it.
     pub(crate) fn topic_state(&self, topic: &TopicMeta) -> TopicState {
+        if let Some(group) = &topic.group_chat {
+            return Self::group_state(group);
+        }
         let (state, _) = parse_name(&topic.name);
         // A starting chat is starting until its agent is ready, or exited once its start failed.
         match &topic.start {
@@ -786,8 +792,10 @@ impl State {
     fn set_chats_held(&mut self, chats: Vec<BoundChat>) {
         let places_before = self.placements_shown();
         let members_before = self.member_chats();
+        let group_chats_before = self.groups_now();
         self.chats.clear();
-        let mut muted = HashSet::new();
+        // The router lists no group: their mute is the apps' own.
+        let mut muted = self.muted_groups();
         let mut kept = HashSet::new();
         let mut ephemeral = HashSet::new();
         let mut reloading = HashSet::new();
@@ -1138,6 +1146,10 @@ impl State {
         );
         self.remember_places(&places);
         // A member's chat bound or gone changes what its manager's strip opens.
+        // A member's own chat is bound or gone.
+        let group_chats = self.groups_now().into_iter();
+        let moved = group_chats.filter(|(topic, now)| group_chats_before.get(topic) != Some(now));
+        changed.extend(moved.map(|(topic, _)| topic));
         let members = self.member_chats();
         changed.extend(
             members_before
@@ -1374,6 +1386,9 @@ impl State {
     /// On a worker's own app, a chat of another worker's agent: kept, and
     /// listed again by the coordinator's app or once its agent runs here.
     pub(crate) fn hidden(&self, topic: &str) -> bool {
+        if self.group_chat_of(topic).is_some() {
+            return !self.groups_shown();
+        }
         if self.own_alone {
             return self.elsewhere.contains(topic);
         }
@@ -1409,9 +1424,13 @@ impl State {
                 false => self.elsewhere.remove(topic),
             };
         }
-        if !marked {
-            return;
+        if marked {
+            self.chats_anew();
         }
+    }
+
+    /// Which chats are hidden changed: every device takes them all again.
+    pub(super) fn chats_anew(&mut self) {
         match super::new_epoch() {
             Ok(epoch) => self.epoch = epoch,
             Err(error) => eprintln!("app: the devices keep the chats they had: {error:#}"),

@@ -484,11 +484,7 @@ fn save_documents(
     if documents.is_empty() {
         return Ok(());
     }
-    let mut cache = vendetta_media::photo_cache::Cache::new(shared.directory.join(format!(
-        "messaging-app-{}-{}.media",
-        crate::app::ACCOUNT,
-        crate::app::OWNER
-    )))?;
+    let mut cache = file_cache(shared)?;
     let mut entries = Vec::new();
     let result = (|| -> Result<()> {
         for document in &documents {
@@ -530,6 +526,15 @@ fn save_documents(
     ));
     prepared.files = true;
     Ok(())
+}
+
+/// Where the files of a chat's sends are kept for who reads them.
+pub(super) fn file_cache(shared: &Shared) -> Result<vendetta_media::photo_cache::Cache> {
+    vendetta_media::photo_cache::Cache::new(shared.directory.join(format!(
+        "messaging-app-{}-{}.media",
+        crate::app::ACCOUNT,
+        crate::app::OWNER
+    )))
 }
 
 fn forget_files(paths: &[PathBuf]) {

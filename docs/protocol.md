@@ -2517,7 +2517,7 @@ What was said is read as any chat's of the [message log](#message-log), under ha
 | `group_delete {group}` | Deletes the group and all that was said in it. Its members keep their own chats. |
 | `group_add {group, agent, name?}`, `group_remove {group, no}` | Adds an agent, or takes member `no` out. What it said stays. |
 | `group_rename {group, no?, name}` | Renames a member, or without `no` the group. |
-| `group_send {group, client_id, text, re?, files?}` | Writes the owner's message: `{n}`, its number in the group's chat, once it is saved. It asks the members it names as `@NAME` and whose message it answers (`re`, that message's number); with neither it asks nobody. `client_id` is 1 to 64 letters, digits, `-`, or `_`; sent again it is the same message. `files` are up to 20 paths `stage_agent_file` answered, 256 MB together. |
+| `group_send {group, client_id, text, re?, files?}` | Writes the owner's message: `{n}`, its number in the group's chat, once it is saved. It asks the members it names as `@NAME` and whose message it answers (`re`, that message's number); with neither it asks nobody. `client_id` is 1 to 64 letters, digits, `-`, or `_`; sent again it is the same message. `files` are up to 20 paths in a private media folder (`stage_agent_file` answers such), 256 MB together. |
 | `group_interrupt {group, no?}` | Stop: cancels what waits and ends what runs, of all or of one member. |
 | `group_ask_again {group, row, no}` | Lets member `no` answer message `row` that is held for the owner, or asks it again what it left without an answer. |
 | `group_cancel_ask {group, row, no}` | Takes back what waits or is held. |

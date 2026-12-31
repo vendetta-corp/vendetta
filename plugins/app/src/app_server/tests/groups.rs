@@ -1,0 +1,458 @@
+//! Group chats, from a stand-in worker's keeper and log to a device.
+
+use super::plugin::{Reply, Worker, key, wait_for};
+use super::*;
+use crate::app::{App, BoundChat};
+
+const GROUP: &str = "00000000000000a1";
+
+/// What the stand-in keeps: how it answers for its groups, and one group's rows, oldest first.
+struct Kept {
+    groups: Vec<Value>,
+    rows: Vec<Value>,
+    /// Refuses every call for a group with this, or cuts it for an empty one.
+    refuses: Option<String>,
+}
+
+type Keeper = Arc<Mutex<Kept>>;
+
+struct Desk {
+    fixture: Fixture,
+    worker: Arc<Worker>,
+    keeper: Keeper,
+    /// The chat of the agent who can join.
+    agent: String,
+}
+
+fn agent_key() -> String {
+    key("conversation", &["claude", "s"])
+}
+
+fn member(no: u32, name: &str, busy: bool) -> Value {
+    let agent = if no == 1 {
+        agent_key()
+    } else {
+        key("conversation", &["codex", name])
+    };
+    json!({"no": no, "name": name, "agent": agent, "harness": "claude", "left": false,
+        "busy": busy})
+}
+
+fn group(title: &str) -> Value {
+    json!({"id": GROUP, "title": title, "created_ms": 1,
+        "members": [member(1, "Ada", true), member(2, "Bo", false)],
+        "asks": [{"row": 1, "from": 0, "member": 2, "state": "held", "again": true}]})
+}
+
+fn row(n: i64, kind: &str, text: &str, data: Value) -> Value {
+    json!({"chat": "g", "key": n + 100, "n": n, "rev": n, "kind": kind, "at_ms": n * 1_000,
+        "text": text, "source": format!("s{n}"), "data": data})
+}
+
+fn from(no: u32, to: &[u32]) -> Value {
+    json!({"from": no, "to": to})
+}
+
+fn answer(kept: &mut Kept, method: &str, params: &Value) -> Reply {
+    if method.starts_with("group_")
+        && let Some(refusal) = &kept.refuses
+    {
+        return match refusal.as_str() {
+            "" => Reply::Cut,
+            refusal => Reply::Err(refusal.to_owned()),
+        };
+    }
+    let rev = kept
+        .rows
+        .last()
+        .map_or(0, |row| row["rev"].as_i64().unwrap());
+    let at = json!({"epoch": "e", "rev": rev, "seen": rev, "before": []});
+    let said = |row: &&Value| ["message", "reply"].contains(&row["kind"].as_str().unwrap());
+    let chats: Vec<Value> = (kept.rows.last().iter())
+        .map(|last| {
+            json!({"id": "g", "harness": "group", "created_ms": 1, "n": last["n"],
+                "conversation": vendetta_protocol::logged_key("group", GROUP),
+                "at_ms": last["at_ms"], "read_n": 0, "said": kept.rows.iter().rfind(said)})
+        })
+        .collect();
+    Reply::Ok(match method {
+        "chat_log" => json!({"computers": [{"worker": "", "at": at, "failed": false}]}),
+        "chat_log_chats" => json!({"chats": chats, "more": false}),
+        "chat_log_changes" => {
+            json!({"rows": [], "chats": chats, "gone": [], "at": at, "more": false})
+        }
+        "chat_log_page" => {
+            let before = params["before"].as_i64().unwrap_or(i64::MAX);
+            let rows = kept
+                .rows
+                .iter()
+                .filter(|row| row["n"].as_i64() < Some(before));
+            let limit = params["limit"].as_u64().unwrap_or(50) as usize;
+            let rows: Vec<_> = rows.collect();
+            let rows = &rows[rows.len().saturating_sub(limit)..];
+            json!({"rows": rows, "more": false, "at": at})
+        }
+        "chat_log_row" => {
+            json!({"row": kept.rows.iter().find(|row| row["key"] == params["key"])})
+        }
+        "group_list" => json!({"groups": kept.groups}),
+        "group_create" => {
+            let mut made = group(params["title"].as_str().unwrap());
+            made["id"] = params["group"].clone();
+            kept.groups.push(made.clone());
+            made
+        }
+        "group_delete" => {
+            kept.groups.retain(|group| group["id"] != params["group"]);
+            json!({})
+        }
+        "group_send" => json!({"n": 9}),
+        _ if method.starts_with("group_") => group("Any"),
+        _ => json!({}),
+    })
+}
+
+impl Desk {
+    fn new(groups: Vec<Value>, rows: Vec<Value>) -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("control.sock");
+        let keeper = Arc::new(Mutex::new(Kept {
+            groups,
+            rows,
+            refuses: None,
+        }));
+        let held = keeper.clone();
+        let worker = Worker::serve(path.clone(), move |method, params| {
+            answer(&mut held.lock().unwrap(), method, params)
+        });
+        let fixture = fixture_in(Some(path.to_str().unwrap()), |options| Options {
+            watch_worker: true,
+            ..options
+        });
+        // The worker's socket goes with the test.
+        std::mem::forget(directory);
+        let mut app = App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+        let agent = app.create("✓ shop / One", None).unwrap().thread.unwrap();
+        std::fs::write(
+            fixture.directory.join("messaging-app-native-owner.json"),
+            json!({"topics": [{"conversation_key": agent_key(),
+                "destination": {"channel": "app", "thread": agent}}]})
+            .to_string(),
+        )
+        .unwrap();
+        fixture.hub.lock().set_chats(vec![BoundChat {
+            topic: agent.clone(),
+            conversation_key: agent_key(),
+            ..Default::default()
+        }]);
+        Self {
+            fixture,
+            worker,
+            keeper,
+            agent,
+        }
+    }
+
+    /// The keeper changes, and says so.
+    fn change(&self, how: impl FnOnce(&mut Kept)) {
+        how(&mut self.keeper.lock().unwrap());
+        self.worker.emit("groups");
+        self.worker.event(json!({"kind": "chat_log", "worker": ""}));
+    }
+
+    /// What a device joining now gets, once `of` finds in it what it looks for.
+    fn joined<T>(&self, what: &str, of: impl Fn(&Value) -> Option<T>) -> T {
+        wait_for(what, || {
+            let text = (self.fixture.hub.lock()).snapshot_text("d", Default::default());
+            of(&serde_json::from_str(&text).unwrap())
+        })
+    }
+
+    /// The group's chat, once `is_it`.
+    fn chat(&self, what: &str, is_it: impl Fn(&Value) -> bool) -> Value {
+        self.joined(what, |snapshot| {
+            let topics = snapshot["topics"].as_array()?;
+            let chat = topics.iter().find(|it| it["group_chat"].is_object())?;
+            is_it(chat).then(|| chat.clone())
+        })
+    }
+
+    fn line(&self, topic: &str, is_it: impl Fn(&Value) -> bool) -> Value {
+        self.joined("no such line", |snapshot| {
+            let lines = snapshot["lines"].as_array()?;
+            let line = lines.iter().find(|it| it["topic"] == topic)?;
+            is_it(line).then(|| line.clone())
+        })
+    }
+
+    /// The group's chat with its log known, and a device that has it.
+    fn opened(&self) -> (String, Client) {
+        let chat = self.chat("no log", |chat| chat["log"].is_object());
+        (
+            chat["id"].as_str().unwrap().to_owned(),
+            pair(&self.fixture).0,
+        )
+    }
+
+    fn last(&self, method: &str) -> Value {
+        self.worker.called(method).pop().unwrap()
+    }
+}
+
+/// Does `action` and gives its result.
+fn act(socket: &mut Client, action: &str, args: Value) -> Value {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let request = format!("r{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    write(
+        socket,
+        json!({"type": "agents", "request": request, "action": action, "args": args}),
+    );
+    loop {
+        let result = next(socket);
+        if result["request"] == request || result["id"] == request {
+            return result;
+        }
+    }
+}
+
+fn rows() -> Vec<Value> {
+    vec![
+        row(1, "message", "@Ada look", from(0, &[1])),
+        row(2, "reply", "Looked", json!({"from": 1, "to": [], "re": 1})),
+    ]
+}
+
+#[test]
+fn a_group_is_a_chat_with_who_is_in_it_and_how_each_ask_stands() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let chat = desk.chat("no log", |chat| chat["log"].is_object());
+    assert_eq!(
+        (&chat["title"], &chat["state"]),
+        (&json!("Shop"), &json!("running"))
+    );
+    let shown = &chat["group_chat"];
+    assert_eq!(shown["members"][0]["topic"], desk.agent);
+    assert_eq!(
+        shown["members"][1]["topic"],
+        Value::Null,
+        "no chat of its own here"
+    );
+    assert_eq!(shown["asks"][0]["state"], "held");
+    assert!(
+        shown.to_string().find(&agent_key()).is_none(),
+        "no key goes to a device"
+    );
+    let topic = chat["id"].as_str().unwrap();
+    assert_eq!(desk.line(topic, |_| true)["preview"], "Ada: Looked");
+
+    desk.change(|kept| kept.groups[0]["title"] = json!("Store"));
+    desk.chat("not renamed", |chat| chat["title"] == "Store");
+    desk.change(|kept| kept.groups.clear());
+    desk.joined("still there", |snapshot| {
+        let topics = snapshot["topics"].as_array().unwrap();
+        (topics.len() == 1).then_some(())
+    });
+}
+
+#[test]
+fn switched_off_no_device_sees_a_group_or_makes_one() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let (_, mut socket) = desk.opened();
+    desk.change(|kept| kept.refuses = Some("group_off: Group chats are off".into()));
+    desk.joined("still shown", |snapshot| {
+        let none = !snapshot.to_string().contains("group_chat");
+        (none && snapshot["features"]["groups"] != true).then_some(())
+    });
+    let made = act(
+        &mut socket,
+        "group_create",
+        json!({"group": GROUP, "title": "New", "agents": [{"topic": desk.agent}]}),
+    );
+    assert!(made["message"].as_str().unwrap().contains("off"), "{made}");
+    // Off hides it: on, it is back.
+    desk.change(|kept| kept.refuses = None);
+    desk.chat("not back", |chat| chat["title"] == "Shop");
+}
+
+#[test]
+fn the_owner_makes_changes_and_deletes_a_group() {
+    let desk = Desk::new(vec![group("Other")], Vec::new());
+    desk.chat("no groups", |_| true);
+    let mut socket = pair(&desk.fixture).0;
+    let id = "00000000000000b2";
+    let made = act(
+        &mut socket,
+        "group_create",
+        json!({"group": id, "title": "Shop", "agents": [{"topic": desk.agent, "name": "Ada"}]}),
+    );
+    let topic = made["value"]["topic"].as_str().unwrap().to_owned();
+    assert_eq!(
+        desk.last("group_create")["agents"],
+        json!([{"agent": agent_key(), "name": "Ada"}])
+    );
+    for (action, args, method, asked) in [
+        (
+            "rename",
+            json!({"name": "Store"}),
+            "group_rename",
+            json!({"name": "Store"}),
+        ),
+        (
+            "group_rename_member",
+            json!({"no": 1, "name": "Eve"}),
+            "group_rename",
+            json!({"no": 1, "name": "Eve"}),
+        ),
+        (
+            "group_add",
+            json!({"agent": desk.agent}),
+            "group_add",
+            json!({"agent": agent_key()}),
+        ),
+        (
+            "group_remove",
+            json!({"no": 2}),
+            "group_remove",
+            json!({"no": 2}),
+        ),
+        ("interrupt", json!({}), "group_interrupt", json!({})),
+        (
+            "interrupt",
+            json!({"no": 1}),
+            "group_interrupt",
+            json!({"no": 1}),
+        ),
+        (
+            "group_ask_again",
+            json!({"row": 1, "no": 2}),
+            "group_ask_again",
+            json!({"row": 1, "no": 2}),
+        ),
+        (
+            "group_cancel_ask",
+            json!({"row": 1, "no": 2}),
+            "group_cancel_ask",
+            json!({"row": 1, "no": 2}),
+        ),
+    ] {
+        let mut args = args;
+        args["topic"] = json!(topic);
+        let result = act(&mut socket, action, args);
+        assert!(result["ok"] == true, "{action}: {result}");
+        let mut asked = asked;
+        asked["group"] = json!(id);
+        assert_eq!(desk.last(method), asked, "{action}");
+    }
+    let refused = act(&mut socket, "stop", json!({"topic": topic}));
+    assert_eq!(refused["message"], "That doesn't work in a group");
+
+    let refusal = format!(
+        "group_no_member: {}: shared: Another person shares it",
+        agent_key()
+    );
+    desk.keeper.lock().unwrap().refuses = Some(refusal);
+    let refused = act(
+        &mut socket,
+        "group_add",
+        json!({"topic": topic, "agent": desk.agent}),
+    );
+    assert_eq!(
+        refused["message"],
+        "shop / One can't join: another person shares it"
+    );
+    desk.keeper.lock().unwrap().refuses = None;
+
+    act(&mut socket, "delete", json!({"topic": topic}));
+    assert_eq!(desk.last("group_delete"), json!({"group": id}));
+    assert!(desk.fixture.hub.lock().group_chat_of(&topic).is_none());
+}
+
+#[test]
+fn what_the_owner_writes_goes_to_the_group_once() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let (topic, mut socket) = desk.opened();
+    let data = STANDARD.encode(b"plan");
+    let send = json!({"type": "send", "client_id": "one", "topic": topic, "text": "@Bo and you?",
+        "reply_to": "g.102", "attachments": [
+            {"kind": "document", "mime": "text/plain", "file_name": "plan.txt", "data": data}]});
+    write(&mut socket, send.clone());
+    assert_eq!(next_of(&mut socket, "sent")["outcome"], "accepted");
+    let sent = desk.last("group_send");
+    assert_eq!(
+        (&sent["client_id"], &sent["text"], &sent["re"]),
+        (&json!("one"), &json!("@Bo and you?"), &json!(2))
+    );
+    let file = std::path::Path::new(sent["files"][0].as_str().unwrap());
+    assert!(file.to_string_lossy().ends_with(".txt"), "{file:?}");
+    assert!(!file.exists(), "the log has its own copy");
+    // The same again, as after a dropped link.
+    write(&mut socket, send);
+    next_of(&mut socket, "sent");
+    assert_eq!(desk.worker.called("group_send").len(), 1);
+}
+
+/// Row 48: nobody keeps the groups, so the device keeps what the owner wrote.
+#[test]
+fn with_its_keeper_away_a_group_stays_and_takes_nothing() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let (topic, mut socket) = desk.opened();
+    let send = |id: &str| json!({"type": "send", "client_id": id, "topic": topic, "text": "Hi"});
+    desk.keeper.lock().unwrap().refuses = Some(String::new());
+    write(&mut socket, send("one"));
+    let failed = next_of(&mut socket, "send_failed");
+    assert_eq!(
+        (&failed["reason"], &failed["unsure"]),
+        (&json!("starting"), &Value::Null)
+    );
+    desk.chat("not away", |chat| chat["group_chat"]["away"] == true);
+
+    desk.keeper.lock().unwrap().refuses = None;
+    desk.chat("still away", |chat| chat["group_chat"]["away"].is_null());
+    write(&mut socket, send("one"));
+    next_of(&mut socket, "sent");
+
+    // What the group itself refuses is not sent again.
+    desk.keeper.lock().unwrap().refuses = Some("group_files: Those files are too large".into());
+    write(&mut socket, send("two"));
+    let failed = next_of(&mut socket, "send_failed");
+    assert_eq!(failed["reason"], Value::Null);
+    assert_eq!(failed["message"], "Those files are too large");
+}
+
+#[test]
+fn replies_in_a_group_are_unread_and_its_other_rows_are_not() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let (topic, mut socket) = desk.opened();
+    desk.line(&topic, |line| line["unread"] == 0);
+    let who = json!({"what": "joined", "who": {"no": 2, "name": "Bo"}});
+    desk.change(|kept| {
+        kept.rows.push(row(3, "notice", "", who));
+        kept.rows.push(row(4, "reply", "One", from(1, &[2])));
+        kept.rows.push(row(5, "reply", "Two", from(2, &[])));
+    });
+    desk.line(&topic, |line| line["unread"] == 2);
+    let read = json!({"type": "read", "topic": topic, "n": 4, "log_chat": "g"});
+    write(&mut socket, read);
+    desk.line(&topic, |line| line["unread"] == 1);
+
+    act(&mut socket, "mute", json!({"topic": topic, "muted": true}));
+    desk.change(|kept| kept.rows.push(row(6, "reply", "Three", from(1, &[]))));
+    desk.line(&topic, |line| line["newest_n"] == 6 && line["unread"] == 0);
+    act(&mut socket, "mute", json!({"topic": topic, "muted": false}));
+    // What came while it was muted is not unread after.
+    desk.line(&topic, |line| line["unread"] == 1);
+
+    let page = json!({"chat": "g", "limit": 9});
+    write(
+        &mut socket,
+        json!({"type": "log", "request": "p", "action": "page", "args": page}),
+    );
+    let page = next_of(&mut socket, "log_result");
+    let rows = page["value"]["rows"].as_array().unwrap();
+    assert_eq!(rows[2]["line"], "Bo joined");
+    let said = &rows[3]["message"]["in_group"];
+    assert_eq!(
+        (&said["n"], &said["by"], &said["to"]),
+        (&json!(4), &json!(1), &json!([2]))
+    );
+}

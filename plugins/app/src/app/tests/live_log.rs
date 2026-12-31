@@ -63,6 +63,7 @@ fn kept(log: &str, n: u64, at_ms: i64, said: &str) -> KeptChat {
         created_ms: 1,
         said: Some((at_ms, said.into())),
         queue: Vec::new(),
+        by: None,
         queue_only: false,
     }
 }
@@ -490,6 +491,7 @@ fn a_queue_is_shown_as_the_log_has_it() {
     let list = |queue: Vec<QueuedRow>| {
         let chat = KeptChat {
             queue,
+            by: None,
             queue_only: true,
             ..kept("log-1", 3, 10, "")
         };

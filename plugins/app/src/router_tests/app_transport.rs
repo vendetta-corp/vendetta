@@ -1475,6 +1475,7 @@ fn app_log_is(hub: &crate::app::Hub, n: u64) {
         created_ms: 1,
         said: None,
         queue: Vec::new(),
+        by: None,
         queue_only: false,
     };
     state.logs_listed("", vec![("conversation-a".into(), kept)], true);

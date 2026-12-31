@@ -154,6 +154,9 @@ pub(crate) struct TopicMeta {
     /// so a restart, which forgets its messages, still knows how long it sat idle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_active_ms: Option<i64>,
+    /// The group this chat is (`groups.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_chat: Option<groups::GroupRecord>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -181,6 +184,9 @@ struct Persisted {
     /// When the newest command no longer among them came: of one from before, nothing is known.
     #[serde(default, skip_serializing_if = "never")]
     forgotten_ms: i64,
+    /// The devices show the group chats: the switch was on when last heard of.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    groups_shown: bool,
     /// In the file alone: when it was written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     saved_ms: Option<i64>,
@@ -493,6 +499,7 @@ pub(crate) struct State {
     pub(crate) coordinator_app: Option<String>,
     /// Where this server's web links open.
     pub(crate) web: Option<vendetta_protocol::WebClient>,
+    pub(crate) groups: groups::Groups,
 }
 
 /// One of the router's bound chats, as it reports them to the hub.
@@ -575,6 +582,8 @@ pub(crate) struct Hub {
     router: Mutex<Option<Arc<Inbox>>>,
     /// The router can transcribe voice, which spoken marks need.
     pub transcription: AtomicBool,
+    /// The devices show the group chats.
+    pub groups: AtomicBool,
     /// `[plugins.app.voice] max_seconds`: one note, or one send's voice together.
     pub voice_max_seconds: AtomicU32,
 }
@@ -614,6 +623,7 @@ impl Hub {
             .map(|topic| topic.id.clone())
             .collect();
         let histories = histories::Histories::restarted(&persisted.topics);
+        let groups_shown = persisted.groups_shown;
         Ok(Self {
             taken: Mutex::new(None),
             linked: Mutex::default(),
@@ -736,11 +746,13 @@ impl Hub {
                 coordinator_web: None,
                 coordinator_app: None,
                 web: None,
+                groups: Default::default(),
             }),
             media: Mutex::new(media),
             changed: Condvar::new(),
             router: Mutex::new(None),
             transcription: AtomicBool::new(false),
+            groups: AtomicBool::new(groups_shown),
             voice_max_seconds: AtomicU32::new(crate::VoiceSettings::default().max_seconds),
         })
     }
@@ -968,12 +980,13 @@ mod connected;
 mod convert;
 pub(crate) use command::{is_hash, without_alert, without_marker};
 mod firsts;
+pub(crate) mod groups;
 mod histories;
 mod live_diffs;
 pub(crate) mod live_log;
 mod log;
 pub(crate) use live_diffs::without_edits;
-pub(crate) use log::{is_shared as log_is_shared, log_anchor, sent_as};
+pub(crate) use log::{is_shared as log_is_shared, log_anchor, request_of, sent_as};
 pub(crate) mod ledger;
 pub(crate) mod lifecycle;
 pub(crate) mod list;

@@ -147,6 +147,7 @@ fn a_chat_from_before_says_why_it_has_nothing_until_the_log_has_it() {
         created_ms: 1,
         said: None,
         queue: Vec::new(),
+        by: None,
         queue_only: false,
     };
     let key = unlogged[0].key.clone();

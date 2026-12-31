@@ -27,7 +27,7 @@ impl Histories {
     pub(super) fn restarted(topics: &BTreeMap<String, TopicMeta>) -> Self {
         let there = topics.values().filter(|topic| !topic.deleted);
         let says = there
-            .filter(|topic| topic.start.is_none())
+            .filter(|topic| topic.start.is_none() && topic.group_chat.is_none())
             .map(|topic| (topic.id.clone(), wire::TopicLacks::Loading));
         Self {
             says: says.collect(),
