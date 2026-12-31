@@ -693,7 +693,9 @@ final class VendettaUITests: XCTestCase {
         let words = app.textViews["full-composer"]
         XCTAssertTrue(words.waitForExistence(timeout: 5))
         words.typeText("Book the flights")
-        XCTAssertEqual(words.value as? String, "Book the flights")
+        // The last letters may come a moment after the keys.
+        let written = NSPredicate(format: "value == 'Book the flights'")
+        wait(for: [XCTNSPredicateExpectation(predicate: written, object: words)], timeout: 5)
         open(lead)
         XCTAssertTrue(words.waitForNonExistence(timeout: 5))
         XCTAssertTrue(title.waitForExistence(timeout: 5))
