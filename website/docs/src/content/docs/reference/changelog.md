@@ -9,6 +9,11 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- Group chats, on iPhone, web and in the terminal: put several of your agents in one chat, and people on your computer with them. An agent answers when you name it with @ or reply to it, agents can ask each other, and Stop ends the group's turns.
+- A Claude Code without a terminal reads the files you attach without asking.
+- An agent in a sandbox no longer loses the alert of an answer now and then.
+- New agents on the coordinator's Claude login, and on a Codex with no saved model list, show the model and effort they start with by name.
+- Stopping the worker or going back to an earlier version on Linux no longer closes shell panes in tmux.
 - New-agent screens start on the real model and effort by name instead of "Default model" and "Default effort", and Antigravity's effort is chosen beside its model.
 - A headless Claude no longer asks before removals you turned the check off for when `--disallowedTools` names other tools. Running agents take this at their next restart.
 - Send now ends the running turn also when that turn had already taken an earlier message. Claude and Antigravity sessions already running take this at their next restart.
