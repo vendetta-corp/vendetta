@@ -152,7 +152,7 @@ impl Team {
     }
 
     /// Its worker restarted, as a deploy does.
-    fn restarted(self) -> Self {
+    pub(super) fn restarted(self) -> Self {
         let worker = self.worker.restart(&[]).unwrap();
         let listener = worker.subscribed(&[Topic::Notifications]);
         Self {
