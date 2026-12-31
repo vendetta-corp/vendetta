@@ -200,6 +200,7 @@ impl Router {
                 | Event::Activity { .. }
                 | Event::Coordinator
                 | Event::ChatLog { .. }
+                | Event::Groups
                 | Event::Canvas
                 | Event::Projects
                 | Event::Teams

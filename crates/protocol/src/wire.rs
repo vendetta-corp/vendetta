@@ -161,6 +161,8 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         worker: String,
     },
+    /// A group chat was made, changed or deleted; reread `group_list`.
+    Groups,
     /// Supervised plugins only (topic `agent_lifecycle`): an agent's process
     /// appeared in the worker's scan, launched by it or found running. Comes
     /// for every running agent when a plugin subscribes.
@@ -232,6 +234,7 @@ impl Event {
             Self::Coordinator => Topic::Coordinator,
             Self::Workers => Topic::Workers,
             Self::ChatLog { .. } => Topic::ChatLog,
+            Self::Groups => Topic::Groups,
             Self::AgentStarted(_) | Self::AgentExited(_) => Topic::AgentLifecycle,
             Self::Resync => Topic::Resync,
         }
@@ -280,6 +283,7 @@ pub enum Topic {
     Coordinator,
     Workers,
     ChatLog,
+    Groups,
     AgentLifecycle,
     Resync,
 }

@@ -548,6 +548,21 @@ const TABLE: &[(Reach, &[&str])] = &[
         ],
     ),
     (
+        Here("a worker joined to no coordinator keeps its groups itself, with its own agents"),
+        &[
+            "group_add",
+            "group_ask_again",
+            "group_cancel_ask",
+            "group_create",
+            "group_delete",
+            "group_interrupt",
+            "group_list",
+            "group_remove",
+            "group_rename",
+            "group_send",
+        ],
+    ),
+    (
         Here("it is this worker's own library, login, policy, or state"),
         &[
             "auto_delete_plan",
@@ -820,6 +835,7 @@ mod tests {
             "confirm_master_start",
             "focus_agent",
             "focus_sandbox_agent",
+            "group_add",
             "group_member",
             "group_read",
             "group_turn",
