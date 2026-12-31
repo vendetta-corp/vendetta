@@ -25,6 +25,7 @@ toml_edit.workspace = true
 tungstenite.workspace = true
 vendetta-agents = { path = "../agents" }
 vendetta-base = { path = "../base" }
+vendetta-group-host = { path = "../group-host" }
 vendetta-handover = { path = "../handover" }
 vendetta-kit = { path = "../kit" }
 vendetta-link = { path = "../link" }

@@ -119,7 +119,7 @@ fn a_worker_that_keeps_no_groups_says_why() {
     std::fs::create_dir_all(&folder).unwrap();
     let enrolled = json!({"worker_id": "one", "token": "t"}).to_string();
     std::fs::write(folder.join("enrollment.json"), enrolled).unwrap();
-    all_refused("joined", desk.owner(), "group_elsewhere");
+    all_refused("joined", desk.owner(), "group_away");
 }
 
 #[test]

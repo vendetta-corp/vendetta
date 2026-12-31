@@ -2839,6 +2839,14 @@ pub fn changed(hooks: &Hooks) {
     ] {
         (hooks.deliver)(&event);
     }
+    // The coordinator's groups can be read now, or not any more; what it told meanwhile is lost.
+    // One that has left the coordinator shows its own again.
+    if vendetta_agents::agents::group_keeper::kept().is_some() {
+        let worker = vendetta_protocol::rpc::chat_log::COORDINATOR.to_owned();
+        for event in [Event::Groups, Event::ChatLog { worker }] {
+            (hooks.deliver)(&event);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -53,9 +53,9 @@ impl Default for Settings {
 }
 
 /// `coordinator.toml`, read whole: `[coordinator]`, `[[shared]]`,
-/// `[[placement]]`, and `[plugins.*]` (the eight the coordinator's process
-/// runs itself, and any other plugin for the worker on the coordinator's
-/// computer). Any other top-level section is refused.
+/// `[[placement]]`, `[features]`, and `[plugins.*]` (the eight the
+/// coordinator's process runs itself, and any other plugin for the worker on
+/// the coordinator's computer). Any other top-level section is refused.
 #[derive(Clone, Debug, Default, PartialEq, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct Config {
@@ -80,6 +80,8 @@ pub struct Config {
     ///
     /// Guide: [Shared settings](coordinator.md#shared-settings)
     pub shared: Vec<crate::settings::shared::Entry>,
+    /// Parts that are not ready for everyone yet, each off unless set.
+    pub features: crate::settings::features::Settings,
 }
 
 /// `[plugins.NAME]`, any valid plugin table.
@@ -190,9 +192,13 @@ impl Config {
             crate::settings::shared::check(&entry.settings)
                 .with_context(|| format!("shared[{index}].settings"))?;
         }
+        let features = match table.remove("features") {
+            Some(value) => value.try_into().context("[features]")?,
+            None => Default::default(),
+        };
         if let Some(other) = table.keys().next() {
             bail!(
-                "A coordinator's config takes [coordinator], [[shared]], [[placement]], and [plugins] only, not {other}"
+                "A coordinator's config takes [coordinator], [[shared]], [[placement]], [features], and [plugins] only, not {other}"
             );
         }
         if strict_worker_plugins {
@@ -254,6 +260,7 @@ impl Config {
             plugins,
             placement,
             shared,
+            features,
         })
     }
 }

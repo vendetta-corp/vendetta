@@ -22,6 +22,7 @@ pub mod early_keys;
 pub mod folders;
 pub mod group_calls;
 pub mod group_keeper;
+pub mod group_link;
 pub mod group_members;
 pub mod handle;
 pub mod harness;

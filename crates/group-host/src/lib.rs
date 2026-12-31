@@ -384,9 +384,18 @@ impl<H: Home> Groups<H> {
         let state_read = state.read;
         let keeps = self.home.keeps();
         let State { groups, lines, .. } = &mut *state;
-        let kept: Option<Vec<&String>> = state_read.then(|| groups.keys().collect());
         for (name, line) in lines.iter_mut().filter(|_| keeps) {
-            self.go_on(name, line, kept.as_deref(), now);
+            let is_made = self.home.is_made(name);
+            let told = |slot: &Slot| {
+                let members = slot.keeper.iter().flat_map(|of| &of.group().members);
+                slot.keeper.is_none()
+                    || (members.into_iter()).any(|member| self.home.line(&member.agent) == *name)
+            };
+            let kept = || {
+                let named = groups.iter().filter(|(_, slot)| !is_made || told(slot));
+                named.map(|(id, _)| id.clone()).collect()
+            };
+            self.go_on(name, line, state_read.then_some(&kept), now);
         }
         let mut changed = std::mem::take(&mut state.changed);
         for (id, slot) in &mut state.groups {
@@ -414,9 +423,15 @@ impl<H: Home> Groups<H> {
         }
     }
 
-    /// Makes as many of a line's calls as may run at once. `groups` are all there are, where
-    /// that is known.
-    fn go_on(&self, name: &str, line: &mut Line, groups: Option<&[&String]>, now: Instant) {
+    /// Makes as many of a line's calls as may run at once. `groups` says which there are, where
+    /// that is known: a host that Vendetta made hears of its own agents' alone.
+    fn go_on(
+        &self,
+        name: &str,
+        line: &mut Line,
+        groups: Option<&dyn Fn() -> Vec<String>>,
+        now: Instant,
+    ) {
         while line.running < AT_ONCE && !line.kept_goes {
             if let Some(groups) = groups
                 && line.kept.is_some_and(|kept| kept <= now)
@@ -425,8 +440,7 @@ impl<H: Home> Groups<H> {
                     line.kept = None;
                     line.kept_goes = true;
                     line.running += 1;
-                    let groups = groups.iter().map(|id| (*id).clone()).collect();
-                    let (method, params) = calls::typed(&GroupKept { groups });
+                    let (method, params) = calls::typed(&GroupKept { groups: groups() });
                     self.on_a_thread(name, move |it, line| {
                         let came = it.ask(line, None, method, params, limit());
                         it.told_kept(line, came.is_ok());
@@ -550,7 +564,8 @@ impl<H: Home> Groups<H> {
             came.woken.contains(agent) || came.connected.contains(&self.home.line(agent))
         });
         self.take_out(&mut state, NoMember::Gone, |agent| {
-            came.gone.contains(agent)
+            let gone = came.gone.get(&self.home.line(agent));
+            gone.is_some_and(|gone| gone.contains(&self.home.listed_as(agent)))
         });
         self.take_out_left(&mut state);
         // Its calls would only pile up.

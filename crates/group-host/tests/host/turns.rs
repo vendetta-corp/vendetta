@@ -186,7 +186,7 @@ fn a_member_whose_chat_is_deleted_leaves_and_what_it_said_stays() {
     life.asked("Api", 1);
     life.replies("Api", "Said.");
     life.until_group(|group| group.asks[0].state == AskIs::Answered);
-    life.groups.gone(&["test:Api".into()]);
+    life.groups.gone("", ["test:Api".to_owned()]);
     let group = life.until_group(|group| group.members[0].left);
     assert!(!group.members[1].left);
     assert_eq!(life.words(), ["@Api go", "Said."]);

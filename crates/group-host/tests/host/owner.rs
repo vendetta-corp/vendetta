@@ -234,3 +234,21 @@ fn an_agent_on_a_host_vendetta_made_is_in_no_group_with_others() {
     let added = life.ask(|groups| groups.add(ID, &agent("Api")));
     assert_eq!(added.unwrap_err(), Error::OtherPlace);
 }
+
+#[test]
+fn a_host_vendetta_made_hears_of_no_group_but_its_own_agents() {
+    let life = Life::group_of(&["Api"]);
+    let kept = |line: &str| {
+        life.groups.connected(line);
+        life.until(|world| {
+            let mut asked = world.calls.iter().zip(&world.asked_at);
+            asked.any(|((method, _), at)| *method == "group_kept" && at == line)
+        });
+        let world = life.shared.0.lock().unwrap();
+        let mut asked = world.calls.iter().zip(&world.asked_at);
+        let told = asked.find(|((method, _), at)| *method == "group_kept" && *at == line);
+        told.unwrap().0.1["groups"].clone()
+    };
+    assert_eq!(kept("made"), serde_json::json!([]));
+    assert_eq!(kept("another"), serde_json::json!([ID]));
+}

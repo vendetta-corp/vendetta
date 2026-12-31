@@ -63,6 +63,7 @@ const TOPICS: &[Topic] = &[
     Topic::Ui,
     Topic::Services,
     Topic::Harnesses,
+    Topic::Groups,
     Topic::Resync,
 ];
 
@@ -377,6 +378,15 @@ impl App {
         }
         if method == "subscribe" {
             return self.subscribe(id, params);
+        }
+        if vendetta_protocol::rpc::group_chats::OWNERS.contains(&method) {
+            // The admin's devices alone, and no worker is asked for it.
+            ensure!(
+                plugins::speaks_for_devices(&self.plugin),
+                "owner_only: {method} is for the owner's app, not the {} plugin",
+                self.plugin
+            );
+            return super::groups::answer(&coordinator, None, method, params).map(Some);
         }
         if LISTS.contains(&method) && whole(method, &params) {
             return Ok(Some(self.list(method, &params)));

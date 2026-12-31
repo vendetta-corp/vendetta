@@ -1,11 +1,11 @@
 //! `group_*` of the owner (docs/protocol.md, "Group chats"): what they and their app ask of the
-//! groups this worker keeps. The members' side is [`super::groups`].
+//! groups this worker keeps, or the coordinator it is joined to. The members' side is [`super::groups`].
 
 #[cfg(test)]
 mod tests;
 
 use super::*;
-use vendetta_agents::agents::{group_calls, group_keeper, staged};
+use vendetta_agents::agents::{group_calls, group_keeper, group_link, staged};
 
 pub(super) const METHODS: &[Method] = &[
     ("group_list", asked),
@@ -21,22 +21,26 @@ pub(super) const METHODS: &[Method] = &[
     ("group_cancel_ask", asked),
 ];
 
+/// Whether the owner asks on this computer, or their app: each of these links has the owner's
+/// rights elsewhere.
+pub(super) fn may_ask(control: &Control) -> bool {
+    !control.is_coordinator_link()
+        && !control.is_sandbox_link()
+        && !control.for_agent
+        && !control.sandboxes_only
+        && control.person.is_none()
+}
+
 fn asked(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner_decision(name)?;
-    // Each of these links has the owner's rights elsewhere.
     ensure!(
-        !control.is_coordinator_link()
-            && !control.is_sandbox_link()
-            && !control.for_agent
-            && !control.sandboxes_only
-            && control.person.is_none(),
+        may_ask(control),
         "owner_only: {name} is for the owner on this computer and their app"
     );
     let groups =
         group_keeper::kept().context("group_off: Group chats are switched off on this computer")?;
-    ensure!(
-        !vendetta_base::enrollment::enrolled(),
-        "group_elsewhere: Group chats don't work yet on a computer that is joined to a coordinator"
-    );
+    if group_link::is_used() {
+        return group_link::call(name, arguments);
+    }
     group_calls::answer(&groups, &staged::folder(), name, arguments)
 }

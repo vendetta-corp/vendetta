@@ -22,7 +22,7 @@ use vendetta_message_log::Log;
 use vendetta_protocol::Event;
 
 /// All members' calls go to one worker, this one.
-const LINE: &str = "";
+pub(super) const LINE: &str = "";
 /// How long the agents' listings are still held after the last group waits, when none comes.
 const LISTINGS_HELD: Duration = Duration::from_secs(10);
 

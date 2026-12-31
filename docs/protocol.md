@@ -924,7 +924,7 @@ A chat another person shares is read from [the sharer's log](#a-shared-chats-log
 
 | Method | Answer |
 |---|---|
-| `chat_log {people?}` | `{computers: [{worker, at?, as_of_ms?, failed?, earlier}]}`: whose logs can be read here (`worker` is empty for one with no coordinator), where each stands, and when one that is off was last there. `failed`: that one's can't be read now. `earlier`: how many logs it lost are read here with it. |
+| `chat_log {people?}` | `{computers: [{worker, at?, as_of_ms?, failed?, earlier}]}`: whose logs can be read here (`worker` is empty for one with no coordinator), where each stands, and when one that is off was last there. `failed`: that one's can't be read now. `earlier`: how many logs it lost are read here with it. `coordinator` is the log of the [group chats](#group-chats) the coordinator keeps, which a worker reads over its link. |
 | `chat_log_chats {worker, after?, limit?}` | `{chats: [{id, harness, conversation?, project?, title?, created_ms, n, at_ms, read_n, said?, queue?, queue_only?}], more}`, the last active first, 500 at most; `after` is the last one's `[at_ms, id]`. `said` is the row of its newest message or reply outside routine team updates, else the newest of those, 2,000 characters at most. `queue` is what waits for after the turn, in order: `[{prompt, text, state, paused}]`, `state` `waiting`, `given` (being handed on), or `may_have_arrived`; `queue_only: true` marks a log that holds nothing else of its chat. |
 | `chat_log_page {worker, chat, before?, limit?}` | `{rows, more, at}`: rows before the place `before`, or the newest, oldest first; 50, 200 at most, and fewer long ones. On the newest page the messages still waiting come last. |
 | `chat_log_row {worker, chat, key?, until_ms?}` | `{row?}`: the row `key`, or the last with a place that was said by `until_ms`; none in a chat that is gone. |
@@ -2500,13 +2500,15 @@ to its audit with `person`, their agent's key wrapped as theirs
 
 ## Group chats
 
-One chat of the owner with several of their agents. The worker keeps it with `[features] groups = true`, while it is joined
-to no coordinator. These calls are the owner's alone, at their terminal or in their app: anyone else is refused
-`owner_only`. Then `group_off` says that groups are switched off, and `group_elsewhere` that the worker is joined to a
-coordinator.
+One chat of the owner with several of their agents, kept with `[features] groups = true` by the coordinator (in its
+`coordinator.toml`) for every worker that joined it, or by a worker that joined none. A joined worker passes these calls
+on: agents have the keys that worker lists them by. They are the owner's alone, at their terminal or in their app: anyone
+else is refused `owner_only`. Then `group_off` says that groups are switched off, there or at the coordinator, and
+`group_away` that the coordinator is out of reach: whether it did what was asked is not known, and `group_create`,
+`group_send`, and all that takes something back can be asked again.
 
-What was said is read as any chat's of the [message log](#message-log), under harness `group`: its
-`conversation` is the conversation key of the group's id. A row's
+What was said is read as any chat's of the [message log](#message-log), under harness `group`, and worker `coordinator`
+where the coordinator keeps it: its `conversation` is the conversation key of the group's id. A row's
 `data` names who said it and whom it asks.
 
 | Method | Notes |
