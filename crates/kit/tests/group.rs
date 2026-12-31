@@ -344,7 +344,7 @@ fn every_row_is_told_by_name_and_a_person_never_as_an_agent_or_the_owner() {
         look.marks,
         [
             "It was longer. The rest stays with the owner.",
-            "A file (9 B) only the owner can open.",
+            "A file (9 bytes) only the owner can open.",
             "2 linked files stay with the owner."
         ]
     );

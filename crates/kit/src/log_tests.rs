@@ -1568,11 +1568,14 @@ fn a_chat_is_called_deleted_only_when_the_list_is_known_to_have_every_chat() {
 
 const ANA: &str = "person:ana";
 
-/// This computer's log, and that of a person who shares chats, as the server has both.
+/// This computer's log, and that of a person who shares chats or of a group kept elsewhere, as the
+/// server has both.
 struct Two {
     here: Log,
     theirs: Log,
-    /// What `computers` says of the person.
+    /// Whose `theirs` is.
+    who: &'static str,
+    /// What `computers` says of it.
     person: Value,
     partly: bool,
 }
@@ -1580,10 +1583,15 @@ struct Two {
 impl Two {
     /// A chat of the same ID in each, the person's with more rows.
     fn new() -> Self {
+        Self::of(ANA)
+    }
+
+    fn of(who: &'static str) -> Self {
         let theirs = Log::new(4);
         Self {
             here: Log::new(2),
-            person: json!({"worker": ANA, "name": "ana", "at": theirs.place(theirs.rev), "earlier": 0}),
+            who,
+            person: json!({"worker": who, "name": "ana", "at": theirs.place(theirs.rev), "earlier": 0}),
             theirs,
             partly: false,
         }
@@ -1599,7 +1607,7 @@ impl Two {
             }
             for ask in asks {
                 app.asked.push(ask.action);
-                let is_theirs = ask.args.worker.as_deref() == Some(ANA);
+                let is_theirs = ask.args.worker.as_deref() == Some(self.who);
                 let changed = if is_theirs && self.person["at"].is_null() {
                     app.book.failed(&ask.id, Some("ana is away"))
                 } else {
@@ -1629,7 +1637,7 @@ impl Two {
         let mut app = App::default();
         app.book.connected();
         app.book.open(HERE, CHAT);
-        app.book.open(ANA, CHAT);
+        app.book.open(self.who, CHAT);
         self.settle(&mut app);
         app
     }
@@ -1669,6 +1677,39 @@ fn a_shared_chat_is_read_beside_an_own_one_of_the_same_id_and_never_saved() {
     again.book.open(ANA, CHAT);
     logs.settle(&mut again);
     assert_eq!((counts(&again), again.kept().len()), ((2, 5), 2));
+}
+
+#[test]
+fn a_group_kept_elsewhere_is_read_as_a_log_of_its_own_and_ends_with_it() {
+    const GROUP: &str = "group:planning";
+    let mut logs = Two::of(GROUP);
+    // A row that this person is not shown.
+    logs.theirs.rows.remove(1);
+    let mut app = logs.open();
+    let rows = |app: &App| app.book.rows(GROUP, CHAT).len();
+    assert_eq!((app.book.rows(HERE, CHAT).len(), rows(&app)), (2, 3));
+    assert_eq!(pages(&app.asked), 2, "a hidden row is not looked for");
+    let says = app.book.says(GROUP, CHAT, true, false, "");
+    assert!(says.above.is_empty(), "nor told of");
+    // It is on the device, for while its host is away.
+    let again = LogBook::restored(&app.book.saved());
+    assert_eq!(again.rows(GROUP, CHAT).len(), 3);
+
+    // Its host is away: what was read stays, and no computer's log is called unreadable.
+    logs.person = json!({"worker": GROUP, "name": "", "as_of": 7, "failed": true, "earlier": 0});
+    app.book.refresh();
+    assert!(logs.settle(&mut app).gone.is_empty());
+    assert_eq!(rows(&app), 3);
+    assert!(app.book.unreadable().is_empty());
+
+    // The person is no longer in it.
+    logs.person = Value::Null;
+    app.book.refresh();
+    let gone = BTreeSet::from([(GROUP.into(), CHAT.into())]);
+    assert_eq!(logs.settle(&mut app).gone, gone);
+    assert_eq!((app.book.rows(HERE, CHAT).len(), rows(&app)), (2, 0));
+    let again = LogBook::restored(&app.book.saved());
+    assert!(again.rows(GROUP, CHAT).is_empty());
 }
 
 #[test]
