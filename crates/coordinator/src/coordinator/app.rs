@@ -381,11 +381,7 @@ impl App {
         }
         if vendetta_protocol::rpc::group_chats::OWNERS.contains(&method) {
             // The admin's devices alone, and no worker is asked for it.
-            ensure!(
-                plugins::speaks_for_devices(&self.plugin),
-                "owner_only: {method} is for the owner's app, not the {} plugin",
-                self.plugin
-            );
+            self.asks_for_groups(method)?;
             return super::groups::answer(&coordinator, None, method, params).map(Some);
         }
         if LISTS.contains(&method) && whole(method, &params) {
@@ -887,8 +883,21 @@ impl App {
         Ok(true)
     }
 
+    /// Groups are for the admin's devices alone.
+    fn asks_for_groups(&self, what: &str) -> Result<()> {
+        ensure!(
+            plugins::speaks_for_devices(&self.plugin),
+            "owner_only: {what} is for the owner's app, not the {} plugin",
+            self.plugin
+        );
+        Ok(())
+    }
+
     fn subscribe(&mut self, id: u64, params: Value) -> Result<Option<Value>> {
         let asked: Subscribe = serde_json::from_value(params)?;
+        if asked.topics.contains(&Topic::Groups) {
+            self.asks_for_groups("the topic of groups")?;
+        }
         let (here, rest): (Vec<Topic>, Vec<Topic>) =
             (asked.topics.into_iter()).partition(|topic| TOPICS.contains(topic));
         self.coordinator.subscribers.follow(&self.conduit, here);

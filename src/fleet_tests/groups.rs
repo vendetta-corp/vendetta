@@ -402,6 +402,12 @@ fn agents_other_plugins_and_made_hosts_ask_for_no_group_and_hear_of_none() {
         || "the other plugin connects".into(),
         || Client::connect(&other, "webhooks").ok(),
     );
+    let hears = |client: &Client| {
+        let asked = json!({"topics": [Topic::Agents, Topic::Groups]});
+        client.call("subscribe", asked)
+    };
+    refused("another plugin", hears(&webhooks), "owner_only");
+    hears(&Client::connect(&keeper.socket, "app").unwrap()).unwrap();
     let read = json!({"worker": COORDINATOR});
     for method in OWNERS.iter().copied() {
         let params = json!({"group": GROUP});
