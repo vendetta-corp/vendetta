@@ -44,8 +44,8 @@ ssh = "me@coordinator.example"
   which every deploy copies along: messages on their way to their computer, the mark that a stop or deletion under way
   was of a kept agent, open cards that stand for several computers (a change to `agents_may` then waits for `vendetta
   owner confirm` on each, and shared launch settings are not known there), the marks of questions, approvals and dialogs
-  that may not have arrived (the version before asks them anew), and the note that a computer was removed
-  for good, whose chats show again. A new chat's first message that its agent never got is marked as not sent. It says which chats (of a person's, how many), and leaves each file as it was
+  that may not have arrived (the version before asks them anew), the note that a computer was removed
+  for good, whose chats show again, and the group chats in the apps (they show again once the newer version is back). A new chat's first message that its agent never got is marked as not sent. It says which chats (of a person's, how many), and leaves each file as it was
   beside it, `NAME.before-back-DATE`. The version before says in each chat that a message may not have arrived. A
   repair that fails or takes over 2 minutes keeps nothing stopped: `deploy.py --look` says what failed, and `--back
   COMMIT` does it again.

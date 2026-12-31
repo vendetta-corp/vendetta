@@ -239,6 +239,21 @@ def main() -> None:
         write(config, b"[[shared]]\nsettings.icons = 'nerd'\n# settings.harnesses.claude.args = ['x']\n")
         assert "going back is free" in run("--look")
 
+        # The apps' files lose the group chats, and that they were ever shown; a look says how many and is free.
+        def app(groups):
+            topic = {"id": "t1", "name": "Boat – März", "group": "g1"}
+            group = {"t2": {"id": "t2", "name": "n", "group_chat": {"chat": {"id": "g", "title": WORDS}, "counted": 4}}} if groups else {}
+            return compact({"topics": {"t1": topic, **group}, "forgotten_ms": 5, **({"groups_shown": True} if groups is not None else {}), "saved_ms": 6})
+        shown = [path.with_name("app-topics.json") for path in (own, ann, edge)]
+        for path, groups in zip(shown, (True, False, None)):
+            write(path, app(groups))
+        said = run("--look")
+        assert "hides 1 group chats" in said and said.count("group chats") == 1 and "going back is free" in said, said
+        for _ in range(2):
+            run()
+            assert all(path.read_bytes() == app(None) for path in shown)
+        assert [len(list(path.parent.glob("app-topics.json.before-back-*"))) for path in shown] == [1, 1, 0]
+
         # `[coordinator] agents`, either way it is set, is the owner's to take out.
         for on in (b"true", b"false"):
             write(config, b"[coordinator]\nlisten = '127.0.0.1:1'\nagents = " + on + b"\n")
