@@ -313,8 +313,8 @@ def main():
             assert urgent.get('delivery') == 'waiting', urgent
             late = rpc.call('interrupt_agent', {'id': agent()['id'], 'held': taken['prompt']})
             assert late['interrupt_sent'] is False and late['reason'] == 'taken', late
-            sent = rpc.call('interrupt_agent', {'id': agent()['id'], 'held': urgent['prompt']})
-            assert sent['interrupt_sent'] is True, sent
+            # Refused while the message is on its way from the worker to the agent.
+            wait(lambda: rpc.call('interrupt_agent', {'id': agent()['id'], 'held': urgent['prompt']})['interrupt_sent'], now)
             answered('URGENT')
             (go / 'HELD').unlink(missing_ok=True)
             send('WORD HELD')
