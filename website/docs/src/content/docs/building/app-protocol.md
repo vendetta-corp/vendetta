@@ -1698,29 +1698,35 @@ its remaining tail quickly without jumping.
 
 ### Group chats
 
-A group of agents ([the worker's side](/building/protocol/#group-chats)) is one chat of the list, with
-`features.groups` on: off, no list, snapshot or event has one. Its topic has no project, no
+A group of agents and people ([the worker's side](/building/protocol/#group-chats)) is one chat of the list, with
+`features.groups` on: off, no list, snapshot or event has one. A person's app has the groups they are in, which
+[another keeps](#anothers-group), and `features.groups` off: it makes none. Its topic has no project, no
 conversation of its own and `harness` absent; `log` names its messages, which come from the
 [log](#the-message-log) alone, and no `message` event ever does. `state` is `running` while a member
 answers, `question` or `approval` while one waits for the owner in its own chat.
 
-`group_chat` `{members, asks, sandbox?, away?, rests?, out_of_use?}` is the group as it is now:
+`group_chat` `{you?, members, people?, asks, sandbox?, away?, rests?, out_of_use?}` is the group as it is now:
 
-- `members` `[{no, name, topic?, harness, left?, busy?, waits_for?, resets_ms?}]`, also those that left. `no`
+- `you`: the reader's number, 0 and absent for the owner.
+- `members` `[{no, name, topic?, harness?, left?, busy?, waits_for?, resets_ms?}]`, also those that left. `no`
   never becomes another's; the owner is 0. `topic` is the member's own chat, which has its picture, its
   question and its approval: a client draws those in the group too and answers them there. `waits_for` is
   `working` (on something else), `question`, `approval`, `limit` (until `resets_ms`), `exited`,
   `cleared` or `no_input`.
+- `people` `[{no, name, person?, left?}]`, at most 32, numbered with the members. `person` is their name in
+  `group_people`, for the owner alone; absent for one of another computer.
 - `asks` `[{row, from, member, state, why?, again?}]`: `row` is the message that asks, by its
-  `in_group.n`. `state` is `waiting`, `held` (until the owner lets it answer), `given`, `answered`,
+  `in_group.n`, `from` the number of its writer. `state` is `waiting`, `held` (until the owner lets it answer), `given`, `answered`,
   `own_chat`, `unanswered` (`why` it ended), `cancelled` or `may_have_arrived`. With `again` it can be asked
   again. A word a client does not know draws nothing.
 - `away`: who keeps the group can't be reached, or the group is on its way to the coordinator. What the owner writes waits on the device; the rest is refused.
 - `rests`: with `away`, why the group can't go to the coordinator, as a sentence to show in the chat. What is written waits all the same.
 - `out_of_use`: why nothing works in it but reading and Delete, as a sentence.
 
-A message has `in_group` `{n, by, to?, cut?}`: its place, who wrote it, whom it asks, and `cut` when the
-rest of it is in its writer's own chat. `reply_to` is what it answers. A `notice` row has its sentence in
+A message has `in_group` `{n, by, name?, to?, cut?, re_earlier?, withheld?, linked?}`: its place, who wrote it, whom
+it asks, and `cut` when the rest of it is in its writer's own chat. `name` is what the writer was called, for one
+the group no longer lists. What a person or, for a person, the owner wrote is `from` `owner` with an `origin` of
+`kind` `person`: only the reader's own has none. `reply_to` is what it answers. A `notice` row has its sentence in
 `line`.
 
 `send` to the chat takes `text`, `reply_to`, `mentions` and `attachments` as any does. It asks whom the text
@@ -1733,11 +1739,25 @@ names with `@`, and whose message it answers. Sent again under its `client_id` i
   the client makes, so the same create sent twice is one group. 1 to 8 agents, by their chats.
 - `group_add {topic, agent, name?}`, `agent` its chat; `group_remove {topic, no}`;
   `group_rename_member {topic, no, name}`.
+- `group_people {topic}` → `{people: [{person, name}]}`: whom the owner can add. `group_add_person {topic, person,
+  name?, all?}` adds one, who reads what is said from then on, with `all` everything. `group_remove` and
+  `group_rename_member` take a person's `no` too.
 - `group_ask_again {topic, row, no}` lets a held ask go, or asks again; `group_cancel_ask {topic, row, no}`.
 - `interrupt {topic, no?}` ends what one member, or all, do for the group and cancels what waits there.
 - `rename`, `delete`, `mute`, `snooze` and `settle` work as in any chat; `rename` needs a name.
 
 The new state comes with the `topic` event.
+
+#### Another's group
+
+A person's `group_chat` has `you`, members without `topic` or `harness`, whose `waits_for` is `turn` (theirs comes)
+or `owner`, and only the asks of this person, whose `why` is `owner`, `author`, `stopped`, `left` or `failed`. Its `log` is one
+of its own, `worker` `group:ID`, which ends with the group; `computers` lists it, `page`, `changes` and `file` read it.
+`in_group` says what the owner alone has: `re_earlier` (it answers a message from before they came), `withheld`
+(`[{mime, size}]`, files that can't be opened) and `linked` (how many an agent linked).
+
+It takes `send` (8 MiB of files at most), `interrupt`, `group_ask_again` and `group_cancel_ask` for their own asks, what
+marks a chat read or mutes it, and `group_leave {topic}`; `topic_deleted` follows when they left or were taken out.
 
 ### Providers
 
