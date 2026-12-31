@@ -3,11 +3,13 @@
 import type { J } from "./base";
 import { now } from "./base";
 import { emit, later, out } from "./engine";
-import { logGroup, logGroupRow } from "./log";
+import { endGroupLog, logGroup, logGroupRow, logHostGroup } from "./log";
 import { failures, features, topics } from "./world";
 
 const minute = 60_000;
 const MOST = 8;
+/** Who else uses this Vendetta, as `group_people` lists them. */
+const PEOPLE = [{ person: "ana", name: "Ana" }, { person: "bo", name: "Bo" }, { person: "chris", name: "Chris Long-Surname of the warehouse" }];
 /** What was written, by message, for what answers it or is asked again. */
 const rows = new Map<string, J>();
 
@@ -27,18 +29,27 @@ function changed(topic: string) {
   emit({ type: "topic", topic: topics[topic] });
 }
 
-const member = (group: J, no: number): J => group.members.find((it: J) => it.no === no);
+/** A member or a person, who have one row of numbers. */
+const member = (group: J, no: number): J => [...group.members, ...group.people].find((it: J) => it.no === no);
+const nextNo = (group: J) => Math.max(0, ...[...group.members, ...group.people].map((it: J) => it.no)) + 1;
+
+/** A person of the group. */
+function invited(group: J, name: string, person?: string): J {
+  const it = { no: nextNo(group), name, ...(person ? { person } : {}) };
+  group.people.push(it);
+  return it;
+}
 
 /** A chat as a member. */
 function joins(group: J, chat: string, name?: string): J {
-  const it = { no: group.members.length + 1, name: name || topics[chat].title, topic: chat, harness: topics[chat].provider ?? "claude" };
+  const it = { no: nextNo(group), name: name || topics[chat].title, topic: chat, harness: topics[chat].provider ?? "claude" };
   group.members.push(it);
   return it;
 }
 
 function create(id: string, title: string, agents: J[], ts = Date.now()): string {
   const topic = `group-${id}`;
-  topics[topic] = { id: topic, title, state: "idle", master: false, read: "0", created_ms: ts, provider: null, group_chat: { members: [], asks: [] } };
+  topics[topic] = { id: topic, title, state: "idle", master: false, read: "0", created_ms: ts, provider: null, group_chat: { members: [], people: [], asks: [] } };
   logGroup(topic, `g-${id}`);
   for (const agent of agents) notice(topic, `${joins(topics[topic].group_chat, agent.topic, agent.name).name} joined`, ts);
   return topic;
@@ -50,10 +61,12 @@ const notice = (topic: string, line: string, ts = Date.now()) => logGroupRow(top
 function write(topic: string, by: number, text: string, more: J = {}, ts = Date.now()): J {
   const group: J = topics[topic].group_chat;
   const said = text.toLowerCase();
-  const { re, cut, client_id, files } = more;
-  const to: number[] = group.members.filter((it: J) => !it.left && it.no !== by && (said.includes(`@${it.name.toLowerCase()}`) || (!by && re?.message.in_group.by === it.no))).map((it: J) => it.no);
-  const row = logGroupRow(topic, by ? "reply" : "message", ts, { text, from: by ? "agent" : "owner", files });
-  Object.assign(row.message, { in_group: { n: row.n, by, ...(to.length ? { to } : {}), ...(cut ? { cut } : {}) }, ...(re ? { reply_to: re.message.id } : {}), ...(client_id ? { client_id } : {}) });
+  const { re, client_id, files, ...marks } = more;
+  const person = by !== (group.you ?? 0) && (by === 0 || group.people.some((it: J) => it.no === by));
+  const agent = group.members.some((it: J) => it.no === by);
+  const to: number[] = group.members.filter((it: J) => !it.left && it.no !== by && (said.includes(`@${it.name.toLowerCase()}`) || (!agent && re?.message.in_group.by === it.no))).map((it: J) => it.no);
+  const row = logGroupRow(topic, agent ? "reply" : "message", ts, { text, from: agent ? "agent" : "owner", files });
+  Object.assign(row.message, { in_group: { n: row.n, by, ...(to.length ? { to } : {}), ...marks }, ...(person ? { origin: { kind: "person", name: by ? member(group, by).name : "The owner" } } : {}), ...(re ? { reply_to: re.message.id } : {}), ...(client_id ? { client_id } : {}) });
   return row;
 }
 
@@ -94,7 +107,7 @@ export function groupSend(ws: unknown, frame: J): boolean {
   if (group.out_of_use) return failed(group.out_of_use), true;
   const files = (frame.attachments ?? []).map(() => ({ hash: "ab12", size: 70, mime: "image/png" }));
   out(ws, JSON.stringify({ type: "sent", client_id: frame.client_id, id: `sent-${frame.client_id}`, outcome: "accepted" }));
-  turns(frame.topic, write(frame.topic, 0, frame.text ?? "", { re: rows.get(frame.reply_to), client_id: frame.client_id, files }));
+  turns(frame.topic, write(frame.topic, group.you ?? 0, frame.text ?? "", { re: rows.get(frame.reply_to), client_id: frame.client_id, files }));
   return true;
 }
 
@@ -110,11 +123,25 @@ export function groupAction(action: string, args: J): { value: J } | { error: st
   if (!isGroup(topic)) return undefined;
   const group: J = topics[topic].group_chat;
   if (group.away && action !== "mute") return { error: "This group can't be reached now" };
+  if (group.you && !["group_leave", "group_cancel_ask", "group_ask_again", "interrupt", "mute"].includes(action)) return { error: "Only the owner can do that" };
   const its = (): J => group.asks.find((it: J) => it.row === args.row && it.member === args.no);
   switch (action) {
     case "group_add":
       notice(topic, `${joins(group, args.agent, args.name).name} joined`);
       break;
+    case "group_people":
+      return { value: { people: PEOPLE } };
+    case "group_add_person": {
+      const one = PEOPLE.find((it) => it.person === args.person);
+      if (!one) return { error: "No such person" };
+      notice(topic, `${invited(group, args.name || one.name, one.person).name} joined`);
+      break;
+    }
+    case "group_leave":
+      endGroupLog(topic);
+      delete topics[topic];
+      emit({ type: "topic_deleted", topic });
+      return { value: {} };
     case "group_remove":
       member(group, args.no).left = true;
       group.asks = group.asks.filter((it: J) => it.member !== args.no || it.state === "answered");
@@ -133,7 +160,7 @@ export function groupAction(action: string, args: J): { value: J } | { error: st
       break;
     }
     case "group_cancel_ask":
-      Object.assign(its(), { state: "cancelled", why: "owner", again: true });
+      Object.assign(its(), { state: "cancelled", why: group.you ? "author" : "owner", again: true });
       break;
     case "interrupt":
       for (const it of group.asks) if (["given", "waiting", "held"].includes(it.state) && (args.no === undefined || it.member === args.no)) Object.assign(it, { state: "unanswered", why: "stopped", again: true });
@@ -192,6 +219,37 @@ const SHOWN: Record<string, () => string> = {
     write(topic, 1, "The plan is finished.", {}, now - 290 * minute);
     member(topics[topic].group_chat, 1).left = true;
     notice(topic, "Coach left", now - 280 * minute);
+    return topic;
+  },
+  /** Two people write in it, and an ask of one is held. */
+  people() {
+    const topic = create("people", "Garden plan", [{ topic: "t4", name: "Planner" }, { topic: "t5", name: "Photos" }], now - 60 * minute);
+    const group = topics[topic].group_chat;
+    for (const { name, person } of PEOPLE.slice(0, 2)) notice(topic, `${invited(group, name, person).name} joined`, now - 58 * minute);
+    const first = write(topic, 0, "@Planner make a plan for the beds by the wall. Ana knows what grew there last year.", {}, now - 50 * minute);
+    ask(topic, first, 1, "answered");
+    const second = write(topic, 1, "Beans go along the wall, with lettuce in front until June.", { re: first }, now - 48 * minute);
+    write(topic, 3, "Last year the beans had too much shade there. The corner by the shed was better.", {}, now - 40 * minute);
+    const third = write(topic, 3, "@Planner can you swap the two beds?", { re: second }, now - 39 * minute);
+    ask(topic, third, 1, "held");
+    write(topic, 4, "I can bring the poles on Saturday.", {}, now - 30 * minute);
+    for (const it of [first, second, third]) rows.set(it.message.id, it);
+    return topic;
+  },
+  /** One another keeps, which this reader is in as a person; the switch is off here. */
+  guest() {
+    features.groups = false;
+    const topic = "group-guest";
+    topics[topic] = { id: topic, title: "Garden plan", state: "idle", master: false, read: "0", created_ms: now - 60 * minute, provider: null, group_chat: { you: 3, members: [{ no: 1, name: "Planner" }, { no: 2, name: "Photos" }], people: [{ no: 3, name: "Ana" }, { no: 4, name: "Bo" }], asks: [] } };
+    logHostGroup(topic, "guest");
+    notice(topic, "You joined", now - 58 * minute);
+    const first = write(topic, 0, "@Planner make a plan for the beds by the wall. Ana knows what grew there last year.", { re_earlier: true }, now - 50 * minute);
+    ask(topic, first, 1, "answered");
+    const second = write(topic, 1, "Beans go along the wall, with lettuce in front until June. The drawing has the distances.", { re: first, withheld: [{ mime: "image/png", size: 48_000 }], linked: 1 }, now - 48 * minute);
+    const third = write(topic, 3, "The corner by the shed was better. @Planner can you swap the two beds?", { re: second }, now - 39 * minute);
+    ask(topic, third, 1, "held");
+    write(topic, 4, "I can bring the poles on Saturday.", {}, now - 30 * minute);
+    for (const it of [first, second, third]) rows.set(it.message.id, it);
     return topic;
   },
   away() {

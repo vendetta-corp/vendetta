@@ -1,4 +1,4 @@
-// Group chats: several agents in one chat, as the kit decides them (crates/kit/src/group.rs). What an ask offers, who
+// Group chats: several agents and people in one chat, as the kit decides them (crates/kit/src/group.rs). What an ask offers, who
 // can join and every word about it come from there.
 import { type ChatState, engineReading } from "./chatState/engine";
 import * as kit from "./rust";
@@ -24,6 +24,14 @@ export interface MemberRow {
   stops: boolean;
 }
 
+/** A person's row (`group::PersonRow`); the owner has one for the others. */
+export interface PersonRow {
+  no: number;
+  name: string;
+  /** What stands under the name; empty while that is nothing. */
+  words: string;
+}
+
 /** The line under a message for one agent it asks (`group::AskLine`). */
 export interface AskLine {
   /** The message, by its `inGroup.n`, and the member, as the actions name them. */
@@ -44,6 +52,7 @@ export interface AskLine {
 /** A group as its chat shows it (`group::GroupView`). */
 export interface GroupView {
   members: MemberRow[];
+  people: PersonRow[];
   asks: AskLine[];
   /** What it is at, over the message box; none while nothing waits or runs. */
   says: string | null;
@@ -53,8 +62,23 @@ export interface GroupView {
   note: string | null;
   /** Nothing can be written in it. */
   closed: boolean;
+  /** Who reads it here may add, rename and remove: the owner alone, while it can be reached. */
+  changes: boolean;
+  /** They may leave it, which the owner does not. */
+  leaves: boolean;
   /** Why no agent can be added. */
   full: string | null;
+  /** The same of a person. */
+  fullOfPeople: string | null;
+}
+
+/** A person of the picker (`group::Invites`). */
+export interface Invites {
+  /** As `group_add_person` names them. */
+  person: string;
+  name: string;
+  /** Why they can't be added. */
+  why: string | null;
 }
 
 /** An agent of the picker (`group::Joins`). */
@@ -70,10 +94,15 @@ export const GROUP_WORDS = JSON.parse(kit.groupWords()) as {
   asksNobody: string;
   /** The heading over a group's members, and the menu item that opens them. */
   agents: string;
-  /** Under a message too long for the group. */
-  cut: string;
   /** What deleting a group takes. */
   deleting: string;
+  /** What asks before a person leaves a group. */
+  leaving: string;
+  /** What the picker of people says where there is nobody. */
+  noPeople: string;
+  /** The two ways to add a person: what they read. */
+  fromNow: string;
+  all: string;
 };
 
 /** A group's chat as it stands; none for another chat. */
@@ -93,6 +122,12 @@ export function joinable(state: ChatState, group: string | undefined, picked: re
   const json = engineReading(state)?.groupJoins(group, JSON.stringify(picked), JSON.stringify(harnesses));
   return json ? (JSON.parse(json) as Joins[]) : [];
 }
+
+/** The people for the group `topic`, of the answer to `group_people`, those that can be added first. */
+export const invites = (state: ChatState, topic: string, people: Wire.GroupInvite[]): Invites[] => JSON.parse(engineReading(state)?.groupInvites(topic, JSON.stringify({ people })) || "[]") as Invites[];
+
+/** What adding the person called `name` means; `all` when they get to read all that was said so far. */
+export const addingPerson = (state: ChatState, topic: string, name: string, all: boolean): string => engineReading(state)?.groupAddingPerson(topic, name, all) ?? "";
 
 /** What a new group is called until the owner names it. */
 export const groupTitleOf = (names: string[]): string => kit.groupTitleOf(names);

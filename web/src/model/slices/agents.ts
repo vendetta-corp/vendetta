@@ -688,8 +688,8 @@ export class AgentsSlice {
     return outcome;
   }
 
-  /** Changes a group's agents, or what one of them is asked; what it became comes with the chat's own event. */
-  async changeGroup(this: AppStore, action: "group_add" | "group_remove" | "group_rename_member" | "group_ask_again" | "group_cancel_ask" | "interrupt", args: { topic: string; [key: string]: unknown }): Promise<RequestOutcome> {
+  /** Changes who is in a group, or what one of them is asked; what it became comes with the chat's own event. */
+  async changeGroup(this: AppStore, action: "group_add" | "group_add_person" | "group_leave" | "group_remove" | "group_rename_member" | "group_ask_again" | "group_cancel_ask" | "interrupt", args: { topic: string; [key: string]: unknown }): Promise<RequestOutcome> {
     const outcome = await this.call("agents", action, args, 30);
     if (outcome.kind !== "done") this.sayAgent(action, outcome);
     return outcome;

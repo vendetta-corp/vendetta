@@ -16,8 +16,8 @@ const note = () => document.querySelector(".composer__note")?.textContent ?? "";
 const dialog = (name: string) => screen.findByRole("dialog", { name }).then((el) => within(el));
 async function agents(user: Opened["user"], name: string) {
   await user.click(chatTitle(name));
-  await user.click(await screen.findByRole("menuitem", { name: /^Agents/ }));
-  return dialog("Agents");
+  await user.click(await screen.findByRole("menuitem", { name: "Agents and people" }));
+  return dialog("Agents and people");
 }
 
 test("names who wrote each run of messages, and says who joined and left as sentences", async () => {
@@ -208,6 +208,114 @@ test("Enter in Find an agent makes no group, and one asked for again is the same
   expect(agentsSent("group_create")[4]).toMatchObject({ agents: [{ name: "Elsewhere" }] });
   await user.type(called, " too");
   expect(await press("One", 6)).not.toBe(first);
+});
+
+test("a group whose answer was lost is the same one again after its form was closed", async () => {
+  const { user } = await openApp("#/", { before: async () => void (await mock("/groups"), await mock("/fail?request=agents.group_create&message=No answer")) });
+  const ids = [];
+  for (const times of [1, 2]) {
+    const making = await newGroup(user);
+    await user.click(all(".group-picker button:not(:disabled)")[0]);
+    await user.click(making.getByRole("button", { name: "Create the group" }));
+    await waitFor(() => expect(agentsSent("group_create")).toHaveLength(times));
+    await making.findByRole("alert");
+    ids.push((agentsSent("group_create")[times - 1] as { group: string }).group);
+    await user.click(making.getByRole("button", { name: "Cancel" }));
+  }
+  expect(ids[1]).toBe(ids[0]);
+});
+
+/** The names over the cards of what people wrote. */
+const cards = () => all(".chat__scroll .bubble--origin").map((el) => el.getAttribute("aria-label"));
+const marks = () => all(".chat__scroll .row-mark").map((el) => el.textContent);
+
+test("what a person wrote is a card of theirs by the group's name, and their held ask is let go", async () => {
+  const { user } = await openGroup("people");
+  await waitFor(() => expect(cards()).toEqual(["From Ana", "From Ana", "From Bo"]));
+  expect(writers()).toEqual(["Planner"]);
+  await user.click(await screen.findByRole("button", { name: "Let it answer: Planner" }));
+  await waitFor(() => expect(writers()).toEqual(["Planner", "Planner"]));
+});
+
+test("the owner adds a person with what they read chosen, renames and removes them", async () => {
+  const { user } = await openGroup("people");
+  const sheet = await agents(user, "Garden plan");
+  await user.click(sheet.getByRole("button", { name: "Add person" }));
+  const add = await dialog("Add person");
+  const [chris, ana] = await add.findAllByRole("button", { name: /^(Chris|Ana)/ });
+  expect(ana).toBeDisabled();
+  expect(ana).toHaveTextContent("In the group already");
+  expect(add.getByRole("button", { name: "Add" })).toBeDisabled();
+  await user.click(chris);
+  expect(add.getByText(/can read what is said here from now on and ask these agents/)).toBeInTheDocument();
+  await user.click(add.getByRole("radio", { name: "All that was said" }));
+  expect(add.getByText(/can read all that was said here/)).toBeInTheDocument();
+  await user.click(add.getByRole("button", { name: "Add" }));
+  await waitFor(() => expect([...agentsSent("group_add_person")]).toMatchObject([{ topic: "group-people", person: "chris", all: true }]));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add person" })).toBeNull());
+
+  await user.click(sheet.getByRole("button", { name: "More for Bo" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+  const rename = await dialog("Rename Bo");
+  await user.clear(rename.getByRole("textbox"));
+  await user.type(rename.getByRole("textbox"), "Robin");
+  await user.click(rename.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(notices()).toContain("Bo is now Robin"));
+  await waitFor(() => expect(cards()).toContain("From Robin"));
+
+  await user.click(sheet.getByRole("button", { name: "More for Robin" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Remove from group" }));
+  const remove = await dialog("Remove Robin?");
+  expect(remove.getByText(/can no longer read this group/)).toBeInTheDocument();
+  await user.click(remove.getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(sheet.queryByText("Robin")).toBeNull());
+  expect(cards()).toContain("From Robin");
+});
+
+test("a person reads and writes in another's group and leaves it, and changes nothing else", async () => {
+  const { user } = await openGroup("guest");
+  await waitFor(() => expect(cards()).toEqual(["From the owner", "From Bo"]));
+  expect(writers()).toEqual(["Planner"]);
+  expect(marks()).toEqual(["A file (48 KB) only the owner can open.", "A linked file stays with the owner."]);
+  expect(document.querySelector(".chat__scroll")).toHaveTextContent("An earlier message");
+  expect(asks()).toContain("Planner answers once the owner lets it");
+  expect(screen.queryByRole("button", { name: /^Let it answer/ })).toBeNull();
+
+  await user.type(field(), "@");
+  await waitFor(() => expect(all(".mention__name").map((el) => el.textContent)).toEqual(["Planner", "Photos"]));
+  await user.keyboard("{Enter}");
+  await user.type(field(), "is it done?{Enter}");
+  await waitFor(() => expect([...sentFrames(["send"])]).toMatchObject([{ topic: "group-guest", text: "@Planner is it done?" }]));
+  await waitFor(() => expect(main().getByText(/^Done: Planner is it done/)).toBeInTheDocument());
+
+  const sheet = await agents(user, "Garden plan");
+  expect(all(".group-sheet .item__title").map((el) => el.textContent)).toEqual(["Planner", "Photos", "The owner", "Ana", "Bo"]);
+  expect(sheet.queryByRole("button", { name: /^(More for|Add)/ })).toBeNull();
+  expect(sheet.queryByText("Its chat is gone")).toBeNull();
+  await user.click(sheet.getByRole("button", { name: "Leave group" }));
+  const leave = await dialog("Leave Garden plan?");
+  await user.click(leave.getByRole("button", { name: "Leave" }));
+  await waitFor(() => expect([...agentsSent("group_leave")]).toMatchObject([{ topic: "group-guest" }]));
+  await waitFor(() => expect(screen.queryByRole("main", { name: "Garden plan" })).toBeNull());
+});
+
+test("/read in a group goes as it is typed", async () => {
+  const { user } = await openGroup("plain");
+  await user.type(field(), "/read{Enter}");
+  await waitFor(() => expect([...sentFrames(["send"])]).toMatchObject([{ topic: "group-plain", text: "/read" }]));
+  expect(document.querySelector("dialog[open]")).toBeNull();
+});
+
+test("a member's question in a group has no numbers, and no digit answers it", async () => {
+  const { user, store } = await openGroup("question");
+  const card = await waitFor(() => document.querySelector<HTMLElement>(".ask-line__card")!);
+  await waitFor(() => expect(within(card).getAllByRole("button").length).toBeGreaterThan(0));
+  expect(card.querySelector("kbd")).toBeNull();
+  (document.activeElement as HTMLElement | null)?.blur();
+  await user.keyboard("1");
+  await user.keyboard("{Control>}{Enter}{/Control}");
+  expect([...sentFrames(["press"])]).toEqual([]);
+  expect(store.state.topics.t2?.state).toBe("question");
 });
 
 test("turning New chat to a group ends a voice note being recorded, unsent", async () => {

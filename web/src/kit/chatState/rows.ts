@@ -222,8 +222,10 @@ export interface MessageLook {
   /** The one-line preview of the message it replies to, while the chat holds it, and who wrote that. */
   quote: string | null;
   quoteFrom: string | null;
-  /** In a group, who wrote it, at the first message of a run of theirs. */
+  /** In a group, who wrote it, at the first message of a run of theirs; on every card of a person, whom it names. */
   writer?: Writer | null;
+  /** In a group, under its words: what of it is not to be had here. */
+  marks?: string[];
   /** An answered question's one line (`question::Receipt`). */
   receipt?: AnswerReceipt;
   /** A live question's options numbered with the digit key that picks each; none when it shows no buttons. */

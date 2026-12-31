@@ -1,15 +1,17 @@
 // A group chat's own parts: who wrote a message, the lines and cards under one that asks its agents, what the group is
 // at, and the sheet that shows and changes who is in it. What each says and offers is the kit's (kit/group.ts).
-import { ChevronUp, Clock, MoreHorizontal, Pencil, Search, Square, UserMinus, UserPlus } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { ChevronUp, Clock, LogOut, MoreHorizontal, Pencil, Search, Square, User, UserMinus, UserPlus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
-import { type AskLine, GROUP_WORDS, type GroupView, type Joins, type MemberRow, type Writer, groupView, joinable } from "../kit/group";
+import { type AskLine, GROUP_WORDS, type GroupView, type Joins, type MemberRow, type PersonRow, type Writer, addingPerson, groupView, invites, joinable } from "../kit/group";
 import type { AgentState, Topic } from "../kit/models";
 import { groupTitle } from "../kit/sharing";
+import type { GroupInvite, GroupPeople } from "../kit/wire";
 import { awayHosts, openCards } from "../model/priority";
 import { store, useApp } from "../model/store";
 import { Asking, Waiting } from "./AskCard";
-import { Button, ChatPicture, type Confirmation, ConfirmDialog, Dialog, Menu, type MenuItem, Spinner, StateGlyph, TopicGlyph, cx, useMenu } from "./common";
+import { Button, ChatPicture, type Confirmation, ConfirmDialog, Dialog, Menu, type MenuItem, Segmented, Spinner, StateGlyph, TopicGlyph, cx, useMenu } from "./common";
+import { leaveConfirmation } from "./chatActions";
 import { useMinute } from "./minute";
 import { AgentPick } from "./picks";
 import { finePointer } from "./viewport";
@@ -166,8 +168,127 @@ function AddAgent({ topic, onClose }: { topic: string; onClose: () => void }) {
   );
 }
 
-function Member({ topic, member, works, onConfirm }: { topic: string; member: MemberRow; works: boolean; onConfirm: (c: Confirmation) => void }) {
+/** Adds one person at a tap on Add, once it says what they get to read and to ask. */
+function AddPerson({ topic, onClose }: { topic: string; onClose: () => void }) {
+  const group = useApp((s) => s.state.topics[topic]?.groupChat);
+  const online = useApp((s) => s.link.kind === "online");
+  const [people, setPeople] = useState<GroupInvite[]>();
+  const [failed, setFailed] = useState<string>();
+  const [picked, setPicked] = useState<string>();
+  const [reads, setReads] = useState<"now" | "all">("now");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!online) return;
+    let live = true;
+    void store.call("agents", "group_people", { topic }).then((outcome) => {
+      if (!live) return;
+      setFailed(outcome.kind === "done" ? undefined : outcome.message);
+      if (outcome.kind === "done") setPeople((outcome.value as GroupPeople | undefined)?.people ?? []);
+    });
+    return () => void (live = false);
+  }, [topic, online]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => people && invites(store.state, topic, people), [people, group, topic]);
+  const chosen = rows?.find((row) => row.person === picked && !row.why);
+  const add = async () => {
+    if (!chosen) return;
+    setBusy(true);
+    const outcome = await store.changeGroup("group_add_person", { topic, person: chosen.person, ...(reads === "all" ? { all: true } : {}) });
+    setBusy(false);
+    if (outcome.kind === "done") onClose();
+  };
+  return (
+    <Dialog
+      title="Add person"
+      className="dialog--picker"
+      onClose={onClose}
+      footer={
+        <Button variant="primary" busy={busy} disabled={!chosen || !online} onClick={() => void add()}>
+          Add
+        </Button>
+      }
+    >
+      {failed && (
+        <p className="dialog__lead" role="alert">
+          {failed}
+        </p>
+      )}
+      {!rows && !failed && <Spinner label="Reading who there is" />}
+      {rows?.length === 0 && <p className="project-picker__none">{GROUP_WORDS.noPeople}</p>}
+      <div className="rows group-picker" role="list" aria-label="People to pick from">
+        {rows?.map((row) => (
+          <div role="listitem" key={row.person}>
+            <button type="button" className={cx("item project-option", row === chosen && "is-chosen")} aria-pressed={row === chosen} disabled={!!row.why || busy} onClick={() => setPicked(row.person)}>
+              <span className="item__lead">
+                <User size={16} aria-hidden />
+              </span>
+              <span className="item__body">
+                <span className="item__title">{row.name}</span>
+                {row.why && <span className="item__sub is-prose">{row.why}</span>}
+              </span>
+            </button>
+          </div>
+        ))}
+      </div>
+      {chosen && (
+        <>
+          <Segmented label={`What ${chosen.name} can read`} value={reads} onChange={setReads} disabled={busy} options={[{ value: "now", label: GROUP_WORDS.fromNow }, { value: "all", label: GROUP_WORDS.all }]} />
+          <p className="dialog__lead">{addingPerson(store.state, topic, chosen.name, reads === "all")}</p>
+        </>
+      )}
+    </Dialog>
+  );
+}
+
+/** What the owner changes about who is in the group; `after` is what taking them out leaves. */
+const changing = (topic: string, { no, name }: { no: number; name: string }, after: string, onConfirm: (c: Confirmation) => void): MenuItem[] => [
+  {
+    label: "Rename…",
+    icon: <Pencil size={15} />,
+    onSelect: () =>
+      onConfirm({
+        title: `Rename ${name}`,
+        message: "Only this group calls it so.",
+        confirm: "Save",
+        field: { label: "Name", value: name, needed: true },
+        onConfirm: (to) => void store.changeGroup("group_rename_member", { topic, no, name: to.trim() }),
+      }),
+  },
+  {
+    label: "Remove from group",
+    icon: <UserMinus size={15} />,
+    danger: true,
+    onSelect: () => onConfirm({ title: `Remove ${name}?`, message: after, confirm: "Remove", danger: true, onConfirm: () => void store.changeGroup("group_remove", { topic, no }) }),
+  },
+];
+
+/** A person of the group, the owner among them for the others. */
+function Person({ topic, person, changes, onConfirm }: { topic: string; person: PersonRow; changes: boolean; onConfirm: (c: Confirmation) => void }) {
+  const menu = useMenu();
+  const [row, setRow] = useState<HTMLLIElement | null>(null);
+  return (
+    <li ref={setRow} className="item">
+      <span className="item__lead">
+        <User size={16} aria-label="Person" />
+      </span>
+      <span className="item__body">
+        <span className="item__title">{person.name}</span>
+        {person.words && <span className="item__sub is-prose">{person.words}</span>}
+      </span>
+      {changes && (
+        <span className="item__control">
+          <Button size="sm" variant="ghost" icon={<MoreHorizontal size={16} />} label={`More for ${person.name}`} onClick={menu.fromButton} />
+        </span>
+      )}
+      {menu.at && <Menu at={menu.at} within={row?.closest("dialog")} title={person.name} items={changing(topic, person, "They can no longer read this group. What they wrote stays here.", onConfirm)} onClose={menu.close} />}
+    </li>
+  );
+}
+
+function Member({ topic, member, changes, onConfirm }: { topic: string; member: MemberRow; changes: boolean; onConfirm: (c: Confirmation) => void }) {
   const own = useApp((s) => (member.topic ? s.state.topics[member.topic] : undefined));
+  /** Another keeps the group: their agents' chats are not told of here. */
+  const guest = useApp((s) => !!s.state.topics[topic]?.groupChat?.you);
   const title = useApp((s) => (member.topic && s.state.topics[member.topic] ? chat.displayName(s.state, member.topic) : undefined));
   const [stopping, setStopping] = useState(false);
   const menu = useMenu();
@@ -177,35 +298,9 @@ function Member({ topic, member, works, onConfirm }: { topic: string; member: Me
     await store.changeGroup("interrupt", { topic, no: member.no });
     setStopping(false);
   };
-  const items: MenuItem[] = [
-    {
-      label: "Rename…",
-      icon: <Pencil size={15} />,
-      onSelect: () =>
-        onConfirm({
-          title: `Rename ${member.name}`,
-          message: "Only this group calls it so.",
-          confirm: "Save",
-          field: { label: "Name", value: member.name, needed: true },
-          onConfirm: (name) => void store.changeGroup("group_rename_member", { topic, no: member.no, name: name.trim() }),
-        }),
-    },
-    {
-      label: "Remove from group",
-      icon: <UserMinus size={15} />,
-      danger: true,
-      onSelect: () =>
-        onConfirm({
-          title: `Remove ${member.name}?`,
-          message: "What it wrote stays here, and it keeps its own chat.",
-          confirm: "Remove",
-          danger: true,
-          onConfirm: () => void store.changeGroup("group_remove", { topic, no: member.no }),
-        }),
-    },
-  ];
+  const items = changing(topic, member, "What it wrote stays here, and it keeps its own chat.", onConfirm);
   // What it is at for the group, else which chat goes by another name here.
-  const says = member.words || (title && title !== member.name ? title : !own ? "Its chat is gone" : undefined);
+  const says = member.words || (title && title !== member.name ? title : !own && !guest ? "Its chat is gone" : undefined);
   return (
     <li ref={setRow} className="item">
       <span className="item__lead">{own && <TopicGlyph topic={own} />}</span>
@@ -229,7 +324,7 @@ function Member({ topic, member, works, onConfirm }: { topic: string; member: Me
           </Button>
         </span>
       )}
-      {works && (
+      {changes && (
         <span className="item__control">
           <Button size="sm" variant="ghost" icon={<MoreHorizontal size={16} />} label={`More for ${member.name}`} onClick={menu.fromButton} />
         </span>
@@ -239,13 +334,13 @@ function Member({ topic, member, works, onConfirm }: { topic: string; member: Me
   );
 }
 
-/** Who is in the group: what each is at, Stop for one or all, and adding, naming and taking out. */
+/** Who is in the group: what each agent is at, Stop for one or all, and for the owner adding, naming and taking out; another may leave. */
 export function GroupSheet({ topic, view, onClose }: { topic: string; view: GroupView; onClose: () => void }) {
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<"agent" | "person">();
   const [confirm, setConfirm] = useState<Confirmation>();
   const interrupting = useApp((s) => s.interrupting.has(topic));
   const works = !view.note;
-  const added = useCallback(() => setAdding(false), []);
+  const added = useCallback(() => setAdding(undefined), []);
   return (
     <Dialog
       title={GROUP_WORDS.agents}
@@ -259,9 +354,21 @@ export function GroupSheet({ topic, view, onClose }: { topic: string; view: Grou
                 Stop all
               </Button>
             )}
-            <Button variant="primary" icon={<UserPlus size={15} />} disabled={!!view.full} onClick={() => setAdding(true)}>
-              Add agent
-            </Button>
+            {view.leaves && (
+              <Button icon={<LogOut size={14} />} onClick={() => setConfirm(leaveConfirmation(topic))}>
+                Leave group
+              </Button>
+            )}
+            {view.changes && (
+              <>
+                <Button icon={<UserPlus size={15} />} disabled={!!view.fullOfPeople} onClick={() => setAdding("person")}>
+                  Add person
+                </Button>
+                <Button variant="primary" icon={<UserPlus size={15} />} disabled={!!view.full} onClick={() => setAdding("agent")}>
+                  Add agent
+                </Button>
+              </>
+            )}
           </>
         )
       }
@@ -270,11 +377,15 @@ export function GroupSheet({ topic, view, onClose }: { topic: string; view: Grou
       {!view.members.length && <p className="project-picker__none">No agent is in this group.</p>}
       <ul className="rows" aria-label={GROUP_WORDS.agents}>
         {view.members.map((member) => (
-          <Member key={member.no} topic={topic} member={member} works={works} onConfirm={setConfirm} />
+          <Member key={member.no} topic={topic} member={member} changes={view.changes} onConfirm={setConfirm} />
+        ))}
+        {view.people.map((person) => (
+          <Person key={`person-${person.no}`} topic={topic} person={person} changes={view.changes} onConfirm={setConfirm} />
         ))}
       </ul>
-      {works && view.full && <p className="dialog__lead">{view.full}.</p>}
-      {adding && <AddAgent topic={topic} onClose={added} />}
+      {view.changes && [view.full, view.fullOfPeople].map((why) => why && <p key={why} className="dialog__lead">{why}.</p>)}
+      {adding === "agent" && <AddAgent topic={topic} onClose={added} />}
+      {adding === "person" && <AddPerson topic={topic} onClose={added} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </Dialog>
   );
