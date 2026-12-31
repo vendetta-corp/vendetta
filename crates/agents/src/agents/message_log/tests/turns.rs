@@ -158,6 +158,40 @@ fn a_turn_is_found_by_its_id_and_without_one_by_its_prompt() {
     assert_eq!(parts(&came()), ["late/0"]);
 }
 
+/// Whatever its own row says, and wherever that stands.
+#[test]
+fn a_turn_whose_row_is_not_read_is_found_by_its_prompt() {
+    for (name, state, before) in [
+        ("turn-lost-before", State::MayHaveArrived, true),
+        ("turn-lost-after", State::MayHaveArrived, false),
+        ("turn-lost-given", State::Given, true),
+    ] {
+        let chat = Chat::new(name);
+        let row = chat.gives(TURN);
+        let settle = || {
+            let mut log = chat.keeper.log();
+            log.settle(&chat.id, row, state, None).unwrap();
+        };
+        if before {
+            settle();
+        }
+        let lost = found(&[]).unwrap();
+        let stands = if before { state } else { State::Given };
+        assert_eq!((lost.state, lost.came), (stands, Came::default()));
+        chat.write(&[message("typed", &prompt(TURN)), reply("first")]);
+        if !before {
+            settle();
+        }
+        chat.write(&[reply("later")]);
+        let turn = found(&[]).unwrap();
+        assert_eq!((turn.state, turn.of.unwrap().no), (State::Read, 1));
+        assert_eq!(parts(&turn.came), ["first/0", "later/0"], "{name}");
+        assert!(!turn.came.next && !turn.came.own_chat, "{name}");
+        chat.write(&[message("next", "words"), reply("not its")]);
+        assert_eq!(parts(&came()), ["first/0", "later/0"], "{name}");
+    }
+}
+
 #[test]
 fn a_turn_is_found_in_a_log_made_anew() {
     let chat = Chat::new("turn-anew");

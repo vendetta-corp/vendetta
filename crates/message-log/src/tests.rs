@@ -822,8 +822,11 @@ fn a_chats_messages_are_found_by_their_words_and_its_rows_by_their_place() {
     // One that waits is nowhere in the chat yet.
     log.accept("a", &message("one that waits")).unwrap();
     log.append("a", &entries, None).unwrap();
-    let place = |words: &str| log.first_with("a", words).unwrap().map(|row| row.n);
+    let place = |words: &str| log.first_with("a", words, None).unwrap().map(|row| row.n);
     assert_eq!(place("one"), Some(Some(1)));
+    let first = log.first_with("a", "one", None).unwrap().unwrap().key;
+    let other = log.first_with("a", "one", Some(first)).unwrap();
+    assert_eq!(other.unwrap().n, Some(3));
     assert_eq!(place("two"), Some(Some(3)));
     // Not a reply's, nor one that only looks alike.
     assert_eq!(place("said"), None);

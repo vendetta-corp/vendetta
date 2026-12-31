@@ -2511,7 +2511,8 @@ created_ms}`, one sandbox until it is made anew.
 | `group_read {agent, group, no, turn, have?}` | How that turn stands, and its final replies but for those named in `have`: `{state, why?, waits_for?, resets_ms?, conversation, replies?: [{part, at_ms, text, cut?, files?}], more?, own_chat?, closed?}`. |
 
 `state` is `unknown` (the turn never arrived here), `waiting`, `given` (the harness has not stored it yet), `running`, `over`,
-`cancelled`, `refused`, or `may_have_arrived`: handed over, and nobody can say what became of it; it is never given again.
+`cancelled`, `refused`, or `may_have_arrived`: handed over, and nobody can say what became of it; it is never given again,
+and goes on as any other once its prompt is in the transcript.
 `waits_for` is `working`, `question`, `approval`, `limit` (`resets_ms` when it ends), `exited`, `cleared` (its agent is in another
 conversation), or `no_input`. `why` is `interrupted`, `error`, `exited`, `cleared`, `not_started`, `moved`, or `deleted`.
 

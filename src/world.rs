@@ -1158,6 +1158,10 @@ pub(crate) fn agent_main() {
                 std::fs::remove_file(dir.join(format!("approvals-{pid}"))).unwrap();
                 response["submitted"] = json!(true);
             }
+            // The turn just ends: it holds no message that could go now.
+            Some("interrupt") => {
+                response["submitted"] = json!(request["held"] != true);
+            }
             Some(op @ ("text" | "image")) => {
                 let mut file = std::fs::OpenOptions::new()
                     .create(true)
