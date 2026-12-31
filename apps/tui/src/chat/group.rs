@@ -133,7 +133,7 @@ impl ChatView {
         let mut out = Vec::new();
         for ask in asks.iter().filter(|ask| Some(ask.row) == n) {
             let (row, no) = (ask.row, ask.member);
-            if let Some(title) = ask.title {
+            if let Some(title) = &ask.title {
                 out.push(Entry {
                     label: format!("{title} · {}", ask.name),
                     act: Act::AskAgain { row, no },
@@ -557,7 +557,7 @@ impl Agents {
             ));
         }
         let works = view.note.is_none();
-        if let Some(full) = view.full.filter(|_| works) {
+        if let Some(full) = view.full.as_ref().filter(|_| works) {
             lines.push(Line::default());
             lines.push(Line::styled(format!("{full}."), Style::default().fg(MUTED)));
         }

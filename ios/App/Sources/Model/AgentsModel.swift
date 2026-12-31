@@ -218,10 +218,13 @@ extension AppModel {
     }
 
     /// What the message box can @mention: every chat, and the open tasks. History supplies the harness a chat lacks.
-    func mentionable() -> Mentionable {
+    /// In a `group` its agents go by their names there, and what would read as one of them is left out.
+    func mentionable(in group: (topic: String, members: [MemberRow])? = nil) -> Mentionable {
         let listing = listing
+        let joined = Set(group?.members.compactMap(\.topic) ?? [])
         let chats = listing.topics.values.compactMap { topic -> MentionChat? in
             let master = topic.id == listing.list.master
+            guard topic.groupChat == nil, !joined.contains(topic.id) else { return nil }
             // One Master, as the list has it.
             guard master || !topic.master else { return nil }
             let manager = topic.managers.lazy.compactMap { $0 == topic.id ? nil : listing.topics[$0] }.first { !$0.master }
@@ -231,9 +234,16 @@ extension AppModel {
                 harness: (topic.provider ?? historyProvider(for: topic.id)).map(harnessName) ?? "",
                 state: (topic.start == nil ? topic.state : .starting).rawValue, activeMs: listing.lastActive(topic))
         }
+        let open = (tasks?.tasks ?? []).filter { $0.status != .done && $0.status != .canceled }
+        let sections = listing.list.sections.map(\.id)
+        guard let group else { return Mentionable(sections: sections, chats: chats, tasks: open) }
+        let offered = Set(
+            chat.offered(in: group.topic, chats.map { .agent(topic: $0.topic, name: $0.title) } + open.map(Mention.task)).map {
+                "\($0.kind) \($0.id)"
+            })
         return Mentionable(
-            sections: listing.list.sections.map(\.id), chats: chats,
-            tasks: (tasks?.tasks ?? []).filter { $0.status != .done && $0.status != .canceled })
+            sections: sections, chats: chats.filter { offered.contains("agent \($0.topic)") },
+            tasks: open.filter { offered.contains("task \($0.id)") })
     }
 
     /// The projects a new agent can start in, and what it can run with.
@@ -624,7 +634,8 @@ extension AppModel {
         switch await request("agents", "interrupt", ["topic": .string(topic)]) {
         case .done:
             Haptics.success()
-            interrupted[topic] = Date()
+            // A group's agents say themselves that theirs stopped.
+            if state.topics[topic]?.groupChat == nil { interrupted[topic] = Date() }
         case .failed(let message), .uncertain(let message):
             Haptics.error()
             toast = Toast(text: message, isError: true)
@@ -1150,6 +1161,11 @@ extension AppModel {
     /// A chat's state as this device shows it: one it just resumed is starting.
     func shownState(_ topic: Topic) -> AgentState {
         topic.state == .exited && resumingTopics.contains(topic.id) ? .starting : topic.state
+    }
+
+    /// What lists, projects and "next needing you" count it as: a member's question in a group counts in its own chat.
+    func countedState(_ topic: Topic) -> AgentState {
+        topic.state == .exited ? shownState(topic) : topic.counted
     }
 
     /// A history entry as its chat's newer topic events and this device's

@@ -561,7 +561,7 @@ extension AppModel {
         // Applied in place; only what the engine says changed redraws, so a
         // frame that changes nothing redraws no view.
         let (epoch, seq) = (chat.epoch, chat.seq)
-        let starting = chat.topics.values.filter { $0.start != nil }.map(\.id)
+        let closed = chat.topics.values.filter { $0.takesNothing }.map(\.id)
         // A snapshot, a resumed connection's welcome, and a harnesses event each
         // list the harnesses, whose efforts and live changes the launch choices
         // take, and whose names the frame's secret cards say: known before it applies.
@@ -649,8 +649,9 @@ extension AppModel {
             runAsked()
         }
         if opening != nil && !changes.topics.isEmpty { openCreated() }
-        // A chat back in the list, or whose agent is ready now, brings its messages that waited for it.
-        if changes.unplaced || starting.contains(where: { chat.topics[$0]?.start == nil }) { sendWaiting() }
+        // A chat back in the list, whose agent is ready now, or whose group is within reach again brings its messages
+        // that waited for it.
+        if changes.unplaced || closed.contains(where: { chat.topics[$0]?.takesNothing != true }) { sendWaiting() }
         // What failed while a worker restarted or the relay moved stays failed until a reconnect (or a new blob ID).
         if events.contains(where: { $0["type"] == "snapshot" || $0["type"] == "welcome" }) {
             moveUnsupported = false
@@ -715,6 +716,8 @@ extension AppModel {
             case .sent(let client, let id):
                 letSleep(client)
                 settleSend(client, .accepted(id))
+            case .sendAgain(let topic, let afterMs):
+                sendAgain(topic, afterMs: afterMs)
             case .alerted(let message):
                 // A new alert, or a timer's edit as it rings.
                 if let sound = message.liveAlert(at: Date()) { announce(message, sound) }

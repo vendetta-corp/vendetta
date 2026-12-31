@@ -274,6 +274,8 @@ struct LogChatView: View {
         Group {
             switch item.look {
             case .row(let look): row(look).coordinateSpace(.named(CardSpace.name)).environment(\.chatRowID, look.row.id)
+            // A chat to read only has no agents to ask.
+            case .ask: EmptyView()
             case .line: line(item.id)
             }
         }

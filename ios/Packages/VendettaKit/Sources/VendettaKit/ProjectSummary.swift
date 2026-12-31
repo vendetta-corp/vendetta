@@ -57,7 +57,7 @@ public struct ProjectSummary: Equatable, Sendable, Identifiable {
     public static func list(tree: Tree, history: [HistoryEntry], held: [String]) -> [ProjectSummary] {
         let sections = tree.sections
         let kit = projectSummaries(
-            sections: sections.map { KitSummarySection(name: $0.title, states: $0.topics.map(\.state.rawValue)) },
+            sections: sections.map { KitSummarySection(name: $0.title, states: $0.topics.map(\.counted.rawValue)) },
             ended: history.filter(\.exited).map { KitEnded(project: $0.projectTitle, topic: $0.topic) },
             held: held)
         return zip(sections, kit).map { section, summary in

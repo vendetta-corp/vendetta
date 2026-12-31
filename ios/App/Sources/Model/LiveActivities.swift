@@ -244,11 +244,11 @@ final class LiveActivities {
 
     /// The status activity's first content, from the chats the app holds, until the server's first update,
     /// and counted as the server counts it: a muted agent too, but not a muted one out of usage, nor a chat
-    /// snoozed or settled. It holds no answers: the server's update brings them. A tap opens the longest
+    /// snoozed or settled, nor a group: its agents count in their own chats. It holds no answers: the server's update brings them. A tap opens the longest
     /// wait, by `active`, a chat's last activity; else the working agent active last.
     static func status(_ topics: [Topic], now: Date = Date(), active: (Topic) -> Int64) -> LiveContent {
         let at = Int64(now.timeIntervalSince1970 * 1000)
-        let live = topics.filter { $0.state != .exited && $0.settled == nil && ($0.snoozedUntilMs ?? 0) <= at }
+        let live = topics.filter { $0.groupChat == nil && $0.state != .exited && $0.settled == nil && ($0.snoozedUntilMs ?? 0) <= at }
         let asking = live.filter { $0.state.needsAttention }
         let limited = live.filter { $0.state == .limited && !$0.muted }
         let working = live.filter { $0.state.working }

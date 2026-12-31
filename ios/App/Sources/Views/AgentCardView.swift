@@ -221,6 +221,11 @@ enum AnswerShown: Equatable {
         case .open: nil
         }
     }
+
+    var asksApproval: Bool { if case .approval = self { true } else { false } }
+
+    /// What its buttons are held as: Allow comes to stand where "Show all" stood, so it is another request's.
+    func asked(_ fold: AskFold) -> String? { message.map { asksApproval && fold.cut == true ? $0 + " cut" : $0 } }
 }
 
 /// Answers of one request, its `message`: a press begun on them never lands on the next one's. They take a press
@@ -338,7 +343,7 @@ struct AskFold: Equatable {
 }
 
 /// What an agent waits for: a long one is cut at four lines, and opens to all of it.
-struct AskLine: View {
+struct AskText: View {
     var text: String
     /// The message that asks it, where one does: opened, it stays so however many come to wait beside it.
     var request: String?
@@ -429,9 +434,7 @@ struct CardBody: View, Equatable {
     }
 
     private var ago: String { Overview.ago(active, now: now) }
-    private var asksApproval: Bool { if case .approval = answer { true } else { false } }
-    /// Allow comes to stand where "Show all" stood, so it is held as another request's.
-    private var asked: String? { answer?.message.map { asksApproval && ask.cut == true ? $0 + " cut" : $0 } }
+    private var asksApproval: Bool { answer?.asksApproval == true }
     private var state: AgentState { restarting ? .starting : away ? .unknown : AgentState(agent.state) }
 
     private var teamPresses: Bool { words.team != nil && team != nil }
@@ -458,7 +461,7 @@ struct CardBody: View, Equatable {
                 if ended { if replyExpanded { reply.padding(.vertical, 4) } } else { line }
                 // The link and the team each take a tap on 44 pt of their own.
                 foot.padding(.top, linked && teamPresses ? 44 - 15 - margin - Quiet.Metrics.lineGap : 0)
-                if let answer { AnswerGuard(request: asked) { answerRow(answer) }.padding(.top, 7) }
+                if let answer { AnswerGuard(request: answer.asked(ask)) { CardAnswers(answer: answer, key: agent.cardKey, fold: $ask, answerWith: answerWith) }.padding(.top, 7) }
                 if let error {
                     Text(error).font(Quiet.Fonts.meta).foregroundStyle(Quiet.alarmInk)
                 }
@@ -491,7 +494,7 @@ struct CardBody: View, Equatable {
     /// What it asks, whole; what it is doing; or its last reply.
     @ViewBuilder private var line: some View {
         if state.waitsOnOwner {
-            AskLine(text: words.ask ?? agent.detail, request: request, fold: $ask, opensBelow: asksApproval, linkBelow: linkBelow)
+            AskText(text: words.ask ?? agent.detail, request: request, fold: $ask, opensBelow: asksApproval, linkBelow: linkBelow)
         } else if state == .running || state == .starting {
             let text = doing ?? agent.detail
             if !text.isEmpty { Text(text).secondLine().lineLimit(1) }
@@ -569,14 +572,23 @@ struct CardBody: View, Equatable {
         .foregroundStyle(Quiet.muted)
         .lineLimit(1)
     }
+}
 
-    @ViewBuilder private func answerRow(_ answer: AnswerShown) -> some View {
+/// What a request can be answered with, or that its chat is where.
+struct CardAnswers: View {
+    var answer: AnswerShown
+    /// Whose card they are on, for its buttons' names.
+    var key: String
+    @Binding var fold: AskFold
+    var answerWith: (Choice, Message) -> Void
+
+    var body: some View {
         switch answer {
         case .options(let message, let options):
             FlowLayout(spacing: 6, lineSpacing: 16) {
                 ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
                     let filled = index == 0 && option.recommended
-                    choice(option.label, filled: filled, id: "answer-\(agent.cardKey)-\(option.number)") {
+                    choice(option.label, filled: filled, id: "answer-\(key)-\(option.number)") {
                         answerWith(option.button, message)
                     }
                 }
@@ -584,13 +596,13 @@ struct CardBody: View, Equatable {
         case .approval(let message, let allow, let deny):
             HStack(spacing: 6) {
                 // Allow stands only beside all it allows.
-                if ask.cut == true {
-                    choice("Show all", filled: false, id: "show-all-\(agent.cardKey)") { withAnimation(.quietMotion) { ask.open = true } }
+                if fold.cut == true {
+                    choice("Show all", filled: false, id: "show-all-\(key)") { withAnimation(.quietMotion) { fold.open = true } }
                 } else {
-                    choice(allow.text, filled: true, id: "approve-\(agent.cardKey)") { answerWith(allow, message) }
-                        .disabled(ask.cut == nil)
+                    choice(allow.text, filled: true, id: "approve-\(key)") { answerWith(allow, message) }
+                        .disabled(fold.cut == nil)
                 }
-                choice(deny.text, filled: false, id: "deny-\(agent.cardKey)") { answerWith(deny, message) }
+                choice(deny.text, filled: false, id: "deny-\(key)") { answerWith(deny, message) }
             }
         case .open:
             Text("Open")
@@ -598,7 +610,7 @@ struct CardBody: View, Equatable {
                 .padding(.horizontal, 10).frame(minHeight: 28)
                 .overlay(RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous).strokeBorder(Quiet.rule2))
                 .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier("open-\(agent.cardKey)")
+                .accessibilityIdentifier("open-\(key)")
         }
     }
 

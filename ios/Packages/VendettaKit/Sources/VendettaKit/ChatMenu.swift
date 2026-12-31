@@ -64,7 +64,8 @@ extension KitMenuChat {
     public static let unknown = KitMenuChat(
         master: false, manager: false, teamUpdates: false, managers: [], muted: false, kept: false, ephemeral: false, snoozed: false, settled: false, declared: false,
         startable: false, starting: false, retry: false, running: false, exited: false, over: false, shared: nil, stopping: false,
-        update: false, deleteWaits: false, deleteSent: false, sandbox: false, inTurn: false, headless: false)
+        update: false, deleteWaits: false, deleteSent: false, sandbox: false, inTurn: false, headless: false, group: false,
+        groupAway: false, groupClosed: false)
 }
 
 /// One item of a chat's menu, as the kit words it.

@@ -8,6 +8,8 @@ public enum Effect: Equatable, Sendable {
     case toast(String, warning: Bool = false)
     case sendFailed(clientId: String, message: String)
     case sent(clientId: String, id: String)
+    /// A message the server took nothing of goes again: what waits in its chat goes after this rest.
+    case sendAgain(topic: String, afterMs: Int)
     case incoming(Message)
     /// A live `message` or `edit` first brought an agent's alert, such as a
     /// timer ringing; `Message.liveAlert(at:)` says whether it still sounds.
@@ -240,6 +242,8 @@ public struct ChatState: Codable, Equatable, Sendable {
     public var restartHeadless = false
     /// `agents` `restart` takes `login`.
     public var restartLogin = false
+    /// Chats of several agents can be made.
+    public var groupChats = false
     /// How many messages' copies asked for with `get_message` are still on their way.
     public internal(set) var awaitingCopies = 0
     /// The chat list in the server's order (docs/app-protocol.md, Chat list).
@@ -275,7 +279,7 @@ public struct ChatState: Codable, Equatable, Sendable {
             && a.voiceMaxSeconds == b.voiceMaxSeconds && a.device == b.device && a.queues == b.queues
             && a.progress == b.progress
             && a.unplaced == b.unplaced && a.projectFiles == b.projectFiles && a.admin == b.admin
-            && a.restartHeadless == b.restartHeadless && a.restartLogin == b.restartLogin
+            && a.restartHeadless == b.restartHeadless && a.restartLogin == b.restartLogin && a.groupChats == b.groupChats
             && a.awaitingCopies == b.awaitingCopies && a.list == b.list && a.pins == b.pins
     }
 

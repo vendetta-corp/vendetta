@@ -17,6 +17,8 @@ struct ChatItem: Equatable {
 
     enum Look: Equatable {
         case row(ChatView.RowLook)
+        /// How a group's message stands with one agent it asks.
+        case ask(AskLook)
         /// Any other entry, drawn by the chat from its state; what it shows, as text.
         case line(String)
     }
@@ -35,6 +37,8 @@ struct ChatItem: Equatable {
         switch look {
         case .row(let look):
             hasher.combine(look.row.messages.count)
+        case .ask(let look):
+            hasher.combine(look)
         case .line(let line):
             hasher.combine(line)
         }

@@ -48,6 +48,12 @@ struct Composer: View {
     var running = false
     /// The agent is starting: what is sent waits here until it is ready.
     var starting = false
+    /// The chat is a group: @ names its agents, and only text and files go in it.
+    var group: GroupView?
+    /// Whether the text would ask nobody of it.
+    @State private var nobody = WorkedOut<Unasked, Bool>()
+
+    private struct Unasked: Equatable { var topic: String, text: String, reply: String?, members: [String] }
 
     /// Something is typed or attached: Send shows, enabled once it can go.
     private var drafted: Bool {
@@ -66,8 +72,8 @@ struct Composer: View {
     private var buttons: ComposerButtons {
         ComposerButtons(
             recording: recorder.active, running: running && topic != nil, drafted: drafted, canSend: canSend,
-            attached: !attachments.isEmpty, note: note != nil,
-            transcription: model.listing.transcription || model.listing.transcriptionAway != nil)
+            attached: !attachments.isEmpty, note: note != nil || group != nil,
+            transcription: group == nil && (model.listing.transcription || model.listing.transcriptionAway != nil))
     }
 
     /// The draft names a person of this shared chat: it goes to them as a note.
@@ -77,7 +83,7 @@ struct Composer: View {
 
     /// Talking instead of typing: while nothing is written and no talk is on.
     private var offersVoice: Bool {
-        model.voiceModeOn && !drafted && !starting && model.voiceMode?.topic != topic && !model.callTalks(to: topic)
+        model.voiceModeOn && group == nil && !drafted && !starting && model.voiceMode?.topic != topic && !model.callTalks(to: topic)
     }
 
     /// One row is all the box may be.
@@ -88,7 +94,18 @@ struct Composer: View {
 
     /// The names @ has nothing more to list for: those picked for this message, its photos' and the chat's people's.
     private var finished: [String] {
-        mentioned.map(\.name) + photos.map { Mention.photo($0.number).name } + peopleNames
+        mentioned.map(\.name) + photos.map { Mention.photo($0.number).name } + (group?.members.map(\.name) ?? []) + peopleNames
+    }
+
+    /// What of a chat's @ is being typed.
+    private var mentioning: String? { focused && !recorder.active ? Mention.typing(in: text, finished: finished) : nil }
+
+    /// Whether what is written would ask no agent of the group, which it says before it goes.
+    private var asksNobody: Bool {
+        guard let topic, let group, canSend, mentioning == nil else { return false }
+        return nobody(Unasked(topic: topic, text: text, reply: replyTo?.id, members: group.members.map(\.name))) {
+            model.state.groupAsksNobody($0.topic, $0.text, reply: $0.reply)
+        }
     }
 
     /// The chat's people, for the field's chips.
@@ -136,15 +153,15 @@ struct Composer: View {
             }
             .modifier(GivesWay(part: .attached, space: pickerSpace))
             // Commands do not go as replies, so none are offered while replying.
-            if let topic, let query = focused && !recorder.active && !replying ? SlashCommand.typing(in: text) : nil,
+            if let topic, group == nil, let query = focused && !recorder.active && !replying ? SlashCommand.typing(in: text) : nil,
                CommandPicker.shows(model.slashCommands(topic: topic), query) {
                 CommandPicker(topic: topic, query: query) { command in
                     Haptics.select()
                     text = command.inserted
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if let term = focused && !recorder.active ? Mention.typing(in: text, finished: finished) : nil {
-                MentionPicker(topic: topic, term: term, photos: photos) { mention in
+            } else if let term = mentioning {
+                MentionPicker(topic: topic, term: term, members: group?.members, photos: photos) { mention in
                     Haptics.select()
                     text = mention.inserted(into: text)
                     // Photos are named by their place, read again as the message
@@ -159,6 +176,7 @@ struct Composer: View {
                     NoteWarning(blocked: note.blocked)
                         .transition(.opacity)
                 }
+                if let group, !short { GroupNote(note: group.note, asksNobody: asksNobody).transition(.opacity) }
                 // Where one row is all that fits over the keyboard, the tools stand beside the text, not under it.
                 let row = short ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
                 row {
@@ -213,7 +231,7 @@ struct Composer: View {
                             // The agent never sees a note: what it runs with makes room for who does.
                             if short, let note {
                                 NoteWarning(blocked: note.blocked, beside: true)
-                            } else {
+                            } else if group == nil {
                                 ComposerSettings(facts: facts, mode: model.feed(topic).topic?.permissionMode, open: inspect)
                             }
                             // Beside the text they are as wide as they need to be.
@@ -246,7 +264,7 @@ struct Composer: View {
             ExpandedComposer(
                 text: $text, attachments: $attachments, placeholder: placeholder,
                 title: topic.map { model.listing.displayName($0) } ?? "Vendetta", send: send,
-                voice: (model.listing.transcription || model.listing.transcriptionAway != nil) ? { note in
+                voice: group == nil && (model.listing.transcription || model.listing.transcriptionAway != nil) ? { note in
                     model.send(text: "", topic: topic, replyTo: replyTo?.replyID, progressItem: replyItem, attachments: [note])
                     replyTo = nil
                     replyItem = nil
@@ -268,7 +286,7 @@ struct Composer: View {
             takeForward()
             if attachments.isEmpty { attachments = model.draftAttachments(topic) }
             #if DEBUG
-            // `MUX_OPEN_COMPOSER=attached|photo|full`: a photo attached, opened to edit, or the full composer.
+            // `MUX_OPEN_COMPOSER=attached|photo|full|typing`: a photo attached, opened to edit, the full composer, or the draft being typed on.
             if let shown = ProcessInfo.processInfo.environment["MUX_OPEN_COMPOSER"] {
                 let photo = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 1200)).image { drawing in
                     UIColor.systemIndigo.setFill()
@@ -281,6 +299,7 @@ struct Composer: View {
                 }
                 if shown == "photo" { editing = EditingPhoto(index: 0) }
                 if shown == "full" { expanded = true }
+                if shown == "typing" { (attachments, focused) = ([], true) }
             }
             #endif
             // A kept draft may already name someone.
@@ -338,7 +357,7 @@ struct Composer: View {
             .opacity(model.interrupting.contains(topic) ? 0.5 : 1)
             .disabled(model.interrupting.contains(topic))
             .accessibilityLabel("Stop")
-            .accessibilityHint("Ends the agent's turn; it keeps running")
+            .accessibilityHint(group == nil ? "Ends the agent's turn; it keeps running" : "Stop all: end what the agents do for the group")
             .accessibilityIdentifier("stop-turn")
             .transition(.scale.combined(with: .opacity))
         }

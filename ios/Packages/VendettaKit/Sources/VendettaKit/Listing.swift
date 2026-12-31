@@ -27,6 +27,8 @@ public struct Listing: Equatable, Sendable {
     public private(set) var restartHeadless = false
     /// `agents` `restart` takes `login`.
     public private(set) var restartLogin = false
+    /// New chat makes groups.
+    public private(set) var groupChats = false
     /// The chat list in the server's order; while this device's reorder is
     /// out, as it moved it (`AppModel.reorderAgents`).
     public private(set) var list = KitChatList.empty
@@ -49,7 +51,7 @@ public struct Listing: Equatable, Sendable {
     public static func == (a: Listing, b: Listing) -> Bool {
         a.topics == b.topics && a.groups == b.groups && a.activity == b.activity
             && a.unreadExited == b.unreadExited && a.personalHub == b.personalHub
-            && a.transcription == b.transcription && a.transcriptionAway == b.transcriptionAway && a.admin == b.admin && a.restartHeadless == b.restartHeadless && a.restartLogin == b.restartLogin && a.list == b.list && a.pins == b.pins
+            && a.transcription == b.transcription && a.transcriptionAway == b.transcriptionAway && a.admin == b.admin && a.restartHeadless == b.restartHeadless && a.restartLogin == b.restartLogin && a.groupChats == b.groupChats && a.list == b.list && a.pins == b.pins
     }
 
     /// A listing told from the next one shown at once, where `==` compares every chat: equal only to itself.
@@ -66,7 +68,7 @@ public struct Listing: Equatable, Sendable {
     public func differsOnlyInActivity(from other: Listing) -> Bool {
         activity != other.activity && topics == other.topics && groups == other.groups
             && unreadExited == other.unreadExited && personalHub == other.personalHub
-            && transcription == other.transcription && transcriptionAway == other.transcriptionAway && admin == other.admin && restartHeadless == other.restartHeadless && restartLogin == other.restartLogin && list == other.list && pins == other.pins
+            && transcription == other.transcription && transcriptionAway == other.transcriptionAway && admin == other.admin && restartHeadless == other.restartHeadless && restartLogin == other.restartLogin && groupChats == other.groupChats && list == other.list && pins == other.pins
     }
 
     public init(_ state: ChatState, list held: KitChatList? = nil) {
@@ -82,6 +84,7 @@ public struct Listing: Equatable, Sendable {
         admin = state.admin
         restartHeadless = state.restartHeadless
         restartLogin = state.restartLogin
+        groupChats = state.groupChats
         list = held ?? state.list
         pins = state.pins
     }

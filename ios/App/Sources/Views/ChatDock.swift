@@ -43,7 +43,9 @@ struct WorkEdge: View {
 
     var body: some View {
         if let topic, let info = model.feed(topic).topic {
-            if info.starting {
+            if let group = model.feed(topic).group {
+                GroupStrip(topic: topic, group: group, state: info.state)
+            } else if info.starting {
                 VStack(spacing: 0) {
                     StartBar(topic: info)
                     if !alone { Hairline() }
