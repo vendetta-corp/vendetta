@@ -141,7 +141,7 @@ struct ChatModalHost: ViewModifier {
                 case .team(let topic):
                     TeamChoicesSheet(topic: topic).environment(model)
                 case .usage(let topic):
-                    AgentInfoSheet(topic: topic).environment(model)
+                    ChatInfoSheet(topic: topic).environment(model)
                 }
             }
             .confirmationDialog(
@@ -166,7 +166,7 @@ struct ChatModalHost: ViewModifier {
             } message: {
                 switch presenter.dialog {
                 case .delete(let topic, let title):
-                    Text(AgentDeletion.message([.chat(topic, title: title)]))
+                    Text(model.deletionMessage([.chat(topic, title: title)]))
                 case .dissolve(_, let title):
                     Text("Its members keep running, each on its own. Vendetta tells \(title).")
                 case .restart(let ask):
@@ -659,13 +659,15 @@ struct RenameAlert: ViewModifier {
     @State private var name = ""
 
     func body(content: Content) -> some View {
-        content.modifier(AsksWords(title: "Rename agent", form: "rename \(topic)", start: title, text: $name, isPresented: $isPresented) {
+        let group = model.feed(topic).topic?.groupChat != nil
+        content.modifier(AsksWords(title: group ? "Rename group" : "Rename agent", form: "rename \(topic)", start: title, text: $name, isPresented: $isPresented) {
             TextField("Name", text: $name)
                 .accessibilityIdentifier("rename-field")
             Button("Save") { Task { await model.rename(topic: topic, to: name) } }
+                .disabled(group && name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Every app shows this name. Leave it empty for the agent's own title.")
+            Text(group ? "Every app shows this name." : "Every app shows this name. Leave it empty for the agent's own title.")
         })
     }
 }

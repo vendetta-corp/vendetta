@@ -56,6 +56,7 @@ struct MessageRow: View, Equatable {
     var body: some View {
         HStack(alignment: .bottom, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
+                if let writer = look.writer { WriterLine(writer: writer) }
                 if owner, let page = message.page {
                     PageOrigin(title: page)
                 }
@@ -87,6 +88,10 @@ struct MessageRow: View, Equatable {
                         ApprovalCardView(card: card, message: message, buttons: buttons)
                     }
                 case .bubble: if !cardOnly { bubble.fixedSize(horizontal: false, vertical: true) }
+                }
+                if message.inGroup?.cut == true {
+                    Text(GroupWords.kit.cut).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if !message.buttons.isEmpty && message.approval == nil && message.secret == nil {
                     if let card = QuestionCard(message: message) {

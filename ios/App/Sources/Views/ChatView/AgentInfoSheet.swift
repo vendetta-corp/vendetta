@@ -826,8 +826,8 @@ struct ChatDialogs: ViewModifier {
             .sheet(isPresented: $picturing) {
                 if let topic { ChatPictureSheet(topic: topic).environment(model) }
             }
-            .sheet(item: $inspecting, onDismiss: { facts.read(model, topic: topic) }) { page in
-                if let topic { AgentInfoSheet(topic: topic, page: page).environment(model) }
+            .sheet(item: $inspecting, onDismiss: { if info?.groupChat == nil { facts.read(model, topic: topic) } }) { page in
+                if let topic { ChatInfoSheet(topic: topic, page: page).environment(model) }
             }
             .sheet(isPresented: $choosingTeam) {
                 if let topic { TeamChoicesSheet(topic: topic).environment(model) }
@@ -849,7 +849,7 @@ struct ChatDialogs: ViewModifier {
                     if let topic { Task { await model.delete([.chat(topic, title: title)]) } }
                 }
             } message: {
-                Text(AgentDeletion.message([.chat(topic ?? "", title: title)]))
+                Text(model.deletionMessage([.chat(topic ?? "", title: title)]))
             }
     }
 }
@@ -868,11 +868,11 @@ struct FactsReader: ViewModifier {
         let progress = ChatFacts.Progress(topic.map { model.feed($0) })
         content
             .task(id: ChatFacts.Moment(topic: topic, info: info, running: running, online: model.isOnline)) {
-                guard model.isOnline else { return }
+                guard model.isOnline, info?.groupChat == nil else { return }
                 facts.read(model, topic: topic)
                 if running { await facts.follow(model, topic: topic) }
             }
-            .onChange(of: progress) { facts.progressed(model, topic: topic) }
+            .onChange(of: progress) { if info?.groupChat == nil { facts.progressed(model, topic: topic) } }
     }
 }
 

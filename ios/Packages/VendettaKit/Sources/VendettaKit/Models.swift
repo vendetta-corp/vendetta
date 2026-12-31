@@ -266,7 +266,12 @@ public struct Topic: Equatable, Sendable, Identifiable {
     public var id: String
     /// The agent's name, without status symbols, icons, or the project.
     public var title: String
-    public var state: AgentState { didSet { currentTool = Self.current(state, tools) } }
+    public var state: AgentState {
+        didSet {
+            currentTool = Self.current(state, tools)
+            counted = state
+        }
+    }
     public var group: String?
     public var master: Bool
     /// The agent manages a team: the chats whose `managers` name it.
@@ -460,6 +465,9 @@ public struct Topic: Equatable, Sendable, Identifiable {
             shares: wire.shares ?? [], start: wire.start, conversation: wire.conversation, fleetKey: wire.fleet_key, provider: wire.provider,
             snoozedUntilMs: wire.snoozed_until_ms, settled: wire.settled, git: wire.git)
     }
+
+    /// What is sent to it waits: its agent is starting, or who keeps its group is away.
+    public var takesNothing: Bool { start != nil || groupChat?.away == true }
 
     /// The pin of the page a blob holds: the same blob, or a later version of
     /// the same page file.

@@ -298,6 +298,8 @@ final class AppModel {
     /// Each chat's newest one: the next is written after it.
     @ObservationIgnored var lastWrite: [String?: Task<Void, Never>] = [:]
     @ObservationIgnored var waitingChats: Set<String?> = []
+    /// Chats whose server took nothing of a message: what waits there goes after a rest.
+    @ObservationIgnored var restingChats: Set<String> = []
     /// Tries that failed since the server last answered; whether it did since it was chosen.
     @ObservationIgnored var misses = 0
     @ObservationIgnored var wasOnline = false

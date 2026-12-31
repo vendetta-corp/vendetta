@@ -153,7 +153,7 @@ struct TopicListView: View {
                 }
             }
         } message: {
-            Text(deletingChosen.map(AgentDeletion.message) ?? "")
+            Text(deletingChosen.map(model.deletionMessage) ?? "")
         }
         .sheet(isPresented: $editingPins) { PinsSheet() }
         .modifier(StopConfirmation(topic: $stopping))

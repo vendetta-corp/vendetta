@@ -43,14 +43,18 @@ struct ChatBarMenu {
             harnessHeadless: info?.headless == true || (info?.provider.flatMap { model.launchOptions?.canHeadless(on: info?.worker?.name, own: model.ownWorkerName, provider: $0) } ?? false),
             restartHeadless: model.listing.restartHeadless)
         var head = [UIAction("Copy title", symbol: "doc.on.doc") { UIPasteboard.general.string = title }]
-        if info != nil { head.insert(UIAction("Details", symbol: "info.circle") { inspecting = .agent }, at: 0) }
+        let group = info?.groupChat != nil
+        if info != nil {
+            let details = group ? (GroupWords.kit.agents, "person.2") : ("Details", "info.circle")
+            head.insert(UIAction(details.0, symbol: details.1, id: "chat-details") { inspecting = .agent }, at: 0)
+        }
         var menu = [
             section(head, title: ([title] + [Self.line(feed, model)].compactMap { $0 }).joined(separator: "\n")),
             section(ChatViewMode.allCases.map { each in
                 UIAction(each.label, symbol: each.symbol, on: each.rawValue == mode) { mode = each.rawValue }
             }),
         ]
-        if topic != nil {
+        if topic != nil, !group {
             // The diff plugin's own item below reads "Changes".
             menu.append(section([UIAction("Edited files", symbol: "plusminus", id: "chat-changes") { changes = true }]))
         }

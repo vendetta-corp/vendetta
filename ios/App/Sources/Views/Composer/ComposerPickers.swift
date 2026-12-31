@@ -228,7 +228,7 @@ struct MentionList {
             switch row {
             case .first(let index):
                 let mention = first[Int(index)]
-                return Row(id: mention.kindAndId, kind: .named(mention, detail: mention.kind == .person ? "Person" : nil))
+                return Row(id: mention.kindAndId, kind: .named(mention, detail: mention.kind == .person ? "Person" : mention.kind == .member ? "In this group" : nil))
             case .chat(let index):
                 let chat = all.chats[Int(index)]
                 return Row(id: "agent-\(chat.topic)", kind: .chat(chat))
@@ -250,6 +250,8 @@ struct MentionPicker: View {
     /// The chat it is typed in: a shared one lists its people first.
     var topic: String? = nil
     var term: String
+    /// Of a group: its agents, listed first.
+    var members: [MemberRow]? = nil
     /// The message's photos, listed first.
     var photos: [(number: Int, preview: UIImage?)] = []
     var pick: (Mention) -> Void
@@ -269,7 +271,7 @@ struct MentionPicker: View {
 
     /// What the chats and tasks to name come from.
     private struct Facts: Equatable {
-        var chats: Listing.Shown, history: [HistoryEntry], tasks: TaskList?, workers: [String: String], harnesses: [WireHarness]
+        var chats: Listing.Shown, history: [HistoryEntry], tasks: TaskList?, workers: [String: String], harnesses: [WireHarness], members: [MemberRow]?
     }
 
     /// What the rows come from.
@@ -281,7 +283,7 @@ struct MentionPicker: View {
         let asked = Asked(
             facts: Facts(
                 chats: model.listing.shown, history: model.history, tasks: model.tasks, workers: model.knownWorkerNames,
-                harnesses: model.harnesses),
+                harnesses: model.harnesses, members: members),
             people: model.people(of: topic), photos: photos.map(\.number), topic: topic, term: term, chosen: chosen, older: older)
         let found = worked(asked, list)
         VStack(spacing: 0) {
@@ -297,7 +299,8 @@ struct MentionPicker: View {
 
     private func list(_ asked: Asked) -> MentionList {
         MentionList(
-            facts(asked.facts) { _ in model.mentionable() }, first: asked.people.map(Mention.person) + asked.photos.map(Mention.photo),
+            facts(asked.facts) { _ in model.mentionable(in: topic.flatMap { topic in members.map { (topic, $0) } }) },
+            first: (asked.facts.members ?? []).map(Mention.member) + asked.people.map(Mention.person) + asked.photos.map(Mention.photo),
             open: asked.topic, chosen: asked.chosen, term: asked.term, older: asked.older)
     }
 
@@ -380,6 +383,9 @@ struct MentionPicker: View {
                         }
                         .frame(width: 28, height: 28)
                         .clipShape(RoundedRectangle(cornerRadius: 4))
+                    } else if mention.kind == .member {
+                        let own = members?.first { String($0.no) == mention.id }?.topic.flatMap { model.feed($0).topic }
+                        StateGlyph(state: own.map { model.headState($0) } ?? .unknown, size: Quiet.Metrics.icon)
                     } else {
                         ColumnIcon(mention.kind == .person ? "person" : "checklist").foregroundStyle(Quiet.ink2)
                     }
@@ -495,6 +501,7 @@ extension Mention {
         switch kind {
         case .person: "Writes a note to this person; the agent won't see it"
         case .agent: "Mentions this agent"
+        case .member: "Asks this agent"
         case .task: "Mentions this task"
         case .photo: "Names this attached photo for the agent"
         }

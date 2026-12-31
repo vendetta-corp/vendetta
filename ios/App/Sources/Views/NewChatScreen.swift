@@ -45,6 +45,9 @@ struct NewChatScreen: View {
     /// Projects past this many open in a searchable list instead of a menu.
     static let menuProjects = 10
     private var managing: Bool { kind == .manager }
+    /// Groups are made here, but never in a manager's team.
+    private var groups: Bool { model.listing.groupChats && inTeam == nil }
+    private var grouping: Bool { kind == .group && groups }
 
     init(
         project: String? = nil, draft: String? = nil, started: @escaping () -> Void = {}, inTeam: String? = nil
@@ -96,6 +99,68 @@ struct NewChatScreen: View {
     private var master: Topic? { model.listing.tree().master }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if grouping {
+                topBar
+                NewGroupForm { dismiss() }
+            } else {
+                editor
+            }
+        }
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
+        .background(Quiet.paper)
+        .animation(.quietMotion, value: ephemeral)
+        .animation(.quietMotion, value: failure)
+        .animation(.quietMotion, value: form.shown)
+        .animation(.quietMotion, value: note == nil)
+        .animation(.quietMotion, value: uploading == nil)
+        .onChange(of: model.newAgentKnown, initial: true) { _, known in form.know(known) }
+        .onChange(of: kind) { form.manager = managing }
+        // What a start was refused for may be past once it starts elsewhere, or what refuses it changes.
+        .onChange(of: form.create) { failure = nil }
+        .onChange(of: refusal) { failure = nil }
+        .modifier(TypesModel(
+            title: typingTeam ? "Other team model" : "Other model", harness: model.harnessName(form.shown.runs),
+            typed: $typedModel, isPresented: $typingModel
+        ) { typed in
+            if typingTeam { form.teamPick.model = typed } else { form.agentPick.model = typed }
+        })
+        .sheet(isPresented: $pickingProject) {
+            ProjectPickerSheet(form: form) { form.pick(project: $0) }.presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $pickingPlace) {
+            PlacePickerSheet(form: form) { form.pick(place: $0) }.presentationDetents([.medium, .large])
+        }
+        .onAppear {
+            load()
+            takeShared()
+        }
+        .keepsDraft(Draft.form) { held }
+        // What a page wrote is not the owner's until they change it.
+        .onChange(of: text) { model.newAgentDraft = text == draft ? "" : text }
+        .onDisappear {
+            // Being sent, it is done with them once that went.
+            if !starting, !model.forms.moving || carried.isEmpty { carried.finishShares() }
+            // What didn't fit here opens a form of its own.
+            if !model.forms.moving { model.openShared() }
+        }
+        .onChange(of: model.sharesCame) { if model.forms.takes(Draft.form) { takeShared() } }
+        // Again once connected: a form opened before that has no projects.
+        .task(id: model.isOnline) {
+            guard model.isOnline || !model.projectsLoaded else { return }
+            if model.launchOptions == nil { await model.refreshLaunchOptions() }
+            await model.refreshProjects()
+        }
+        .task(id: [inTeam, model.isOnline ? "" : nil]) {
+            guard let inTeam else { return form.joins = nil }
+            form.joins = form.joins ?? TeamChoices()
+            guard model.isOnline, case .success(let choices) = await model.teamChoices(topic: inTeam) else { return }
+            form.joins = choices
+        }
+    }
+
+    private var editor: some View {
         FullEditor(
             text: $text, attachments: Bindable(carried).attachments, preparing: Bindable(carried).preparing,
             placeholder: managing ? "What should the team get done?" : "What should it do?",
@@ -187,57 +252,6 @@ struct NewChatScreen: View {
             .padding(.leading, 4)
             .accessibilityLabel(session.map { "Start the \(managing ? "manager" : "agent") in \($0.name)" } ?? "Start")
             .accessibilityIdentifier(managing ? "start-manager" : "start-agent")
-        }
-        .frame(maxWidth: 760)
-        .frame(maxWidth: .infinity)
-        .background(Quiet.paper)
-        .animation(.quietMotion, value: ephemeral)
-        .animation(.quietMotion, value: failure)
-        .animation(.quietMotion, value: form.shown)
-        .animation(.quietMotion, value: note == nil)
-        .animation(.quietMotion, value: uploading == nil)
-        .onChange(of: model.newAgentKnown, initial: true) { _, known in form.know(known) }
-        .onChange(of: kind) { form.manager = managing }
-        // What a start was refused for may be past once it starts elsewhere, or what refuses it changes.
-        .onChange(of: form.create) { failure = nil }
-        .onChange(of: refusal) { failure = nil }
-        .modifier(TypesModel(
-            title: typingTeam ? "Other team model" : "Other model", harness: model.harnessName(form.shown.runs),
-            typed: $typedModel, isPresented: $typingModel
-        ) { typed in
-            if typingTeam { form.teamPick.model = typed } else { form.agentPick.model = typed }
-        })
-        .sheet(isPresented: $pickingProject) {
-            ProjectPickerSheet(form: form) { form.pick(project: $0) }.presentationDetents([.medium, .large])
-        }
-        .sheet(isPresented: $pickingPlace) {
-            PlacePickerSheet(form: form) { form.pick(place: $0) }.presentationDetents([.medium, .large])
-        }
-        .onAppear {
-            load()
-            takeShared()
-        }
-        .keepsDraft(Draft.form) { held }
-        // What a page wrote is not the owner's until they change it.
-        .onChange(of: text) { model.newAgentDraft = text == draft ? "" : text }
-        .onDisappear {
-            // Being sent, it is done with them once that went.
-            if !starting, !model.forms.moving || carried.isEmpty { carried.finishShares() }
-            // What didn't fit here opens a form of its own.
-            if !model.forms.moving { model.openShared() }
-        }
-        .onChange(of: model.sharesCame) { if model.forms.takes(Draft.form) { takeShared() } }
-        // Again once connected: a form opened before that has no projects.
-        .task(id: model.isOnline) {
-            guard model.isOnline || !model.projectsLoaded else { return }
-            if model.launchOptions == nil { await model.refreshLaunchOptions() }
-            await model.refreshProjects()
-        }
-        .task(id: [inTeam, model.isOnline ? "" : nil]) {
-            guard let inTeam else { return form.joins = nil }
-            form.joins = form.joins ?? TeamChoices()
-            guard model.isOnline, case .success(let choices) = await model.teamChoices(topic: inTeam) else { return }
-            form.joins = choices
         }
     }
 
@@ -335,11 +349,18 @@ struct NewChatScreen: View {
         ZStack {
             Menu {
                 Picker("Type", selection: $kind) {
-                    ForEach(NewAgentSheet.Kind.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach([NewAgentSheet.Kind.agent, .manager]) { Text($0.rawValue).tag($0) }
+                    if groups {
+                        VStack {
+                            Text(NewAgentSheet.Kind.group.rawValue)
+                            Text("Several agents in one chat")
+                        }
+                        .tag(NewAgentSheet.Kind.group)
+                    }
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Text(managing ? "New manager" : "New agent").font(Quiet.Fonts.rowTitleUnread).foregroundStyle(Quiet.ink)
+                    Text(grouping ? "New group" : managing ? "New manager" : "New agent").font(Quiet.Fonts.rowTitleUnread).foregroundStyle(Quiet.ink)
                     MenuChevron()
                 }
                 .frame(minHeight: 44)
@@ -358,6 +379,7 @@ struct NewChatScreen: View {
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("new-chat-cancel")
                 Spacer(minLength: 8)
+                if !grouping {
                 Button {
                     Haptics.select()
                     ephemeral.toggle()
@@ -375,6 +397,7 @@ struct NewChatScreen: View {
                 .accessibilityValue(ephemeral ? "On" : "Off")
                 .accessibilityAddTraits(ephemeral ? .isSelected : [])
                 .accessibilityIdentifier("new-chat-ephemeral")
+                }
             }
         }
         .padding(.leading, 4)
