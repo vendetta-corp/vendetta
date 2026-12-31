@@ -43,6 +43,7 @@ import { handleToolDetail, resetToolDetails, toolDetailsRoute } from "./tool_det
 import { elevenLabsClose, elevenLabsMessage, elevenLabsOpen, handleVoice, resetVoice, voiceDropped, voiceRoute, voiceUpgrade } from "./voice";
 import { crowdedRoute } from "./rows";
 import { arrangeChanges, demoChanges } from "./diff";
+import { groupsRoute, resetGroups } from "./groups";
 import { handleLog, logRoute, resetLog } from "./log";
 import { handleUploadCancel, handleUploadChunk, handleUploadStart, resetUploads, uploadsRoute } from "./uploads";
 function emptyWorld() {
@@ -139,6 +140,7 @@ function reset() {
   resetUi();
   resetCommand();
   resetVoice();
+  resetGroups();
   restartLog();
   for (const ws of sockets) ws.close();
 }
@@ -823,6 +825,8 @@ const served = Bun.serve<J>({
     }
     const crowded = crowdedRoute(url);
     if (crowded) return crowded;
+    const grouped = groupsRoute(url);
+    if (grouped) return grouped;
     const logged = logRoute(url);
     if (logged) return logged;
     const uploaded = uploadsRoute(url);
