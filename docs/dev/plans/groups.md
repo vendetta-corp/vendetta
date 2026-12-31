@@ -120,6 +120,9 @@ turn: made ─▶ waits ─▶ given ─▶ running ─▶ over (why)
 | 9. The turn is over | group file: turn and asks |
 
 - **An id stands for one text.** Asking again is a new turn. A call without an answer is made again under the same id, any time later.
+  So is one that the worker refused for want of the membership, once the member is joined there: nobody knows whether that turn was given.
+- **A chat that moves** leaves behind what waited for it: those turns are cancelled there for good, as `moved`, and go along with nothing. When the keeper
+  hears `moved`, it joins the member where the chat is now and asks in a new turn, with a new id.
 - **An ask that comes while a turn waits** cancels that turn and makes a new one of both. If the cancel says that the turn was given, the ask waits for the
   next. A turn whose cancel is not answered yet is asked again; nothing is made in its stead before.
 - **One open turn a member and group.** Two groups that ask one agent take turns.
@@ -153,10 +156,13 @@ and inbox have the sandbox's chats. They are for the owner's workers alone, refu
 - Files of a turn go with `stage_agent_file`, as those of a message that moves.
 - `group_read` answers about the turn it names and nothing else: no other row, title or count of that chat.
 - `group_turn` for a conversation that the member no longer has gives nothing unless its turn is known: `unknown`, with the present `conversation`.
-- `group_stop` cancels a turn that waits, also one that has not arrived, and that for good. A turn handed on to another computer is not cancelled by
-  the one it left. With `only_waiting`, which the keeper asks with to write a turn anew, one that was given goes on. Without, one that runs is interrupted only while the last message of the
-  chat is the group's and nothing else went in with it. At a question or an approval it stays `stopping`, and the keeper asks again when the member's state changes.
-- The keeper reads when a member's listing changes, when a link comes back, and after its own start. An idle group asks nothing.
+- `group_stop` cancels a turn that waits, also one that has not arrived, and that for good. With `only_waiting`, which the keeper asks
+  with to write a turn anew, one that was given goes on. Without, one that runs is interrupted only while the last message of the chat is the group's and nothing else went in with it. At a question or an approval it stays `stopping`, and the keeper asks again when the member's state changes.
+- **After a move** the worker looks for a turn in the chat's transcript first, and only then in its own inbox: one that was given elsewhere is that one, also where
+  an older row here says `moved`. Until its log has read the whole transcript as it came, it answers an error for a turn it did not find, never `unknown` or
+  `cancelled`. The keeper closes a given turn at `unknown`, and gives one again that was not.
+- A computer that the chat left may still have the agent as a member that left since, and says so with `is` when the chat is back. The keeper has that one leave there, then joins the new one.
+- The keeper reads when a member's listing changes, when a link comes back, some time after a call without an answer, and after its own start or failure. An idle group asks nothing.
 
 **The member's worker** keeps `group-members.json`: `{group, no, keeper, place, conversation, process, stopped?}`, `stopped` the last turn that was stopped. The rest is in its inbox
 and log. The membership follows its process over `/clear`; after a move the keeper joins again at the new computer. Auto-delete leaves members alone, and all
@@ -226,7 +232,7 @@ One row, one test. **M** member's side, **K** keeper, **A** app and clients.
 | 19 | The owner closes it while a turn waits | Cancelled, says so | inbox `stopped` | M |
 | 20 | `/clear`, idle, during a turn, with a turn waiting | Old chat read to its end; what waited is written anew; same member | process of the membership | M, K |
 | 21 | Compact, resume, model change, update, reboot | Same member; an open turn read on or ended, once | conversation key | M |
-| 22 | Its chat moves to another computer, with a turn waiting or running | Joined there; the waiting row goes along under its id, and `handed_on` is no cancel; replies read there | chats' homes | M, K |
+| 22 | Its chat moves to another computer, with a turn waiting or running | Joined there; what waited is cancelled as `moved` and asked in a new turn; replies read there once the transcript is; there and back again the same | transcript, chats' homes | M, K |
 | 23 | Its chat is deleted | Leaves, says so; what it said stays | deletion | M, K |
 | 24 | Removed during a turn, and added again | Later replies stay in its own chat, no longer quiet; a new number, nothing old asked | membership | M, K |
 | 25 | Group deleted during turns; a member's computer off just then | Waiting turns cancelled, memberships end, there at its next link | `group_leave`, `group_kept` | M, K |

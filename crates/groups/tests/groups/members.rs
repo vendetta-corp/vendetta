@@ -124,7 +124,7 @@ fn one_added_again_by_a_conversation_the_group_has_not_heard_of_leaves() {
     assert_eq!(desk.add(0, "Zoe"), Ok(BOB));
     desk.look();
     assert_eq!(desk.told(), [(Was::Left, BOB)]);
-    assert_eq!(desk.agents[0].member, Some(ANN));
+    assert_eq!(desk.agents[0].member(), Some(ANN));
     desk.send("@Ann hello");
     assert_eq!(desk.agents[0].given.len(), 1);
 }
@@ -212,7 +212,7 @@ fn removed_in_a_turn_and_added_again_it_is_another() {
     desk.agents[0].off = false;
     desk.look();
     assert_eq!(
-        desk.agents[0].member,
+        desk.agents[0].member(),
         Some(no),
         "it left first, and then joined"
     );
@@ -231,5 +231,120 @@ fn everyone_leaves_a_deleted_group() {
     let keeper = std::mem::replace(&mut desk.keeper, Desk::empty().keeper);
     keeper.deleted(&mut desk.disk);
     while desk.carry().is_some() {}
-    assert!(desk.agents.iter().all(|agent| agent.member.is_none()));
+    assert!(desk.agents.iter().all(|agent| agent.member().is_none()));
+}
+
+/// A turn that is over and may still get a late word, and a new one: a call for each is out.
+fn two_calls_out(desk: &mut Desk, happens: impl FnOnce(&mut Agent)) -> i64 {
+    desk.send("@Ann one");
+    desk.reply(0, "One.");
+    happens(&mut desk.agents[0]);
+    desk.keeper.look(&mut desk.disk, None).unwrap();
+    let n = desk.send_only("@Ann two");
+    assert_eq!(desk.disk.calls.len(), 2);
+    n
+}
+
+#[test]
+fn two_calls_that_miss_one_that_moved_join_it_once_and_it_is_asked() {
+    for joined_between in [false, true] {
+        let mut desk = Desk::of(&["Ann"]);
+        let n = two_calls_out(&mut desk, Agent::moves);
+        let (first, second) = (desk.carry().unwrap(), desk.carry().unwrap());
+        desk.hear(first);
+        if joined_between {
+            let joined = desk.carry().unwrap();
+            desk.hear(joined);
+        }
+        desk.hear(second);
+        desk.settle();
+        assert_eq!(desk.turn(n, ANN).is, TurnIs::Given);
+        assert_eq!(desk.agents[0].given.len(), 2);
+    }
+}
+
+#[test]
+fn a_turn_for_the_chat_before_is_written_anew_when_another_call_told_of_the_clear() {
+    let mut desk = Desk::of(&["Ann"]);
+    let n = two_calls_out(&mut desk, Agent::clears);
+    desk.settle();
+    assert_eq!(desk.told(), [(Was::Cleared, ANN)]);
+    assert_eq!(desk.turn(n, ANN).is, TurnIs::Given);
+    assert!(desk.last_prompt(0).contains("  > One."), "read anew");
+}
+
+#[test]
+fn a_member_that_left_leaves_also_where_its_chat_comes_back_to() {
+    let mut desk = Desk::of(&["Ann"]);
+    desk.at(0, Agent::moves);
+    desk.keeper.remove(&mut desk.disk, ANN, None).unwrap();
+    desk.settle();
+    desk.agents[0].moves();
+    assert_eq!(desk.agents[0].member(), Some(ANN), "nobody told that one");
+    assert_eq!(desk.add(0, "Ann"), Ok(BOB));
+    desk.settle();
+    assert_eq!(desk.agents[0].member(), Some(BOB));
+    let n = desk.send("@Ann hello");
+    assert_eq!(desk.turn(n, BOB).is, TurnIs::Given);
+    assert_eq!(desk.group().member(ANN).unwrap().is, MemberIs::Left);
+}
+
+#[test]
+fn a_join_that_arrives_after_its_leave_keeps_nobody_out() {
+    let mut desk = Desk::empty();
+    desk.agents.push(Agent::new(0));
+    desk.add(0, "Ann").unwrap();
+    let late = desk.disk.calls.pop_front().unwrap();
+    desk.hear((late.id, Answer::Nothing));
+    desk.keeper.remove(&mut desk.disk, ANN, None).unwrap();
+    desk.look();
+    desk.agents[0].call(&late);
+    assert_eq!(desk.add(0, "Ann"), Ok(BOB));
+    desk.settle();
+    assert_eq!(desk.agents[0].member(), Some(BOB));
+}
+
+#[test]
+fn what_waited_where_the_chat_left_is_asked_in_a_new_turn_when_it_is_back() {
+    let mut desk = Desk::of(&["Ann"]);
+    desk.agents[0].is = Is::Busy;
+    let n = desk.send("@Ann hello");
+    let before = desk.turn(n, ANN).id.clone();
+    desk.agents[0].moves();
+    desk.agents[0].moves();
+    desk.agents[0].is = Is::Resting;
+    desk.look();
+    assert_ne!(desk.turn(n, ANN).id, before);
+    assert_eq!(desk.turn(n, ANN).is, TurnIs::Given);
+    assert_eq!(desk.agents[0].given.len(), 1);
+}
+
+#[test]
+fn until_the_transcript_is_read_where_it_came_nothing_is_lost_or_given_again() {
+    for heard in [true, false] {
+        let mut desk = Desk::of(&["Ann"]);
+        let n = desk.send_only("@Ann hello");
+        let (call, answer) = desk.carry().unwrap();
+        desk.hear((call, if heard { answer } else { Answer::Nothing }));
+        desk.settle();
+        desk.agents[0].says(1, "One.");
+        desk.agents[0].reading = true;
+        desk.at(0, Agent::moves);
+        assert!(!desk.turn(n, ANN).answered && desk.turn(n, ANN).is.is_open());
+        desk.at(0, |ann| ann.reading = false);
+        assert!(desk.turn(n, ANN).answered);
+        assert_eq!(desk.agents[0].given.len(), 1);
+    }
+}
+
+#[test]
+fn a_worker_that_lets_none_leave_is_asked_once_for_each_look() {
+    let mut desk = Desk::of(&["Ann"]);
+    desk.agents[0].refuses = true;
+    desk.keeper.remove(&mut desk.disk, ANN, None).unwrap();
+    desk.settle();
+    assert_eq!(desk.group().member(ANN).unwrap().is, MemberIs::Leaving);
+    desk.agents[0].refuses = false;
+    desk.look();
+    assert_eq!(desk.group().member(ANN).unwrap().is, MemberIs::Left);
 }

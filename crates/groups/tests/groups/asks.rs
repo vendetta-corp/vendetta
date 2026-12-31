@@ -366,6 +366,24 @@ fn a_stop_behind_a_turn_that_is_over_keeps_its_late_word_from_asking() {
 }
 
 #[test]
+fn a_stop_with_nothing_open_keeps_a_late_word_from_asking() {
+    for state in [TurnState::Over, TurnState::MayHaveArrived] {
+        let mut desk = Desk::of(&["Ann", "Bob"]);
+        let n = desk.send("@Ann one");
+        desk.at(0, |ann| ann.turns[0].state = state);
+        assert!(!desk.turn(n, ANN).is.is_open());
+        desk.keeper.stop(&mut desk.disk, None).unwrap();
+        desk.settle();
+        desk.at(0, |ann| {
+            ann.turns[0].state = TurnState::Over;
+            ann.says(1, "Finished. @Bob, look at it.");
+        });
+        assert_eq!(desk.said().last(), Some(&"Finished. @Bob, look at it."));
+        assert_eq!(desk.agents[1].given.len(), 0);
+    }
+}
+
+#[test]
 fn a_stop_goes_out_until_the_members_worker_has_it() {
     let mut desk = Desk::of(&["Ann"]);
     let n = desk.send("@Ann go");

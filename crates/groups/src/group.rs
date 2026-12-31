@@ -230,6 +230,13 @@ impl Group {
         self.members.iter_mut().find(|member| member.no == no)
     }
 
+    /// Has a member join where it is now.
+    pub(crate) fn joins_again(&mut self, no: No) {
+        if let Some(member) = self.member_mut(no).filter(|member| member.is_in()) {
+            member.is = MemberIs::Joining;
+        }
+    }
+
     pub fn is_agent(&self, no: No) -> bool {
         self.member(no).is_some_and(Member::is_in)
     }
@@ -374,13 +381,13 @@ impl Group {
         }
     }
 
-    /// Whether a Stop has anything to end.
+    /// Whether a Stop has anything to end, be it only that a late reply asks somebody.
     pub(crate) fn stops(&self, no: Option<No>) -> bool {
         let its = |member: No| no.is_none_or(|no| no == member);
         let mut asks = self.asks.iter();
         let mut turns = self.turns.iter();
         asks.any(|ask| ask.is_waiting() && its(ask.member))
-            || turns.any(|turn| turn.is.is_open() && !turn.stopped && its(turn.member))
+            || turns.any(|turn| !turn.closed && !turn.stopped && its(turn.member))
     }
 
     /// Takes in how a turn stands. `exited`: while it waited, its agent did not run.

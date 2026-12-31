@@ -1,6 +1,7 @@
 //! A long run of whatever may happen, in any order: the owner's and the agents' messages, agents that
-//! exit, clear, move, are closed, deleted, removed and added again, links that lose, double and
-//! delay, and a process that fails or ends between any two reads and writes.
+//! exit, clear, move there and back, are closed, deleted, removed and added again, links that lose,
+//! double and delay, and a process that fails or ends between any two reads and writes. The host looks
+//! only where it has a reason to: a look for nothing would make up for a call that is never made.
 //!
 //! `VENDETTA_GROUPS_RUNS=N` makes N runs, and `VENDETTA_GROUPS_SEED=N` the run of one seed alone. A
 //! run that fails prints its seed and what it did.
@@ -13,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use vendetta_groups::*;
 
 const RUNS: u64 = 100;
-const STEPS: usize = 120;
+const STEPS: usize = 80;
 /// Each is one agent's after another's.
 const NAMES: [&str; 6] = ["Ann", "Bob", "Bob Ray", "Cid", "Dee", "Eve"];
 
@@ -58,9 +59,13 @@ struct World {
     dice: Dice,
     seed: Seed,
     /// Calls that nobody waits for any more, and that may still arrive.
-    late: Vec<Call>,
+    late: Vec<(usize, Call)>,
     /// What came of calls, still on its way.
-    answers: Vec<(u64, Answer)>,
+    answers: Vec<(Call, Answer)>,
+    /// The agents that the host is to look at, or all: it has a reason for each.
+    looks: Vec<Option<usize>>,
+    /// Each agent's line in the list, as the host saw it last.
+    listed: Vec<String>,
     said: usize,
     /// How many rows were looked at.
     looked: usize,
@@ -95,6 +100,8 @@ impl World {
         }
         Self {
             seen: vec![0; desk.agents.len()],
+            listed: desk.agents.iter().map(Agent::listing).collect(),
+            looks: Vec::new(),
             desk,
             dice,
             seed: Seed {
@@ -162,11 +169,12 @@ impl World {
             60..65 => self.exchange(at, no),
             65..69 => {
                 let agent = &mut self.desk.agents[at];
+                agent.reading = false;
                 agent.is = [Is::Resting, Is::Busy, Is::Resting][self.dice.below(3)];
             }
             69..72 => self.desk.agents[at].exits(),
             72..75 => self.desk.agents[at].clears(),
-            75..78 => self.desk.agents[at].moves(),
+            75..78 => self.moves(at),
             78 => self.desk.agents[at].is_closed(),
             79 if self.dice.one_in(3) => self.desk.agents[at].is_deleted(),
             80..83 => self.desk.agents[at].off ^= true,
@@ -177,9 +185,9 @@ impl World {
                 let no = self.dice.one_in(2).then_some(no);
                 let _ = self.desk.keeper.stop(&mut self.desk.disk, no);
             }
+            79 => self.desk.agents[at].refuses ^= true,
             89..94 => {
-                let _ = self.desk.keeper.look(&mut self.desk.disk, None);
-                self.kept();
+                self.looks();
             }
             94..97 => self.restarts(),
             _ => self.arrives_late(),
@@ -187,12 +195,14 @@ impl World {
         for at in 0..self.desk.agents.len() {
             self.desk.agents[at].goes_on();
         }
+        self.notices();
         self.holds();
     }
 
     fn owner_writes(&mut self) {
-        // Their app shows the names as the log has them.
-        if self.desk.keeper.look(&mut self.desk.disk, None).is_err() {
+        // Their app shows the names as the log has them: any step takes that in, also one for nobody.
+        let (keeper, disk) = (&mut self.desk.keeper, &mut self.desk.disk);
+        if keeper.rename(disk, 0, "") != Err(Refused::NotIn) {
             return;
         }
         let agents = self.desk.group().agents();
@@ -222,26 +232,25 @@ impl World {
                 let answer = self
                     .answers
                     .swap_remove(self.dice.below(self.answers.len()));
-                let (call, came) = answer;
-                let doubled = self.dice.one_in(8).then(|| came.clone());
-                let _ = self.desk.keeper.answered(&mut self.desk.disk, call, came);
-                if let Some(came) = doubled {
-                    let _ = self.desk.keeper.answered(&mut self.desk.disk, call, came);
+                let doubled = self.dice.one_in(8).then(|| answer.clone());
+                self.hears(answer);
+                if let Some(answer) = doubled {
+                    self.hears(answer);
                 }
             } else if let Some(call) = self.desk.disk.calls.pop_front() {
                 match self.dice.below(10) {
-                    0 => self.answers.push((call.id, Answer::Nothing)),
+                    0 => self.answers.push((call, Answer::Nothing)),
                     1 => {
-                        self.answers.push((call.id, Answer::Nothing));
-                        self.late.push(call);
+                        self.answers.push((call.clone(), Answer::Nothing));
+                        self.is_late(call);
                     }
                     2 => {
                         self.arrives(&call);
-                        self.answers.push((call.id, Answer::Nothing));
+                        self.answers.push((call, Answer::Nothing));
                     }
                     _ => {
                         let answer = self.arrives(&call);
-                        self.answers.push((call.id, answer));
+                        self.answers.push((call, answer));
                     }
                 }
             }
@@ -254,9 +263,70 @@ impl World {
 
     fn arrives_late(&mut self) {
         if !self.late.is_empty() {
-            let call = self.late.swap_remove(self.dice.below(self.late.len()));
-            self.arrives(&call);
+            let (here, call) = self.late.swap_remove(self.dice.below(self.late.len()));
+            let agent = &mut self.desk.agents[Agent::of(&call.agent)];
+            if agent.here == here {
+                agent.call(&call);
+            } else if call.what == What::Leave && agent.members[here] == Some(call.no) {
+                agent.members[here] = None;
+            }
         }
+    }
+
+    /// Nobody waits for a call any more, and it is still to arrive where it went.
+    fn is_late(&mut self, call: Call) {
+        let here = self.desk.agents[Agent::of(&call.agent)].here;
+        self.late.push((here, call));
+    }
+
+    /// Something came of a call, or nothing: then the host looks again.
+    fn hears(&mut self, (call, came): (Call, Answer)) {
+        if matches!(came, Answer::Nothing) {
+            self.looks.push(Some(Agent::of(&call.agent)));
+        }
+        let _ = (self.desk.keeper).answered(&mut self.desk.disk, call.id, came);
+    }
+
+    /// Its chat goes to the other computer, whose log may take a while to read it.
+    fn moves(&mut self, at: usize) {
+        self.desk.agents[at].moves();
+        self.desk.agents[at].reading = self.dice.one_in(2);
+        // No call is on its way for so long that the chat is back before it.
+        self.late.retain(|(_, call)| {
+            Agent::of(&call.agent) != at || !matches!(call.what, What::Turn { .. })
+        });
+    }
+
+    /// The host sees whose line in the list changed, and what of its own failed.
+    fn notices(&mut self) {
+        for (at, agent) in self.desk.agents.iter().enumerate() {
+            let listing = agent.listing();
+            if self.listed[at] != listing {
+                self.listed[at] = listing;
+                self.looks.push(Some(at));
+            }
+        }
+        if std::mem::take(&mut self.desk.disk.failed) {
+            self.looks.push(None);
+        }
+    }
+
+    /// Looks where the host has a reason to. False when it has none.
+    fn looks(&mut self) -> bool {
+        if self.looks.is_empty() {
+            return false;
+        }
+        let at = self.looks.swap_remove(self.dice.below(self.looks.len()));
+        let its = |member: &&Member| at.is_some_and(|at| Agent::of(&member.agent) == at);
+        let members = self.desk.group().members.iter().filter(its);
+        let mut nos: Vec<_> = members.map(|member| Some(member.no)).collect();
+        if at.is_none() {
+            nos.push(None);
+        }
+        for no in nos {
+            let _ = self.desk.keeper.look(&mut self.desk.disk, no);
+        }
+        true
     }
 
     /// The names an agent's running or last turn knows.
@@ -378,22 +448,11 @@ impl World {
         self.answers.clear();
         while let Some(call) = self.desk.disk.calls.pop_front() {
             if self.dice.one_in(2) {
-                self.late.push(call);
+                self.is_late(call);
             }
         }
         self.desk.keeper = Keeper::open(&self.desk.disk.file).unwrap();
         let _ = self.desk.keeper.look(&mut self.desk.disk, None);
-    }
-
-    /// The host tells each worker which of its members the group has (`group_kept`).
-    fn kept(&mut self) {
-        let group = self.desk.keeper.group();
-        for agent in &mut self.desk.agents {
-            let left = |no: No| group.member(no).is_some_and(|one| one.is == MemberIs::Left);
-            if agent.member.is_some_and(left) {
-                agent.member = None;
-            }
-        }
     }
 
     /// What has to be so at any time.
@@ -515,39 +574,109 @@ impl World {
         assert!(self.desk.group().agent_asks <= AGENT_ASKS);
     }
 
-    /// Everything works again, and all that is open comes to its end.
+    /// Everything works again, and all that is open comes to its end. Then a few things happen at
+    /// once in that quiet, where no other look makes up for what goes wrong.
     fn ends(&mut self) {
         self.did("the end".into());
         self.desk.disk.fails = None;
-        for call in std::mem::take(&mut self.late) {
-            self.arrives(&call);
+        while !self.late.is_empty() {
+            self.arrives_late();
         }
-        self.restarts();
+        self.rests();
+        for _ in 0..4 {
+            self.flurry();
+            self.rests();
+        }
+        self.ended();
+    }
+
+    fn flurry(&mut self) {
+        let at = self.dice.below(self.desk.agents.len());
+        let happens = self.dice.below(8);
+        self.did(format!("{happens} at agent {at} at once"));
+        if self.dice.one_in(2) {
+            self.desk.agents[at].is = Is::Busy;
+            self.notices();
+        }
+        while self.looks() {}
+        self.owner_writes();
+        if self.dice.one_in(2) {
+            self.delivers();
+        }
+        for step in 0..2 {
+            match (happens, step) {
+                (0..2, 0) => self.desk.agents[at].clears(),
+                (2..5, 0) | (4, 1) => self.moves(at),
+                (6.., 0) => self.is_another(at),
+                (5, 0) => drop(self.desk.keeper.stop(&mut self.desk.disk, None)),
+                _ => {}
+            }
+            self.notices();
+            while self.looks() {}
+            if self.dice.one_in(2) {
+                self.carries();
+            }
+        }
+    }
+
+    /// Taken out where its chat came to, and added again where it comes back to.
+    fn is_another(&mut self, at: usize) {
+        self.moves(at);
+        self.notices();
+        while self.looks() {}
+        self.delivers();
+        let key = self.desk.agents[at].key();
+        let no = (self.desk.group().agents()).find_map(|one| (one.agent == key).then_some(one.no));
+        if let Some(no) = no {
+            let _ = self.desk.keeper.remove(&mut self.desk.disk, no, None);
+            self.delivers();
+        }
+        self.moves(at);
+        let _ = self.desk.add(at, NAMES[at]);
+    }
+
+    /// All calls and answers that are on their way arrive, and those that follow.
+    fn delivers(&mut self) {
+        let mut calls = 0;
+        while !self.answers.is_empty() || !self.desk.disk.calls.is_empty() {
+            while let Some(call) = self.desk.disk.calls.pop_front() {
+                let answer = self.arrives(&call);
+                self.answers.push((call, answer));
+            }
+            let answer = self.answers.remove(0);
+            self.hears(answer);
+            calls += 1;
+            assert!(calls < 1_000, "the calls never end");
+        }
+    }
+
+    /// Goes on until nothing is left to do, with no look but those that a host has a reason for.
+    fn rests(&mut self) {
         for _ in 0..200 {
-            for at in 0..self.desk.agents.len() {
-                let agent = &mut self.desk.agents[at];
+            for agent in &mut self.desk.agents {
                 agent.off = false;
+                agent.reading = false;
+                agent.refuses = false;
                 if agent.is == Is::Busy {
                     agent.is = Is::Resting;
                 }
                 agent.goes_on();
-                if agent.running().is_some() {
+            }
+            self.notices();
+            while self.looks() {}
+            self.delivers();
+            self.notices();
+            self.holds();
+            for at in 0..self.desk.agents.len() {
+                if self.desk.agents[at].running().is_some() {
                     let text = self.text(&[], 0);
                     self.desk.agents[at].says(0, &text);
                     self.desk.agents[at].ends(None);
                 }
             }
-            self.kept();
-            let saves = self.desk.disk.saves;
-            self.desk.look();
-            self.holds();
-            let running = self
-                .desk
-                .agents
-                .iter_mut()
-                .any(|one| one.running().is_some());
-            if self.desk.disk.saves == saves && !running {
-                return self.ended();
+            self.notices();
+            if self.looks.is_empty() {
+                return;
             }
         }
         panic!("it never comes to rest");
@@ -572,7 +701,7 @@ impl World {
             .desk
             .agents
             .iter()
-            .map(|one| (one.key(), one.member))
+            .map(|one| (one.key(), one.members))
             .collect();
         assert!(
             open.is_empty(),
@@ -604,11 +733,8 @@ impl World {
                 }
                 if turn.is == TurnIs::Cancelled {
                     let at = Agent::of(&group.member(*no).unwrap().agent);
-                    let got = self.desk.agents[at]
-                        .turns
-                        .iter()
-                        .find(|got| got.id == turn.id);
-                    assert!(got.is_some_and(|got| got.state == TurnState::Cancelled));
+                    let mut got = self.desk.agents[at].turns.iter();
+                    assert!(got.any(|got| got.id == turn.id && got.state == TurnState::Cancelled));
                 }
             }
         }

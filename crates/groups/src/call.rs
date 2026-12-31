@@ -52,16 +52,16 @@ pub enum Answer {
     },
     /// It can't be one.
     Refused(NoMember),
-    /// Its agent is this other member of the group, as its worker knows.
+    /// Its agent is this other member of the group, as its worker knows. That may have left since.
     IsMember(No),
     /// It is none any more.
     Left,
     Turn(TurnRead),
     Stop(StopState),
-    /// This worker has no such member: it moved there, or was forgotten.
+    /// This worker has no such member: its chat came there from another, or it was forgotten.
     NotMember,
-    /// None came, or an error that says nothing of the member. Asked again at the next
-    /// [`crate::Keeper::look`].
+    /// None came, or an error that says nothing of the member, as while its worker's log has not
+    /// read the chat's transcript whole. Asked again at the next [`crate::Keeper::look`].
     Nothing,
 }
 
@@ -91,6 +91,12 @@ pub enum NoMember {
 }
 
 /// How a turn stands at the member's worker, and what came of it.
+///
+/// A chat's transcript comes with it to another computer, and what waited for it does not: that is
+/// cancelled for good where it was, as [`TurnEnd::Moved`]. A worker first looks for the turn in the
+/// transcript, and only then in what it remembers itself. Until its log has read the whole
+/// transcript as it came it answers nothing of any turn that it did not find, only an error: neither
+/// [`TurnState::Unknown`] nor that one is cancelled.
 #[derive(Clone, Debug)]
 pub struct TurnRead {
     pub state: TurnState,
@@ -111,7 +117,7 @@ pub struct TurnRead {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TurnState {
-    /// It has not arrived.
+    /// It has not arrived, and the chat's transcript, read whole, has it not either.
     Unknown,
     Waiting,
     Given,
@@ -132,7 +138,7 @@ pub enum TurnEnd {
     Exited,
     Cleared,
     NotStarted,
-    /// Its chat went on to another computer.
+    /// Its chat went on to another computer before it was given.
     Moved,
     Deleted,
 }

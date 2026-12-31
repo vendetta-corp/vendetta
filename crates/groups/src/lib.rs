@@ -28,6 +28,10 @@ pub use row::{Data, Draft, Kind, Row, Source, Was, Who, Words};
 pub struct Failed;
 
 /// What a keeper needs of the process it runs in, for one group.
+///
+/// Nothing is tried again by itself: the host calls [`Keeper::look`] when a member's listing
+/// changed or its computer is back, some time after a call that got no answer, and after any
+/// failure of its own, also one that no step returned.
 pub trait Host {
     /// Appends a row to the group's log, on the disk when this returns, and gives its number: 1, 2,
     /// 3 and so on. One whose source is there already is that row.

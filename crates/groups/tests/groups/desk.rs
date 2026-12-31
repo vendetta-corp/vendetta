@@ -18,6 +18,8 @@ pub struct Disk {
     ids: u64,
     /// How many reads and writes go well until one fails, and whether that one was written.
     pub fails: Option<(u32, bool)>,
+    /// One did since the host last looked for that.
+    pub failed: bool,
 }
 
 impl Disk {
@@ -28,6 +30,7 @@ impl Disk {
             Some((0, written)) => {
                 let written = *written;
                 self.fails = None;
+                self.failed = true;
                 Err(written)
             }
             Some((left, _)) => {

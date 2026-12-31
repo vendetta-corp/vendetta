@@ -22,6 +22,11 @@ pub const MAX_AGENTS: usize = 8;
 pub const AGENT_ASKS: u32 = 6;
 /// How many rows are taken in at once.
 const ROWS: i64 = 50;
+/// How often a member's worker may say between two looks that it isn't as the group has it. A chat
+/// that moves there and back needs a few; one that never comes right is left until the next look.
+const SETBACKS: u32 = 8;
+/// The next call's id: never one of a keeper before in this process.
+static CALLS: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
@@ -83,8 +88,11 @@ struct LiveMember {
     flight: Option<u64>,
     /// It could not be asked: nothing is until the next look.
     away: bool,
-    /// It was joined again since its worker last answered of a turn.
-    rejoined: bool,
+    /// How often it had to join or leave anew since the last look, or since its worker last
+    /// answered of a turn.
+    setbacks: u32,
+    /// The first call after it had to: those before say nothing of its membership now.
+    since: u64,
 }
 
 #[derive(Default)]
@@ -100,6 +108,7 @@ struct LiveTurn {
 }
 
 struct Flight {
+    id: u64,
     no: No,
     /// The conversation it was made for.
     agent: String,
@@ -350,7 +359,7 @@ impl Keeper {
             for (member, live) in &mut it.live.members {
                 if its(*member) {
                     live.away = false;
-                    live.rejoined = false;
+                    live.setbacks = 0;
                 }
             }
             for turn in it.group.turns.iter().filter(|turn| its(turn.member)) {
@@ -407,6 +416,11 @@ impl Keeper {
     /// Nothing came of a call: it is made again after the next look.
     fn is_away(&mut self, flight: &Flight) {
         self.live.members.entry(flight.no).or_default().away = true;
+        self.unasked(flight);
+    }
+
+    /// What a call asked is still to be asked.
+    fn unasked(&mut self, flight: &Flight) {
         if let Some(turn) = &flight.turn {
             let turn = self.live.turns.entry(turn.clone()).or_default();
             turn.asked = false;
@@ -421,7 +435,14 @@ impl Keeper {
         answer: Answer,
     ) -> Result<(), Failed> {
         let no = flight.no;
+        let before = (self.live.members.get(&no)).is_some_and(|live| flight.id < live.since);
         match answer {
+            Answer::Left | Answer::NotMember if before => {
+                self.unasked(flight);
+                self.change(host, |_| ())
+            }
+            // Its worker won't hear that it left.
+            Answer::Refused(_) if flight.leaves => self.hear(host, flight, Answer::Nothing),
             Answer::Nothing => {
                 self.is_away(flight);
                 self.change(host, |_| ())
@@ -442,8 +463,7 @@ impl Keeper {
             Answer::IsMember(other) if self.group.is_agent(other) => {
                 self.is_none(host, no, NoMember::AlreadyIn)
             }
-            // One that left, which its worker is still to hear.
-            Answer::IsMember(_) => self.hear(host, flight, Answer::Nothing),
+            Answer::IsMember(other) => self.leaves_again(host, flight, other),
             Answer::Left => self.left(host, no),
             Answer::NotMember if flight.leaves => self.left(host, no),
             Answer::NotMember => self.rejoin(host, flight),
@@ -494,18 +514,44 @@ impl Keeper {
     /// Its worker doesn't know it, or not any more: it is joined where it is now, and what was asked
     /// is asked there again under the same id.
     fn rejoin(&mut self, host: &mut impl Host, flight: &Flight) -> Result<(), Failed> {
-        self.is_away(flight);
-        let live = self.live.members.entry(flight.no).or_default();
-        // Once for each look, whatever its worker says.
-        live.away = std::mem::replace(&mut live.rejoined, true);
-        if live.away {
-            return self.change(host, |_| ());
-        }
+        self.unasked(flight);
+        let joins = self
+            .live
+            .members
+            .entry(flight.no)
+            .or_default()
+            .starts_anew();
         self.change(host, |group| {
-            if let Some(member) = group.member_mut(flight.no)
-                && member.is == MemberIs::In
-            {
-                member.is = MemberIs::Joining;
+            if joins {
+                group.joins_again(flight.no);
+            }
+        })
+    }
+
+    /// Its worker has its agent as a member that left: the chat came back to a computer that never
+    /// heard of it, or a late call joined it again. That one leaves there first.
+    fn leaves_again(
+        &mut self,
+        host: &mut impl Host,
+        flight: &Flight,
+        other: No,
+    ) -> Result<(), Failed> {
+        let joining = self.group.member(flight.no).filter(|member| member.is_in());
+        let agent = joining.map(|member| member.agent.clone());
+        let live = self.live.members.entry(flight.no).or_default();
+        let (Some(agent), Some(_), true) = (agent, self.group.member(other), live.starts_anew())
+        else {
+            return self.change(host, |_| ());
+        };
+        let live = self.live.members.entry(other).or_default();
+        live.starts_anew();
+        // Whatever was asked of it before went to where the chat was.
+        live.flight = None;
+        live.away = false;
+        self.change(host, |group| {
+            if let Some(member) = group.member_mut(other) {
+                member.agent = agent;
+                member.is = MemberIs::Leaving;
             }
         })
     }
@@ -530,12 +576,27 @@ impl Keeper {
             && read.state == TurnState::Cancelled
             && read.why == Some(TurnEnd::Moved)
         {
-            return self.rejoin(host, flight);
+            // It never went, and never will under this id: that worker keeps what it answered. Where
+            // the chat is now it is asked in a new one.
+            let joins = self
+                .live
+                .members
+                .entry(flight.no)
+                .or_default()
+                .starts_anew();
+            return self.change(host, |group| {
+                if let Some(turn) = group.turn_mut(id) {
+                    turn.recalled = true;
+                }
+                group.take_back(id, read.why, false);
+                if joins {
+                    group.joins_again(flight.no);
+                }
+            });
         }
         // Only a call that named the conversation it was in can tell that it is in another.
-        let went_on = !read.conversation.is_empty()
-            && flight.agent == member.agent
-            && read.conversation != member.agent;
+        let of_now = flight.agent == member.agent;
+        let went_on = of_now && !read.conversation.is_empty() && read.conversation != member.agent;
         // Until a conversation was told anything the next is as good, and nobody hears of it.
         let not_given = matches!(
             read.state,
@@ -574,7 +635,7 @@ impl Keeper {
         let exited = live.waits == Some(TurnWait::Exited);
         live.waits =
             (read.state == TurnState::Waiting).then(|| read.waits_for.unwrap_or(TurnWait::Working));
-        if flight.gives && read.state == TurnState::Unknown && !went_on {
+        if flight.gives && read.state == TurnState::Unknown && of_now && !went_on {
             // Not taken, and not said why: not at once again.
             self.is_away(flight);
         }
@@ -593,7 +654,7 @@ impl Keeper {
                 group.hear(id, &read, exited);
             }
         })?;
-        self.live.members.entry(flight.no).or_default().rejoined = false;
+        self.live.members.entry(flight.no).or_default().setbacks = 0;
         let live = self.live.turns.entry(id.clone()).or_default();
         let more = read.more && !read.replies.is_empty();
         live.have
@@ -856,12 +917,11 @@ fn goes(
     turn: Option<&String>,
     what: What,
 ) -> u64 {
-    // Never one of a keeper before in this process.
-    static CALLS: AtomicU64 = AtomicU64::new(1);
     let id = CALLS.fetch_add(1, Ordering::Relaxed);
     flights.insert(
         id,
         Flight {
+            id,
             no: member.no,
             agent: member.agent.clone(),
             turn: turn.cloned(),
@@ -883,6 +943,17 @@ enum Want {
     Turn,
     Read,
     Stop { only_waiting: bool },
+}
+
+impl LiveMember {
+    /// Its worker has it otherwise than the group: what was asked of its membership until now says
+    /// nothing any more. False when that happened too often, and it is left until the next look.
+    fn starts_anew(&mut self) -> bool {
+        self.since = CALLS.load(Ordering::Relaxed);
+        self.setbacks += 1;
+        self.away = self.setbacks > SETBACKS;
+        !self.away
+    }
 }
 
 impl LiveTurn {

@@ -15,6 +15,8 @@ pub enum Is {
 #[derive(Clone, Debug)]
 pub struct Got {
     pub id: String,
+    /// The computer whose worker took it.
+    pub here: usize,
     pub no: No,
     /// The conversation it is for.
     pub chat: String,
@@ -27,15 +29,33 @@ pub struct Got {
     pub closed: bool,
 }
 
+impl Got {
+    /// Its agent got it, so the transcript has it.
+    fn has_it(&self) -> bool {
+        !matches!(
+            self.state,
+            TurnState::Waiting | TurnState::Cancelled | TurnState::Refused
+        )
+    }
+}
+
 pub struct Agent {
     pub at: usize,
+    /// Which of two computers its chat is at.
+    pub here: usize,
     pub chat: usize,
     pub is: Is,
     /// Its computer can't be reached.
     pub off: bool,
     pub shared: bool,
     pub deleted: bool,
-    pub member: Option<No>,
+    /// Its worker's log has not read the transcript whole that came with the chat.
+    pub reading: bool,
+    /// Its worker takes no turn, and lets it leave no group.
+    pub refuses: bool,
+    /// Who it is at each computer. One that its chat left keeps that.
+    pub members: [Option<No>; 2],
+    /// What the workers remember, and what the transcript has, which goes with the chat.
     pub turns: Vec<Got>,
     /// The turns its harness was handed, in order.
     pub given: Vec<Got>,
@@ -47,12 +67,15 @@ impl Agent {
     pub fn new(at: usize) -> Self {
         Self {
             at,
+            here: 0,
             chat: 0,
             is: Is::Resting,
             off: false,
             shared: false,
             deleted: false,
-            member: None,
+            reading: false,
+            refuses: false,
+            members: [None; 2],
             turns: Vec::new(),
             given: Vec::new(),
             page: usize::MAX,
@@ -67,6 +90,45 @@ impl Agent {
     pub fn of(key: &str) -> usize {
         let (at, _) = key["agent-".len()..].split_once(':').unwrap();
         at.parse().unwrap()
+    }
+
+    /// Who it is where its chat is.
+    pub fn member(&self) -> Option<No> {
+        self.members[self.here]
+    }
+
+    /// A turn as the transcript has it, else as this computer's worker remembers it.
+    fn got(&self, turn: &str) -> Option<usize> {
+        let find = |which: &dyn Fn(&Got) -> bool| {
+            let mut turns = self.turns.iter();
+            turns.position(|got| got.id == turn && which(got))
+        };
+        find(&|got| got.has_it()).or_else(|| find(&|got| got.here == self.here))
+    }
+
+    /// Remembers a turn that is given to nobody yet.
+    fn takes(&mut self, call: &Call, turn: &str, text: &str, starts: bool, state: TurnState) {
+        self.turns.push(Got {
+            id: turn.to_owned(),
+            here: self.here,
+            no: call.no,
+            chat: self.key(),
+            text: text.to_owned(),
+            starts,
+            state,
+            why: None,
+            replies: Vec::new(),
+            own_chat: false,
+            closed: state != TurnState::Waiting,
+        });
+    }
+
+    /// Its line in the list of agents: whoever keeps a group hears when it changes.
+    pub fn listing(&self) -> String {
+        let turns = self.turns.iter().filter(|got| got.has_it());
+        let turns: Vec<_> = turns.map(|got| (got.state, got.replies.len())).collect();
+        let is = (self.here, self.chat, self.is, self.off, self.refuses);
+        format!("{is:?} {} {} {turns:?}", self.shared, self.deleted)
     }
 
     pub fn running(&mut self) -> Option<&mut Got> {
@@ -87,21 +149,25 @@ impl Agent {
                 };
                 return Answer::Refused(why);
             }
-            if let Some(no) = self.member.filter(|no| *no != call.no) {
+            if let Some(no) = self.member().filter(|no| *no != call.no) {
                 return Answer::IsMember(no);
             }
-            self.member = Some(call.no);
+            self.members[self.here] = Some(call.no);
             return Answer::Joined {
                 conversation: self.key(),
             };
         }
-        if self.member != Some(call.no) {
+        if self.member() != Some(call.no) {
             return Answer::NotMember;
+        }
+        if self.reading && call.what != What::Leave {
+            return Answer::Nothing;
         }
         match &call.what {
             What::Join { .. } => unreachable!(),
+            What::Leave if self.refuses => Answer::Refused(NoMember::Gone),
             What::Leave => {
-                self.member = None;
+                self.members[self.here] = None;
                 for turn in &mut self.turns {
                     if turn.state == TurnState::Waiting {
                         turn.state = TurnState::Cancelled;
@@ -110,47 +176,31 @@ impl Agent {
                 Answer::Left
             }
             What::Turn { turn, text, starts } => {
-                if !self.turns.iter().any(|got| got.id == *turn) {
+                if self.got(turn).is_none() {
                     if self.deleted {
                         return Answer::Refused(NoMember::Gone);
                     }
                     if call.agent != self.key() {
                         return Answer::Turn(self.read(turn, &[]));
                     }
-                    self.turns.push(Got {
-                        id: turn.clone(),
-                        no: call.no,
-                        chat: self.key(),
-                        text: text.0.clone(),
-                        starts: *starts,
-                        state: TurnState::Waiting,
-                        why: None,
-                        replies: Vec::new(),
-                        own_chat: false,
-                        closed: false,
-                    });
+                    let state = match self.refuses {
+                        true => TurnState::Refused,
+                        false => TurnState::Waiting,
+                    };
+                    self.takes(call, turn, &text.0, *starts, state);
                 }
                 self.goes_on();
                 Answer::Turn(self.read(turn, &[]))
             }
             What::Read { turn, have } => Answer::Turn(self.read(turn, have)),
             What::Stop { turn, only_waiting } => {
-                if !self.turns.iter().any(|got| got.id == *turn) {
-                    self.turns.push(Got {
-                        id: turn.clone(),
-                        no: call.no,
-                        chat: self.key(),
-                        text: String::new(),
-                        starts: false,
-                        state: TurnState::Cancelled,
-                        why: None,
-                        replies: Vec::new(),
-                        own_chat: false,
-                        closed: true,
-                    });
+                if self.got(turn).is_none() {
+                    self.takes(call, turn, "", false, TurnState::Cancelled);
                 }
-                let got = self.turns.iter_mut().find(|got| got.id == *turn).unwrap();
+                let at = self.got(turn).unwrap();
+                let got = &mut self.turns[at];
                 match got.state {
+                    TurnState::Refused => Answer::Stop(StopState::Cancelled),
                     TurnState::Waiting | TurnState::Cancelled => {
                         got.state = TurnState::Cancelled;
                         got.closed = true;
@@ -180,7 +230,7 @@ impl Agent {
             own_chat: false,
             closed: false,
         };
-        let Some(got) = self.turns.iter().find(|got| got.id == turn) else {
+        let Some(got) = self.got(turn).map(|at| &self.turns[at]) else {
             return read;
         };
         let lacks = got
@@ -297,8 +347,15 @@ impl Agent {
         }
     }
 
-    /// To another computer, with its turns.
+    /// To the other computer, with its transcript. What waited is cancelled where it was.
     pub fn moves(&mut self) {
-        self.member = None;
+        for got in &mut self.turns {
+            if got.state == TurnState::Waiting {
+                got.state = TurnState::Cancelled;
+                got.why = Some(TurnEnd::Moved);
+                got.closed = true;
+            }
+        }
+        self.here = 1 - self.here;
     }
 }
