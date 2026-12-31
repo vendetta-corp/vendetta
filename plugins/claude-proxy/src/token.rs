@@ -219,7 +219,7 @@ pub struct Login {
     config_dir: Option<PathBuf>,
     /// Where Claude names the account signed in, and what that said last.
     account_file: Option<PathBuf>,
-    named: Mutex<(Option<Stat>, Kept<String>)>,
+    named: Mutex<(Option<Stat>, Kept<Named>)>,
     state: Mutex<State>,
     done: Condvar,
     retry: Duration,
@@ -261,9 +261,15 @@ pub fn parse(bytes: &[u8]) -> Kept<Token> {
     }
 }
 
-/// The account and organization a `.claude.json` names, by their ids alone:
-/// a plan is of both.
-fn parse_account(bytes: &[u8]) -> Kept<String> {
+/// The account a `.claude.json` names.
+#[derive(Clone)]
+struct Named {
+    /// Its id and its organization's: a plan is of both.
+    ids: String,
+    email: Option<String>,
+}
+
+fn parse_account(bytes: &[u8]) -> Kept<Named> {
     #[derive(Deserialize)]
     struct File {
         #[serde(rename = "oauthAccount")]
@@ -275,10 +281,15 @@ fn parse_account(bytes: &[u8]) -> Kept<String> {
         id: Option<String>,
         #[serde(rename = "organizationUuid")]
         organization: Option<String>,
+        #[serde(rename = "emailAddress")]
+        email: Option<String>,
     }
     let name = |account: Account| {
         let organization = account.organization.unwrap_or_default();
-        Some(format!("{} {organization}", account.id?))
+        Some(Named {
+            ids: format!("{} {organization}", account.id?),
+            email: account.email.filter(|email| !email.is_empty()),
+        })
     };
     match serde_json::from_slice::<File>(bytes) {
         Ok(file) => file.account.and_then(name).map_or(Kept::None, Kept::Login),
@@ -353,8 +364,16 @@ impl Login {
         match &named.1 {
             Kept::Unread => None,
             Kept::None => Some("unnamed".into()),
-            Kept::Login(account) => Some(format!("account {account}")),
+            Kept::Login(account) => Some(format!("account {}", account.ids)),
         }
+    }
+
+    /// The email of the account [`Self::account`] last named.
+    pub fn email(&self) -> Option<String> {
+        if !self.account()?.starts_with("account ") {
+            return None;
+        }
+        self.named.lock().unwrap().1.login()?.email.clone()
     }
 
     /// What the worker said of a synced `claude` credential.
@@ -652,7 +671,8 @@ mod tests {
         let path = directory.path().join(".credentials.json");
         let sign_in = |account: &str, organization: &str, access: &str| {
             let named = serde_json::json!({"oauthAccount": {
-                "accountUuid": account, "organizationUuid": organization}});
+                "accountUuid": account, "organizationUuid": organization,
+                "emailAddress": format!("{account}@example.com")}});
             std::fs::write(directory.path().join(".claude.json"), named.to_string()).unwrap();
             write(&path, access, now_ms() + 3_600_000);
         };
@@ -682,9 +702,10 @@ mod tests {
         assert_eq!(used(&restart(&limits)), [90.0]);
         // Caught half written, it is not known to be another.
         std::fs::write(directory.path().join(".claude.json"), "{\"oau").unwrap();
-        assert_eq!(login.account(), None);
+        assert_eq!((login.account(), login.email()), (None, None));
 
         sign_in("b", "own", "other");
+        assert_eq!(login.email().as_deref(), Some("b@example.com"));
         assert!(used(&restart(&limits)).is_empty());
         assert!(used(&limits).is_empty());
         // The keychain may still give the first login's token for a while.

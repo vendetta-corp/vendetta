@@ -18,9 +18,33 @@ pub struct Cached {
     ended: Condvar,
 }
 
+/// One run's output, when it was read (ms), and whose login it ran on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Output {
+    pub text: String,
+    pub at: i64,
+    pub email: Option<String>,
+}
+
+impl Output {
+    /// The email holds only if the login stayed the same all through the run.
+    fn of(
+        run: impl FnOnce() -> Option<String>,
+        email: impl Fn() -> Option<String>,
+    ) -> Option<Self> {
+        let before = email();
+        let text = run()?;
+        Some(Self {
+            text,
+            at: chrono::Utc::now().timestamp_millis(),
+            email: before.filter(|before| email().as_ref() == Some(before)),
+        })
+    }
+}
+
 #[derive(Default)]
 struct State {
-    output: Option<(String, i64)>,
+    output: Option<Output>,
     started: Option<Instant>,
     running: bool,
 }
@@ -54,9 +78,9 @@ impl Cached {
         );
     }
 
-    /// The last output and when it was read (ms), starting a new read in the
-    /// background when it is older than its period.
-    pub fn get(&'static self) -> Option<(String, i64)> {
+    /// The last output, starting a new read in the background when it is older
+    /// than its period.
+    pub fn get(&'static self) -> Option<Output> {
         let mut state = self
             .state
             .lock()
@@ -70,15 +94,13 @@ impl Cached {
             let spawned = std::thread::Builder::new()
                 .name("agy-read".into())
                 .spawn(move || {
-                    let output = (self.read)();
+                    let output = Output::of(self.read, email);
                     let mut state = self
                         .state
                         .lock()
                         .unwrap_or_else(|poison| poison.into_inner());
                     state.running = false;
-                    if let Some(output) = output {
-                        state.output = Some((output, chrono::Utc::now().timestamp_millis()));
-                    }
+                    state.output = output.or(state.output.take());
                     self.ended.notify_all();
                 });
             if spawned.is_err() {
@@ -126,6 +148,26 @@ pub fn bridge_environment(
     ]
 }
 
+/// The email agy keeps beside its login in a file; none where a keyring holds it.
+fn email() -> Option<String> {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
+    email_in(&home, &vendetta_protocol_rt::state_directory())
+}
+
+fn email_in(home: &std::path::Path, state: &std::path::Path) -> Option<String> {
+    // On the coordinator's login the file names whoever signed in here before.
+    if !bridge_environment(home, state).is_empty() {
+        return None;
+    }
+    let folder = home.join(".gemini/antigravity-cli");
+    ["antigravity-oauth-token-unified", "antigravity-oauth-token"]
+        .iter()
+        .filter_map(|name| std::fs::read(folder.join(name)).ok())
+        .filter_map(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .find_map(|stored| Some(stored["id_token_email"].as_str()?.to_owned()))
+        .filter(|email| !email.is_empty())
+}
+
 /// `agy ARGUMENTS`'s standard output when it succeeds within the limit.
 pub(crate) fn run(arguments: &[&str]) -> Option<String> {
     let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
@@ -150,6 +192,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_output_keeps_the_email_of_the_login_it_ran_on() {
+        let login = std::cell::RefCell::new("one@example.com");
+        let email = || Some(login.borrow().to_string());
+        let first = Output::of(|| Some("one's".into()), email).unwrap();
+        assert_eq!(first.email.as_deref(), Some("one@example.com"));
+        // Signed in anew while it ran: nobody knows whose it is.
+        let run = || {
+            *login.borrow_mut() = "two@example.com";
+            Some("one's or two's".into())
+        };
+        assert_eq!(Output::of(run, email).unwrap().email, None);
+        // A failed run leaves the last one, with its own email.
+        assert_eq!(Output::of(|| None, email), None);
+        assert_eq!(first.email.as_deref(), Some("one@example.com"));
+    }
+
+    #[test]
     fn agy_reads_through_the_bridge_only_on_its_key() {
         let home = tempfile::tempdir().unwrap();
         let state = tempfile::tempdir().unwrap();
@@ -164,9 +223,18 @@ mod tests {
         )
         .unwrap();
         assert!(bridge_environment(home.path(), state.path()).is_empty());
-        std::fs::write(&slot, r#"{"token":{"access_token":"ya29.own"}}"#).unwrap();
+        let email = || email_in(home.path(), state.path());
+        assert_eq!(email(), None);
+        let stored = |token: &str| {
+            let stored = serde_json::json!({"token": {"access_token": token},
+                "id_token_email": "me@example.com"});
+            std::fs::write(&slot, stored.to_string()).unwrap();
+        };
+        stored("ya29.own");
         assert!(bridge_environment(home.path(), state.path()).is_empty());
-        std::fs::write(&slot, r#"{"token":{"access_token":"vendetta-agy-k"}}"#).unwrap();
+        assert_eq!(email().as_deref(), Some("me@example.com"));
+        stored("vendetta-agy-k");
+        assert_eq!(email(), None);
         assert_eq!(
             bridge_environment(home.path(), state.path()),
             [

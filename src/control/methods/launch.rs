@@ -71,8 +71,10 @@ fn harness_limits(control: &mut Control, name: &str, arguments: Value) -> Result
     // One that does not run here, or knows no limits, is no error of the listing's.
     let read = vendetta_agents::agents::harness_link::link(&asked.harness)
         .and_then(|link| link.get().live_limits(&live));
+    let (limits, email) = read.map_or((None, None), |read| (Some(read.limits), read.email));
     Ok(serde_json::to_value(LimitsHere {
-        limits: read.ok().map(|read| read.limits),
+        limits,
+        email,
         ..LimitsHere::default()
     })?)
 }

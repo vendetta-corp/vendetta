@@ -323,8 +323,7 @@ waits and its agent runs a turn, and the agent's harness has `delivers_now` or t
 clients offer Send now: `press` with `data: "n:now"` on that owner message stops
 the turn (an interrupt) and what waits for it goes at once as the next turn; a
 toast says how it went. One the turn took meanwhile stops nothing: the turn goes on
-with it, and the toast says so; nor does one still waiting in a turn that took an
-earlier message, which goes when that turn ends. While one waits and Vendetta can still keep it from the
+with it, and the toast says so. While one waits and Vendetta can still keep it from the
 agent (it waits behind a question or an approval, or the agent's harness holds it, as Claude's
 does mid-turn), it carries `cancellable: true`, and clients offer Cancel beside
 Send now: `press` with `data: "n:cancel"` takes it back, never sent, and its

@@ -1202,8 +1202,8 @@ pub(super) fn interrupt_agent(
             .context("Agent identity unavailable")?
             .start;
         use vendetta_agents::agents::{interactive, message_log::inbox};
-        // Send now names its prompt to a Mod, which tells one still held
-        // from one the turn took.
+        // Send now names its prompt to a Mod or a keeper, which tells one
+        // still held from one the turn took.
         let mut command = None;
         let waits = args.held.as_deref().is_some_and(inbox::waits);
         if let Some(prompt) = args.held.as_ref().filter(|_| !waits) {
@@ -1217,7 +1217,8 @@ pub(super) fn interrupt_agent(
                 }
                 Some(Ok((target, held)))
                     if target.pid == agent.pid
-                        && vendetta_agents::agents::harness::of(&agent).has_mod =>
+                        && (agent.headless
+                            || vendetta_agents::agents::harness::of(&agent).has_mod) =>
                 {
                     command = Some(held);
                 }
@@ -1232,9 +1233,6 @@ pub(super) fn interrupt_agent(
             }
             Err(error) if error.is::<interactive::ReadAndStopped>() => {
                 return reject(InputBlockReason::ReadAndStopped);
-            }
-            Err(error) if error.is::<interactive::AfterTurn>() => {
-                return reject(InputBlockReason::AfterTurn);
             }
             Err(error) if interactive::rejected(&error) => {
                 return reject(InputBlockReason::Unavailable);

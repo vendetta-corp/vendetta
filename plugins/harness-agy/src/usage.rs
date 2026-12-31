@@ -81,7 +81,7 @@ impl UsageRecords for Usage {
             session: complete.then(|| self.totals.session(self.responses, None)),
             limits: QUOTA
                 .get()
-                .map(|(text, at)| limits(&text, at, chrono::Utc::now().timestamp_millis()))
+                .map(|read| limits(&read.text, read.at, chrono::Utc::now().timestamp_millis()))
                 .unwrap_or_default(),
             ..Info::default()
         }

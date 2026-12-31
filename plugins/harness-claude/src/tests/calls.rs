@@ -218,6 +218,7 @@ both! {
                 current: AccountLimits {
                     plan: Some("Pro".into()),
                     limits: vec![known.clone()],
+                    email: None,
                 },
                 config: None,
                 readings: vec![reading],

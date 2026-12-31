@@ -1264,21 +1264,119 @@ fn a_launch_names_its_conversation() {
     assert!(launch(&["env"]).is_err());
 }
 
+/// A Claude started with `arguments`, the owner's variable `set`.
+fn started_with(set: &str, arguments: &[&str]) -> start::Launch {
+    let set = format!("CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS={set}");
+    let words = ["env", &set, "--", "claude"].into_iter();
+    let words: Vec<_> = words.chain(arguments.iter().copied()).collect();
+    read_launch::<Keeper>(
+        &words
+            .iter()
+            .map(|word| word.to_string())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap()
+}
+
 #[test]
 fn a_launch_says_whether_removals_are_checked() {
-    let off = |set: &str, flag: &[&str]| {
-        let set = format!("CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS={set}");
-        let words = ["env", &set, "--", "claude"]
-            .into_iter()
-            .chain(flag.iter().copied());
-        let words: Vec<_> = words.map(|word| word.to_string()).collect();
-        read_launch::<Keeper>(&words).unwrap().removals_off
-    };
+    let off = |set: &str, flag: &[&str]| started_with(set, flag).removals_off;
     assert!(off("1", &["--dangerously-skip-permissions"]));
     assert!(!off("0", &[]) && !off("true", &[]) && !off("", &[]));
     // Claude tells of no tool denied this way.
-    assert!(!off("1", &["--disallowedTools", "Bash(git push:*)"]));
-    assert!(!off("1", &["--disallowed-tools=Read"]));
+    for (list, expected) in [
+        ("Workflow,CronCreate,ScheduleWakeup,ReportFindings", true),
+        ("Workflow CronCreate, mcp__files__remove", true),
+        ("Agent(Explore, Bash),WebFetch(domain:a.b)", true),
+        ("", true),
+        ("Bash", false),
+        ("Workflow,Bash(git push:*)", false),
+        ("Workflow Read(~/.ssh/**)", false),
+        ("WebFetch(domain:a.b),Edit", false),
+        ("Workflow,\tWrite", false),
+        ("Monitor", false),
+        ("*", false),
+        ("Workflow,B*", false),
+        // Nothing Claude would take as a whole rule.
+        ("Agent(Explore, Bash", false),
+        ("Agent(a)Bash", false),
+        ("Bash (git push:*)", false),
+        ("'Bash'", false),
+        ("Workflow;Bash", false),
+    ] {
+        for flag in ["--disallowedTools", "--disallowed-tools"] {
+            assert_eq!(off("1", &[&format!("{flag}={list}")]), expected, "{list}");
+            assert_eq!(off("1", &[flag, list, "--verbose"]), expected, "{list}");
+            assert_eq!(off("1", &[flag, "Workflow", list]), expected, "{list}");
+        }
+    }
+    let flag = "--disallowedTools";
+    for value in ["-", "-1", "-.5"] {
+        assert!(!off("1", &[flag, "Workflow", value, "Bash(git push:*)"]));
+    }
+    assert!(!off("1", &[flag]) && !off("1", &[flag, "--verbose"]));
+    assert!(!off(
+        "1",
+        &["--disallowedTools=Workflow", "--disallowed-tools=Bash"]
+    ));
+    assert!(off("1", &["--disallowedTools=Workflow", "--name", "Bash"]));
+}
+
+/// The arguments, settings and hooks this harness gives Claude: one that keeps the checks on would
+/// bring back the prompts of every agent.
+#[test]
+fn nothing_vendetta_starts_claude_with_keeps_the_removal_checks_on() {
+    use vendetta_harness::wire;
+    use vendetta_keeper::keep::Launch as _;
+    let served = vendetta_harness::served::Served::new(&vendetta_harness_claude::Claude);
+    let request = wire::LaunchRequest {
+        choice: wire::Choice {
+            model: Some("opus".into()),
+            effort: Some("high".into()),
+        },
+        profile: Some(vendetta_protocol::Profile {
+            name: "limited".into(),
+            description: String::new(),
+            provider: vendetta_protocol::ProviderId::new("claude").unwrap(),
+            skills: Some(Vec::new()),
+            tools: Some(vec!["Read".into(), "Bash".into()]),
+            model: Some("sonnet".into()),
+        }),
+        unattended: true,
+        name: Some("Gym refund".into()),
+        session: Some(UUID.into()),
+        instructions: None,
+    };
+    let built = vendetta_harness::Harness::launch(&served, &request).unwrap();
+    assert!(built.environment.is_empty());
+    // What an owner may have in `args` leads.
+    let mut arguments = vec!["--disallowedTools=Workflow,CronCreate,ScheduleWakeup,ReportFindings"];
+    arguments.extend(built.arguments.iter().map(String::as_str));
+    let launch = started_with("1", &arguments);
+    assert!(launch.removals_off, "{arguments:?}");
+
+    let command = launch.command();
+    let whole: Vec<_> = command
+        .get_args()
+        .map(|a| a.to_str().unwrap().to_owned())
+        .collect();
+    assert!(!removals::denied(&whole), "{whole:?}");
+    let mut settings = whole
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.starts_with("--settings"));
+    let (Some((at, _)), None) = (settings.next(), settings.next()) else {
+        panic!("one --settings: {whole:?}")
+    };
+    let settings: Value = serde_json::from_str(&whole[at + 1]).unwrap();
+    assert!(
+        removals::unruled(&json!({"effective": settings})),
+        "{settings}"
+    );
+    let hooks = hooks::initialize(Some(""))["hooks"].take();
+    let events = hooks.as_object().unwrap().keys();
+    let listing = json!({"hooks": events.map(|event| json!({"event": event})).collect::<Vec<_>>()});
+    assert!(removals::unhooked(&listing), "{listing}");
 }
 
 #[test]
@@ -3893,7 +3991,7 @@ fn a_message_waits_in_a_turn_and_is_taken_back_only_until_it_is_read() {
 }
 
 #[test]
-fn send_now_ends_a_turn_only_for_a_message_that_waits_and_that_took_no_other() {
+fn send_now_ends_a_turn_only_for_a_message_that_waits_whatever_it_took_before() {
     let now = || json!({"op": "interrupt", "held": true, "prompt": MESSAGE});
     let (mut keeper, _folder) = keeper();
     in_a_turn(&mut keeper);
@@ -3911,7 +4009,7 @@ fn send_now_ends_a_turn_only_for_a_message_that_waits_and_that_took_no_other() {
     lifecycle(&mut keeper, "started");
     let worker = ask(&mut keeper, now());
     assert!(answered(worker).unwrap().contains("taken"));
-    // One that comes after it waits for that turn's end.
+    // One that comes after it ends the turn that took it.
     let other = "3".repeat(32);
     let _worker = ask(
         &mut keeper,
@@ -3922,19 +4020,10 @@ fn send_now_ends_a_turn_only_for_a_message_that_waits_and_that_took_no_other() {
         &mut keeper,
         json!({"op": "interrupt", "held": true, "prompt": other}),
     );
-    assert!(answered(worker).unwrap().contains("after_turn"));
-    assert!(keeper.desk.out.is_empty());
-    // A plain interrupt always goes, and the next turn has taken none.
-    let _worker = ask(&mut keeper, json!({"op": "interrupt"}));
-    answers(&mut keeper, "interrupt", json!({"still_queued": []}));
-    keeper.heard(&json!({"type": "result", "num_turns": 1, "result": ""}));
-    in_a_turn(&mut keeper);
-    keeper.desk.out.clear();
-    let _worker = ask(
-        &mut keeper,
-        json!({"op": "interrupt", "held": true, "prompt": other}),
-    );
     assert_eq!(keeper.desk.out[0]["request"]["subtype"], "interrupt");
+    let queued = "33333333-3333-3333-3333-333333333333";
+    answers(&mut keeper, "interrupt", json!({"still_queued": [queued]}));
+    assert!(answered(worker).unwrap().contains("\"ok\":true"));
 }
 
 /// A command that Claude carries out by itself, given at rest, and what it answers.

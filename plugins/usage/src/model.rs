@@ -58,6 +58,9 @@ impl AccountKey {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ClaudeAccount {
     pub source: AccountSource,
+    /// The email of its login, where it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,6 +85,9 @@ pub enum AccountSource {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AgyUsage {
     pub state: SourceState,
+    /// The email of its login, where it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_of_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,6 +102,9 @@ pub struct AgyUsage {
 pub struct AgyReading {
     pub computer: String,
     pub harness: String,
+    /// The email of its login, where it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     pub limits: Vec<LimitWindow>,
 }
 

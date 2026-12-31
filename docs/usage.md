@@ -8,12 +8,14 @@ running sessions and local caches, with no extra sign-in or credentials. Turn it
 ## What each card shows
 
 Each card is headed by the subscription's icon, name, and plan (for example
-`Claude · Max 20x`), adds a small line listing which harnesses use it when it
+`Claude · Max 20x`), says the email of its account where it is known, adds a small line listing which harnesses use it when it
 adds more than the title says (such as `Claude Code, omp`, or `omp` under `OpenAI`), and then
 lists its quota windows as meters showing percentage used and when each window resets. When
 multiple harnesses share one login, their readings merge into its single card and keep
-the freshest reading for each window. Two subscriptions whose names and plans are the same are
-numbered (`Claude 2 · Max 20x`):
+the freshest reading for each window. Two subscriptions that read the same are numbered
+(`Claude 2 · Max 20x`). Claude's email comes from the account it names in `.claude.json`,
+Antigravity's from its login file (not where a keyring holds the login); Codex, `omp`, and other
+people's logins show none:
 
 - **Claude.** One card per subscription, wherever it is signed in: the coordinator's login, this
   computer's, and `omp`'s Anthropic/Claude provider share a card when they are one account. It
@@ -25,8 +27,8 @@ numbered (`Claude 2 · Max 20x`):
   while no agent runs there, with model-tier meters from `harness-agy`
   (`Gemini Models`, `Claude and GPT models`, and other reported pools) and any `omp` Google
   Antigravity usage, showing 5-hour and weekly usage and reset times. Computers on one login
-  share a card with the higher reading, told by their windows resetting at the same moment;
-  two logins make two cards. A computer that is away or runs an
+  share a card with the higher reading, told by their emails or by their windows resetting at the
+  same moment; two logins make two cards. A computer that is away or runs an
   older Vendetta adds no card, and the app of a single computer shows that computer's alone.
 - **Codex / ChatGPT.** One card for the ChatGPT login with plan label and 5-hour and weekly
   meters, merging Codex and `omp` (`openai-codex`) readings.
@@ -52,10 +54,10 @@ Other computers are asked for their Antigravity limits when you open the page or
 
 ## Privacy and credentials
 
-`vendetta-usage` never asks for passwords or API keys, never stores credentials or prompts,
-and never copies email addresses or session text onto the Usage page. Local `~/.claude.json`
-reads extract only the plan label, cached window utilization, and a hash of the account that
+`vendetta-usage` never asks for passwords or API keys, and never stores credentials, prompts,
+or session text. The Usage page names each account's email: yours alone to see. Local `~/.claude.json`
+reads extract only the plan label, the email, cached window utilization, and a hash of the account that
 tells whether two logins are one subscription, and `omp-limits.json`
 contains only anonymous window percentages and reset timestamps. Your computers tell each other
-Antigravity's window names, percentages, and reset times and nothing of the login; sandboxes,
+Antigravity's window names, percentages, and reset times, and each login's email; sandboxes,
 hosts Vendetta made, and other people's computers are told none.

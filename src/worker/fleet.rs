@@ -1430,7 +1430,12 @@ fn limits(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value
         .filter_map(|(id, name, result)| {
             let there: LimitsHere = serde_json::from_value(result).ok()?;
             let limits = there.limits?;
-            Some(WorkerLimits { id, name, limits })
+            Some(WorkerLimits {
+                id,
+                name,
+                limits,
+                email: there.email,
+            })
         })
         .collect();
     Ok(serde_json::to_value(here)?)

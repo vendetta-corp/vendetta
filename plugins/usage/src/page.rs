@@ -121,9 +121,26 @@ fn harnesses_caption(title: &str, harnesses: &[String]) -> Option<String> {
     Some(harnesses.join(", "))
 }
 
-/// `title`, or for a second subscription that reads the same `Claude 2 · Max 20x`.
-fn numbered(nodes: &Map<String, Value>, title: String) -> String {
-    let taken = |title: &str| nodes.values().any(|node| node["title"] == title);
+/// Where card `key` says whose login it is.
+fn email_key(key: &str) -> String {
+    format!("{key}:email")
+}
+
+fn say_email(nodes: &mut Map<String, Value>, key: &str, email: Option<&str>) {
+    if let Some(email) = email {
+        let text = json!({"kind": "text", "style": "caption", "text": email});
+        nodes.insert(email_key(key), text);
+    }
+}
+
+/// `title`, or for a second subscription that reads the same and whose email
+/// doesn't tell them apart `Claude 2 · Max 20x`.
+fn numbered(nodes: &Map<String, Value>, key: &str, title: String) -> String {
+    let email = |key: &str| nodes.get(&email_key(key)).map(|node| &node["text"]);
+    let taken = |title: &str| {
+        let mut same = nodes.iter().filter(|(_, node)| node["title"] == title);
+        same.any(|(other, _)| email(other) == email(key))
+    };
     let (name, plan) = match title.split_once(" · ") {
         Some((name, plan)) => (name, format!(" · {plan}")),
         None => (title.as_str(), String::new()),
@@ -143,6 +160,9 @@ fn card(
     mut children: Vec<String>,
 ) -> String {
     let mut card_children = Vec::new();
+    if nodes.contains_key(&email_key(&key)) {
+        card_children.push(email_key(&key));
+    }
     if let Some(caption) = harnesses_caption(&title, harnesses) {
         nodes.insert(
             harnesses_key.clone(),
@@ -170,7 +190,7 @@ fn card(
     } else {
         card_children.append(&mut children);
     }
-    let title = numbered(nodes, title);
+    let title = numbered(nodes, &key, title);
     nodes.insert(
         key.clone(),
         json!({
@@ -221,9 +241,11 @@ fn build_claude_cards(
             );
             children.push(m_key);
         }
+        let key = format!("card:claude:{idx}");
+        say_email(nodes, &key, account.email.as_deref());
         cards.push(card(
             nodes,
-            format!("card:claude:{idx}"),
+            key,
             "claude",
             title,
             format!("h:claude:{idx}"),
@@ -265,9 +287,11 @@ fn build_agy_card(
     if children.is_empty() {
         return;
     }
+    let key = format!("card:agy{of}");
+    say_email(nodes, &key, agy.email.as_deref());
     cards.push(card(
         nodes,
-        format!("card:agy{of}"),
+        key,
         "agy",
         "Antigravity".to_owned(),
         format!("h:agy{of}"),
@@ -535,6 +559,7 @@ pub mod tests {
             as_of_ms: now,
             claude_accounts: vec![
                 ClaudeAccount {
+                    email: Some("me@example.com".into()),
                     source: AccountSource::Own,
                     person: None,
                     plan: Some("max 20x".into()),
@@ -568,6 +593,7 @@ pub mod tests {
                     ],
                 },
                 ClaudeAccount {
+                    email: Some("work@example.com".into()),
                     source: AccountSource::Coordinator,
                     person: None,
                     plan: Some("max 5x".into()),
@@ -595,6 +621,7 @@ pub mod tests {
             ],
             agy_elsewhere: Vec::new(),
             agy: AgyUsage {
+                email: Some("me@example.com".into()),
                 state: SourceState::Ready,
                 as_of_ms: Some(now - 60_000),
                 note: None,
@@ -741,6 +768,8 @@ pub mod tests {
     fn a_second_subscription_that_reads_the_same_is_numbered() {
         let mut snap = sample_snapshot();
         snap.claude_accounts[1].plan = Some("max 20x".into());
+        snap.claude_accounts[0].email = None;
+        snap.claude_accounts[1].email = None;
         snap.claude_accounts.push(snap.claude_accounts[1].clone());
         let nodes = build(&snap, false, snap.as_of_ms)["nodes"].clone();
         let titles = [0, 1, 2].map(|at| nodes[format!("card:claude:{at}")]["title"].clone());
@@ -751,6 +780,41 @@ pub mod tests {
                 "Claude 2 · Max 20x",
                 "Claude 3 · Max 20x"
             ]
+        );
+    }
+
+    #[test]
+    fn a_card_says_whose_login_it_is_and_then_needs_no_number() {
+        let mut snap = sample_snapshot();
+        let mut second = snap.claude_accounts[0].clone();
+        snap.claude_accounts[0].email = Some("me@example.com".into());
+        second.email = Some("work@example.com".into());
+        snap.claude_accounts[1] = second.clone();
+        // The same person's, in another organization.
+        snap.claude_accounts.push(second);
+        snap.agy.email = Some("me@example.com".into());
+        let nodes = build(&snap, false, snap.as_of_ms)["nodes"].clone();
+        let shown = |card: &str| {
+            let card = &nodes[card];
+            let first = card["children"][0].as_str().unwrap();
+            (card["title"].clone(), nodes[first]["text"].clone())
+        };
+        let max = "Claude · Max 20x";
+        assert_eq!(
+            shown("card:claude:0"),
+            (max.into(), "me@example.com".into())
+        );
+        assert_eq!(
+            shown("card:claude:1"),
+            (max.into(), "work@example.com".into())
+        );
+        assert_eq!(
+            shown("card:claude:2"),
+            ("Claude 2 · Max 20x".into(), "work@example.com".into())
+        );
+        assert_eq!(
+            shown("card:agy"),
+            ("Antigravity".into(), "me@example.com".into())
         );
     }
 

@@ -35,11 +35,12 @@ test("desktop Usage lays out one card per subscription in a grid, refreshes, and
   const main = usage(page);
   await expect(main).toContainText("As of 08:00");
   await expect(main.locator(".ui-grid > .ui-section.is-card")).toHaveCount(5);
+  await expect(main.getByRole("region", { name: "Claude · Max 20x" })).toContainText("me@example.com");
   await expect(main.getByRole("region", { name: "Claude · Max 20x" })).toContainText("Claude Code, omp");
   await expect(main.getByRole("region", { name: "Claude · Max 20x" })).toContainText("Weekly · Opus");
   await expect(main.getByRole("region", { name: "Claude · Max 5x" }).locator(".ui-meter.is-ask")).toHaveCount(1);
   await expect(main.getByRole("region", { name: "Claude · Max 5x" })).not.toHaveClass(/\bis-ask\b/);
-  await expect(main.getByRole("region", { name: "Antigravity" }).locator(".ui-text.is-caption")).toHaveCount(0);
+  await expect(main.getByRole("region", { name: "Antigravity" }).locator(".ui-text.is-caption")).toHaveText("me@example.com");
   await expect(main.getByRole("region", { name: "Antigravity" })).toContainText("Gemini Models · 5-hour");
   await expect(main.getByRole("region", { name: "Codex · Pro" }).locator(".ui-text.is-caption")).toHaveCount(0);
   await expect(main.getByRole("region", { name: "Codex · Pro" })).toContainText("38%");

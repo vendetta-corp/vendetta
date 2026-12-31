@@ -33,7 +33,7 @@ fn recheck_every() -> Duration {
     vendetta_protocol::timer("USAGE_RECHECK", Duration::from_secs(60))
 }
 
-/// The apps' Usage page: limits and quotas per login.
+/// The apps' Usage page: limits and quotas per subscription.
 #[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Settings {

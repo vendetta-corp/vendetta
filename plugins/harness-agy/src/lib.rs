@@ -147,7 +147,7 @@ static EFFORTS: Cached = Cached::new(model_efforts, Duration::from_secs(600));
 
 /// What the last reading of `cached` printed; empty before the first.
 fn read(cached: &'static Cached) -> String {
-    cached.get().map(|(text, _)| text).unwrap_or_default()
+    cached.get().map(|read| read.text).unwrap_or_default()
 }
 
 pub struct Agy;
@@ -442,11 +442,12 @@ impl Plugin for Agy {
         live: &vendetta_harness::wire::LiveLimits,
     ) -> vendetta_harness::wire::AccountLimits {
         let mut merged = live.current.clone();
-        if let Some((text, at)) = usage::QUOTA.get() {
+        if let Some(read) = usage::QUOTA.get() {
             let now = chrono::Utc::now().timestamp_millis();
-            let limits = usage::limits(&text, at, now);
+            let limits = usage::limits(&read.text, read.at, now);
             if !limits.is_empty() {
                 merged.limits = limits;
+                merged.email = read.email;
             }
         }
         merged
@@ -885,7 +886,7 @@ fn start_model(arguments: &[&str]) -> Option<String> {
 
 /// The effort agy starts each listed model at, by its id, as JSON.
 fn model_efforts() -> Option<String> {
-    let listed = MODELS.get().map(|(text, _)| text);
+    let listed = MODELS.get().map(|read| read.text);
     let listed = models(&listed.or_else(|| cached::run(&["models"]))?);
     let efforts: serde_json::Map<String, Value> = std::thread::scope(|scope| {
         let asked: Vec<_> = listed

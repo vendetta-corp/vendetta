@@ -1,7 +1,7 @@
 //! Account identity matching, deterministic grouping, and cache merging for usage snapshots.
 
-use super::agy_from_limits;
 use super::caches::{merge_limits, parse_limits, read_omp_limits};
+use super::{agy_from_limits, email_of};
 use crate::model::{
     AccountKey, AccountSource, ClaudeAccount, LimitWindow, OmpAccount, UsageSnapshot,
 };
@@ -64,6 +64,7 @@ pub(super) struct AccountReading {
     pub(super) plan: Option<String>,
     pub(super) harnesses: Vec<String>,
     pub(super) account_key: AccountKey,
+    pub(super) email: Option<String>,
     pub(super) limits: Vec<LimitWindow>,
 }
 
@@ -148,6 +149,7 @@ fn merge_into_claude_account(acc: &mut ClaudeAccount, reading: AccountReading) {
     if acc.account_key.org_hash.is_none() {
         acc.account_key.org_hash = reading.account_key.org_hash;
     }
+    acc.email = acc.email.take().or(reading.email);
     merge_limits(&mut acc.limits, reading.limits);
 }
 
@@ -158,6 +160,7 @@ fn claude_as_reading(acc: &ClaudeAccount) -> AccountReading {
         plan: acc.plan.clone(),
         harnesses: acc.harnesses.clone(),
         account_key: acc.account_key,
+        email: acc.email.clone(),
         limits: acc.limits.clone(),
     }
 }
@@ -180,6 +183,7 @@ fn merge_claude_reading(accounts: &mut Vec<ClaudeAccount>, reading: AccountReadi
         plan: reading.plan,
         harnesses,
         account_key: reading.account_key,
+        email: reading.email,
         limits: reading.limits,
     });
     sort_claude_accounts(accounts);
@@ -307,6 +311,7 @@ fn merge_omp_anthropic(
                 plan: acc.plan,
                 harnesses: acc.harnesses,
                 account_key: acc.account_key,
+                email: None,
                 limits: acc.limits,
             },
         );
@@ -331,6 +336,7 @@ fn merge_omp_anthropic(
                     plan: acc.plan,
                     harnesses: acc.harnesses,
                     account_key: acc.account_key,
+                    email: None,
                     limits: acc.limits,
                 },
             );
@@ -350,6 +356,7 @@ fn merge_omp_anthropic(
             plan: acc.plan,
             harnesses: acc.harnesses,
             account_key: acc.account_key,
+            email: None,
             limits: acc.limits,
         },
     );
@@ -378,12 +385,15 @@ pub fn merge_local_caches(
                 account_hash: mark("account"),
                 org_hash: mark("organization"),
             },
+            email: email_of(said),
             limits: parse_limits(&said["limits"], now_ms),
         }
     };
     let accounts = &mut snapshot.claude_accounts;
     let coordinator = heard(AccountSource::Coordinator, "coordinator");
-    if !coordinator.limits.is_empty() {
+    // Its account counts without limits too, on a card there already is.
+    let known = |acc: &ClaudeAccount| acc.source == AccountSource::Coordinator;
+    if !coordinator.limits.is_empty() || accounts.iter().any(known) {
         merge_claude_reading(accounts, coordinator);
     }
     let mut own = heard(AccountSource::Own, "own");

@@ -24,7 +24,7 @@ fn a_harness_s_limits_come_from_the_owners_workers_and_go_to_them_alone() {
         Arc::new(move |method, params| {
             ensure!(method == "harness_limits", "no {method}");
             assert_eq!(params, json!({"harness": "agy"}));
-            Ok(json!({"limits": [told], "email": "canary@example.invalid"}))
+            Ok(json!({"limits": [told], "email": "me@example.invalid", "token": "canary"}))
         }),
     );
     // One that has no such harness, one too old to know the call, one that is away.
@@ -36,7 +36,7 @@ fn a_harness_s_limits_come_from_the_owners_workers_and_go_to_them_alone() {
 
     let asked = || a.call("harness_limits", json!({"harness": "agy"}));
     let all = json!({"name": "a", "workers": [
-        {"id": signed_in.id, "name": "signed-in", "limits": [limit]}]});
+        {"id": signed_in.id, "name": "signed-in", "limits": [limit], "email": "me@example.invalid"}]});
     wait(
         || format!("the one signed in alone: {}", asked()),
         || (asked() == all).then_some(()),

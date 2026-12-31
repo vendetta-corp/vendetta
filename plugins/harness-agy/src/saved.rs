@@ -51,7 +51,7 @@ static READS: Cached = Cached::new(|| cached::run(&["--version"]), Duration::fro
 /// The version of the agy here; empty when it can't be told.
 fn version(of: &'static Cached) -> String {
     of.renew();
-    let said = of.get().map(|(said, _)| said).unwrap_or_default();
+    let said = of.get().map(|read| read.text).unwrap_or_default();
     said.split_whitespace().next().unwrap_or_default().into()
 }
 

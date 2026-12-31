@@ -1060,6 +1060,9 @@ pub fn valid_name(name: &str) -> bool {
 pub struct AccountLimits {
     pub plan: Option<String>,
     pub limits: Vec<Limit>,
+    /// The email its login names; for the owner's eyes alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
 }
 
 /// What a live session's bridge reads of its account: the account's
