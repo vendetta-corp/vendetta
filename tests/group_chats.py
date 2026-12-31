@@ -702,10 +702,14 @@ def one_alert_a_reply(w):
                 'jwk': browser['jwk'], 'p256dh': browser['p256dh'], 'auth': browser['auth'], 'key': key,
                 'body': base64.urlsafe_b64encode(body).decode(), 'authorization': headers['authorization']}))
             opened.append(json.loads(said['plaintext']))
-        return [(one.get('topic'), one['title'], one['body']) for one in opened]
+        return [(one['topic'], one['message'], one['body']) for one in opened]
     line = lambda: w.device.lines[w.group]
-    w.device.send({'type': 'read', 'topic': w.group, 'n': line()['newest_n'], 'log_chat': line()['log_chat']})
-    w.device.wait(lambda: not line()['unread'], lambda: f'Unread still: {line()}')
+
+    def read():
+        # Another reply may come just as the last is read.
+        w.device.send({'type': 'read', 'topic': w.group, 'n': line()['newest_n'], 'log_chat': line()['log_chat']})
+        return not line()['unread']
+    w.device.wait(read, lambda: f'Unread still: {line()}')
     row = w.say(f'@Ada {SAID}-alert')
     w.stand(row, Ada='answered')
     w.device.wait(lambda: service.requests, lambda: f'No push{w.why()}')
@@ -713,7 +717,9 @@ def one_alert_a_reply(w):
     # A private reply is pushed after it: by then the group's own is not pushed twice.
     w.device.write(w.agents['Ada'], f'{SAID}-private')
     w.device.wait(lambda: any('private' in body for _, _, body in pushed()), lambda: f'{pushed()}{w.why()}')
-    got = pushed()
+    # What the step before said last may alert after the device subscribed: an alert's id is its time.
+    asked = next(one['ts'] for at, one in w.told() if at['n'] == row)
+    got = [one for one in pushed() if int(one[1]) > asked * 1000]
     assert [topic for topic, _, _ in got] == [w.group, w.agents['Ada']], got
 
 
@@ -796,7 +802,10 @@ def main():
             nobody_else_has_the_words(w)
             print("PASS no file of Vendetta's but the message log has a word said", flush=True)
             if options.hold:
-                print(f'HOLD {root}', flush=True)
+                for name, held in [*w.sides.items(), *([('c', w.fleet)] if hasattr(w, 'fleet') else [])]:
+                    of = {key: held.env[key] for key in held.env if key.startswith(('XDG_', 'VENDETTA_', 'CLAUDE_CONFIG'))}
+                    print(f"HOLD {name}, its app on port {getattr(held, 'app', held.port)}: env "
+                          f"{' '.join(f'{key}={value}' for key, value in of.items())} {BINARY}", flush=True)
                 sys.stdin.readline()
             for event in model.held.values():
                 event.set()
