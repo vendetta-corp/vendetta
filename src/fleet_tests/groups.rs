@@ -314,6 +314,35 @@ fn refused(who: &str, answer: Result<Value>, with: &str) {
 }
 
 #[test]
+fn a_reply_that_comes_to_the_log_after_its_agent_rests_is_heard_at_once() {
+    timers(QUICK);
+    // Nothing but the copy of its computer's log says so.
+    timers(&[("GROUP_AGAIN", "600000"), ("GROUP_SETTLE", "600000")]);
+    let keeper = Keeper::start("");
+    let a = Place::join(&keeper.coordinator, "a");
+    keeper.serves();
+    let agents = json!([{"agent": a.own, "name": "api"}]);
+    a.does(
+        "group_create",
+        json!({"group": GROUP, "title": "Launch", "agents": agents}),
+    );
+    let first = a.send("first", "@api How far is it?");
+    a.works(1, "How far is it?");
+    a.asked((first, 1), AskIs::Given);
+    let idle = json!({"state": "idle", "detail": "Done"});
+    a.worker.0.status(&a.agent, idle);
+    wait(
+        || "the coordinator hears that it rests".into(),
+        || {
+            let agents = keeper.does("list_agents", json!({}));
+            (agents["agents"][0]["state"] == "idle").then_some(())
+        },
+    );
+    a.worker.0.answer_record(&a.agent, "Nearly.");
+    a.asked((first, 1), AskIs::Answered);
+}
+
+#[test]
 fn a_group_over_two_computers_is_one_at_every_app_and_goes_on_over_a_cut_link() {
     let (keeper, a, b) = world();
     let made = create(&a, &b);

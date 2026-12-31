@@ -625,7 +625,7 @@ impl Keeper {
             }
         }
         drop(log);
-        groups.grew(&grew);
+        groups.grew(super::group_keeper::LINE, &grew);
         Ok(())
     }
 

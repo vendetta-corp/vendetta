@@ -403,7 +403,14 @@ pub(super) fn call(
         "log_delete" => read::<Delete>(params.clone(), method)?.gone,
         _ => Vec::new(),
     };
+    let grew = match method {
+        "log_copy" if super::groups::waits(coordinator) => {
+            Vec::deserialize(&params["changes"]["chats"]).unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
     let answer = coordinator.message_logs.call(id, method, params)?;
+    super::groups::logs_grew(coordinator, id, &grew);
     let homes = coordinator.homes.version();
     for one in &gone {
         if let (Some(harness), Some(conversation)) = (&one.harness, &one.conversation) {
