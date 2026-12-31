@@ -102,11 +102,7 @@ impl Worker {
         let mut listed = self
             .call("list_agents", json!({"local": true}), WORKER_LISTS)
             .map_err(not_yet)?;
-        if listed["partial"] == true {
-            return Err(not_yet(anyhow::anyhow!(
-                "The worker just started and does not list every agent yet"
-            )));
-        }
+        whole(&listed).map_err(not_yet)?;
         let mut agents: Vec<Value> = serde_json::from_value(listed["agents"].take())
             .context("Invalid scheduling agent discovery")?;
         // A sandbox's and another person's agents run elsewhere.
@@ -116,6 +112,15 @@ impl Worker {
         }
         Ok(agents)
     }
+}
+
+/// Fails while the worker, just started, may list too few agents, or one without its terminal.
+fn whole(listed: &Value) -> Result<()> {
+    ensure!(
+        listed["partial"] != true,
+        "The worker just started and does not list every agent yet"
+    );
+    Ok(())
 }
 
 /// The transcript the journal has for a listed agent: a Master's own profile keeps it where no
@@ -477,6 +482,7 @@ fn offer(
     let listed = client
         .call_timeout("list_agents", json!({}), WORKER_LISTS)
         .map_err(Untaken::NotYet)?;
+    whole(&listed).map_err(Untaken::NotYet)?;
     let agents = listed["agents"].as_array().into_iter().flatten();
     let mut agents = agents.filter(|agent| ours(agent));
     let agent = agents.next().ok_or_else(|| {
@@ -2309,6 +2315,27 @@ mod tests {
         // One this run launched is that very process.
         let agent = listed("before", true);
         assert!(!is_same(&agent, &listed("after", true), false));
+    }
+
+    /// Its chat has no terminal in that listing yet, and would be refused for good.
+    #[test]
+    fn a_prompt_goes_only_by_a_whole_listing() {
+        let (tell, sent) = std::sync::mpsc::channel();
+        let mut asked = 0;
+        let answer = move |method: &str, _: &Value| {
+            if method == "send_message" {
+                tell.send(asked).unwrap();
+                return Some(json!({"submitted": true}));
+            }
+            asked += 1;
+            Some(json!({"agents": [listed("before", false)], "partial": asked < 3}))
+        };
+        let agent = listed("before", false);
+        beside("20000", answer, || {
+            let ours = |listed: &Value| is_same(&agent, listed, true);
+            hand_over(&nightly(), "Look around", &json!({"action": "live"}), ours).unwrap();
+        });
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), [3]);
     }
 
     #[test]
