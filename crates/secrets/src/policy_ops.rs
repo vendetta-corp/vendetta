@@ -22,12 +22,21 @@ use vendetta_protocol::{
     },
 };
 
+/// `current` to confirm: an error while any layer can't be read.
+fn whole(current: policy::FromConfig) -> Result<policy::FromConfig> {
+    if let Some(problem) = &current.problem {
+        anyhow::bail!("{problem}");
+    }
+    Ok(current)
+}
+
 impl Secrets {
     pub(crate) fn policy_view(&self) -> Result<PolicyView> {
         // An unreadable config grants nothing of its own, and nothing of it waits.
-        let read = self.current().ok();
-        let readable = read.as_ref().is_some_and(|read| read.problem.is_none());
-        let current = read.unwrap_or_default();
+        let read = self.read().ok();
+        let readable = (read.as_ref()).is_some_and(|(current, _)| current.problem.is_none());
+        let (current, told) = read.unwrap_or_default();
+        let claims = self.claims_told(&current, &told);
         self.with_store(|store| {
             Ok(PolicyView {
                 config: policy::tightened(&current.policy, &store.confirmed.policy),
@@ -37,7 +46,7 @@ impl Secrets {
                     &store.app,
                 ),
                 config_pending: readable
-                    .then(|| policy::pending(&current, &store.confirmed, &self.claims(&current)))
+                    .then(|| policy::pending(&current, &store.confirmed, &claims))
                     .flatten(),
             })
         })
@@ -54,6 +63,19 @@ impl Secrets {
                 plugin,
             })
             .collect()
+    }
+
+    /// Those serving now, and those that wait for the owner and served last: a
+    /// provider starting again is no other question.
+    fn claims_told(&self, current: &policy::FromConfig, told: &store::Told) -> Vec<ProviderClaim> {
+        let mut claims = self.claims(current);
+        for claim in &told.providers {
+            if !claims.contains(claim) {
+                claims.push(claim.clone());
+            }
+        }
+        claims.sort_by(|a, b| (&a.scheme, &a.plugin).cmp(&(&b.scheme, &b.plugin)));
+        claims
     }
 
     /// The providers trusted now, by scheme and plugin: Vendetta's own Proton
@@ -188,10 +210,37 @@ impl Secrets {
     }
 
     /// Keeps the worker's own card for changed config secrets and alerts once
-    /// per new pending hash, persisted across restarts.
-    pub(crate) fn check_pending(&self) {
+    /// per question, persisted across restarts. The worker checks before it
+    /// serves its first client, who would else miss a card still open.
+    pub fn check_pending(&self) {
         self.check_pending_secrets();
         self.check_owner_agents();
+    }
+
+    /// Keeps what others told the worker for its next start.
+    fn keep_told(&self) -> Result<()> {
+        let (current, mut told) = self.read()?;
+        if current.problem.is_some() {
+            return Ok(());
+        }
+        let serving = self.claims(&current);
+        told.providers = self.claims_told(&current, &told);
+        self.with_store(|store| {
+            let waits = |claim: &ProviderClaim| {
+                !policy::provider_trusted(claim, &store.confirmed.providers)
+            };
+            told.providers.retain(waits);
+            let mut served = self.served.lock().unwrap();
+            served.retain(|(claim, _)| told.providers.contains(claim) && !serving.contains(claim));
+            let now = Instant::now();
+            served.extend(serving.into_iter().filter(waits).map(|claim| (claim, now)));
+            drop(served);
+            if store.pending.told.as_ref() == Some(&told) {
+                return Ok(());
+            }
+            store.pending.told = Some(told);
+            store.save_pending()
+        })
     }
 
     fn check_pending_secrets(&self) {
@@ -204,6 +253,25 @@ impl Secrets {
             return;
         };
         let hash = waiting.as_ref().map(|(hash, _)| hash.clone());
+        let same = |kept: &Option<String>| {
+            kept.as_deref()
+                .zip(waiting.as_ref())
+                .is_some_and(|(kept, (hash, changes))| {
+                    crate::asks::same_question(kept, hash, changes)
+                })
+        };
+        // A question kept without what others told: they tell it again first.
+        let half = self.with_store(|store| {
+            let pending = &store.pending;
+            Ok(pending.told.is_none()
+                && (pending.alerted.is_some() || pending.denied.is_some())
+                && !same(&pending.alerted)
+                && !same(&pending.denied))
+        });
+        if half.unwrap_or(false) && self.started.elapsed() < self.late {
+            return;
+        }
+        let _ = self.keep_told();
         self.end_stale_confirmations(ConfirmSubject::Secrets, hash.as_deref());
         let policy_changed = {
             let mut alerted = self.alerted.lock().unwrap();
@@ -219,9 +287,8 @@ impl Secrets {
         let (was_alerted, was_denied) = self
             .with_store(|store| {
                 let mut dirty = false;
-                if store.pending.denied.is_some()
-                    && store.pending.denied.as_deref() != hash.as_deref()
-                {
+                let was_denied = same(&store.pending.denied);
+                if store.pending.denied.is_some() && !was_denied {
                     store.pending.denied = None;
                     dirty = true;
                 }
@@ -229,8 +296,7 @@ impl Secrets {
                     store.pending.alerted = None;
                     dirty = true;
                 }
-                let was_alerted = hash.is_some() && store.pending.alerted == hash;
-                let was_denied = hash.is_some() && store.pending.denied == hash;
+                let was_alerted = same(&store.pending.alerted);
                 if dirty {
                     let _ = store.save_pending();
                 }
@@ -240,41 +306,42 @@ impl Secrets {
         let Some((hash, changes)) = waiting else {
             return;
         };
-        if !was_denied {
-            let now = now_ms();
-            let subject = ConfirmSubject::Secrets;
-            let requester = Actor::Worker {
-                name: None,
-                also: Vec::new(),
-            };
-            let raised = self.requests.raise(Open::of(SecretRequest {
-                id: raised_request_id(&hash),
-                access: Access::Confirm,
-                at_ms: now,
-                expires_ms: UNTIL_DECIDED_MS,
-                requester: requester.clone(),
-                items: Vec::new(),
-                save: None,
-                ask: None,
-                confirm: Some(ConfirmTarget {
-                    subject,
-                    title: subject.title().to_owned(),
-                    hash: hash.clone(),
-                    changes,
-                }),
-                reason: None,
-                command: None,
-                scopes: vec![Scope::Once],
-            }));
-            if raised {
-                let _ = self.with_store(|store| {
-                    let mut entry = Self::entry(AuditAction::Request, requester, "pending");
-                    entry.access = Some(Access::Confirm);
-                    self.audit(store, entry);
-                    Ok(())
-                });
-                self.changed(&[Changed::Requests, Changed::Audit]);
-            }
+        if was_denied {
+            return;
+        }
+        let now = now_ms();
+        let subject = ConfirmSubject::Secrets;
+        let requester = Actor::Worker {
+            name: None,
+            also: Vec::new(),
+        };
+        let raised = self.requests.raise(Open::of(SecretRequest {
+            id: raised_request_id(&hash),
+            access: Access::Confirm,
+            at_ms: now,
+            expires_ms: UNTIL_DECIDED_MS,
+            requester: requester.clone(),
+            items: Vec::new(),
+            save: None,
+            ask: None,
+            confirm: Some(ConfirmTarget {
+                subject,
+                title: subject.title().to_owned(),
+                hash: hash.clone(),
+                changes,
+            }),
+            reason: None,
+            command: None,
+            scopes: vec![Scope::Once],
+        }));
+        if raised {
+            let _ = self.with_store(|store| {
+                let mut entry = Self::entry(AuditAction::Request, requester, "pending");
+                entry.access = Some(Access::Confirm);
+                self.audit(store, entry);
+                Ok(())
+            });
+            self.changed(&[Changed::Requests, Changed::Audit]);
         }
         if !was_alerted {
             // The coordinator's app shows no card while its own wait.
@@ -285,35 +352,36 @@ impl Secrets {
                         .iter()
                         .all(|app| policy::approvals_on(&policy, app))
                 });
-            if !in_an_app {
-                let tell = self.tell.lock().unwrap().clone();
-                let delivered = if let Some(tell) = tell {
-                    let worker = self
-                        .owner_agents()
-                        .map(|agents| agents.worker())
-                        .unwrap_or_else(|_| vendetta_protocol_rt::programs::host_name());
-                    tell(&format!(
-                        "{worker} asks you to confirm config's secrets: see it with `vendetta secret confirm` in a terminal, or in the Vendetta app"
-                    ));
-                    true
-                } else {
-                    let alert = self.alert.lock().unwrap().clone();
-                    if let Some(alert) = alert {
-                        alert(
-                            "Vendetta secrets",
-                            "The config's secrets changed; confirm with `vendetta secret confirm`",
-                        );
+            let delivered = in_an_app
+                || {
+                    let tell = self.tell.lock().unwrap().clone();
+                    if let Some(tell) = tell {
+                        let worker = self
+                            .owner_agents()
+                            .map(|agents| agents.worker())
+                            .unwrap_or_else(|_| vendetta_protocol_rt::programs::host_name());
+                        tell(&format!(
+                            "{worker} asks you to confirm config's secrets: see it with `vendetta secret confirm` in a terminal, or in the Vendetta app"
+                        ));
                         true
                     } else {
-                        false
+                        let alert = self.alert.lock().unwrap().clone();
+                        if let Some(alert) = alert {
+                            alert(
+                                "Vendetta secrets",
+                                "The config's secrets changed; confirm with `vendetta secret confirm`",
+                            );
+                            true
+                        } else {
+                            false
+                        }
                     }
                 };
-                if delivered {
-                    let _ = self.with_store(|store| {
-                        store.pending.alerted = Some(hash.clone());
-                        store.save_pending()
-                    });
-                }
+            if delivered {
+                let _ = self.with_store(|store| {
+                    store.pending.alerted = Some(hash.clone());
+                    store.save_pending()
+                });
             }
         }
     }
@@ -377,9 +445,10 @@ impl Secrets {
 
     pub(crate) fn confirm_without_settling(&self, who: &Who, hash: &str) -> Result<()> {
         let actor = actor_of(who);
-        let current = self.confirmable()?;
+        let (current, told) = self.read()?;
+        let current = whole(current)?;
+        let claims = self.claims_told(&current, &told);
         self.with_store(|store| {
-            let claims = self.claims(&current);
             let pending = policy::pending(&current, &store.confirmed, &claims)
                 .ok_or_else(|| anyhow::anyhow!("Nothing waits for confirmation"))?;
             let in_force = policy::tightened(&current.policy, &store.confirmed.policy);
@@ -400,7 +469,7 @@ impl Secrets {
             let mut references = current.references.clone();
             // While no coordinator plugin has told this worker its references,
             // those confirmed before stay so.
-            if self.coordinator.lock().unwrap().is_none() {
+            if told.coordinator.is_none() {
                 references.extend(
                     store
                         .confirmed
@@ -412,7 +481,6 @@ impl Secrets {
             }
             // What a plugin declared before this worker started stays confirmed
             // until that plugin declares again.
-            let declared = self.declared.lock().unwrap();
             references.extend(
                 store
                     .confirmed
@@ -421,11 +489,10 @@ impl Secrets {
                     .filter(|found| {
                         found.path.first().map(String::as_str) == Some(DECLARED_PATH)
                             && !found.plugin.starts_with(COORDINATOR_PLUGIN)
-                            && !declared.contains_key(&found.plugin)
+                            && !told.declared.contains_key(&found.plugin)
                     })
                     .cloned(),
             );
-            drop(declared);
             store.confirmed = store::Confirmed {
                 policy: current.policy.clone(),
                 references,
@@ -434,7 +501,8 @@ impl Secrets {
             };
             store.save_confirmed()?;
             if store.pending.alerted.is_some() || store.pending.denied.is_some() {
-                store.pending = store::PendingState::default();
+                store.pending.alerted = None;
+                store.pending.denied = None;
                 let _ = store.save_pending();
             }
             self.audit(store, Self::entry(AuditAction::Policy, actor, "ok"));
@@ -448,6 +516,12 @@ impl Secrets {
     /// Config's secrets as they read now: the worker's config file's, and the
     /// references its coordinator's `coordinator.toml` names.
     pub(crate) fn current(&self) -> Result<policy::FromConfig> {
+        Ok(self.read()?.0)
+    }
+
+    /// [`Self::current`], and what others told that is in it: what they told
+    /// this worker since it started, else what they told it before.
+    fn read(&self) -> Result<(policy::FromConfig, store::Told)> {
         let mut current = (self.config)()?;
         current
             .references
@@ -455,31 +529,50 @@ impl Secrets {
         // Its plugins' cards are off as the coordinator tells
         // (`coordinator_approvals_confirmed`), never by this config.
         (current.policy.approvals).retain(|name, _| !name.starts_with(COORDINATOR_PLUGIN));
-        if let Some(coordinator) = &*self.coordinator.lock().unwrap() {
-            current.references.extend(coordinator.iter().cloned());
+        let mut told = self
+            .with_store(|store| Ok(store.pending.told.clone()))
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let coordinator = self.coordinator.lock().unwrap().clone();
+        if coordinator.is_some()
+            || told.coordinator.is_some()
+                && (self.owner_agents()).is_ok_and(|agents| agents.coordinator_told())
+        {
+            told.coordinator = coordinator;
         }
+        (current.references).extend(told.coordinator.iter().flatten().cloned());
+        // A plugin or provider that runs another command, or none, tells anew.
+        let recent = |at: Instant| at.elapsed() < self.late;
+        told.declared.retain(|plugin, references| {
+            let command = current.command(plugin);
+            recent(self.started) && references.iter().all(|found| found.command == command)
+        });
+        let served = self.served.lock().unwrap().clone();
+        told.providers.retain(|claim| {
+            let last = served.iter().find(|(known, _)| known == claim);
+            recent(last.map_or(self.started, |(_, at)| *at))
+                && claim.command == current.command(&claim.plugin)
+        });
         // A plugin's declared references are bound to the command it runs
         // now, as its config's are: another command waits for the owner again.
-        for references in self.declared.lock().unwrap().values() {
-            let bound: Vec<ConfigReference> = references
+        for (plugin, references) in self.declared.lock().unwrap().iter() {
+            let bound = references
                 .iter()
                 .map(|found| ConfigReference {
                     command: current.command(&found.plugin),
                     ..found.clone()
                 })
                 .collect();
-            current.references.extend(bound);
+            told.declared.insert(plugin.clone(), bound);
         }
-        Ok(current)
+        (current.references).extend(told.declared.values().flatten().cloned());
+        Ok((current, told))
     }
 
     /// [`Self::current`] to confirm: an error while any layer can't be read.
     pub(crate) fn confirmable(&self) -> Result<policy::FromConfig> {
-        let current = self.current()?;
-        if let Some(problem) = &current.problem {
-            anyhow::bail!("{problem}");
-        }
-        Ok(current)
+        whole(self.current()?)
     }
 
     /// What plugin `plugin` declared it reads (`plugin_secret_references`),

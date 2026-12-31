@@ -295,6 +295,10 @@ impl vendetta_secrets::OwnerAgents for Card {
         crate::worker::coordinator::in_an_app()
     }
 
+    fn coordinator_told(&self) -> bool {
+        crate::worker::coordinator::linked_for(vendetta_secrets::TOLD_LATE)
+    }
+
     fn worker(&self) -> String {
         crate::worker::coordinator::own_name().unwrap_or_else(|| "This computer".into())
     }

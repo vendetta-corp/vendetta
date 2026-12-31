@@ -636,6 +636,13 @@ pub fn verify_secrets_confirm_hash<'a>(changes: &[ConfigChange], hash: &'a str) 
         .then_some(pending_hash)
 }
 
+/// Whether the question kept as `hash` is the one whose card is `card` with
+/// rows `changes`: what it lists decides, where it lists all of it.
+pub(crate) fn same_question(hash: &str, card: &str, changes: &[ConfigChange]) -> bool {
+    hash == card
+        || (*changes != [elsewhere()] && verify_secrets_confirm_hash(changes, hash).is_some())
+}
+
 /// Whether `lines` are what [`card_changes`] makes of rows in a form
 /// [`confirm_changes`] writes: each of them whole, or [`elsewhere`] alone.
 pub fn worded_secrets(lines: &[ConfigChange]) -> bool {
