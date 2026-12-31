@@ -475,6 +475,12 @@ fn a_stop_ends_its_own_turn_for_good_and_no_other() {
     assert_eq!(stops(&team.worker, &runs, false), StopState::Given);
     assert_eq!(team.agent("api").interrupts(), 1);
     team.set("api", json!({"state": "idle", "detail": "Interrupted"}));
+    reads(&team.worker, &runs, "it is over", |read| {
+        read.state == TurnState::Over
+    });
+    assert_eq!(stops(&team.worker, &runs, false), StopState::Given);
+    let over = read(&team.worker, &runs);
+    assert_eq!(over.state, TurnState::Over, "it stays over");
 
     works_for_the_owner(&team, "api");
     assert_eq!(stops(&team.worker, &runs, false), StopState::Given);

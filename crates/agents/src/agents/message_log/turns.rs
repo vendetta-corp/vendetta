@@ -287,18 +287,8 @@ pub fn was_quiet(conversation: &str, updated_ms: i64) -> bool {
     if !is_quiet(conversation, updated_ms) {
         return false;
     }
-    if let Some((harness, session)) = logged_identity(conversation) {
-        super::said(harness, session);
-    }
-    let started = Instant::now();
     let limit = vendetta_protocol::timer("GROUP_QUIET_READS", QUIET_READS);
-    while !is_read(conversation) {
-        if started.elapsed() >= limit {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    is_quiet(conversation, updated_ms)
+    is_read_within(conversation, limit) && is_quiet(conversation, updated_ms)
 }
 
 /// The last message the agent in `conversation` was given by `until_ms`.
@@ -371,4 +361,22 @@ pub fn is_read(conversation: &str) -> bool {
         let key: Key = (harness.to_owned(), session.to_owned());
         super::is_read(&key)
     })
+}
+
+/// As [`is_read`], once the log was asked to read it now, which takes up to `limit`.
+pub fn is_read_within(conversation: &str, limit: Duration) -> bool {
+    if is_read(conversation) {
+        return true;
+    }
+    if let Some((harness, session)) = logged_identity(conversation) {
+        super::said(harness, session);
+    }
+    let started = Instant::now();
+    while !is_read(conversation) {
+        if started.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
 }
