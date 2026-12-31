@@ -3031,14 +3031,11 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(started)
         XCTAssertEqual(MockSocket.lastCreate?["model"].string, "gpt-5.5")
         XCTAssertEqual(MockSocket.lastCreate?["effort"].string, "high")
-        // Left out, the provider's own; an effort the provider lacks is not sent, and refused if it were.
+        // Left out, the provider's own; an effort the provider lacks is refused.
         _ = await model.startAgent(in: project, provider: nil)
         XCTAssertNil(MockSocket.lastCreate?["model"].string)
         XCTAssertNil(MockSocket.lastCreate?["effort"].string)
-        _ = await model.startAgent(in: project, provider: "opencode", pick: LaunchPick(effort: "high"))
-        XCTAssertEqual(MockSocket.lastCreate?["provider"].string, "opencode")
-        XCTAssertNil(MockSocket.lastCreate?["effort"].string)
-        let refused = await model.startAgent(["provider": "opencode", "project": "shop", "effort": "high"])
+        let refused = await model.startAgent(in: project, provider: "opencode", pick: LaunchPick(effort: "high"))
         XCTAssertFalse(refused)
         XCTAssertEqual(model.toast?.isError, true)
         // A manager runs on its choices too.
