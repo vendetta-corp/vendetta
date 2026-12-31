@@ -183,13 +183,14 @@ impl Log {
         Ok(found)
     }
 
-    /// The first message of `chat` that has `words` in it, whoever wrote them.
-    pub fn first_with(&self, chat: &str, words: &str) -> Result<Option<Row>> {
+    /// The first message of `chat` that has `words` in it, whoever wrote them, but for the row `not`.
+    pub fn first_with(&self, chat: &str, words: &str, not: Option<i64>) -> Result<Option<Row>> {
         let found = rows(
             &self.db,
             "WHERE row.chat = ?1 AND row.kind = 'message' AND row.n IS NOT NULL
-                 AND NOT row.erased AND instr(row.text, ?2) > 0 ORDER BY row.n LIMIT 1",
-            (chat_no(&self.db, chat)?, words),
+                 AND NOT row.erased AND instr(row.text, ?2) > 0 AND row.key IS NOT ?3
+                 ORDER BY row.n LIMIT 1",
+            (chat_no(&self.db, chat)?, words, not),
         )?;
         Ok(found.into_iter().next())
     }

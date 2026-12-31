@@ -339,6 +339,40 @@ fn a_turn_that_never_went_says_why() {
     }
 }
 
+/// It goes in a turn of its own, as its keeper wrote it: the owner may only take it back.
+#[test]
+fn a_waiting_turn_is_neither_changed_nor_moved_and_can_be_cancelled() {
+    let desk = Desk::new("group-turn-kept");
+    let _entered = desk.instance.enter();
+    desk.begin(&[SESSION]);
+    vendetta_agents::agents::prompts::install(Default::default());
+    let agent = key(SESSION);
+    let mut keeper = desk.keeper();
+    keeper.call("group_member", join(&agent, "g", 1)).unwrap();
+    read(&mut keeper, "group_turn", turn_of(&agent, "g", 1, TURN));
+    let error = refusal(
+        &mut keeper,
+        "edit_prompt",
+        json!({"prompt": TURN, "text": "other words"}),
+    );
+    assert!(
+        error.contains("Only a message of the owner's can be changed"),
+        "{error}"
+    );
+    for action in ["move", "pause", "resume", "again", "clear"] {
+        let args = json!({"prompt": TURN, "action": action, "to": 0});
+        let changed = keeper.call("queue_prompt", args).unwrap();
+        assert_eq!(changed["edited"], false, "{action}");
+    }
+    let row = inbox::find(TURN).unwrap().unwrap();
+    assert_eq!((row.state, row.text), (State::Waiting, prompt(TURN)));
+    assert!(row.kept.group.is_some() && row.kept.after_turn.is_none());
+    let taken = keeper.call("cancel_prompt", json!({"prompt": TURN}));
+    assert_eq!(taken.unwrap()["cancelled"], true);
+    let ended = read(&mut keeper, "group_read", read_of(&agent, "g", 1, TURN));
+    assert_eq!((ended.state, ended.closed), (TurnState::Cancelled, true));
+}
+
 #[test]
 fn a_member_works_in_its_groups_place_alone() {
     let desk = Desk::new("group-place");

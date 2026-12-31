@@ -74,30 +74,31 @@ pub fn find(turn: &str, conversation: &str, have: &[String]) -> Result<Option<Tu
     };
     let session = chat.conversation.as_deref();
     let conversation = session.map(|session| logged_key(&chat.harness, session));
+    // What its row says is not the last word, unless that has it as read: its harness may save no
+    // ids, and what nobody could say arrived may have.
+    let is_read = |row: &Row| !row.erased && row.state.is_none_or(|state| state == State::Read);
+    let prompt = match &row {
+        Some(row) if is_read(row) => Some(row.clone()),
+        row => {
+            let own = row.as_ref().map(|row| row.key);
+            log.first_with(&chat.id, &group_prompt::last_line(turn), own)?
+        }
+    };
+    if row.is_none() && prompt.is_none() {
+        return Ok(None);
+    }
     let of = row.as_ref().and_then(|row| kept_in(row.data.as_deref()));
+    let unread = row.as_ref().filter(|row| prompt.is_none() && !row.erased);
     let mut found = Turn {
         conversation,
-        state: State::Given,
-        why: None,
+        state: match (&prompt, unread) {
+            (Some(_), _) => State::Read,
+            (None, unread) => unread.and_then(|row| row.state).unwrap_or(State::Given),
+        },
+        why: unread.and_then(|row| row.why.clone()),
         of: of.and_then(|kept: Kept| kept.group),
         unnamed: row.as_ref().is_none_or(|row| row.erased),
         came: Came::default(),
-    };
-    let prompt = match row {
-        Some(row) if !row.erased => {
-            found.state = row.state.unwrap_or(State::Read);
-            found.why.clone_from(&row.why);
-            (found.state == State::Read).then_some(row)
-        }
-        // Its harness saves no ids, or the log was made anew.
-        erased => match log.first_with(&chat.id, &group_prompt::last_line(turn))? {
-            Some(row) => {
-                found.state = State::Read;
-                Some(row)
-            }
-            None if erased.is_none() => return Ok(None),
-            None => None,
-        },
     };
     if let Some(prompt) = prompt {
         found.came = came(&log, &prompt, turn, have)?;
@@ -110,7 +111,7 @@ fn came(log: &Log, prompt: &Row, turn: &str, have: &[String]) -> Result<Came, Er
     let Some(n) = prompt.n else {
         return Ok(came);
     };
-    let next = next(log, &prompt.chat, n)?;
+    let next = next(log, &prompt.chat, n, turn)?;
     came.next = next.is_some();
     // Its harness made one prompt of it and another message.
     if !group_prompt::is_whole(turn, &prompt.text) {
@@ -153,15 +154,17 @@ fn begins(row: &Row) -> bool {
         && !prompt_lines::read(&row.text).is_some_and(|origin| goes_on.contains(&origin))
 }
 
-/// The place of the first message after `n` that is another's.
-fn next(log: &Log, chat: &str, n: i64) -> Result<Option<i64>, Error> {
+/// The place of the first message after `n`, the prompt of `turn`, that is another's: the turn's own
+/// row may have its place there.
+fn next(log: &Log, chat: &str, n: i64, turn: &str) -> Result<Option<i64>, Error> {
+    let is_another = |row: &&Row| begins(row) && row.request.as_deref() != Some(turn);
     let mut after = n;
     loop {
         let rows = log.between(chat, &[Kind::Message], (after, i64::MAX), 20)?;
         let Some(last) = rows.last().and_then(|row| row.n) else {
             return Ok(None);
         };
-        if let Some(found) = rows.iter().find(|row| begins(row)) {
+        if let Some(found) = rows.iter().find(is_another) {
             return Ok(found.n);
         }
         after = last;

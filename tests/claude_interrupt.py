@@ -308,10 +308,13 @@ def main():
         wait(lambda: 'gated' in kinds and claude('running'), lambda: f'The gated tool never ran:\n{screen()}\n{kinds}', timeout=60)
         joined = call('send_message', {'id': agent['id'], 'text': JOINED})
         assert joined.get('delivery') == 'waiting', joined
+        # Saved by the worker first, it is drawn once Claude's Mod has it.
+        wait(lambda: JOINED in screen(), lambda: f'The message never reached Claude:\n{screen()}')
         GATE.touch()
         wait(slow_tool_started, lambda: f'The message did not join the turn:\n{screen()}\n{kinds}', timeout=60)
         urgent = call('send_message', {'id': agent['id'], 'text': URGENT})
         assert urgent.get('delivery') == 'waiting', urgent
+        wait(lambda: URGENT in screen(), lambda: f'The next message never reached Claude:\n{screen()}')
         receipt = call('interrupt_agent', {'id': agent['id'], 'held': joined['prompt']})
         assert (receipt['interrupt_sent'], receipt.get('reason')) == (False, 'taken'), receipt
         assert slow_tool_running(), 'Send now stopped the turn that took its message'
