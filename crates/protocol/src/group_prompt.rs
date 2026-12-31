@@ -394,11 +394,25 @@ pub fn write(prompt: &Prompt) -> String {
             quote(&mark(&body))
         });
     }
-    text.push_str(&format!("\n[{turn} end]"));
+    text.push_str(&format!("\n{}", last_line(turn)));
     if any.get() {
         text.insert_str(said, &marks.said());
     }
     text
+}
+
+/// What the prompt of `turn` ends with. Its first line has no brackets, so no other text that names
+/// the turn has this.
+pub fn last_line(turn: &str) -> String {
+    format!("[{turn} end]")
+}
+
+/// Whether `text` is the prompt of `turn` and nothing more, as it may be in a chat: with the space
+/// around it that a harness adds or drops.
+pub fn is_whole(turn: &str, text: &str) -> bool {
+    let text = text.trim();
+    let first = text.split(LINE_BREAKS).next().unwrap_or_default();
+    turn_of(first) == Some(turn) && text.ends_with(&last_line(turn))
 }
 
 /// The turn whose prompt's first line `line` is.
@@ -755,5 +769,18 @@ mod tests {
             ..agent("x")
         }]));
         assert!(written.contains("14:05, cut here:\n"));
+    }
+
+    #[test]
+    fn a_prompt_alone_is_told_from_one_with_more_in_it() {
+        let whole = write(&prompt(vec![agent("hi")]));
+        assert!(is_whole(TURN, &whole));
+        assert!(is_whole(TURN, &format!("{whole}\n")));
+        assert!(!is_whole("0000000000000000", &whole));
+        for more in [format!("hello\n{whole}"), format!("{whole}\nhello")] {
+            assert!(!is_whole(TURN, &more));
+            assert!(more.contains(&last_line(TURN)));
+        }
+        assert!(!is_whole(TURN, &whole[..whole.len() - 1]));
     }
 }
