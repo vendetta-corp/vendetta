@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use vendetta_protocol::rpc::{
     chat_log::{COORDINATOR, LogComputer},
-    coordinator::{GROUP_LOG, GROUPS_PROTOCOL},
+    coordinator::{GROUP_LOG, GROUPS_PROTOCOL, JOINING_PROTOCOL},
 };
 
 /// A call may wait there for every member's worker in turn.
@@ -21,12 +21,18 @@ pub fn is_used() -> bool {
 
 /// One of the owner's calls, answered by the coordinator.
 pub fn call(method: &str, params: Value) -> Result<Value> {
-    ask(method, params, CALL)
+    ask(method, params, CALL, GROUPS_PROTOCOL)
+}
+
+/// What brings it a group that was kept here.
+pub(super) fn bring(method: &str, params: Value) -> Result<Value> {
+    ask(method, params, CALL, JOINING_PROTOCOL)
 }
 
 /// One of `chat_log_*` for the coordinator's own log.
 pub fn read(method: &str, params: Value) -> Result<Value> {
-    ask(GROUP_LOG, json!({"method": method, "params": params}), READ)
+    let params = json!({"method": method, "params": params});
+    ask(GROUP_LOG, params, READ, GROUPS_PROTOCOL)
 }
 
 /// The coordinator's log among those that can be read here; none where it keeps no groups for
@@ -43,11 +49,11 @@ pub fn log() -> Option<LogComputer> {
     }
 }
 
-fn ask(method: &str, params: Value, within: Duration) -> Result<Value> {
+fn ask(method: &str, params: Value, within: Duration, speaks: u32) -> Result<Value> {
     let away = || anyhow!("group_away: The coordinator keeps the group chats, and is out of reach");
     let link = vendetta_base::link::link().ok_or_else(away)?;
     ensure!(
-        link.protocol() >= GROUPS_PROTOCOL,
+        link.protocol() >= speaks,
         "group_off: The coordinator needs an update to keep group chats"
     );
     // Not an answer of the coordinator's: whether it did it is not known, and it may be asked again.

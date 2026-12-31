@@ -12,7 +12,7 @@ use vendetta_message_log::{Content, Entry, Log, NewFile};
 
 pub(crate) type SharedLog = Arc<Mutex<Log>>;
 
-const KINDS: [log::Kind; 3] = [log::Kind::Message, log::Kind::Reply, log::Kind::Notice];
+pub(crate) const KINDS: [log::Kind; 3] = [log::Kind::Message, log::Kind::Reply, log::Kind::Notice];
 
 pub(crate) fn lock(log: &Mutex<Log>) -> MutexGuard<'_, Log> {
     log.lock().unwrap_or_else(|poison| poison.into_inner())

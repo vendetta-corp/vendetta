@@ -5,14 +5,18 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
-use vendetta_group_host::{Alert, Groups, Home, Message};
+use vendetta_group_host::{Alert, Groups, Home, Message, not_over_in};
 use vendetta_instance::Instance;
 use vendetta_message_log::{Log, Room, Row};
-use vendetta_protocol::rpc::group_chats::{GroupAgent, GroupAsk, GroupChat, HARNESS};
+use vendetta_protocol::{
+    on_its_worker,
+    rpc::group_chats::{GroupAgent, GroupAsk, GroupChat, HARNESS},
+    worker_identity, worker_key,
+};
 
 pub const ID: &str = "00000000000000aa";
 
@@ -61,9 +65,14 @@ pub struct World {
     pub changes: usize,
     /// The bytes of all files that members were given.
     pub staged: Vec<u8>,
+    /// Who keeps the memberships here: a coordinator by the id it knows this worker by, or nobody
+    /// but this worker.
+    pub keeper: Option<String>,
+    /// Of a coordinator: its worker, and where that has its groups.
+    pub worker: Option<(Shared, PathBuf)>,
 }
 
-type Shared = Arc<(Mutex<World>, Condvar)>;
+pub type Shared = Arc<(Mutex<World>, Condvar)>;
 
 pub struct Desk(Shared);
 
@@ -86,6 +95,9 @@ impl Home for Desk {
     fn wrote(&self) {}
 
     fn line(&self, agent: &str) -> String {
+        if let Some((worker, _)) = worker_identity(agent) {
+            return worker.to_owned();
+        }
         let world = self.0.0.lock().unwrap();
         (world.agents.get(agent)).map_or_else(String::new, |agent| agent.line.clone())
     }
@@ -114,8 +126,19 @@ impl Home for Desk {
                 return Err("the link dropped".into());
             }
         }
-        let answer = world.answer(method, &params);
-        drop(world);
+        let answer = match world.worker.clone() {
+            Some((worker, folder)) => {
+                drop(world);
+                let answer = asked_over(&worker, &folder, line, method, params);
+                worker.1.notify_all();
+                answer
+            }
+            None => {
+                let answer = world.answer(None, method, &params);
+                drop(world);
+                answer
+            }
+        };
         self.0.1.notify_all();
         answer
     }
@@ -129,8 +152,49 @@ impl Home for Desk {
     }
 }
 
+/// The coordinator's call to the worker it knows as `line`, which answers as `group_kept` does in
+/// `src/control/methods/groups.rs`.
+fn asked_over(
+    worker: &Shared,
+    folder: &Path,
+    line: &str,
+    method: &'static str,
+    mut params: Value,
+) -> Result<Value, String> {
+    let mut world = worker.0.lock().unwrap();
+    if method == "group_kept" {
+        let named = params["groups"].as_array().unwrap().contains(&json!(ID));
+        let own = not_over_in(folder, line).unwrap();
+        let ends = !named && !own.contains_key(ID) && world.keeper.as_deref() == Some(line);
+        if ends {
+            let agents = world.agents.values_mut();
+            agents.for_each(|agent| agent.member = None);
+        }
+        return match !named && own.get(ID) == Some(&true) {
+            true => Err("group_failed: it is being handed over".into()),
+            false => Ok(json!({})),
+        };
+    }
+    if let Some(agent) = params["agent"].as_str() {
+        params["agent"] = on_its_worker(agent).into();
+    }
+    let mut answer = world.answer(Some(line), method, &params)?;
+    if let Some(now) = answer["conversation"].as_str() {
+        answer["conversation"] = worker_key(line, now).into();
+    }
+    Ok(answer)
+}
+
 impl World {
-    fn answer(&mut self, method: &'static str, params: &Value) -> Result<Value, String> {
+    fn answer(
+        &mut self,
+        by: Option<&str>,
+        method: &'static str,
+        params: &Value,
+    ) -> Result<Value, String> {
+        if by != self.keeper.as_deref() {
+            return Err("group_member: another keeps it".into());
+        }
         if self.down {
             return Err("no link".into());
         }

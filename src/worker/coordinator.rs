@@ -1490,8 +1490,17 @@ pub fn leave(config: Option<PathBuf>, keep_settings: bool) -> Result<()> {
         };
         vendetta_base::install::config::edit(&path, |_| Ok(after.clone())).context(context)?;
     }
-    let in_groups = vendetta_agents::agents::group_members::checked()
-        .is_ok_and(|groups| groups.members.iter().any(|member| member.keeper.is_some()));
+    // Those whose files are not handed over are this computer's own again.
+    let own = (enrolled.as_ref())
+        .and_then(|enrolled| {
+            vendetta_agents::agents::group_keeper::not_over(&enrolled.worker_id).ok()
+        })
+        .unwrap_or_default();
+    let is_own = |group: &String| own.get(group) == Some(&false);
+    let in_groups = vendetta_agents::agents::group_members::checked().is_ok_and(|groups| {
+        let mut members = groups.members.iter();
+        members.any(|member| member.keeper.is_some() && !is_own(&member.group))
+    });
     let told = match (&url, &enrolled) {
         (Some(url), Some(enrolled)) => one_exchange(
             url,
@@ -1537,6 +1546,9 @@ pub fn leave(config: Option<PathBuf>, keep_settings: bool) -> Result<()> {
                 println!(
                     "The group chats stay with the coordinator; this computer's agents have left them."
                 );
+            }
+            if own.values().any(|over| !over) {
+                println!("The group chats that had not gone there yet are this computer's again.");
             }
         }
         Err(error) => println!(

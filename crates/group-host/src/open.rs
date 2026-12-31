@@ -31,6 +31,12 @@ impl Open {
         self.0.iter().any(|(at, of)| at == line && of.is_none())
     }
 
+    /// Whether a call about a member of `group` is open anywhere.
+    pub fn is_about(&self, group: &str) -> bool {
+        let of = self.0.iter().filter_map(|(_, of)| of.as_ref());
+        of.into_iter().any(|of| of.0 == group)
+    }
+
     fn begins(&mut self, line: &str, of: Option<Of>) -> bool {
         let there = self.0.iter().filter(|(at, _)| at == line).count();
         if there < CALLS {
