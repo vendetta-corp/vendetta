@@ -140,7 +140,7 @@ fn offer(provider: &str, model: &str, team: Option<&str>) -> KitLaunchOffer {
     })
 }
 
-fn harnesses() -> Vec<vendetta_app_wire::Harness> {
+pub(crate) fn harnesses() -> Vec<vendetta_app_wire::Harness> {
     crate::harnesses::with(|listed| listed.iter().map(HarnessInfo::wire).collect())
 }
 

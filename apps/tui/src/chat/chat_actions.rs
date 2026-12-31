@@ -26,6 +26,8 @@ pub(crate) enum Act {
     Read,
     Find,
     Terminal,
+    /// Who is in the group.
+    Agents,
     Rename,
     Move,
     GiveUpMove {
@@ -130,6 +132,13 @@ pub(crate) fn entries(
         act: Act::Find,
         enabled: true,
     }];
+    if topic.group_chat.is_some() {
+        out.push(Entry {
+            label: vendetta_kit::group::AGENTS.into(),
+            act: Act::Agents,
+            enabled: true,
+        });
+    }
     // Sections are rules in the apps' menus; this one lists by number.
     for item in chat_menu::menu(&chat_menu::Chat::of(topic), &context, title_of)
         .into_iter()
@@ -208,7 +217,7 @@ pub(crate) fn entries(
                 .as_bool()
                 .is_none_or(|wanted| wanted == live)
         })
-        .filter(|_| topic.shared.is_none() && !about.unreachable)
+        .filter(|_| topic.shared.is_none() && topic.group_chat.is_none() && !about.unreachable)
         .filter_map(|entry| {
             Some(Entry {
                 label: entry["label"].as_str()?.to_owned(),
@@ -295,7 +304,7 @@ impl ChatView {
             for entry in &mut entries {
                 if matches!(
                     entry.act,
-                    Act::Find | Act::Rename | Act::Terminal | Act::TeamChoices
+                    Act::Find | Act::Agents | Act::Rename | Act::Terminal | Act::TeamChoices
                 ) {
                     entry.enabled = false;
                 }
@@ -565,6 +574,9 @@ impl ChatView {
             Act::Read => {
                 self.model.mark_read_covering(topic);
                 self.flush();
+            }
+            Act::Agents => {
+                self.dialog = Some(Dialog::Agents(super::group::Agents::new(topic)));
             }
             Act::Find => self.start_find(),
             Act::Terminal => return self.terminal(),

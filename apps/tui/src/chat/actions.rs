@@ -25,6 +25,17 @@ pub(crate) enum Act {
     Discard,
     SendNow,
     Cancel,
+    /// In a group: ask a member again or let it answer, take back what it was asked, and open
+    /// a member's own chat.
+    AskAgain {
+        row: u64,
+        no: u32,
+    },
+    CancelAsk {
+        row: u64,
+        no: u32,
+    },
+    OpenChat(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

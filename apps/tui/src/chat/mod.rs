@@ -13,6 +13,7 @@ pub(crate) mod composer;
 mod drafts;
 pub(crate) mod editor;
 pub(crate) mod find;
+mod group;
 pub(crate) mod help;
 pub(crate) mod hosts;
 pub(crate) mod images;
@@ -90,6 +91,10 @@ enum Dialog {
     },
     /// The chat's managers: those it has, checked, then the agents that could be.
     Managers(chat_actions::Managers),
+    /// Who is in a group.
+    Agents(group::Agents),
+    /// A new group.
+    NewGroup(group::NewGroup),
     /// Snooze's choices, and a typed time.
     Snooze(snooze::Snooze),
     /// Moving a chat to another computer.
@@ -676,6 +681,7 @@ impl ChatView {
                 }
             }
         }
+        self.take_made_groups();
         // A restart refused as busy asks before forcing it, as Ctrl+r does.
         if let Some((topic, subject, mut args)) = self.model.force_restart.take() {
             args["force"] = true.into();
@@ -747,6 +753,10 @@ impl ChatView {
         let Some(topic) = self.open() else {
             return Outcome::Stay;
         };
+        if topic.group_chat.is_some() {
+            self.model.toast = Some((vendetta_kit::group::NO_TERMINAL.into(), false));
+            return Outcome::Stay;
+        }
         if topic.headless {
             self.model.toast = Some((
                 "This agent runs headless, with no terminal to open.".into(),

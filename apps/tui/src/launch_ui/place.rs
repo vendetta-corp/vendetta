@@ -35,6 +35,8 @@ impl Dialog {
             warning: String::new(),
             started_on: None,
             opens_chat: false,
+            offers_group: false,
+            group: false,
             shared: None,
             projects: Vec::new(),
             runs: Vec::new(),
@@ -904,6 +906,9 @@ impl Dialog {
     /// fields an ordinary launch has always had, and the request only for a
     /// manager.
     pub(super) fn inputs(&self) -> Vec<Input> {
+        if self.group {
+            return vec![Input::Type];
+        }
         if self.shared.is_some() {
             let mut inputs = vec![Input::Provider, Input::Project, Input::Model];
             if !self.started().efforts.is_empty() {

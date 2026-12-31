@@ -251,6 +251,23 @@ pub(crate) fn doing(topic: &Topic, unreachable: bool, now_ms: i64) -> Option<Str
     }
 }
 
+/// What a group's row says after its title: which agent asks the owner something, else, while
+/// nothing runs in it, who is in it.
+fn says(model: &Model, topic: &Topic) -> Option<String> {
+    let group = topic.group_chat.as_ref()?;
+    let asking = model.chat.asking(Some(&topic.id), topic.state);
+    let names = || {
+        let facts = vendetta_kit::place::Facts {
+            members: Some(group.members.clone()),
+            ..Default::default()
+        };
+        let parts = vendetta_kit::place::line(&facts).into_iter();
+        parts.map(|part| part.text).next()
+    };
+    (asking.and_then(|asking| asking.text))
+        .or_else(|| names().filter(|_| topic.state == AgentState::Idle))
+}
+
 /// A chat's marks, glyph by glyph: manager, pinned, muted, kept, ephemeral,
 /// sandbox, shared.
 fn marks(topic: &Topic, pinned: bool, icons: &IconSet) -> String {
@@ -371,7 +388,7 @@ pub(crate) fn chat_line(
             format!("  {label}"),
             Style::default().fg(MUTED),
         ));
-    } else if let Some(doing) = doing(topic, unreachable, now_ms) {
+    } else if let Some(doing) = says(model, topic).or_else(|| doing(topic, unreachable, now_ms)) {
         flexible = Some(spans.len());
         spans.push(Span::styled(
             format!("  {doing}"),

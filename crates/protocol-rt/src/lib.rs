@@ -85,6 +85,13 @@ pub fn coarse_now() -> std::time::Duration {
     START.get_or_init(std::time::Instant::now).elapsed()
 }
 
+/// A new thing's id, which nobody guesses: 16 lowercase hex digits.
+pub fn random_id() -> std::io::Result<String> {
+    let mut bytes = [0; 8];
+    std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut bytes)?;
+    Ok(format!("{:016x}", u64::from_ne_bytes(bytes)))
+}
+
 /// Exits on any panic, including one in a background thread, so the supervisor
 /// restarts the process instead of leaving it half-dead and reporting healthy.
 pub fn exit_on_panic() {

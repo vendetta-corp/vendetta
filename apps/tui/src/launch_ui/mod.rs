@@ -243,6 +243,10 @@ fn or_type(label: String, focused: bool) -> String {
 pub struct Dialog {
     /// Opened from the Chats view: the chat of what it starts opens once listed.
     pub(crate) opens_chat: bool,
+    /// A group chat can be made in its place: the Chats view makes it.
+    pub(crate) offers_group: bool,
+    /// That is what the owner chose.
+    pub(crate) group: bool,
     /// The provider's id; empty while the worker lists none to launch.
     provider: String,
     /// The provider the owner picked, which a sandbox may not run: outside

@@ -292,11 +292,8 @@ impl ChatView {
     pub(super) fn waiting_counts(&self) -> (usize, usize) {
         let (mut need, mut unread) = (0, 0);
         for topic in self.model.chat.state.topics.values() {
-            if self
-                .model
-                .state_of(topic)
-                .is_some_and(AgentState::waits_on_owner)
-            {
+            let state = self.model.counted(topic);
+            if state.is_some_and(AgentState::waits_on_owner) {
                 need += 1;
             } else if !topic.muted {
                 unread += self.model.unread(&topic.id);
@@ -331,7 +328,7 @@ impl ChatView {
         add(keys.label(A::FindInChat), "find");
         add(keys.label(A::Reply), "reply");
         add(Some("1–9".to_owned()), "pick");
-        if !self.open().is_some_and(|t| t.headless) {
+        if (self.open()).is_none_or(|t| !t.headless && t.group_chat.is_none()) {
             add(keys.label(A::OpenPane), "terminal");
         }
         add(keys.label(A::CheatSheet), "keys");
@@ -350,6 +347,9 @@ impl ChatView {
             }
             Focus::Composer if self.composer.menu_open() => {
                 "Tab complete · ↑↓ pick · Enter send as typed · Esc close the menu".into()
+            }
+            Focus::Composer if self.open_group().is_some() => {
+                "Enter send · Alt+Enter new line · @ names an agent · Esc leave".into()
             }
             Focus::Composer => {
                 "Enter send · Alt+Enter new line · Ctrl+Enter/Alt+Q queue · Esc leave".into()
@@ -405,6 +405,14 @@ impl ChatView {
                 "Its messages show once it can be reached again.".into(),
             ));
         }
+        if let Some(group) = &topic.group_chat {
+            if group.members.iter().all(|it| it.left) {
+                let how = format!("{} → Agents adds one.", self.actions_label());
+                return Some(("No agent is in this group".into(), how));
+            }
+            let how = "Name an agent with @ to ask it.".to_owned();
+            return Some(("No messages yet".into(), how));
+        }
         Some(("No messages yet".into(), "Send a prompt to start.".into()))
     }
 
@@ -420,6 +428,7 @@ impl ChatView {
                 Some(deletion) if deletion.state == DeletionState::Waits => {
                     format!("{note}. {actions} takes it back.")
                 }
+                _ if topic.group_chat.is_some() => format!("{note} {actions} deletes it."),
                 _ if self.model.moving.contains_key(&topic.id) => {
                     if let Some(from) = self.model.moving[&topic.id].from.as_deref() {
                         format!("{note}. {actions} → Stay on {from}.")
@@ -442,7 +451,32 @@ impl ChatView {
             }
         });
         let refused = topic.deletion_note().filter(|note| !note.instead);
-        let queue = self.queue_lines(&topic.id);
+        let group = self.model.group_view(&topic.id);
+        let queue = match &group {
+            Some(view) => {
+                let strip = self.group_strip(&topic, view, icons);
+                Paragraph::new(strip).wrap(Wrap { trim: true })
+            }
+            None => Paragraph::new(self.queue_lines(&topic.id)),
+        };
+        self.composer.members =
+            (group.as_ref()).map(|view| view.members.iter().map(|it| it.name.clone()).collect());
+        // What is said over the message box before the message goes.
+        let (people, held) = self.note_people();
+        let says = match (&group, people.is_empty()) {
+            (Some(view), _) => self.group_says(&topic, view),
+            (None, true) => None,
+            (None, false) => Some(match held {
+                Some(held) => format!("{} {held}", mentions::NOTE_WARNING),
+                None => mentions::NOTE_WARNING.to_owned(),
+            }),
+        };
+        let says = says.map(|words| {
+            let style = Style::default().fg(crate::dialog::YELLOW);
+            let words = Line::styled(crate::dialog::one_line(&words).into_owned(), style);
+            Paragraph::new(words).wrap(Wrap { trim: true })
+        });
+        let says_height = (says.as_ref()).map_or(0, |says| says.line_count(area.width) as u16);
         let start = Paragraph::new(self.start_lines(&topic, now)).wrap(Wrap { trim: true });
         let start_height = match topic.start {
             // Never all of the room: the chat keeps some.
@@ -452,15 +486,14 @@ impl ChatView {
         let composer_height = if read_only.is_some() {
             2
         } else {
-            self.composer.height(area.width, area.height, &self.images)
-                + u16::from(!self.note_people().0.is_empty())
+            self.composer.height(area.width, area.height, &self.images) + says_height
         };
         // The title row, then a blank line before the transcript.
         let [header, body, starting, queued, kept, composer] = Layout::vertical([
             Constraint::Length(2),
             Constraint::Min(1),
             Constraint::Length(start_height),
-            Constraint::Length(queue.len() as u16),
+            Constraint::Length(queue.line_count(area.width) as u16),
             Constraint::Length(u16::from(refused.is_some() || waiting_move.is_some())),
             Constraint::Length(composer_height),
         ])
@@ -469,9 +502,7 @@ impl ChatView {
         self.draw_transcript(frame, body, &topic, now);
         self.draw_find_and_menu(frame, body);
         frame.render_widget(start, starting);
-        if !queue.is_empty() {
-            frame.render_widget(Paragraph::new(queue), queued);
-        }
+        frame.render_widget(queue, queued);
         if let Some(note) = refused {
             let words = format!("{} · {actions} dismisses this", note.text);
             frame.render_widget(
@@ -499,21 +530,11 @@ impl ChatView {
             ),
             None => {
                 let mut area = composer;
-                let (people, held) = self.note_people();
-                if !people.is_empty() {
-                    let words = match held {
-                        Some(held) => format!("{} {held}", mentions::NOTE_WARNING),
-                        None => mentions::NOTE_WARNING.to_owned(),
-                    };
-                    frame.render_widget(
-                        Paragraph::new(Line::styled(
-                            crate::dialog::one_line(&words),
-                            Style::default().fg(crate::dialog::YELLOW),
-                        )),
-                        Rect { height: 1, ..area },
-                    );
-                    area.y += 1;
-                    area.height = area.height.saturating_sub(1);
+                if let Some(says) = says {
+                    let height = says_height.min(area.height);
+                    frame.render_widget(says, Rect { height, ..area });
+                    area.y += height;
+                    area.height -= height;
                 }
                 let empty: Vec<(String, String)> = Vec::new();
                 let commands = self.model.commands.get(&topic.id).unwrap_or(&empty);
@@ -581,6 +602,55 @@ impl ChatView {
                 }
             }
         }
+    }
+
+    /// What a group is at, over the message box, with the key that shows its agents.
+    fn group_strip(
+        &self,
+        topic: &Topic,
+        view: &vendetta_kit::group::GroupView,
+        icons: &IconSet,
+    ) -> Vec<Line<'static>> {
+        let Some(says) = &view.says else {
+            return Vec::new();
+        };
+        let state = list::shown(Some(topic.state));
+        let glyph = match topic.state {
+            // Something waits, and nothing runs.
+            AgentState::Idle => icons.get(Icon::Clock),
+            _ => state.map_or("", |state| state.icon(icons)),
+        };
+        vec![Line::from(vec![
+            Span::styled(
+                format!("{glyph} "),
+                Style::default().fg(crate::plugin_page::state_color(state)),
+            ),
+            Span::styled(says.clone(), Style::default().fg(FG)),
+        ])]
+    }
+
+    /// Over the message box of a group, before a message goes: that it waits here, or that it
+    /// asks nobody.
+    fn group_says(&self, topic: &Topic, view: &vendetta_kit::group::GroupView) -> Option<String> {
+        use vendetta_kit::group;
+        let written =
+            !self.composer.text().trim().is_empty() || !self.composer.attachments().is_empty();
+        let nobody = || {
+            let replied = self.composer.reply_to.as_ref();
+            let replied = replied.and_then(|(id, _)| {
+                let is_it = |m: &&vendetta_kit::models::Message| {
+                    m.id == *id || m.row.as_deref() == Some(id)
+                };
+                self.model.chat.drawn(&topic.id).iter().find(is_it)
+            });
+            group::asks_nobody(topic.group_chat.as_ref()?, self.composer.text(), replied)
+                .then(|| group::ASKS_NOBODY.to_owned())
+        };
+        let nobody = (written && !view.closed && !self.composer.mention_open())
+            .then(nobody)
+            .flatten();
+        let says: Vec<String> = view.note.clone().into_iter().chain(nobody).collect();
+        (!says.is_empty()).then(|| says.join(" "))
     }
 
     /// The chat's queue above the message box, three rows at most: a
@@ -662,11 +732,23 @@ impl ChatView {
         ];
         let unreachable = self.model.unreachable(topic).is_some();
         let interrupting = self.model.interrupting(&topic.id);
+        let group = self.model.group_view(&topic.id);
         let doing = match list::doing(topic, unreachable, now) {
             // Until Vendetta answers the interrupt, as the apps' Stop reads.
             Some(_) if interrupting && topic.state == AgentState::Running => "Stopping…".into(),
             doing => doing.unwrap_or_else(|| topic.state.label().to_owned()),
         };
+        if let Some(view) = group {
+            let who = view.members.iter().map(|it| it.name.as_str());
+            let who = vendetta_kit::group::title_of(&who.collect::<Vec<_>>());
+            let stop = match view.stops && !interrupting {
+                true => "  Ctrl+X stop",
+                false => "",
+            };
+            let says = format!("  {doing}{stop}  {who}");
+            spans.push(Span::styled(says, Style::default().fg(MUTED)));
+            return Line::from(spans);
+        }
         spans.push(Span::styled(
             format!("  {doing}"),
             Style::default().fg(MUTED),
@@ -746,13 +828,15 @@ impl ChatView {
             let held = logged.then(|| self.held_line(&topic.id, scroll)).flatten();
             let window = self.model.ui(&topic.id).window;
             let finding = self.find.is_some();
+            // What a group is at stands over its message box.
+            let is_working = topic.state == AgentState::Running && topic.group_chat.is_none();
             let options = vendetta_kit::rows::RowsOptions {
                 // Finding shows every message held, as the apps.
                 rows: if finding { usize::MAX } else { window },
                 show_thinking: false,
                 show_tool_calls: true,
                 show_live_diffs: self.show_live_diffs,
-                running: topic.state == AgentState::Running,
+                running: is_working,
                 mode: vendetta_kit::transcript::ViewMode::All,
             };
             let messages = self.model.chat.drawn(&topic.id);
@@ -781,6 +865,10 @@ impl ChatView {
             }
             view.agent = Some(topic.title.clone());
             view.group = topic.group_chat.clone();
+            let asks = self.model.group_view(&topic.id).map(|it| it.asks);
+            view.asks = asks.unwrap_or_default();
+            view.member_cards = self.model.member_cards(&view.asks);
+            view.actions_key = self.keys.label(ChatAction::MessageActions);
             view.cap = self.chat_width;
             view.graphics = self.images.enabled();
             view.images = self.images.blobs();
@@ -980,6 +1068,12 @@ impl ChatView {
         }
     }
 
+    fn is_group(&self, topic: &str) -> bool {
+        self.model
+            .topic(topic)
+            .is_some_and(|it| it.group_chat.is_some())
+    }
+
     pub(super) fn draw_dialog(&self, frame: &mut Frame, dialog: &Dialog) {
         let (title, body, danger) = match dialog {
             Dialog::Queue(queue) => return queue.draw(frame, &self.model),
@@ -1011,6 +1105,8 @@ impl ChatView {
                 ),
                 false,
             ),
+            Dialog::Agents(agents) => return agents.draw(frame, &self.model),
+            Dialog::NewGroup(group) => return group.draw(frame, &self.model),
             Dialog::Managers(managers) => {
                 managers.draw(frame, &self.model);
                 return;
@@ -1111,6 +1207,11 @@ impl ChatView {
                 }
                 return;
             }
+            Dialog::Rename { topic, name } if self.is_group(topic) => (
+                "Rename group",
+                format!("{name}▏\n\nEvery app shows this name.\n\nEnter rename · Esc cancel"),
+                false,
+            ),
             Dialog::Rename { name, .. } => (
                 "Rename",
                 format!("{name}▏\n\nEnter rename · an empty name restores its own · Esc cancel"),
@@ -1122,10 +1223,21 @@ impl ChatView {
                     .filter_map(|t| self.model.topic(t))
                     .map(|t| t.title.clone())
                     .collect();
+                let is_one = matches!(&topics[..], [topic] if self.is_group(topic));
+                let goes = if is_one {
+                    vendetta_kit::group::DELETING.to_owned()
+                } else {
+                    let agents =
+                        "Its agent stops once idle and its conversation goes; its files stay.";
+                    match topics.iter().any(|topic| self.is_group(topic)) {
+                        true => format!("{agents} Of a group: {}", vendetta_kit::group::DELETING),
+                        false => agents.to_owned(),
+                    }
+                };
                 (
                     "Delete",
                     format!(
-                        "Delete {}? Its agent stops once idle and its conversation goes; its files stay.\n\nEnter or y delete · Esc cancel",
+                        "Delete {}? {goes}\n\nEnter or y delete · Esc cancel",
                         names.join(", ")
                     ),
                     true,

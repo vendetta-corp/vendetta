@@ -21,6 +21,7 @@ pub mod discovery;
 pub mod early_keys;
 pub mod folders;
 pub mod group_calls;
+pub mod group_cli;
 pub mod group_keeper;
 pub mod group_link;
 pub mod group_members;
