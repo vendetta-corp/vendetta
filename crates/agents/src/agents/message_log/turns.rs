@@ -10,17 +10,17 @@ use super::{
 };
 use crate::agents::{
     group_members::{self, Groups, Membership},
-    harness_link, relay,
+    harness_link, history, relay,
 };
 use serde_json::Value;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
-use vendetta_harness::wire::{LogRead, LogRecord, LogSaid, row_source};
-use vendetta_message_log::{Error, Kind, Log, Row, Source, State};
+use vendetta_harness::wire::{LogRead, LogRecord, LogSaid, Noted, row_source};
+use vendetta_message_log::{Error, Kind, Log, ReadTo, Row, Source, State};
 use vendetta_protocol::{
     group_prompt, logged_identity, logged_key,
     prompt_lines::{self, Own},
@@ -36,13 +36,16 @@ const ROWS: usize = 500;
 /// Among how many messages the last one given is looked for.
 const LAST: usize = 20;
 
-/// How long the alert of a turn that ended waits until the log has read it.
-/// `VENDETTA_TEST_GROUP_QUIET_READS_MS` in a test.
+/// How long the alert of a turn that ended waits for its harness, and then until the log has read it.
+/// `VENDETTA_TEST_GROUP_UNREAD_MS` and `VENDETTA_TEST_GROUP_QUIET_READS_MS` in a test.
 const QUIET_READS: Duration = Duration::from_secs(2);
 
-/// How long after a turn's end a listing waits for that: it says whose the turn was once and for all.
-/// `VENDETTA_TEST_GROUP_LISTING_READS_MS` in a test.
-const LISTING_READS: Duration = Duration::from_millis(500);
+/// How long a read of an agent's replies waits for that.
+/// `VENDETTA_TEST_GROUP_REPLY_READS_MS` in a test.
+const REPLY_READS: Duration = Duration::from_millis(500);
+
+/// How much of what the log lacks a harness reads for whose a turn was, in its parts of a megabyte.
+const PARTS: usize = 4;
 
 /// A turn's message.
 #[derive(Debug)]
@@ -291,9 +294,18 @@ fn part(row: &Row) -> String {
 }
 
 /// Marks the agents of a listing quiet whose turn is a group's. Where the log may not have the prompt
-/// of the turn yet, the agent is not marked: a turn of the owner's must alert. One quiet already is
-/// so for a team update or a schedule, and stays that.
+/// of the turn yet, the agent is not marked: a turn of the owner's must alert. Nothing is waited for:
+/// a later listing has what the harness reads meanwhile. One quiet already is so for a team update or
+/// a schedule, and stays that.
 pub fn mark_quiet(agents: &mut [Value]) {
+    let keys: Vec<String> = (agents.iter())
+        .filter_map(|agent| Some(agent["conversation_key"].as_str()?.to_owned()))
+        .collect();
+    // One look for all of them, and none where nobody has a group's turn.
+    let files = std::cell::LazyCell::new(|| {
+        history::session_files_now(keys.iter().filter_map(|key| logged_identity(key)))
+    });
+    let now = |key: &Key| there(files.get(key).cloned());
     for agent in agents {
         let updated_ms = agent["updated_ms"].as_i64().unwrap_or_default();
         // One that left work in the background is over too.
@@ -302,11 +314,8 @@ pub fn mark_quiet(agents: &mut [Value]) {
             && agent["quiet"] != true
             && let Some(key) = agent["conversation_key"].as_str()
             && match runs {
-                true => runs_quiet(key, updated_ms),
-                false => {
-                    let left = left(LISTING_READS, updated_ms);
-                    ended_quiet(key, updated_ms, LISTING_READS, left)
-                }
+                true => runs_quiet(key, updated_ms, &now),
+                false => ended_quiet(key, updated_ms, Duration::ZERO, Duration::ZERO, &now),
             }
         {
             agent["quiet"] = true.into();
@@ -315,21 +324,15 @@ pub fn mark_quiet(agents: &mut [Value]) {
     }
 }
 
-/// What is left of the listing's wait for a turn that ended at `ended_ms`.
-fn left(limit: Duration, ended_ms: i64) -> Duration {
-    let limit = vendetta_protocol::timer("GROUP_LISTING_READS", limit);
-    let since = chrono::Utc::now().timestamp_millis() - ended_ms;
-    limit.saturating_sub(Duration::from_millis(since.max(0) as u64))
-}
-
 /// As [`is_quiet`], of a turn that runs: its transcript grows ahead of the log, which is no matter
 /// while the group's prompt has no answer. After that it may be the next turn that runs.
-fn runs_quiet(conversation: &str, updated_ms: i64) -> bool {
+fn runs_quiet(conversation: &str, updated_ms: i64, now: Now) -> bool {
     let Some(prompt) = groups_prompt(conversation, Until::Ms(updated_ms)) else {
         return false;
     };
     // Asked first: what the log reads after that is only more.
-    is_read_until(conversation, updated_ms, Duration::ZERO) && is_quiet(conversation, updated_ms)
+    is_read_until(conversation, updated_ms, Duration::ZERO, now)
+        && is_quiet(conversation, updated_ms)
         || is_unanswered(&prompt).unwrap_or(false)
 }
 
@@ -376,81 +379,230 @@ fn is_its(groups: &Groups, conversation: &str, of: Option<inbox::GroupTurn>) -> 
 
 /// What a conversation's transcript says past what the log has read of it, as its harness reads it.
 /// Whose a turn is then waits for no log, however far behind that is.
-struct Unread(Vec<LogRecord>);
+#[derive(Debug)]
+struct Unread(Vec<Said>);
+
+/// What one of its records is to that: no words are kept.
+#[derive(Debug)]
+struct Said {
+    source: String,
+    at_ms: i64,
+    prompt: Option<Prompt>,
+}
+
+#[derive(Debug)]
+enum Prompt {
+    /// It may be a turn of its own, or taken in the middle of one.
+    Command,
+    /// The prompt of this turn of a group.
+    Turn(String),
+    /// Anybody else's, or nobody can say.
+    Other,
+}
+
+impl From<LogRecord> for Said {
+    fn from(record: LogRecord) -> Self {
+        let prompt = match &record.said {
+            LogSaid::Prompt { command: true, .. } => Some(Prompt::Command),
+            LogSaid::Prompt { text, .. } if says_go_on(text) => None,
+            LogSaid::Prompt { text, .. } => {
+                Some(turn_in(text).map_or(Prompt::Other, |turn| Prompt::Turn(turn.into())))
+            }
+            // It may be what the owner said.
+            LogSaid::Notice {
+                what: Noted::Unreadable | Noted::TooLong | Noted::UnknownForm,
+                ..
+            } => Some(Prompt::Other),
+            _ => None,
+        };
+        Self {
+            source: row_source(&record.source, record.part),
+            at_ms: record.ts_ms,
+            prompt,
+        }
+    }
+}
+
+/// The last [`Unread`] of a conversation: read once for each state of its transcript, whoever asks
+/// and however often.
+#[derive(Default)]
+struct Reading {
+    under_way: bool,
+    /// The transcript, and how it was when that began.
+    file: Option<(PathBuf, super::Stamp)>,
+    /// None where it can't be told.
+    unread: Option<Arc<Unread>>,
+}
+
+vendetta_instance::instance_local! {
+    static READINGS: (Mutex<HashMap<Key, Reading>>, Condvar) = Default::default();
+}
+
+/// The transcript a conversation uses now, as the history has it: by a look for that one
+/// ([`file_now`]), or for all of a listing.
+type Now<'a> = &'a dyn Fn(&Key) -> Option<PathBuf>;
+
+fn file_now((harness, session): &Key) -> Option<PathBuf> {
+    there(history::session_file_of(harness, session))
+}
+
+fn there(file: Option<String>) -> Option<PathBuf> {
+    file.map(PathBuf::from).filter(|file| file.is_file())
+}
+
+/// Whether the log has all that the conversation's transcript says: of the one it uses now, as it may
+/// have another than the log read last.
+fn has_all(conversation: &str, now: Now) -> bool {
+    let Some((harness, session)) = logged_identity(conversation).filter(|_| is_read(conversation))
+    else {
+        return false;
+    };
+    let key: Key = (harness.to_owned(), session.to_owned());
+    let read = super::ENDS.lock().unwrap().get(&key).cloned();
+    let whole = |path: &Path| std::fs::canonicalize(path).ok();
+    let is_it =
+        |now: PathBuf| read.is_some_and(|(read, _)| read == now || whole(&read) == whole(&now));
+    vendetta_protocol::sandbox_identity(conversation).is_some() || now(&key).is_none_or(is_it)
+}
 
 impl Unread {
-    /// None where nothing is unread, where it can't be told within `limit`, and for a sandbox, whose
-    /// transcript is not here.
-    fn of(conversation: &str, limit: Duration) -> Option<Self> {
+    /// None where nothing is unread, where it can't be told or is not known within `limit`, and for a
+    /// sandbox, whose transcript is not here.
+    fn of(conversation: &str, limit: Duration, now: Now) -> Option<Arc<Self>> {
         let (harness, session) = logged_identity(conversation)?;
-        if vendetta_protocol::sandbox_identity(conversation).is_some() || is_read(conversation) {
+        if vendetta_protocol::sandbox_identity(conversation).is_some() || has_all(conversation, now)
+        {
             return None;
         }
-        let log = log().ok()?;
-        let mut files = lock(&log).session_files(harness, session).ok()?;
         let key: Key = (harness.to_owned(), session.to_owned());
-        let known = super::ENDS.lock().unwrap().get(&key).cloned();
-        let known = known.map(|(path, _)| path.to_string_lossy().into_owned());
-        if files.len() > 1 {
-            files.retain(|(path, _)| Some(path) == known.as_ref());
+        let read_last = || super::ENDS.lock().unwrap().get(&key).cloned();
+        let now = now(&key).or_else(|| {
+            read_last()
+                .map(|(path, _)| path)
+                .filter(|path| path.is_file())
+        });
+        let wanted = now.as_deref().and_then(super::stamp);
+        let started = Instant::now();
+        let mut asked = false;
+        let mut readings = READINGS.0.lock().unwrap();
+        loop {
+            let reading = readings.entry(key.clone()).or_default();
+            if let Some((path, read)) = &reading.file
+                && now.as_ref().is_none_or(|now| now == path)
+                && let Some(wanted) = wanted.or_else(|| super::stamp(path))
+                // Read since, it has what was there then.
+                && (*read == wanted || read.1 > wanted.1)
+            {
+                return reading.unread.clone();
+            }
+            if !reading.under_way {
+                if std::mem::replace(&mut asked, true) {
+                    return None;
+                }
+                let (key, now) = (key.clone(), now.clone());
+                // An alert's thread may call no harness itself, and no other call waits for this one.
+                reading.under_way =
+                    harness_link::aside("group-reads", move || Self::read(key, now));
+            }
+            let left = limit.saturating_sub(started.elapsed());
+            if left.is_zero() || !reading.under_way {
+                return None;
+            }
+            readings = READINGS.1.wait_timeout(readings, left).unwrap().0;
         }
-        // One the log has nothing of is found by its harness.
-        let (hint, to) = files.pop().unzip();
-        let (hint, to) = (hint.or(known).map(PathBuf::from), to.unwrap_or_default());
-        let size = |path: &Path| std::fs::metadata(path).ok().map(|file| file.len());
-        let before = hint.as_deref().and_then(size);
-        let read = LogRead {
-            session: super::session(&key, hint.as_deref()),
+    }
+
+    /// Has the harness read it, and keeps that.
+    fn read(key: Key, now: Option<PathBuf>) {
+        let before = now.and_then(|now| super::stamp(&now).map(|stamp| (now, stamp)));
+        let (file, unread) = match Self::parts(&key, before.as_ref().map(|(path, _)| &**path)) {
+            Ok(Some((path, to, records))) => {
+                let file = before.or_else(|| super::stamp(&path).map(|stamp| (path, stamp)));
+                // A line still being written may be the owner's.
+                let is_whole = file.as_ref().is_some_and(|(_, (len, _))| to >= *len);
+                (file, is_whole.then(|| Arc::new(Self(records))))
+            }
+            _ => (before, None),
+        };
+        let reading = Reading {
+            under_way: false,
+            file,
+            unread,
+        };
+        READINGS.0.lock().unwrap().insert(key, reading);
+        READINGS.1.notify_all();
+    }
+
+    /// The transcript, how far it was read, and what it says from where the log is; none where that is
+    /// too much.
+    fn parts(key: &Key, now: Option<&Path>) -> anyhow::Result<Option<(PathBuf, u64, Vec<Said>)>> {
+        let mut files = lock(&*log()?).session_files(&key.0, &key.1)?;
+        let is_now = |(path, _): &(String, ReadTo)| now == Some(Path::new(path));
+        // Of another the mark says whether this one begins with it: else it is read from its start.
+        let at = files.iter().position(is_now);
+        let to = match at {
+            Some(at) => Some(files.swap_remove(at)),
+            None => files.pop(),
+        };
+        let to = to.map(|(_, to)| to).unwrap_or_default();
+        let mut read = LogRead {
+            session: super::session(key, now),
             offset: to.offset.cast_unsigned(),
             mark: to.mark.cast_unsigned(),
         };
-        let harness = key.0;
-        // An alert's thread may call no harness itself.
-        let part = harness_link::within(limit, move || {
-            harness_link::link(&harness)?.get().log_part(&read)
-        });
-        let part = part?.ok()??;
-        // A line still being written may be the owner's.
-        let is_whole = !part.more && part.to >= before.or_else(|| size(&part.path))?;
-        is_whole.then_some(Self(part.records))
+        let started = Instant::now();
+        let harness = harness_link::link(&key.0)?;
+        let mut said = Vec::new();
+        for nth in 0..PARTS {
+            let Some(part) = harness.get().log_part(&read)? else {
+                return Ok(None);
+            };
+            // Written anew meanwhile.
+            if nth > 0 && part.from != read.offset {
+                return Ok(None);
+            }
+            said.extend(part.records.into_iter().map(Said::from));
+            if !part.more {
+                return Ok(Some((part.path, part.to, said)));
+            }
+            // Its thread's watch ends the worker over calls that take long together.
+            if started.elapsed() >= QUIET_READS {
+                break;
+            }
+            (read.offset, read.mark) = (part.to, part.mark);
+        }
+        Ok(None)
     }
 
     /// As [`is_quiet`], of what was said by `until`. None where that can't be told.
     fn is_quiet(&self, conversation: &str, until: Until) -> Option<bool> {
         let place = |reply: &Record| {
-            let is = |record: &LogRecord| {
-                let source = row_source(&record.source, record.part);
-                reply.source.as_ref() == Some(&source)
-            };
+            let is = |said: &Said| reply.source.as_ref() == Some(&said.source);
             self.0.iter().position(is)
         };
-        let is_by = |(at, record): (usize, &LogRecord)| match until {
-            Until::Ms(until_ms) => record.ts_ms <= until_ms,
+        let is_by = |(at, said): &(usize, &Said)| match until {
+            Until::Ms(until_ms) => said.at_ms <= until_ms,
             Until::Reply(reply) => {
-                place(reply).map_or(record.ts_ms <= reply.ts_ms, |place| at < place)
+                place(reply).map_or(said.at_ms <= reply.ts_ms, |place| *at < place)
             }
         };
         let mut last = None;
-        for (at, record) in self.0.iter().enumerate() {
-            match &record.said {
-                LogSaid::Prompt { .. } if !is_by((at, record)) => {}
-                // It may be a turn of its own, or taken in the middle of one.
-                LogSaid::Prompt { command: true, .. } => return None,
-                LogSaid::Prompt { text, .. } if !says_go_on(text) => last = Some(text),
-                _ => {}
+        let said = self.0.iter().enumerate().filter(is_by);
+        for prompt in said.filter_map(|(_, said)| said.prompt.as_ref()) {
+            match prompt {
+                Prompt::Command => return None,
+                prompt => last = Some(prompt),
             }
         }
         let groups = members_of(conversation)?;
         let of = match last {
-            Some(text) => match turn_in(text) {
-                Some(turn) => {
-                    let log = log().ok()?;
-                    let row = lock(&log).sent(turn).ok()?;
-                    row.and_then(|row| kept_in(row.data.as_deref()))
-                        .and_then(|kept: Kept| kept.group)
-                }
-                None => return Some(false),
-            },
+            Some(Prompt::Turn(turn)) => {
+                let log = log().ok()?;
+                let row = lock(&log).sent(turn).ok()?;
+                row.and_then(|row| kept_in(row.data.as_deref()))
+                    .and_then(|kept: Kept| kept.group)
+            }
+            Some(_) => return Some(false),
             // Nobody said anything in it: the log has what was said last.
             None => match last_among(conversation, until, false).ok()? {
                 Some(last) => match of_group(&last.row) {
@@ -468,8 +620,9 @@ impl Unread {
 /// in its terminal, or an app sent into its sandbox, may not be in the log yet. Where that can't be
 /// told it is not.
 pub fn was_quiet(conversation: &str, updated_ms: i64) -> bool {
+    let reads = vendetta_protocol::timer("GROUP_UNREAD", QUIET_READS);
     let limit = vendetta_protocol::timer("GROUP_QUIET_READS", QUIET_READS);
-    ended_quiet(conversation, updated_ms, QUIET_READS, limit)
+    ended_quiet(conversation, updated_ms, reads, limit, &file_now)
 }
 
 /// Whether each reply that a member of a group gave is quiet, whatever its agent does by now; none
@@ -480,10 +633,10 @@ pub fn are_replies_quiet(conversation: &str, replies: &[Option<Record>]) -> Vec<
     }
     let newest = replies.iter().flatten().map(|reply| reply.ts_ms).max();
     let is_read = std::cell::LazyCell::new(|| {
-        let limit = vendetta_protocol::timer("GROUP_LISTING_READS", LISTING_READS);
-        is_read_until(conversation, newest.unwrap_or_default(), limit)
+        let limit = vendetta_protocol::timer("GROUP_REPLY_READS", REPLY_READS);
+        is_read_until(conversation, newest.unwrap_or_default(), limit, &file_now)
     });
-    let unread = std::cell::LazyCell::new(|| Unread::of(conversation, LISTING_READS));
+    let unread = std::cell::LazyCell::new(|| Unread::of(conversation, REPLY_READS, &file_now));
     let its_quiet = |reply: &Record| {
         relay::quiet(conversation, chrono::Utc::now().timestamp_millis())
             && !relay::marked_after(conversation, reply.ts_ms)
@@ -518,15 +671,22 @@ fn place(log: &Log, chat: &str, reply: &Record) -> Result<Option<i64>, Error> {
 
 /// Whether the turn that ended at `updated_ms` was a group's: by what the log lacks of it, which its
 /// harness has `reads` to read, else by the log once that has read it, which it waits `limit` for.
-fn ended_quiet(conversation: &str, updated_ms: i64, reads: Duration, limit: Duration) -> bool {
+fn ended_quiet(
+    conversation: &str,
+    updated_ms: i64,
+    reads: Duration,
+    limit: Duration,
+    now: Now,
+) -> bool {
     if !is_quiet(conversation, updated_ms) {
         return false;
     }
-    let unread = Unread::of(conversation, reads);
+    let unread = Unread::of(conversation, reads, now);
     unread
         .and_then(|unread| unread.is_quiet(conversation, Until::Ms(updated_ms)))
         .unwrap_or_else(|| {
-            is_read_until(conversation, updated_ms, limit) && is_quiet(conversation, updated_ms)
+            is_read_until(conversation, updated_ms, limit, now)
+                && is_quiet(conversation, updated_ms)
         })
 }
 
@@ -685,12 +845,14 @@ pub fn is_read_within(conversation: &str, limit: Duration) -> bool {
 
 /// As [`is_read_within`], and all that was said by `at_ms` is among it: of a sandbox's transcript
 /// the log has a copy, which comes behind.
-fn is_read_until(conversation: &str, at_ms: i64, limit: Duration) -> bool {
+fn is_read_until(conversation: &str, at_ms: i64, limit: Duration, now: Now) -> bool {
     let is_whole = || {
         vendetta_protocol::sandbox_identity(conversation).is_none()
             || super::sandboxes::has_until(conversation, at_ms)
     };
-    comes_within(conversation, limit, || is_whole() && is_read(conversation))
+    comes_within(conversation, limit, || {
+        is_whole() && has_all(conversation, now)
+    })
 }
 
 fn comes_within(conversation: &str, limit: Duration, is_here: impl Fn() -> bool) -> bool {

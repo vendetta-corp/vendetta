@@ -448,7 +448,7 @@ fn a_reply_to_a_group_is_quiet_and_the_owners_is_not_whatever_its_agent_does_by_
 
     // What the log has not read is waited for once.
     std::fs::write(&transcript, "12").unwrap();
-    (chat.desk.instance).set_var("VENDETTA_TEST_GROUP_LISTING_READS_MS", "300");
+    (chat.desk.instance).set_var("VENDETTA_TEST_GROUP_REPLY_READS_MS", "300");
     let many = vec![of(50, None); 20];
     let began = Instant::now();
     let told = turns::are_replies_quiet(&conversation(), &many);
@@ -514,6 +514,14 @@ fn a_turn_whose_prompt_is_not_read_yet_is_no_groups() {
     is_alerted();
 }
 
+fn is_listed_quiet(conversation: &str, ended_ms: i64) -> bool {
+    let mut listed = [json!({
+        "conversation_key": conversation, "state": "idle", "updated_ms": ended_ms,
+    })];
+    turns::mark_quiet(&mut listed);
+    listed[0]["quiet"] == true
+}
+
 /// The log may be any time behind a turn that ended: whose it was is in its transcript.
 #[test]
 fn whose_a_turn_was_waits_for_no_log() {
@@ -521,7 +529,7 @@ fn whose_a_turn_was_waits_for_no_log() {
     let desk = Desk::new("turn-behind");
     let _entered = desk.instance.enter();
     // A wait for the log would be over at once.
-    for limit in ["QUIET", "LISTING"] {
+    for limit in ["QUIET", "REPLY"] {
         let limit = format!("VENDETTA_TEST_GROUP_{limit}_READS_MS");
         desk.instance.set_var(&limit, "0");
     }
@@ -551,24 +559,20 @@ fn whose_a_turn_was_waits_for_no_log() {
         let mut file = fs::File::options().append(true).open(&transcript).unwrap();
         writeln!(file, "{record}").unwrap();
     };
-    // The alert, the listing that shows the turn over first, and the reply as the apps read it.
+    // The alert, the listing, and the reply as the apps read it. The listing may be asked before the
+    // harness answered: it says of no turn of the owner's that it is quiet.
     let quiet = |reply: &str, at_ms: i64| {
         let ended_ms = now + at_ms;
-        let mut listed = [json!({
-            "conversation_key": key, "state": "idle", "updated_ms": ended_ms,
-        })];
-        turns::mark_quiet(&mut listed);
+        let early = is_listed_quiet(&key, ended_ms);
         let reply = vendetta_protocol::relayed::Record {
             ts_ms: ended_ms,
             key: 0,
             source: Some(format!("{reply}/0")),
         };
         let told = turns::are_replies_quiet(&key, &[Some(reply)]);
-        [
-            turns::was_quiet(&key, ended_ms),
-            listed[0]["quiet"] == true,
-            told[0] == Some(true),
-        ]
+        let was = turns::was_quiet(&key, ended_ms);
+        assert!(was || !early);
+        [was, is_listed_quiet(&key, ended_ms), told[0] == Some(true)]
     };
     let gives = |turn: &str| {
         let member = ("fixture".to_owned(), "listed".to_owned());
@@ -610,6 +614,267 @@ fn whose_a_turn_was_waits_for_no_log() {
     fs::write(&transcript, whole).unwrap();
     reads(&mut keeper);
     assert_eq!(quiet("7", 50), [false; 3]);
+}
+
+/// Members of a group whose log has read their transcripts up to now, and reads no more.
+struct Behind {
+    desk: Desk,
+    keeper: Option<Keeper>,
+    folder: PathBuf,
+    now: i64,
+    _entered: vendetta_instance::Entered,
+}
+
+impl Behind {
+    fn new(name: &str, members: &[&str]) -> Self {
+        vendetta_layers_testing::serve();
+        let desk = Desk::new(name);
+        let entered = desk.instance.enter();
+        let folder = desk.folder.path().join("looks");
+        fs::create_dir(&folder).unwrap();
+        // Nobody waits for the log.
+        for limit in ["QUIET", "REPLY"] {
+            let limit = format!("VENDETTA_TEST_GROUP_{limit}_READS_MS");
+            desk.instance.set_var(&limit, "0");
+        }
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut behind = Self {
+            desk,
+            keeper: None,
+            folder,
+            now,
+            _entered: entered,
+        };
+        for member in members {
+            behind.begins(member, "here");
+        }
+        behind.records(members, "here");
+        behind.is_read();
+        for (no, member) in (1..).zip(members) {
+            assert!(turns::is_read(&Self::key(member)));
+            group_members::update(|groups| {
+                groups.join(Membership {
+                    group: "g".into(),
+                    no,
+                    keeper: None,
+                    place: Place::Own {},
+                    conversation: Self::key(member),
+                    process: "p".into(),
+                    stopped: None,
+                })
+            })
+            .unwrap();
+            let turn = Self::turn(no);
+            let of = ("fixture".to_owned(), (*member).to_owned());
+            inbox::accept(&of, &turn, &prompt(&turn), &of_no(no)).unwrap();
+            assert!(inbox::find(&turn).unwrap().unwrap().hands_on().unwrap());
+        }
+        // All that is said comes after the turns were given.
+        behind.now = chrono::Utc::now().timestamp_millis();
+        (behind.desk.instance).set_var(vendetta_layers_testing::fixture::LOOKS, &behind.folder);
+        behind
+    }
+
+    /// The log reads all there is.
+    fn is_read(&mut self) {
+        // One at a time has the log.
+        self.keeper = None;
+        let keeper = self.keeper.insert(anew());
+        inbox::opened(&keeper.log);
+        Desk::until_idle(keeper);
+    }
+
+    fn key(member: &str) -> String {
+        logged_key("fixture", member)
+    }
+
+    fn turn(no: u32) -> String {
+        format!("{no:016x}")
+    }
+
+    fn file(&self, member: &str, folder: &str) -> PathBuf {
+        let folder = self.desk.folder.path().join(folder);
+        folder.join(format!("1_{member}.jsonl"))
+    }
+
+    /// Its transcript in `folder`, as its harness begins it.
+    fn begins(&self, member: &str, folder: &str) {
+        let file = self.file(member, folder);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let line = json!({"type": "session", "id": member, "cwd": self.desk.folder.path()});
+        fs::write(file, format!("{line}\n")).unwrap();
+    }
+
+    /// The history names the transcripts of `members` in `folder`.
+    fn records(&self, members: &[&str], folder: &str) {
+        let entry = |(pid, member): (u32, &&str)| {
+            json!({
+                "boot": vendetta_protocol_rt::process::boot_id(), "server": "", "pane": "%1",
+                "tmux_session": "$1", "provider": "fixture", "pid": pid, "process_start": "99",
+                "session_id": member, "state": "idle", "detail": "", "updated_ms": self.now,
+                "title": member, "project": "work", "tab": "", "cwd": self.desk.folder.path(),
+                "session_file": self.file(member, folder),
+            })
+        };
+        let entries: Vec<_> = (900_000_000..).zip(members).map(entry).collect();
+        fs::create_dir_all(history::directory()).unwrap();
+        vendetta_layers_testing::write_journal(
+            &history::directory().join("journal.json"),
+            &json!(entries).to_string(),
+        );
+    }
+
+    fn writes(&self, member: &str, folder: &str, line: &str) {
+        let mut file = fs::File::options();
+        let mut file = file.append(true).open(self.file(member, folder)).unwrap();
+        writeln!(file, "{line}").unwrap();
+    }
+
+    fn says_in(&self, member: &str, folder: &str, role: &str, text: &str, at_ms: i64) {
+        let at = chrono::DateTime::from_timestamp_millis(self.now + at_ms).unwrap();
+        let record = json!({"type": "message", "id": format!("{role}-{at_ms}"),
+            "timestamp": at.to_rfc3339(), "message": {"role": role, "stopReason": "stop",
+                "content": [{"type": "text", "text": text}]}});
+        self.writes(member, folder, &record.to_string());
+    }
+
+    fn says(&self, member: &str, role: &str, text: &str, at_ms: i64) {
+        self.says_in(member, "here", role, text, at_ms);
+    }
+
+    /// Whether its turn that ended at `at_ms` was quiet, for its alert and then for a listing.
+    fn is_quiet(&self, member: &str, at_ms: i64) -> bool {
+        let (key, ended_ms) = (Self::key(member), self.now + at_ms);
+        let was = turns::was_quiet(&key, ended_ms);
+        assert_eq!(is_listed_quiet(&key, ended_ms), was);
+        was
+    }
+
+    fn looks(&self) -> usize {
+        fs::read(self.folder.join("looks")).map_or(0, |looks| looks.len())
+    }
+}
+
+fn of_no(no: u32) -> inbox::Kept {
+    of("g", no)
+}
+
+/// However many members the log is behind of, and however slow their harness is.
+#[test]
+fn a_listing_waits_for_no_harness_and_has_it_read_each_transcript_once() {
+    let names: Vec<String> = (1..=6).map(|no| format!("member-{no}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let behind = Behind::new("turn-listing", &names);
+    (behind.desk.instance).set_var("VENDETTA_TEST_GROUP_UNREAD_MS", "300");
+    for (no, name) in (1..).zip(&names) {
+        behind.says(name, "user", &prompt(&Behind::turn(no)), 10);
+        behind.says(name, "assistant", "its", 20);
+    }
+    // The last one's owner asked since.
+    behind.says("member-6", "user", "words", 30);
+    behind.says("member-6", "assistant", "the owner's", 40);
+    let lists = || {
+        let agent = |name: &&str| {
+            json!({"conversation_key": Behind::key(name), "state": "idle",
+                "updated_ms": behind.now + 40})
+        };
+        let mut agents: Vec<_> = names.iter().map(agent).collect();
+        turns::mark_quiet(&mut agents);
+        let quiet = agents.iter().map(|agent| agent["quiet"] == true);
+        quiet.collect::<Vec<_>>()
+    };
+
+    let holds = behind.folder.join("holds");
+    fs::write(&holds, "").unwrap();
+    let began = Instant::now();
+    for _ in 0..20 {
+        assert_eq!(lists(), [false; 6]);
+    }
+    assert!(began.elapsed() < Duration::from_millis(500), "it waited");
+    // An alert waits its time, and goes out.
+    let key = Behind::key(names[0]);
+    assert!(!turns::was_quiet(&key, behind.now + 40));
+    // Its other calls are answered meanwhile.
+    harness_link::within(Duration::from_secs(1), || ()).expect("no call waits behind these");
+    let began = Instant::now();
+    while behind.looks() < 6 {
+        assert!(began.elapsed() < Duration::from_secs(10), "none is read");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(lists(), [false; 6]);
+    assert_eq!(behind.looks(), 6, "each is asked for once");
+
+    fs::remove_file(holds).unwrap();
+    let began = Instant::now();
+    let all = [true, true, true, true, true, false];
+    while lists() != all {
+        assert!(began.elapsed() < Duration::from_secs(10), "{:?}", lists());
+        assert!(!lists()[5], "the owner's");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let looks = behind.looks();
+    for _ in 0..20 {
+        assert_eq!(lists(), all);
+    }
+    assert!(turns::was_quiet(&key, behind.now + 40));
+    assert_eq!(behind.looks(), looks, "none is read again");
+}
+
+/// The log knows only the transcript it had before, which says nothing new.
+#[test]
+fn a_turn_in_another_transcript_than_the_log_read_is_told_by_that() {
+    let mut behind = Behind::new("turn-two-files", &["one"]);
+    behind.says("one", "user", &prompt(&Behind::turn(1)), 10);
+    behind.says("one", "assistant", "its", 20);
+    behind.is_read();
+    assert!(turns::is_read(&Behind::key("one")) && behind.is_quiet("one", 20));
+
+    // It goes on in one that begins with it, as after a move.
+    fs::create_dir(behind.file("one", "there").parent().unwrap()).unwrap();
+    fs::copy(behind.file("one", "here"), behind.file("one", "there")).unwrap();
+    behind.records(&["one"], "there");
+    behind.says_in("one", "there", "user", "words", 30);
+    behind.says_in("one", "there", "assistant", "the owner's", 40);
+    assert!(
+        turns::is_quiet(&Behind::key("one"), behind.now + 40),
+        "the log says so"
+    );
+    assert!(!is_listed_quiet(&Behind::key("one"), behind.now + 40));
+    assert!(!behind.is_quiet("one", 40));
+
+    // And in one of its own.
+    behind.begins("one", "elsewhere");
+    behind.records(&["one"], "elsewhere");
+    behind.says_in("one", "elsewhere", "user", "words", 50);
+    assert!(!behind.is_quiet("one", 50));
+}
+
+#[test]
+fn a_rest_with_a_command_or_an_unreadable_record_is_no_groups_and_a_long_one_is_read() {
+    let behind = Behind::new("turn-rest", &["long", "longer", "command", "unread"]);
+    let long = "x".repeat(700 * 1024);
+    for (no, name) in (1..).zip(["long", "longer", "command", "unread"]) {
+        behind.says(name, "user", &prompt(&Behind::turn(no)), 10);
+    }
+    // Two parts and a bit, and more than is read for it.
+    for (name, times) in [("long", 3), ("longer", 10)] {
+        (0..times).for_each(|at| behind.says(name, "assistant", &long, 20 + at));
+    }
+    assert!(behind.is_quiet("long", 40));
+    behind.says("long", "user", "words", 50);
+    assert!(!behind.is_quiet("long", 60));
+    assert!(!behind.is_quiet("longer", 40));
+
+    behind.says("command", "assistant", "its", 20);
+    assert!(behind.is_quiet("command", 20));
+    // Taken in the middle of the turn, or a turn of its own: the log says, once it has it.
+    let command = json!({"type": "command", "id": "typed", "text": "/model"});
+    behind.writes("command", "here", &command.to_string());
+    assert!(!behind.is_quiet("command", 30));
+    behind.says("unread", "assistant", "its", 20);
+    assert!(behind.is_quiet("unread", 20));
+    behind.writes("unread", "here", r#"{"type": "unknown", "id": "what"}"#);
+    assert!(!behind.is_quiet("unread", 30));
 }
 
 #[test]
