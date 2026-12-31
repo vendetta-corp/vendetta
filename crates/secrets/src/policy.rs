@@ -34,6 +34,9 @@ pub struct FromConfig {
     /// Each `{ command = [...] }` value under a `[plugins.NAME]` table: the
     /// plugin and the value's path, never the command (it may hold a token).
     pub commanded: Vec<(String, Vec<String>)>,
+    /// Why a layer over the file was left out. What it says isn't known, so
+    /// nothing waits for the owner, and what was confirmed stays as it is.
+    pub problem: Option<String>,
 }
 
 impl FromConfig {
@@ -43,19 +46,21 @@ impl FromConfig {
     }
 }
 
-/// The config file the worker runs with, read now with its shared layer: an
-/// absent file has none.
+/// The config file the worker runs with, read now with its layers: an absent
+/// file has none, and an unreadable layer is left out and named.
 pub fn read_config(path: &std::path::Path) -> Result<FromConfig> {
     let raw = match std::fs::read_to_string(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         other => other.with_context(|| format!("Read {}", path.display()))?,
     };
-    let text = if raw.is_empty() {
-        raw
+    let (text, problem) = if raw.is_empty() {
+        (raw, None)
     } else {
-        vendetta_protocol_rt::config::layered_text(path, &raw)?
+        vendetta_protocol_rt::config::layered_text_with_problem(path, &raw)?
     };
-    parse_config(&text)
+    let mut found = parse_config(&text)?;
+    found.problem = problem;
+    Ok(found)
 }
 
 pub(crate) fn parse_config(raw: &str) -> Result<FromConfig> {
@@ -98,6 +103,13 @@ const PROGRAM_SETTINGS: &[(&str, &[&str])] = &[
 /// Each coordinator plugin's command as [`coordinator_references`] binds it.
 pub fn coordinator_commands(plugins: &toml::Table) -> BTreeMap<String, Vec<String>> {
     plugin_tables(plugins, "coordinator-").commands
+}
+
+/// The plugins of a coordinator's `coordinator.toml` whose tables turn their
+/// approval cards off (`secret_approvals`), by their names there.
+pub fn coordinator_approvals_off(plugins: &toml::Table) -> Vec<String> {
+    let approvals = plugin_tables(plugins, "").policy.approvals;
+    approvals.into_keys().collect()
 }
 
 /// What `[plugins]` names of secrets, each plugin named `prefix` + its table.
@@ -150,6 +162,7 @@ fn plugin_tables(plugins: &toml::Table, prefix: &str) -> FromConfig {
         references,
         commands,
         commanded,
+        problem: None,
     }
 }
 
@@ -544,6 +557,7 @@ token = { secret = "pass://Vendetta/Speech" }
             policy: pending.policy.clone(),
             references: found.references.clone(),
             providers: Vec::new(),
+            ..Confirmed::default()
         };
         assert_eq!(tightened(&found.policy, &confirmed.policy), found.policy);
         assert!(super::pending(&found, &confirmed, &[]).is_none());
@@ -906,6 +920,7 @@ projects = ["other"]
             policy: found.policy.clone(),
             references: found.references.clone(),
             providers: Vec::new(),
+            ..Confirmed::default()
         };
         // An agent points Telegram's table at its own program: the bot token
         // is not read for it until confirmed again.
@@ -955,6 +970,7 @@ item = "pass://Agents/a"
             policy: found.policy.clone(),
             references: Vec::new(),
             providers: Vec::new(),
+            ..Confirmed::default()
         };
         assert!(super::pending(&found, &confirmed, &[]).is_none());
     }
@@ -974,5 +990,51 @@ item = "pass://Agents/a"
         assert_eq!(found.policy.agent_vaults.len(), 1);
         assert_eq!(found.references.len(), 1);
         assert_eq!(found.references[0].plugin, "ntfy");
+    }
+
+    /// The computer's own `config.toml` holds still, and the file left out is named.
+    #[test]
+    fn an_unreadable_coordinator_file_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let instance = vendetta_instance::Instance::new("policy-layers");
+        instance.set_var("XDG_STATE_HOME", &state);
+        let enrolled = state.join("vendetta/coordinator/enrollment.json");
+        let workers = state.join("vendetta-coordinator/workers.json");
+        let digest = format!("{:x}", Sha256::digest("t"));
+        for (file, content) in [
+            (
+                enrolled,
+                serde_json::json!({"worker_id": "0011223344556677", "token": "t"}),
+            ),
+            (
+                workers,
+                serde_json::json!({"workers": [{
+                    "id": "0011223344556677",
+                    "token_sha256": digest,
+                }]}),
+            ),
+        ] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, content.to_string()).unwrap();
+        }
+        let config = dir.path().join("config.toml");
+        let coordinator = dir.path().join("coordinator.toml");
+        std::fs::write(
+            &config,
+            "[coordinator]\nurl = 'http://127.0.0.1:1'\n[plugins.local-secrets]\ncommand = ['mine']\n",
+        )
+        .unwrap();
+        instance.run(|| {
+            let off = "[plugins.telegram]\nsecret_approvals = false\n";
+            std::fs::write(&coordinator, off).unwrap();
+            let found = read_config(&config).unwrap();
+            assert!(!approvals_on(&found.policy, "telegram") && found.problem.is_none());
+            std::fs::write(&coordinator, "[plugins.telegram\n").unwrap();
+            let found = read_config(&config).unwrap();
+            assert_eq!(found.command("local-secrets"), ["mine"]);
+            let problem = found.problem.unwrap();
+            assert!(problem.contains("coordinator.toml"), "{problem}");
+        });
     }
 }

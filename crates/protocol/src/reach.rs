@@ -456,6 +456,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "report_dictation",
             "report_health",
             "report_shown",
+            "secret_approvals_confirmed",
             "secret_config",
             "secret_confirmed",
             "service_reply",

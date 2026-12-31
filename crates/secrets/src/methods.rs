@@ -357,6 +357,16 @@ fn serve_plain(
                 confirmed: secrets.reference_confirmed(name, &args.reference)?,
             })?
         }
+        wire::SECRET_APPROVALS_CONFIRMED => {
+            if !matches!(who, Who::Plugin { name, .. } if name.starts_with(crate::COORDINATOR_PLUGIN))
+            {
+                return Err(refuse(method, "the coordinator's plugins"));
+            }
+            let args: wire::ApprovalsConfirmedArgs = args(params)?;
+            serde_json::to_value(wire::ApprovalsConfirmedAnswer {
+                confirmed: secrets.coordinator_approvals_confirmed(args.off)?,
+            })?
+        }
         wire::SECRET_SAVE => {
             if matches!(who, Who::Plugin { .. }) {
                 return Err(refuse(method, "agents and the owner"));

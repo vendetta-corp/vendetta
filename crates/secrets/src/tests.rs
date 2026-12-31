@@ -2620,6 +2620,48 @@ fn an_unreadable_config_changes_no_platforms_cards() {
     assert!(!setup.secrets.approvals_on("telegram").unwrap());
 }
 
+/// While a layer can't be read, what `config.toml` says and the owner confirmed
+/// works on, a provider's own command counts, and nothing can be confirmed.
+#[test]
+fn a_layer_left_out_leaves_the_rest_as_it_is() {
+    let mut setup = setup();
+    let write = |setup: &Setup, text: &str| *setup.config.lock().unwrap() = text.to_owned();
+    let off = "[plugins.discord]\nsecret_approvals = false\n";
+    write(&setup, &format!("{CONFIG}{off}"));
+    setup.secrets.check_pending();
+    let text = setup.config.clone();
+    setup.secrets.config = Box::new(move || {
+        let mut found = policy::parse_config(&text.lock().unwrap())?;
+        found.problem = Some("coordinator.toml ignored".into());
+        Ok(found)
+    });
+    let more = "[plugins.local-secrets]\ncommand = [\"mine\"]\n";
+    write(&setup, &format!("{CONFIG}{more}"));
+    (setup.served.lock().unwrap()).push(("local".into(), "local-secrets".into()));
+
+    let read = methods::serve(
+        &setup.secrets,
+        "secret_config",
+        serde_json::json!({"reference": "test://Agents/GitHub PAT"}),
+        Ok(TELEGRAM()),
+        &stop(),
+    );
+    assert_eq!(read.unwrap()["value"], VALUE);
+    let trusted = setup.secrets.trusted_providers();
+    assert_eq!(trusted, [("test".to_owned(), "fake".to_owned())]);
+    let view = setup.secrets.policy_view().unwrap();
+    assert_eq!(view.effective.agent_vaults.len(), 1);
+    assert!(view.config_pending.is_none());
+    setup.secrets.check_pending();
+    assert!(setup.secrets.requests(&Who::Owner).is_empty());
+    assert!(!setup.secrets.approvals_on("discord").unwrap());
+    let refused = setup.secrets.confirm(&Who::Owner, "any").unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("coordinator.toml"),
+        "{refused:#}"
+    );
+}
+
 /// The app shows no card while its own are off, so the owner is told.
 #[test]
 fn the_owner_is_told_when_the_apps_own_cards_wait() {
@@ -2637,6 +2679,80 @@ fn the_owner_is_told_when_the_apps_own_cards_wait() {
         setup.secrets.check_pending();
         assert_eq!(told.lock().unwrap().len(), count, "{text}");
     }
+}
+
+/// The coordinator's plugins, whose own config the worker does not read: off as
+/// the coordinator tells, on once the owner confirms that very off.
+#[test]
+fn a_coordinators_cards_come_back_once_the_owner_confirms() {
+    let setup = setup();
+    let fake = Arc::new(FakeOwnerAgents::default());
+    (fake.in_an_app).store(true, Ordering::Relaxed);
+    setup.secrets.install_owner_agents(fake);
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let hears = told.clone();
+    *setup.secrets.tell.lock().unwrap() = Some(Arc::new(move |text: &str| {
+        hears.lock().unwrap().push(text.to_owned());
+    }));
+    let relayed = |name: &str| Who::Plugin {
+        name: name.into(),
+        approves: false,
+        apps: false,
+    };
+    let asked = |who: Who, off: serde_json::Value| {
+        let args = serde_json::json!({ "off": off });
+        methods::serve_as(
+            &setup.secrets,
+            "secret_approvals_confirmed",
+            args,
+            &who,
+            &stop(),
+        )
+    };
+    let on = |off: serde_json::Value| {
+        asked(relayed("coordinator-app"), off).unwrap()["confirmed"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    let off = |id: &str| serde_json::json!({ "app": id });
+    let cards = || setup.secrets.requests(&Who::Owner);
+    let pending = || setup.secrets.policy_view().unwrap().config_pending;
+    for who in [Who::Owner, relayed("tools"), TELEGRAM()] {
+        let refused = asked(who, off("1")).unwrap_err();
+        assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
+    }
+    assert!(pending().is_none());
+
+    assert_eq!(on(off("1")), 0);
+    let card = cards().remove(0);
+    let changes = card.confirm.unwrap().changes;
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].title, "coordinator-app");
+    // The app that shows cards is the one that is off, so the owner is told.
+    assert_eq!(told.lock().unwrap().len(), 1);
+    // This computer's own app is another platform, and its config says nothing of that one.
+    assert!(setup.secrets.approvals_on("app").unwrap());
+    let plain = setup.config.lock().unwrap().clone();
+    *setup.config.lock().unwrap() =
+        format!("{plain}\n[plugins.coordinator-app]\nsecret_approvals = true\n");
+    assert_eq!(on(off("1")), 0);
+    *setup.config.lock().unwrap() = plain;
+    // Kept over a restart.
+    *setup.secrets.store.lock().unwrap() = None;
+    assert_eq!(on(off("1")), 0);
+
+    let hash = pending().unwrap().hash;
+    setup.secrets.confirm(&Who::Owner, &hash).unwrap();
+    assert!(cards().is_empty() && pending().is_none());
+    *setup.secrets.store.lock().unwrap() = None;
+    assert_eq!(on(off("1")), 1);
+    // Off once more since: that yes was to the earlier one.
+    assert_eq!(on(off("2")), 0);
+    assert_eq!(cards().len(), 1);
+    // Off in the coordinator's file again, or another worker asks: no card here.
+    assert_eq!(on(serde_json::json!({})), 0);
+    assert!(cards().is_empty() && pending().is_none());
 }
 
 #[test]

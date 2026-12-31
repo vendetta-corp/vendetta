@@ -310,6 +310,55 @@ fn a_workers_changed_secrets_are_confirmed_from_another_worker() {
     shown(&a, 0);
 }
 
+/// The coordinator's own app shows no cards after its table turned them off,
+/// until the owner confirmed on a worker that it does again.
+#[test]
+fn the_coordinators_app_shows_cards_again_once_the_owner_confirms() {
+    use super::{app_delete::connect, served::bridge};
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let a = Worker::start("a", "");
+    let (toml, socket) = bridge(scratch.path(), "app", None);
+    let off = Coordinator::start(&format!("{toml}secret_approvals = false\n"));
+    a.join(&off, "a");
+    let shows = |app: &vendetta_protocol_rt::Client| app.call("secret_requests", json!({}));
+    let refused = format!("{:#}", shows(&connect(&socket)).unwrap_err());
+    assert!(refused.contains("owner_only"), "{refused}");
+    // Off asks nothing.
+    let pending = |of: &Worker| of.owner("secret_policy", json!({}))["config_pending"].clone();
+    assert!(pending(&a).is_null());
+
+    // Started again on the same state, its table without the line.
+    let state = (off.world).run(vendetta_coordinator::coordinator::state_directory);
+    let (toml, socket) = {
+        let folder = scratch.path().join("again");
+        std::fs::create_dir(&folder).unwrap();
+        bridge(&folder, "app", None)
+    };
+    let world = crate::world::coordinator::Coordinator::start_on("again", &toml, &[], |to| {
+        std::fs::create_dir_all(to).unwrap();
+        let file = "secret-approvals-off.json";
+        std::fs::copy(state.join(file), to.join(file)).unwrap();
+    });
+    let on = Coordinator::of(world);
+    let b = Worker::start("b", "");
+    b.join(&on, "b");
+    let waits = wait(
+        || "B asks the owner".into(),
+        || Some(pending(&b)).filter(|pending| !pending.is_null()),
+    );
+    let card = cards(&b).0.remove(0);
+    assert_eq!(card["confirm"]["changes"][0]["title"], "coordinator-app");
+    let app = connect(&socket);
+    let refused = format!("{:#}", shows(&app).unwrap_err());
+    assert!(refused.contains("owner_only"), "{refused}");
+    let confirm = json!({"hash": waits["hash"]});
+    app.call("secret_policy_confirm", confirm.clone())
+        .unwrap_err();
+    b.owner("secret_policy_confirm", confirm);
+    shows(&app).unwrap();
+    assert!(pending(&b).is_null());
+}
+
 /// Workers that wait for the very same are one card, and one yes goes to each,
 /// which confirms what it holds itself; one that holds other values has its own.
 #[test]

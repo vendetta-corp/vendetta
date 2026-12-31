@@ -7,6 +7,7 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
+    collections::BTreeMap,
     fs::{self, OpenOptions},
     io::{BufRead, BufReader, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
@@ -38,6 +39,11 @@ pub(crate) struct Confirmed {
     /// Providers the owner confirmed, each with the command it runs.
     #[serde(default)]
     pub providers: Vec<ProviderClaim>,
+    /// Each plugin of the coordinator's whose cards wait to come back, or came
+    /// back, as `coordinator-NAME`, with the id of the off it is about: it
+    /// waits while `policy` has it off.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub coordinator_off: BTreeMap<String, String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
