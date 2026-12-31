@@ -6,7 +6,7 @@ it, and people of the host: [Group chats: people](groups-people.md).
 ## What a group is
 
 - **Members:** up to 8 agents of the owner's. Each keeps its own chat and answers from all it knows, which the sheet that adds
-  it says. One cannot join when its harness keeps no message log, it is the Master, another person shares it with the owner, or it is of
+  it says. One cannot join when its harness keeps no message log, another person shares it with the owner, or it is of
   another place; the picker shows it greyed out with the reason.
 - **Who answers:** only an agent that is addressed, by `@Name` or by a reply to one of its messages. A message that names nobody asks nobody.
 - **What an agent reads:** nothing until it is asked. Its turn then carries what was said since its last one: the newest 20
@@ -100,14 +100,15 @@ turn: made ─▶ waits ─▶ given ─▶ running ─▶ over (why)
 ## The calls between the two halves
 
 The keeper calls; the member's worker answers. Each goes to the computer that runs the agent, or ran it last, and on that host stays outside the sandbox: its log
-and inbox have the sandbox's chats. They are for the owner's workers alone, refused to agents, plugins, the apps, people and hosts Vendetta made. Each names `agent`,
-`group`, `no` and `place`, and is refused when the membership or the place is another's; the keeper is the caller that the coordinator names.
+and inbox have the sandbox's chats. Two callers may make them: the coordinator itself, over its link to a worker that is joined to it, and else the worker itself. The
+coordinator passes on no such call of another worker, and agents, plugins, the apps, people and hosts Vendetta made are refused. Each names `agent`, `group` and
+`no`, and is refused when the membership is another's or the agent's place is no longer the group's, which `join` named.
 
 | Method | Fields | Answer |
 |---|---|---|
-| `group_member` | `join` | `ok` or `reason`; `name`, `harness`, `conversation`, `asks_first`, `shared_with` |
-| `group_turn` | `turn`, `text`, `files`, `starts` (`no`, `exited`, `paused`) | as `group_read` |
-| `group_read` | `turn`, `have` (how many replies the keeper has) | `state`, `why`, `waits_for`, `resets_ms`, `conversation`; `replies` `{part, at_ms, text, files, cut}`; `own_chat`; `closed`, when no reply can come any more |
+| `group_member` | `join` with the `place`, or none to ask only | `ok` or `reason`; `name`, `harness`, `conversation`, `asks_first`, `shared_with` |
+| `group_turn` | `turn`, `text`, `files`, `starts` (an exited agent) | as `group_read` |
+| `group_read` | `turn`, `have` (the `part`s the keeper has) | `state`, `why`, `waits_for`, `resets_ms`, `conversation`; `replies` `{part, at_ms, text, files, cut}`; `own_chat`; `closed`, when no reply can come any more |
 | `group_file` | `turn`, `part`, `file`, `offset` | a piece of a file of a reply |
 | `group_stop` | `turn` | `state`: cancelled, stopping, or over |
 | `group_leave` | none | done, also when it was no member |
@@ -119,10 +120,10 @@ and inbox have the sandbox's chats. They are for the owner's workers alone, refu
   chat is the group's and nothing else went in with it. At a question or an approval it stays `stopping`, and the keeper asks again when the member's state changes.
 - The keeper reads when a member's listing changes, when a link comes back, and after its own start. An idle group asks nothing.
 
-**The member's worker** keeps `group-members.json`: `{group, no, keeper, place, conversation, process, stopped?}`, `stopped` the last turn that was stopped. The rest is in its inbox
-and log. The membership follows its process over `/clear`; after a move the keeper joins again at the new computer. Auto-delete leaves members alone, and all
-chats while the file cannot be read. A stopped turn is not continued after a limit. A turn's quiet is marked as it is given and taken from the log's last
-message after a restart.
+**The member's worker** keeps `group-members.json`: `{group, no, keeper?, place, conversation, process, stopped?}`, `keeper` the id by which the coordinator that keeps the group knows this worker,
+none for the worker itself, `stopped` the last turn that was stopped. The rest is in its inbox and log. The membership follows its process over `/clear`; after a move the keeper joins again at the new computer. Auto-delete leaves members alone, and all
+chats while the file cannot be read. A stopped turn is not continued after a limit. A turn is quiet while the log's last message to
+its agent is the group's.
 
 ### The prompt
 
@@ -171,7 +172,7 @@ One row, one test. **M** member's side, **K** keeping worker, **A** app and clie
 | 3 | Keeper stops between `group_turn` and its answer; the call comes twice at once; again a day later | One row, given once | inbox request | M, K |
 | 4 | Keeper restarts during a turn, or stops between a reply's row and its note | Read on; each reply once, its asks once | log source; `taken` | K |
 | 5 | Member's worker restarts while the prompt is handed over | A harness with message ids is asked; any other: may have arrived, given to nobody again | inbox states | M, both kinds |
-| 6 | Member's worker restarts during the turn | Read on, still quiet, managers told nothing | log; quiet mark | M |
+| 6 | Member's worker restarts during the turn | Read on, still quiet, managers told nothing | log | M |
 | 7 | A link drops during a call; coordinator restarts | Asked again, never taken for a refusal | uncertain errors of `fleet_call` | K |
 | 8 | Member's computer out of reach | Waits, says so, goes when it is back | link up | K |
 | 9 | Keeper out of reach | Read-only from the copy; nothing runs twice after | coordinator's copy | A |
@@ -220,7 +221,7 @@ One row, one test. **M** member's side, **K** keeping worker, **A** app and clie
 | `protocol/group_prompt.rs` | carried over with its tests; new first line; reading a message back out of a prompt goes |
 | `protocol/rpc/groups.rs` | rewritten to the seven calls |
 | `agents/group_members.rs` | the memberships and place check stay; turn records, claims, cursors and following go |
-| `agents/relay/quiet.rs`, its tests | carried over by behaviour: a third mark, no records |
+| `agents/relay/quiet.rs`, its tests | dropped: quiet is read from the log |
 | `control/methods/groups/{mod,stops}.rs` | rewritten on inbox and log |
 | `control/methods/groups/turns.rs` | dropped: the inbox gives |
 | `people/sandboxes/route/groups.rs`, `sandboxes/link/*`, `world/group_sandbox.rs` | dropped: the host's log and inbox do it |
@@ -234,7 +235,12 @@ One row, one test. **M** member's side, **K** keeping worker, **A** app and clie
 
 `main` can be released after each. Until the last no client shows anything, and `group_create` refuses.
 
-1. **Members' side.** The seven calls, the prompt line, the group's own rows in the inbox, membership, quiet, auto-delete, limit. Rows M. Nothing calls it yet.
+1. **Members' side.** Nothing calls it yet.
+   - **a.** `group_member`, `group_turn`, `group_read` and who may call them, the prompt line, the group's own rows in the inbox, membership and place, quiet. Until b a
+     turn carries no files, and a reply says only how many it has. Rows M of 3, 5, 6, 10 to 12, 14, 15, 17 to 19, 21, 26, 27, 29, 30, 34, 35, 37 and 39; of 13 the
+     cancel, of 16 the reasons, of 20 all but a turn that waits.
+   - **b.** `group_stop`, `group_file`, `group_leave`, `group_kept`, files of a turn, auto-delete, a turn over a limit, moves, `/clear` with a turn waiting, leaving the
+     coordinator. Rows M of 13, 16 and 20 that are left, 22 to 25, 32, 33, 38 and 42.
 2. **Keeping worker.** Crate `groups`, the log chat, places, count, Stop, alerts, `group_*` of the owner, the switch. Rows K, with a nightly test of two workers, a coordinator and a sandbox.
 3. **People.** Their calls and limits; rows P.
 4. **Web,** with the app plugin, wire and kit it needs. Rows A.

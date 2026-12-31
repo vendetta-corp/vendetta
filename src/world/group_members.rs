@@ -138,7 +138,7 @@ fn texts(read: &TurnRead) -> Vec<&str> {
 
 #[test]
 fn a_turn_is_given_once_and_its_reply_goes_to_the_group_alone_over_a_restart() {
-    let team = team(&["api"]);
+    let team = team(&["api", "web"]);
     let key = team.key["api"].clone();
     let joined = ask(&team.worker, &joins(&key, "g", 1));
     assert_eq!((joined.ok, &*joined.name), (true, "api"), "{joined:?}");
@@ -183,21 +183,25 @@ fn a_turn_is_given_once_and_its_reply_goes_to_the_group_alone_over_a_restart() {
     assert_eq!(taken(team.agent("api")).len(), 2);
     team.worker.seen_ended(team.agent("api"));
 
-    // The owner's own turn alerts them, as neither of these did.
-    team.worker.prompt_record(team.agent("api"), "And you?");
-    team.run("api");
-    answers(&team, "api", "OWN_REPLY");
-    wait("its own reply alerts", || {
-        json!(team.alerted("api")).to_string().contains("OWN_REPLY")
-    });
-    let alerts = json!(team.alerted("api")).to_string();
-    assert!(!alerts.contains("GROUP_REPLY") && !alerts.contains("OTHER_REPLY"));
+    // Another agent's turn that ended later alerts the owner, as neither of these did.
+    let own = |name: &str, text: &str| {
+        team.worker.prompt_record(team.agent(name), "And you?");
+        team.run(name);
+        answers(&team, name, text);
+        wait("its own reply alerts", || {
+            json!(team.alerted(name)).to_string().contains(text)
+        });
+    };
+    own("web", "WEB_REPLY");
+    assert_eq!(team.alerted("api"), Vec::<Value>::new());
+    // Its own next turn does too.
+    own("api", "OWN_REPLY");
 }
 
 #[test]
 fn a_turn_waits_for_the_owner_and_its_agents_manager_hears_nothing_of_it() {
-    let team = team(&["lead", "api"]);
-    team.assign("lead", &["api"]);
+    let team = team(&["lead", "api", "web"]);
+    team.assign("lead", &["api", "web"]);
     team.set("lead", json!({"state": "idle", "detail": "Done"}));
     wait("the manager rests", || team.state("lead") == "idle");
     let before = team.typed("lead").len();
@@ -254,14 +258,17 @@ fn a_turn_waits_for_the_owner_and_its_agents_manager_hears_nothing_of_it() {
     });
     team.worker.seen_ended(team.agent("api"));
 
-    // Its next own turn is the manager's again.
-    team.worker.prompt_record(team.agent("api"), "Go on");
-    team.run("api");
-    answers(&team, "api", "OWN_REPLY");
-    let told = team.typed_after("lead", before, "the manager's notice", |text| {
-        text.contains("OWN_REPLY")
-    });
-    assert!(!told.contains("GROUP_REPLY"), "{told}");
+    // The manager is told of another member's turn that ended later, and of its own next one.
+    for (name, text) in [("web", "WEB_REPLY"), ("api", "OWN_REPLY")] {
+        team.worker.prompt_record(team.agent(name), "Go on");
+        team.run(name);
+        answers(&team, name, text);
+        let told = team.typed_after("lead", before, "the manager's notice", |told| {
+            told.contains(text)
+        });
+        assert!(!told.contains("GROUP_REPLY"), "{told}");
+        team.set("lead", json!({"state": "idle", "detail": "Done"}));
+    }
 }
 
 #[test]
