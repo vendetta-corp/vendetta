@@ -1,6 +1,6 @@
 // Managers and their teams: what the owner can select, and who can take a selection in.
 import { type ChatState, tree } from "./chatState";
-import { type AgentState, type Topic } from "./models";
+import { type AgentState, type Topic, atWork } from "./models";
 import { teamMemberNames, teamMemberSpoken, teamOrder as teamPlaces, teamShortened } from "./rust";
 
 /** How many chats a manager's team has, wherever they are listed. */
@@ -57,6 +57,9 @@ export function teamStates(state: Pick<ChatState, "topics">, manager: string): r
   }
   return teams.get(manager) ?? [];
 }
+
+/** Whether anyone in a manager's team, at any depth, is at work. */
+export const teamWorks = (state: Pick<ChatState, "topics">, manager: string): boolean => teamStates(state, manager).some(atWork);
 
 /**
  * Agents that can take the chosen chats into their team, in list order, managers

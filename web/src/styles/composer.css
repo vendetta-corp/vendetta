@@ -316,43 +316,44 @@
   flex: 1;
 }
 
-/* What the next turn runs on, and how full the agent's context is. */
-.composer__setting {
+/* What the next turn runs on, and how full the agent's context is: "Opus 5.6 · high · 42%", one button. */
+.composer__facts {
+  display: flex;
+  align-items: center;
   min-width: 0;
   height: 26px;
   padding: 0 7px;
-  overflow: hidden;
   border: 0;
   border-radius: var(--radius-tag);
   background: none;
   color: var(--ink-2);
   font: inherit;
   font-size: var(--text-sm);
-  text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
 }
-.composer__setting:hover {
+.composer__facts:hover {
   background: var(--hover);
   color: var(--ink);
 }
-/* Read on from the setting beside it: "Opus 5.6 · high · 42%". */
+.composer__setting {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .composer__context {
   flex: none;
-  color: var(--ink-3);
-}
-.composer__setting:not(.composer__context):has(+ .composer__context) {
-  padding-right: 0;
-}
-.composer__setting + .composer__context {
-  /* The row's gap, taken back. */
-  margin-left: -2px;
-  padding-left: 0;
 }
 .composer__setting + .composer__context::before {
-  content: " · " / "";
+  content: " · ";
   white-space: pre;
   color: var(--ink-2);
+}
+.composer__context[data-fill="mid"] {
+  color: var(--tone-ask-ink);
+}
+.composer__context[data-fill="high"] {
+  color: var(--tone-alarm-ink);
 }
 /* Where it gets narrow the figure stays: the permission mode goes first, then the effort. */
 .composer__row {
@@ -367,12 +368,6 @@
   .composer__setting:has(+ .composer__context) .composer__effort {
     display: none;
   }
-}
-.composer__context[data-fill="mid"] {
-  color: var(--tone-ask-ink);
-}
-.composer__context[data-fill="high"] {
-  color: var(--tone-alarm-ink);
 }
 
 /* MARK: Full screen: the same composer over the chat, its field taking the height. */

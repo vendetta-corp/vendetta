@@ -12,18 +12,7 @@
       "style": "card",
       "title": "Antigravity"
     },
-    "card:claude:coordinator:coordinator:1": {
-      "children": [
-        "h:claude:1",
-        "m:claude:1:0",
-        "m:claude:1:1"
-      ],
-      "kind": "section",
-      "provider": "claude",
-      "style": "card",
-      "title": "Claude · Coordinator · Max 5x"
-    },
-    "card:claude:own:owner:1": {
+    "card:claude:0": {
       "children": [
         "h:claude:0",
         "m:claude:0:0",
@@ -33,7 +22,18 @@
       "kind": "section",
       "provider": "claude",
       "style": "card",
-      "title": "Claude · Owner · Max 20x"
+      "title": "Claude · Max 20x"
+    },
+    "card:claude:1": {
+      "children": [
+        "h:claude:1",
+        "m:claude:1:0",
+        "m:claude:1:1"
+      ],
+      "kind": "section",
+      "provider": "claude",
+      "style": "card",
+      "title": "Claude · Max 5x"
     },
     "card:codex": {
       "children": [
@@ -57,8 +57,8 @@
     },
     "cards": {
       "children": [
-        "card:claude:own:owner:1",
-        "card:claude:coordinator:coordinator:1",
+        "card:claude:0",
+        "card:claude:1",
         "card:agy",
         "card:codex",
         "card:omp:openai"
@@ -157,21 +157,21 @@
       "value": 0.51
     },
     "m:codex:0": {
-      "caption": "resets in 3h (11:00)",
+      "caption": "resets in 3h (11:00) · as of 07:56",
       "kind": "meter",
       "text": "22%",
       "title": "5-hour",
       "value": 0.22
     },
     "m:codex:1": {
-      "caption": "resets in 4d (19 Jan 08:00)",
+      "caption": "resets in 4d (19 Jan 08:00) · as of 07:56",
       "kind": "meter",
       "text": "38%",
       "title": "Weekly",
       "value": 0.38
     },
     "m:omp:0:0": {
-      "caption": "resets in 12d (27 Jan 08:00)",
+      "caption": "resets in 12d (27 Jan 08:00) · as of 07:57",
       "kind": "meter",
       "text": "19%",
       "title": "Monthly",

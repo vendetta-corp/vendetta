@@ -143,6 +143,9 @@ function recordedInfo(topic: string, at: number): J {
         plan: null,
         credits: null,
       };
+    case "t4":
+      // Claude on a login that had no answer yet: its plan is known, its limits aren't.
+      return { ...nothing, plan: "max 20x" };
   }
   return providers[topic] === "opencode" ? { provider, supported: false } : nothing;
 }

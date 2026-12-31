@@ -252,6 +252,21 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     public init() {}
 
+    /// The managers with anyone at work beneath them, at any depth.
+    public var teamsAtWork: Set<String> {
+        var found: Set<String> = []
+        for topic in topics.values where topic.state.working {
+            // Managers can manage each other: a chat isn't in its own team.
+            var seen: Set<String> = [topic.id]
+            var above = topic.managers
+            while let id = above.popLast() {
+                if seen.insert(id).inserted { above += topics[id]?.managers ?? [] }
+            }
+            found.formUnion(seen.subtracting([topic.id]))
+        }
+        return found
+    }
+
     public static func == (a: ChatState, b: ChatState) -> Bool {
         a.epoch == b.epoch && a.seq == b.seq && a.groups == b.groups && a.topics == b.topics && a.messages == b.messages
             && a.rootRead == b.rootRead && a.personalHub == b.personalHub && a.narration == b.narration

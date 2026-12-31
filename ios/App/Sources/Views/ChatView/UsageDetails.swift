@@ -160,7 +160,11 @@ struct UsageDetails: View {
         let limits = info.limits ?? []
         if !limits.isEmpty || info.plan != nil || info.credits?.said != nil {
             InfoGroup(title: limits.isEmpty ? InfoLimits.title(info.plan) : nil) {
-                if !limits.isEmpty { InfoLimits(title: InfoLimits.title(info.plan), limits: limits) }
+                if limits.isEmpty {
+                    Text("No limits yet: they come with the next answer").secondLine().padding(.vertical, 9)
+                } else {
+                    InfoLimits(title: InfoLimits.title(info.plan), limits: limits)
+                }
                 if let credits = info.credits?.said { FactRow("Credits", credits) }
             }
         }

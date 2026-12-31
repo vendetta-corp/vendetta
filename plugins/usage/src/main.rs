@@ -359,11 +359,11 @@ fn run() -> Result<()> {
     let now_ms = initial.as_of_ms;
     collect::merge_local_caches(
         &mut initial,
-        home.as_deref(),
-        claude_dir.as_deref(),
+        collect::read_claude_local(home.as_deref(), claude_dir.as_deref(), now_ms),
         &vendetta_protocol_rt::state_directory(),
         model::AccountSource::Own,
         None,
+        &serde_json::Value::Null,
         now_ms,
     );
     let mut published = Published::default();

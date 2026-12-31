@@ -38,6 +38,9 @@ export function idleLike(state: AgentState | undefined): boolean {
   return state === "idle" || state === "team_working";
 }
 
+/** Its agent works, starts, or waits for a team that does, as the kit counts it (`AgentState::working`). */
+export const atWork = (state: AgentState): boolean => state === "running" || state === "starting" || state === "team_working";
+
 export function agentState(value: unknown): AgentState {
   return STATES.includes(value as AgentState) ? (value as AgentState) : "unknown";
 }

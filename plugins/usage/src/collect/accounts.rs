@@ -1,10 +1,11 @@
 //! Account identity matching, deterministic grouping, and cache merging for usage snapshots.
 
 use super::agy_from_limits;
-use super::caches::{merge_limits, read_claude_local, read_omp_limits};
+use super::caches::{merge_limits, parse_limits, read_omp_limits};
 use crate::model::{
     AccountKey, AccountSource, ClaudeAccount, LimitWindow, OmpAccount, UsageSnapshot,
 };
+use serde_json::Value;
 use std::path::Path;
 
 pub(super) fn add_harness(harnesses: &mut Vec<String>, name: &str) {
@@ -109,13 +110,12 @@ pub(super) fn same_account(a: &AccountReading, b: &AccountReading) -> bool {
     if a.source != b.source || a.person_label != b.person_label {
         return false;
     }
-    if let (Some(ka), Some(kb)) = (a.account_key.account_hash, b.account_key.account_hash) {
-        return ka == kb;
+    // The coordinator has one Claude login, whichever computer read it.
+    if a.source == AccountSource::Coordinator {
+        return true;
     }
-    if let (Some(oa), Some(ob)) = (a.account_key.org_hash, b.account_key.org_hash)
-        && oa != ob
-    {
-        return false;
+    if let Some(same) = a.account_key.same(&b.account_key) {
+        return same;
     }
     if !plans_compatible(a.plan.as_deref(), b.plan.as_deref()) {
         return false;
@@ -127,44 +127,6 @@ pub(super) fn same_account(a: &AccountReading, b: &AccountReading) -> bool {
                 || plans_equal_non_empty(a.plan.as_deref(), b.plan.as_deref())
         }
     }
-}
-
-fn next_claude_identity(
-    existing: &[ClaudeAccount],
-    source: AccountSource,
-    person_label: Option<&str>,
-) -> (String, String) {
-    let base_label = match source {
-        AccountSource::Own => "Owner".to_owned(),
-        AccountSource::Coordinator => "Coordinator".to_owned(),
-        AccountSource::Person => person_label.unwrap_or("Person").to_owned(),
-    };
-    let n = existing
-        .iter()
-        .filter(|a| {
-            a.source == source
-                && (source != AccountSource::Person
-                    || a.label == base_label
-                    || a.label.starts_with(&format!("{base_label} ")))
-        })
-        .count()
-        + 1;
-    let label = if n == 1 {
-        base_label.clone()
-    } else {
-        format!("{base_label} {n}")
-    };
-    let id = format!(
-        "{}:{}:{}",
-        match source {
-            AccountSource::Own => "own",
-            AccountSource::Coordinator => "coordinator",
-            AccountSource::Person => "person",
-        },
-        base_label.to_lowercase().replace(' ', "-"),
-        n
-    );
-    (id, label)
 }
 
 fn sort_claude_accounts(accounts: &mut [ClaudeAccount]) {
@@ -192,7 +154,7 @@ fn merge_into_claude_account(acc: &mut ClaudeAccount, reading: AccountReading) {
 fn claude_as_reading(acc: &ClaudeAccount) -> AccountReading {
     AccountReading {
         source: acc.source,
-        person_label: (acc.source == AccountSource::Person).then(|| acc.label.clone()),
+        person_label: acc.person.clone(),
         plan: acc.plan.clone(),
         harnesses: acc.harnesses.clone(),
         account_key: acc.account_key,
@@ -208,22 +170,47 @@ fn merge_claude_reading(accounts: &mut Vec<ClaudeAccount>, reading: AccountReadi
         merge_into_claude_account(existing, reading);
         return;
     }
-    let (id, label) =
-        next_claude_identity(accounts, reading.source, reading.person_label.as_deref());
     let mut harnesses = Vec::new();
     for h in reading.harnesses {
         add_harness(&mut harnesses, &h);
     }
     accounts.push(ClaudeAccount {
-        id,
-        label,
         source: reading.source,
+        person: reading.person_label,
         plan: reading.plan,
         harnesses,
         account_key: reading.account_key,
         limits: reading.limits,
     });
     sort_claude_accounts(accounts);
+}
+
+/// Whether two cards are one subscription, whoever's login each was read as:
+/// their accounts tell, else their windows' ends. Where neither does, this
+/// computer's login and the coordinator's are taken for one.
+fn one_subscription(a: &ClaudeAccount, b: &ClaudeAccount) -> bool {
+    if let Some(same) = a.account_key.same(&b.account_key) {
+        return same;
+    }
+    let owners = |acc: &ClaudeAccount| acc.source != AccountSource::Person;
+    plans_compatible(a.plan.as_deref(), b.plan.as_deref())
+        && reset_times_match(&a.limits, &b.limits)
+            .unwrap_or(a.source != b.source && owners(a) && owners(b))
+}
+
+/// Leaves one card for each subscription.
+fn merge_one_subscription(accounts: &mut Vec<ClaudeAccount>) {
+    let mut at = 0;
+    while at < accounts.len() {
+        let same = |other: &usize| one_subscription(&accounts[at], &accounts[*other]);
+        match (at + 1..accounts.len()).find(same) {
+            Some(other) => {
+                let other = accounts.remove(other);
+                merge_into_claude_account(&mut accounts[at], claude_as_reading(&other));
+            }
+            None => at += 1,
+        }
+    }
 }
 
 #[derive(Eq, PartialEq, Ord, PartialOrd)]
@@ -368,32 +355,63 @@ fn merge_omp_anthropic(
     );
 }
 
-/// Merges local `.claude.json` and `omp-limits.json` caches into `snapshot` by login.
+/// Merges what the local `.claude.json` files (`signed_in`) and `omp-limits.json` say, and what the proxies
+/// heard (`claude_sources`), into `snapshot`: one card for each subscription.
 pub fn merge_local_caches(
     snapshot: &mut UsageSnapshot,
-    home: Option<&Path>,
-    claude_dir: Option<&Path>,
+    signed_in: Vec<ClaudeAccount>,
     state_dir: &Path,
     default_claude_source: AccountSource,
     host_omp_claude_source: Option<AccountSource>,
+    claude_sources: &Value,
     now_ms: i64,
 ) {
-    for loc in read_claude_local(home, claude_dir, now_ms) {
-        merge_claude_reading(
-            &mut snapshot.claude_accounts,
-            AccountReading {
-                source: loc.source,
-                person_label: None,
-                plan: loc.plan,
-                harnesses: loc.harnesses,
-                account_key: loc.account_key,
-                limits: loc.limits,
+    let heard = |source, side: &str| {
+        let said = &claude_sources[side];
+        let mark = |name: &str| u128::from_str_radix(said[name].as_str()?, 16).ok();
+        AccountReading {
+            source,
+            person_label: None,
+            plan: None,
+            harnesses: Vec::new(),
+            account_key: AccountKey {
+                account_hash: mark("account"),
+                org_hash: mark("organization"),
             },
-        );
+            limits: parse_limits(&said["limits"], now_ms),
+        }
+    };
+    let accounts = &mut snapshot.claude_accounts;
+    let coordinator = heard(AccountSource::Coordinator, "coordinator");
+    if !coordinator.limits.is_empty() {
+        merge_claude_reading(accounts, coordinator);
+    }
+    let mut own = heard(AccountSource::Own, "own");
+    // A login synced from another computer isn't the one `claude` uses here.
+    if claude_sources["own"]["synced"] == "follower" {
+        own.limits.clear();
+    }
+    for loc in signed_in {
+        let mut reading = claude_as_reading(&loc);
+        if own.account_key.same(&reading.account_key) != Some(false) {
+            merge_limits(&mut reading.limits, std::mem::take(&mut own.limits));
+        }
+        // Signed in once is no use: a login gets a card for an agent on it or a limit.
+        let used = |acc: &ClaudeAccount| {
+            acc.account_key.same(&reading.account_key) == Some(true)
+                || same_account(&claude_as_reading(acc), &reading)
+        };
+        if !reading.limits.is_empty() || accounts.iter().any(used) {
+            merge_claude_reading(accounts, reading);
+        }
+    }
+    if !own.limits.is_empty() {
+        merge_claude_reading(accounts, own);
     }
 
     let omp = read_omp_limits(&state_dir.join("omp-limits.json"), now_ms);
     merge_omp_accounts(snapshot, omp, default_claude_source, host_omp_claude_source);
+    merge_one_subscription(&mut snapshot.claude_accounts);
 }
 
 /// Routes parsed `omp-limits.json` entries into the matching login cards.

@@ -327,7 +327,10 @@ prefix = "vendetta-test-proxy-"
                                    and s['targets'][0]['output_tokens'] >= 100 else None)(control.call('claude_login')),
                           lambda: control.call('claude_login'))
             assert status['targets'][0]['input_tokens'] >= 1000, status
-            print('PASS real Claude in socket mode, with the Mod, takes a prompt through the proxy and shows the limits')
+            heard = status['source']['limits']
+            assert {limit['name']: limit['used_percent'] for limit in heard} == shown, heard
+            assert all(limit['as_of_ms'] and limit['resets_at_ms'] > time.time() * 1000 for limit in heard), heard
+            print('PASS real Claude in socket mode, with the Mod, takes a prompt through the proxy, which keeps the limits it shows')
 
             # An expiring login: one refresh, which the request waits for.
             credentials(creds, TOKENS[0], int(time.time() * 1000) + 60_000)

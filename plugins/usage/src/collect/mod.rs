@@ -12,6 +12,7 @@ mod tests;
 
 pub use accounts::merge_local_caches;
 pub use agy::{Elsewhere, logins as agy_logins};
+pub use caches::read_claude_local;
 
 use crate::format;
 use crate::model::{
@@ -28,6 +29,7 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+use vendetta_protocol::relayed::account_mark;
 use vendetta_protocol_rt::Client;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -76,6 +78,8 @@ pub struct CollectorState {
     pub agy_running: bool,
     pub agy_limits: Vec<LimitWindow>,
     pub default_claude_source: Option<AccountSource>,
+    /// What the proxies heard of their Claude logins' limits (`claude_login`'s `sources`).
+    claude_sources: Value,
 }
 
 /// One-line sanitized string bounded to `max` chars.
@@ -119,6 +123,13 @@ fn agy_from_limits(limits: Vec<LimitWindow>, harnesses: Vec<String>) -> AgyUsage
 /// The other computer an agent runs on.
 fn computer_of(entry: &Value) -> Option<&str> {
     entry["worker"].as_str().filter(|name| !name.is_empty())
+}
+
+fn in_sandbox(entry: &Value) -> bool {
+    entry["sandbox"]["name"]
+        .as_str()
+        .or_else(|| entry["sandbox"].as_str())
+        .is_some_and(|name| !name.is_empty())
 }
 
 fn info_cache_key<'a>(conv_key: &'a str, live_id: Option<&'a str>) -> &'a str {
@@ -184,6 +195,7 @@ pub fn collect(
             Some("own") => Some(AccountSource::Own),
             _ => state.default_claude_source,
         };
+        state.claude_sources = status["sources"].clone();
     }
     if state.agy_running
         && (scope.agy_quota || scope.harnesses || scope.agents)
@@ -254,11 +266,11 @@ pub fn collect(
     let state_dir = vendetta_protocol_rt::state_directory();
     merge_local_caches(
         &mut snapshot,
-        home.as_deref(),
-        claude_dir.as_deref(),
+        read_claude_local(home.as_deref(), claude_dir.as_deref(), now_ms),
         &state_dir,
         state.default_claude_source.unwrap_or(AccountSource::Own),
         host_omp_claude_source,
+        &state.claude_sources,
         now_ms,
     );
 
@@ -303,6 +315,10 @@ fn assemble_inner(
         }
         // Another computer's limits are asked of it (`Elsewhere`).
         if provider == "agy" && (!agy.tiers.is_empty() || computer_of(entry).is_some()) {
+            continue;
+        }
+        // The proxies tell the limits of the logins Claude has in a sandbox.
+        if provider == "claude" && in_sandbox(entry) {
             continue;
         }
         let person = entry["person"]
@@ -350,10 +366,7 @@ fn assemble_inner(
             .as_str()
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
-        let has_sandbox = entry["sandbox"]["name"]
-            .as_str()
-            .or_else(|| entry["sandbox"].as_str())
-            .is_some_and(|s| !s.is_empty());
+        let has_sandbox = in_sandbox(entry);
         let has_worker = entry["worker"].as_str().is_some_and(|s| !s.is_empty());
         let limits = parse_limits(&info["limits"], now_ms);
         let plan = info["plan"].as_str().and_then(|p| one_line(p, 64));
@@ -389,15 +402,17 @@ fn assemble_inner(
             || (provider == "omp" && vendor.eq_ignore_ascii_case("google-antigravity"));
 
         if is_claude && (!limits.is_empty() || plan.is_some()) {
-            let source = if person.is_some() {
-                AccountSource::Person
-            } else if login_source.as_deref() == Some("coordinator") {
+            // The coordinator's login is one, whoever's agent is on it.
+            let source = if login_source.as_deref() == Some("coordinator") {
                 AccountSource::Coordinator
+            } else if person.is_some() {
+                AccountSource::Person
             } else {
                 AccountSource::Own
             };
             let owner_label = person
                 .as_deref()
+                .filter(|_| source == AccountSource::Person)
                 .map(|p| people_names.get(p).map_or(p, String::as_str).to_owned());
             let harness = if provider == "omp" {
                 "omp"
@@ -466,7 +481,6 @@ fn assemble_inner(
             as_of_ms: now_ms,
             claude_accounts,
             agy,
-            computer: String::new(),
             agy_elsewhere,
             codex,
             omp_accounts,
@@ -476,13 +490,8 @@ fn assemble_inner(
 }
 
 fn hash_id(text: Option<&str>) -> Option<u128> {
-    let text = text.map(str::trim).filter(|s| !s.is_empty())?;
-    let mut hash = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128;
-    for &b in text.as_bytes() {
-        hash ^= u128::from(b);
-        hash = hash.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b);
-    }
-    Some(hash)
+    let text = text.filter(|s| !s.trim().is_empty())?;
+    u128::from_str_radix(&account_mark(text), 16).ok()
 }
 
 fn account_key_from_value(value: &Value) -> AccountKey {

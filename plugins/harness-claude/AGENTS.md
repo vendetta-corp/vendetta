@@ -68,7 +68,8 @@ The owner's rules: change only when asked; add new ones here.
   stays, else the new model's saved level or default counts. Between a switch and its reply the
   effort is the one Claude's header names (the Mod's `Welcome` hook), else the catalog's default;
   never the earlier model's. `CLAUDE_CODE_EFFORT_LEVEL=auto` or a per-model cap leaves it unknown.
-- Cost and account limits come only from the Mod's reading of Claude's status line.
+- Cost comes only from the Mod's reading of Claude's status line, or the keeper's. So do the limits on the
+  computer's own login; an agent on the coordinator's shows what the Claude proxy heard.
 - StopFailure `rate_limit` reads limited, and `authentication_failed` or a /login request
   `auth_failed`, until the next turn; neither is continued. `login_renewed` compares the
   credentials file's time with the process start, never reads its contents.
@@ -87,7 +88,7 @@ The owner's rules: change only when asked; add new ones here.
   joins a tool result, and runs through Claude's command API at turn end or reload, in order,
   one at a time (`startCommand`: what each state of it holds, refuses and tells).
 - An interrupted turn keeps held prompts out of refused tools' results; they run next. Send
-  now only while one is held and none joined. Until that turn ends, later calls are refused
+  now only while its message is held, whatever joined before. Until that turn ends, later calls are refused
   before they start.
 - Each prompt is reported read once it joins or enters input, dropped when refused; never sent
   again. `withdraw` only while held, through the versioned write a join races with.

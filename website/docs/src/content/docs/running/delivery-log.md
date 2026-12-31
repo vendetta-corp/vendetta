@@ -1,7 +1,7 @@
 ---
 title: "Delivery log"
 description: "The worker logs how it handled each message you send from the apps, Telegram, or Discord as one messagingdelivery line of JSON, with ids and the fixed codes below, never what you sent."
-lastUpdated: 2026-12-30
+lastUpdated: 2026-12-31
 lead: false
 ---
 
@@ -123,7 +123,6 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `worker_terminal_only` | The command opens a panel only the agent's terminal shows; never run. |
 | `worker_taken` | Send now found the message already taken into the running turn, which goes on with it; nothing was interrupted. |
 | `worker_read_and_stopped` | Send now stopped the turn just after it took the message, which may have no answer. |
-| `worker_after_turn` | Send now found the message still waiting, but the running turn already took an earlier one: it goes when that turn ends; nothing was interrupted. |
 | `worker_busy` | Another key sequence is already being typed into the agent's pane. |
 | `worker_conversation_unknown` | The agent's terminal may show another conversation than the one listed. |
 | `worker_disk_full` | The disk of the agent's computer has no room to save the message. |

@@ -64,6 +64,8 @@ pub struct RowFacts {
     pub unread: u32,
     /// Its agent is starting: the start mark shows.
     pub starting: bool,
+    /// Anyone in its team, at any depth, is at work ([`AgentState::working`]).
+    pub team_works: bool,
     /// Its declared agent failed to start, and why.
     pub failed: Option<String>,
     /// What it says of its deletion that waits ([`crate::models::Topic::deletion_note`]).
@@ -93,6 +95,8 @@ pub struct RowLook {
     /// the share is, unless it ended.
     pub state: AgentState,
     pub tone: Tone,
+    /// The ring of an agent at work has a dot: its team works, whether it does itself or waits for them.
+    pub team: bool,
     /// A ring around the picture; none for an unknown state.
     pub ring: bool,
     /// The picture dims: out of reach, a sandbox down, a share not linked.
@@ -171,6 +175,7 @@ pub fn look(facts: &RowFacts) -> RowLook {
     RowLook {
         state,
         tone: tone(state),
+        team: state == AgentState::TeamWorking || facts.team_works && state.working(),
         ring: state != AgentState::Unknown,
         dimmed: facts.away || facts.sandbox_down || facts.unlinked,
         unread: facts.unread > 0,

@@ -269,7 +269,7 @@ export function DeclaredRow({ file, agent, depth, team, folded = false, foldable
   const state = topic ? shown.state : declaredState(agent);
   const body = (
     <>
-      <span className="row__glyph">{agent.state === "failed" ? <TriangleAlert size={16} className="tone-alarm-text" aria-label="Failed" /> : <StateGlyph state={state} size={16} />}</span>
+      <span className="row__glyph">{agent.state === "failed" ? <TriangleAlert size={16} className="tone-alarm-text" aria-label="Failed" /> : <StateGlyph state={state} team={shown.team} size={16} />}</span>
       <span className="row__body">
         <span className="row__top">
           <ChatPicture avatar={topic?.avatar} />
