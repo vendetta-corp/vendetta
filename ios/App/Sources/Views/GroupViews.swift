@@ -186,11 +186,13 @@ struct GroupStrip: View {
                         } else {
                             StateGlyph(state: state, size: 14)
                         }
-                        Text(says).secondFont(.medium).foregroundStyle(Quiet.ink).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        // Two lines: after a long name comes what it waits for.
+                        Text(says).secondFont(.medium).foregroundStyle(Quiet.ink).lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                            .multilineTextAlignment(.leading)
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.up").symbolSize(11, .semibold).foregroundStyle(Quiet.muted)
                     }
-                    .padding(.vertical, typeSize.isAccessibilitySize ? 8 : 0)
+                    .padding(.vertical, 8)
                     .padding(.horizontal, 14)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
@@ -266,6 +268,7 @@ struct GroupSheet: View {
                 }
                 if works, let full = group.full { lead("\(full).") }
             }
+            .contentMargins(.top, 8, for: .scrollContent)
             .quietForm()
             .navigationTitle(GroupWords.kit.agents)
             .navigationBarTitleDisplayMode(.inline)
@@ -273,7 +276,7 @@ struct GroupSheet: View {
             .navigationDestination(isPresented: $adding) { AddAgent(topic: topic) }
             .safeAreaInset(edge: .bottom, spacing: 0) { if works { foot(group) } }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .modifier(AsksWords(
             title: "Rename \(renaming?.name ?? "")", form: "rename \(topic) \(renaming?.no ?? 0)", start: renaming?.name ?? "", text: $name,
             isPresented: Binding { renaming != nil } set: { if !$0 { renaming = nil } }
@@ -327,7 +330,7 @@ struct GroupSheet: View {
                     VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                         HStack(spacing: 6) {
                             if let picture = own?.picture { TitlePicture(picture: picture, size: 20) }
-                            Text(member.name).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                            Text(member.name).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                         }
                         if let says { Text(says).secondLine().lineLimit(2) }
                     }
@@ -357,8 +360,8 @@ struct GroupSheet: View {
                             Label("Remove from group", systemImage: "person.badge.minus")
                         }
                     } label: {
-                        Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).foregroundStyle(Quiet.ink2)
-                            .frame(width: 36, height: 44).contentShape(Rectangle())
+                        Image(systemName: "ellipsis").symbolSize(15, .semibold).foregroundStyle(Quiet.ink2)
+                            .frame(minWidth: 36, minHeight: 44).contentShape(Rectangle())
                     }
                     .accessibilityLabel("More for \(member.name)")
                     .accessibilityIdentifier("group-more-\(member.no)")

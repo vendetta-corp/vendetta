@@ -286,7 +286,7 @@ struct Composer: View {
             takeForward()
             if attachments.isEmpty { attachments = model.draftAttachments(topic) }
             #if DEBUG
-            // `MUX_OPEN_COMPOSER=attached|photo|full`: a photo attached, opened to edit, or the full composer.
+            // `MUX_OPEN_COMPOSER=attached|photo|full|typing`: a photo attached, opened to edit, the full composer, or the draft being typed on.
             if let shown = ProcessInfo.processInfo.environment["MUX_OPEN_COMPOSER"] {
                 let photo = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 1200)).image { drawing in
                     UIColor.systemIndigo.setFill()
@@ -299,6 +299,7 @@ struct Composer: View {
                 }
                 if shown == "photo" { editing = EditingPhoto(index: 0) }
                 if shown == "full" { expanded = true }
+                if shown == "typing" { (attachments, focused) = ([], true) }
             }
             #endif
             // A kept draft may already name someone.

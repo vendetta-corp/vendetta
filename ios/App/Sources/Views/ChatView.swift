@@ -523,7 +523,8 @@ struct ChatView: View {
             // Earlier ones load as the reader reaches the top.
             items.append(ChatItem(id: ChatScroll.older, look: .line("older \(feed.loadingOlder || drawn.earlier)")))
         }
-        if messages.isEmpty, drawn.lines.isEmpty, let empty = emptyKind(away: gone?.host, starting: starting) {
+        // A new group has its agents' joining to show, and still nothing to read.
+        if messages.isEmpty, drawn.lines.isEmpty || feed.group != nil, let empty = emptyKind(away: gone?.host, starting: starting) {
             items.append(ChatItem(id: "~empty", look: .line(empty)))
         }
         let newest = messages.last?.id
