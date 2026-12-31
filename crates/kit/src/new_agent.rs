@@ -4,6 +4,7 @@
 //! `fixtures/kit/new_agent.json`.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -41,8 +42,8 @@ pub struct NewAgentAsk {
     pub pick: KitLaunchPick,
     pub team: KitLaunchPick,
     pub manager: bool,
-    /// It joins a manager's team, which chose this for the harness shown.
-    pub in_team: Option<KitLaunchPick>,
+    /// It joins a manager's team, which chose these by harness.
+    pub in_team: Option<HashMap<String, KitLaunchPick>>,
     /// Starting the Master, which is always regular.
     pub master: bool,
     /// The owner's choice of headless (`Some(true)` = Headless, `Some(false)` =
@@ -557,6 +558,7 @@ pub fn new_agent(
     let team_set = start_defaults::team_settings(options, &runs, of.map(|p| p.name.as_str()));
     let set_for = match &ask.in_team {
         Some(chosen) => {
+            let chosen = chosen.get(&runs).cloned().unwrap_or_default();
             let model = chosen.model.as_ref().or(team_set.model.as_ref());
             let effort = chosen.effort.as_ref().or(team_set.effort.as_ref());
             KitLaunchPick {
@@ -1224,7 +1226,7 @@ mod tests {
             ),
             // A manager's agent: its team's choice, its project's, its harness's.
             (
-                json!({"project": shop("desk", "/w/other"), "in_team": {"effort": "max"}}),
+                json!({"project": shop("desk", "/w/other"), "in_team": {"claude": {"effort": "max"}, "agy": {"model": "neon"}}}),
                 [Some("sonnet"), Some("max")],
                 ["Sonnet", "max"],
                 &all,
@@ -1275,14 +1277,20 @@ mod tests {
         let said = |default: KitStartDefault| (default.model_label, default.effort_label);
         assert_eq!(said(team("shop")), ("Sonnet".into(), "low".into()));
         assert_eq!(said(team("")), ("Opus".into(), "max".into()));
-        let missing =
-            |harnesses: &[Harness]| start_defaults::missing(Some(&options), harnesses, own);
-        assert!(missing(&fixture.harnesses));
-        fixture
-            .harnesses
-            .iter_mut()
-            .for_each(|h| h.running &= h.id != "omp");
-        assert!(!missing(&fixture.harnesses));
+        let up = fixture.harnesses.clone();
+        let down = |id: &str| {
+            let mut before = up.clone();
+            before.iter_mut().for_each(|h| h.running &= h.id != id);
+            before
+        };
+        let missing = |before: &[Harness], now: &[Harness]| {
+            start_defaults::missing(Some(&options), before, now, own)
+        };
+        assert!(missing(&down("omp"), &up));
+        // One that said it, one that goes, and one that ran and never says.
+        assert!(!missing(&down("agy"), &up));
+        assert!(!missing(&up, &down("omp")));
+        assert!(!missing(&up, &up));
     }
 
     #[test]

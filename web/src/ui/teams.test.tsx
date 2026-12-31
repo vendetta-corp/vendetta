@@ -534,21 +534,24 @@ test("starts an agent on a model and effort of its provider's, sending only what
   await newAgent(user);
   await screen.findByRole("dialog", { name: "New agent" });
   // The server's default provider, Claude, suggests its models.
-  expect(await offered(user, newChat, "Model")).toEqual({ options: ["Default", "Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5", "Fable 5.2 (1M context)", "Other…"], on: "Default" });
-  expect(await offered(user, newChat, "Effort")).toEqual({ options: ["Default", "low", "medium", "high", "xhigh", "max"], on: "Default" });
+  expect(await offered(user, newChat, "Model")).toEqual({ options: ["Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5", "Fable 5.2 (1M context)", "Other…"], on: "Opus 5.5" });
+  expect(await offered(user, newChat, "Effort")).toEqual({ options: ["low", "medium", "high", "xhigh", "max"], on: "medium" });
+  // Another model starts at an effort of its own.
+  await choose(user, newChat, "Model", "Fable 5.2");
+  expect((await offered(user, newChat, "Effort")).on).toBe("high");
   // A provider keeps only what it has: an effort it takes, never another's model.
   await choose(user, newChat, "Effort", "high");
   await choose(user, newChat, "Model", "Opus 5.5");
   expect(newChat().getByRole("button", { name: "Model: Opus 5.5" })).toBeInTheDocument();
   expect(newChat().getByRole("button", { name: "Effort: high" })).toBeInTheDocument();
   await pickProvider(user, "Codex");
-  expect(await offered(user, newChat, "Model")).toEqual({ options: ["Default", "Other…"], on: "Default" });
-  expect(await offered(user, newChat, "Effort")).toEqual({ options: ["Default", "minimal", "low", "medium", "high", "xhigh"], on: "high" });
+  expect(await offered(user, newChat, "Model")).toEqual({ options: ["Chosen by Codex", "Other…"], on: "Chosen by Codex" });
+  expect(await offered(user, newChat, "Effort")).toEqual({ options: ["Chosen by Codex", "minimal", "low", "medium", "high", "xhigh"], on: "high" });
   await pickProvider(user, "OMP");
   expect((await offered(user, newChat, "Effort")).on).toBe("high");
   await choose(user, newChat, "Effort", "max");
   await pickProvider(user, "Codex");
-  expect((await offered(user, newChat, "Effort")).on).toBe("Default");
+  expect((await offered(user, newChat, "Effort")).on).toBe("Chosen by Codex");
   // OpenCode takes no effort.
   await pickProvider(user, "OpenCode");
   expect(newChat().queryByRole("button", { name: /^Effort: / })).toBeNull();
@@ -568,16 +571,16 @@ test("starts an agent on a model and effort of its provider's, sending only what
   await user.click(newChat().getByRole("button", { name: "Start the agent in dot" }));
   await poll(launched, (l) => expect(l).toEqual([{ project_id: recordId("dot"), place: "host", provider: "claude", model: "claude-opus-4-1", effort: "xhigh", login: { provider: "claude", source: "own" }, placement: "tmux", prompt: "Sort the dotfiles" }]));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: /^New (agent|manager)$/ })).toBeNull());
-  // Left on its defaults, it sends neither.
+  // Left on its defaults, it sends neither, and what it showed for them.
   await newAgent(user);
   await screen.findByRole("dialog", { name: "New agent" });
-  expect((await offered(user, newChat, "Model")).on).toBe("Default");
+  expect((await offered(user, newChat, "Model")).on).toBe("Opus 5.5");
   await pickProvider(user, /^Default/);
   await pickProject(user, "dot");
   await user.type(newChat().getByRole("textbox", { name: "First message" }), "Again");
   await user.click(newChat().getByRole("button", { name: "Start the agent in dot" }));
   await poll(async () => (await launched()).length, (n) => expect(n).toBe(2));
-  expect((await launched())[1]).toEqual({ project_id: recordId("dot"), place: "host", login: { provider: "claude", source: "own" }, placement: "tmux", prompt: "Again" });
+  expect((await launched())[1]).toEqual({ project_id: recordId("dot"), place: "host", login: { provider: "claude", source: "own" }, placement: "tmux", shown: { model: "claude-opus-5-5", effort: "medium" }, prompt: "Again" });
 });
 
 test("starts a manager on a model and effort, and its team's, sending only the team parts set", async () => {

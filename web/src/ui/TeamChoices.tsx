@@ -1,32 +1,41 @@
 // What agents run on: the model and effort menus a new agent and a manager's
 // team share, and the dialog that changes what a manager's agents run with.
 import { useEffect, useRef, useState } from "react";
-import { type Choice, type LaunchOptions, type LaunchProvider, defaultLabel, modelName, modelProblem, projectTeam, sameChoice, suggests, teamChoice } from "../kit/launch";
+import { type Choice, type LaunchProvider, type StartWith, defaultLabel, launchOffer, modelName, modelProblem, sameChoice, suggests, teamChoice } from "../kit/launch";
 import { providerName } from "../kit/usage";
 import type * as Wire from "../kit/wire";
 import { displayName } from "../kit/chatState";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, Empty, ProviderIcon, SectionLabel, Spinner, cx } from "./common";
+import { useOwnName } from "./newAgentForm";
 import { MenuButton } from "./picks";
 
 /**
  * A model and effort of one provider's, each a menu: its suggested models, any other typed beneath them, and its
- * efforts. Two labelled fields side by side, or with `quiet` two choices of a row. Key it by provider, so a typed
+ * efforts. Where nothing is picked, what runs then is the one selected (`start`), or Default names it (`team`). Two
+ * labelled fields side by side, or with `quiet` two choices of a row. Key it by provider, so a typed
  * model starts over with another. `how` says whether the owner picked a choice or is typing a model.
  */
 export function ChoicePicker({
   provider,
+  efforts,
+  start,
+  team,
   choice,
   onChange,
   onModelEnter,
   modelAction,
   names = { model: "Model", effort: "Effort" },
   shown = names,
-  defaults,
   disabled,
   quiet,
 }: {
   provider: LaunchProvider;
+  /** Those of the model it runs; none leaves the effort out. */
+  efforts: readonly string[];
+  start: StartWith;
+  /** For a manager's team: Default stays a choice, which follows its settings. */
+  team?: boolean;
   choice: Choice;
   onChange: (next: Choice, how: "pick" | "type") => void;
   /** Enter in the typed model's field. */
@@ -37,8 +46,6 @@ export function ChoicePicker({
   names?: { model: string; effort: string };
   /** Their labels on screen, where a heading already says whose they are. */
   shown?: { model: string; effort: string };
-  /** What Default is labelled with. */
-  defaults?: { model?: string; effort?: string };
   disabled?: boolean;
   quiet?: boolean;
 }) {
@@ -49,7 +56,12 @@ export function ChoicePicker({
   /** Other… was just picked: its field takes the focus. */
   const [asked, setAsked] = useState(false);
   const problem = typing ? modelProblem(choice.model) : undefined;
-  const fallback = (part: "model" | "effort") => (quiet && !defaults?.[part] ? `Default ${part}` : defaultLabel(defaults?.[part]));
+  /** What stands for a part not picked, first in its menu: a team's Default, or words for one not known or not listed. */
+  const unpicked = (known: string | null, label: string, listed: boolean) => (team ? defaultLabel(known ? label : undefined) : listed ? undefined : label);
+  const noModel = unpicked(start.model, start.model_label, !!start.model && suggests(provider, start.model));
+  const noEffort = unpicked(start.effort, start.effort_label, !!start.effort && efforts.includes(start.effort));
+  const runs = choice.model || (noModel === undefined ? start.model : "");
+  const at = choice.effort || (noEffort === undefined ? start.effort : "");
   const pickModel = (value: string, typed = false) => {
     setOther(typed);
     setAsked(typed);
@@ -58,24 +70,24 @@ export function ChoicePicker({
   const model = (
     <MenuButton
       label={names.model}
-      value={choice.model.trim() ? modelName(provider, choice.model.trim()) : typing ? "Other model" : fallback("model")}
+      value={choice.model.trim() ? modelName(provider, choice.model.trim()) : typing ? "Other model" : (noModel ?? start.model_label)}
       field={!quiet}
       disabled={disabled}
       wrong={!!problem}
       items={[
-        { label: defaultLabel(defaults?.model), selected: !typing && !choice.model, onSelect: () => pickModel("") },
-        ...provider.models.map((m) => ({ label: m.name, selected: !typing && choice.model === m.id, onSelect: () => pickModel(m.id) })),
+        ...(noModel === undefined ? [] : [{ label: noModel, selected: !typing && !choice.model, onSelect: () => pickModel("") }]),
+        ...provider.models.map((m) => ({ label: m.name, selected: !typing && runs === m.id, onSelect: () => pickModel(m.id) })),
         { label: "Other…", selected: typing, onSelect: () => pickModel("", true) },
       ]}
     />
   );
-  const effort = provider.efforts.length > 0 && (
+  const effort = efforts.length > 0 && (
     <MenuButton
       label={names.effort}
-      value={choice.effort || fallback("effort")}
+      value={choice.effort || (noEffort ?? start.effort_label)}
       field={!quiet}
       disabled={disabled}
-      items={["", ...provider.efforts].map((e) => ({ label: e || defaultLabel(defaults?.effort), selected: choice.effort === e, onSelect: () => onChange({ ...choice, effort: e }, "pick") }))}
+      items={[...(noEffort === undefined ? [] : [""]), ...efforts].map((e) => ({ label: e || noEffort!, selected: at === e, onSelect: () => onChange({ ...choice, effort: e }, "pick") }))}
     />
   );
   return (
@@ -126,14 +138,8 @@ export function PickField({ label, children, wide }: { label: string; children: 
   );
 }
 
-/** Where Default comes from for a manager's team in `project`: its workflows' team settings, else the provider's own. */
-export function teamDefaults(provider: LaunchProvider, options?: LaunchOptions, project?: string) {
-  const team = projectTeam(options, provider, project);
-  return { model: team.model, effort: team.effort };
-}
-
 /** One provider's line in the team dialog: its pickers, set on each pick or a typed model's Enter. */
-function TeamProvider({ topic, provider, defaults, saved, onSaved }: { topic: string; provider: LaunchProvider; defaults: ReturnType<typeof teamDefaults>; saved: Choice; onSaved: (choices: Record<string, Wire.LaunchChoice>) => void }) {
+function TeamProvider({ topic, provider, project, saved, onSaved }: { topic: string; provider: LaunchProvider; /** Whose workflows decide Default; empty for none. */ project: string; saved: Choice; onSaved: (choices: Record<string, Wire.LaunchChoice>) => void }) {
   /** What the owner picked or is typing, until the server's reply replaces it. */
   const [draft, setDraft] = useState<Choice>();
   const [saving, setSaving] = useState(false);
@@ -148,9 +154,16 @@ function TeamProvider({ topic, provider, defaults, saved, onSaved }: { topic: st
     };
   }, []);
   const choice = draft ?? saved;
+  const options = useApp((s) => s.launchOptions);
+  const harnesses = useApp((s) => s.harnesses);
+  const own = useOwnName();
+  const offer = (model: string) => launchOffer(options, harnesses, provider.provider, { model, team: project, own });
+  const offered = offer(choice.model);
   const name = providerName(provider.provider);
   const problem = modelProblem(choice.model);
-  const save = async (next: Choice) => {
+  const save = async (picked: Choice) => {
+    // An effort the model does not take goes with the one it was picked for.
+    const next = offer(picked.model).efforts.includes(picked.effort) ? picked : { ...picked, effort: "" };
     setError(undefined);
     if (sameChoice(next, saved)) {
       setDraft(undefined);
@@ -186,11 +199,13 @@ function TeamProvider({ topic, provider, defaults, saved, onSaved }: { topic: st
       <div className="picks">
         <ChoicePicker
           key={shown}
+          team
           provider={provider}
+          efforts={offered.efforts}
+          start={offered.default}
           choice={choice}
           names={{ model: `${name} model`, effort: `${name} effort` }}
           shown={{ model: "Model", effort: "Effort" }}
-          defaults={defaults}
           disabled={saving}
           onChange={(next, how) => (how === "pick" ? void save(next) : setDraft(next))}
           onModelEnter={() => choice.model.trim() && void save(choice)}
@@ -260,7 +275,7 @@ export function TeamChoicesDialog({ topic, onClose }: { topic: string; onClose: 
       ) : !options.providers.length ? (
         <Empty title="No providers">The server lists no provider to launch.</Empty>
       ) : (
-        options.providers.map((provider) => <TeamProvider key={provider.provider} topic={topic} provider={provider} defaults={teamDefaults(provider, options, project)} saved={teamChoice(choices, provider.provider)} onSaved={setChoices} />)
+        options.providers.map((provider) => <TeamProvider key={provider.provider} topic={topic} provider={provider} project={project ?? ""} saved={teamChoice(choices, provider.provider)} onSaved={setChoices} />)
       )}
     </Dialog>
   );

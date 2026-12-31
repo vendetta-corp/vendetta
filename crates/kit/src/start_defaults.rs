@@ -219,16 +219,21 @@ pub fn offer(
     KitLaunchOffer { default, efforts }
 }
 
-/// Whether the options are worth asking again once `harnesses` changed: one
-/// that runs now had not said on `own` what it starts with.
-pub fn missing(options: Option<&LaunchOptions>, harnesses: &[Harness], own: Option<&str>) -> bool {
+/// Whether the options are worth asking again now `before` became `harnesses`:
+/// one that only now runs had not said on `own` what it starts with.
+pub fn missing(
+    options: Option<&LaunchOptions>,
+    before: &[Harness],
+    harnesses: &[Harness],
+    own: Option<&str>,
+) -> bool {
     let Some(options) = options else {
         return false;
     };
     let said = at(&options.defaults, HOST, own);
+    let runs = |all: &[Harness], id: &str| all.iter().any(|h| h.id == id && h.running);
     options.providers.iter().any(|listed| {
-        let running = |harness: &Harness| harness.id == listed.provider && harness.running;
-        said.is_none_or(|said| !said.contains_key(&listed.provider))
-            && harnesses.iter().any(running)
+        let id = &listed.provider;
+        runs(harnesses, id) && !runs(before, id) && said.is_none_or(|said| !said.contains_key(id))
     })
 }

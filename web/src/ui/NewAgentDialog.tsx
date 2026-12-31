@@ -9,7 +9,7 @@ import { groupTitle } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, Empty, Segmented, Spinner, cx } from "./common";
 import { finePointer } from "./viewport";
-import { ChoicePicker, PickField, teamDefaults } from "./TeamChoices";
+import { ChoicePicker, PickField } from "./TeamChoices";
 import { AgentPick, HeadlessPick, HostPick, LoginMenu, ProjectOption, ProviderMenu, RunName } from "./picks";
 import { PlacePicker } from "./Places";
 import { offersPlaces } from "../kit/places";
@@ -48,7 +48,6 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const projects = useMemo(() => (listed || shared.length ? launchProjects(listed ?? [], shared) : undefined), [listed, shared]);
   const projectsError = useApp((s) => s.projectsError);
   const projectsLoading = useApp((s) => s.projectsLoading);
-  const options = useApp((s) => s.launchOptions);
   const online = useApp((s) => s.link.kind === "online");
   const live = useApp((s) => s.state);
   const [members, setMembers] = useState<string[]>(() => chosen ?? []);
@@ -289,7 +288,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
         </div>
         {choices && (
           <div className="picks">
-            <ChoicePicker key={choices.provider} provider={choices} choice={choice} onChange={setChoice} onModelEnter={toProject} />
+            <ChoicePicker key={choices.provider} provider={choices} efforts={form.efforts} start={form.default} choice={choice} onChange={setChoice} onModelEnter={toProject} />
           </div>
         )}
         {form.headless && (
@@ -344,12 +343,14 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
           <div className="picks">
             <ChoicePicker
               key={`team-${choices.provider}`}
+              team
               provider={choices}
+              efforts={form.team_efforts}
+              start={form.team_default}
               choice={team}
               onChange={setTeam}
               onModelEnter={toProject}
               names={{ model: "Team model", effort: "Team effort" }}
-              defaults={teamDefaults(choices, options, chosenProject ? (chosenProject.group ? undefined : chosenProject.name) : project)}
             />
           </div>
         )}

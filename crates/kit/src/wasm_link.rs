@@ -100,12 +100,18 @@ pub fn launch_offer(
     serde_json::to_string(&offer).unwrap_or_default()
 }
 
-/// Whether to ask the options again once `harnesses` changed
-/// (`start_defaults::missing`); both are JSON.
+/// Whether to ask the options again now `before` became `harnesses`
+/// (`start_defaults::missing`); all are JSON.
 #[wasm_bindgen(js_name = launchDefaultsMissing)]
-pub fn launch_defaults_missing(options: &str, harnesses: &str, own: Option<String>) -> bool {
+pub fn launch_defaults_missing(
+    options: &str,
+    before: &str,
+    harnesses: &str,
+    own: Option<String>,
+) -> bool {
     crate::start_defaults::missing(
         crate::logins::parse(options).as_ref(),
+        &crate::harnesses::read(before),
         &crate::harnesses::read(harnesses),
         own.as_deref(),
     )
