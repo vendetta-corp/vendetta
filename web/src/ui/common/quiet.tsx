@@ -39,11 +39,12 @@ const SIGN: Partial<Record<AgentState, ReactNode>> = {
 
 /** An agent's state: one circle, its tone and its sign. At work an arc turns, about a dot while its team
  * works too (`team`, the kit's `RowLook.team`); a starting agent's turns in grey, and one that is gone leaves the circle. */
-export function StateGlyph({ state, team = state === "team_working", size = 14 }: { state: AgentState; team?: boolean; size?: number }) {
+export function StateGlyph({ state, team = false, size = 14 }: { state: AgentState; team?: boolean; size?: number }) {
   const turning = state === "running" || state === "team_working" || state === "starting";
+  const dot = state === "team_working" || (turning && team);
   return (
     <span
-      className={cx("state-dot", `tone-${stateTone[state]}`, turning && "is-turning", state === "starting" && "is-starting", turning && team && "is-team")}
+      className={cx("state-dot", `tone-${stateTone[state]}`, turning && "is-turning", state === "starting" && "is-starting", dot && "is-team")}
       style={{ width: size, height: size }}
       role="img"
       aria-label={stateLabel[state]}
@@ -59,7 +60,7 @@ export function StateGlyph({ state, team = state === "team_working", size = 14 }
           <>
             {state !== "starting" && <circle className="state-dot__track" cx={8} cy={8} r={6.6} />}
             {turning && <path className="state-dot__arc" d="M8 1.4a6.6 6.6 0 0 1 6.6 6.6" />}
-            {turning && team && <circle className="state-dot__core" cx={8} cy={8} r={2.6} />}
+            {dot && <circle className="state-dot__core" cx={8} cy={8} r={2.6} />}
           </>
         )}
       </svg>

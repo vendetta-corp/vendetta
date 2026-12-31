@@ -11,7 +11,7 @@ import type { Progress } from "../../kit/wire";
 import { readLocal, writeLocal } from "../../model/storage";
 import { routePath, store, useApp } from "../../model/store";
 import { QueueDialog } from "../Bars";
-import { Button, StateGlyph, cx } from "../common";
+import { Button, StateGlyph, cx, useShown } from "../common";
 import { SEND_NOW } from "../MessageRow";
 import { ProgressList } from "../Progress";
 import { StartCard } from "../Start";
@@ -169,6 +169,7 @@ function Strip({ topic, info, away }: { topic: string; info: Topic; away: boolea
   // A new agent's start says itself on its own card.
   const at = useStrip(topic, { doing: true, inChat: true });
   const said = info.start ? null : at;
+  const { team } = useShown(info);
   const progress = useApp((s) => s.state.progress[topic]);
   const queue = useApp((s) => s.state.queues[topic]);
   const waiting = useWaiting(topic, running);
@@ -184,7 +185,7 @@ function Strip({ topic, info, away }: { topic: string; info: Topic; away: boolea
   const queued = paused || (!running && queue && !cards.length) ? chat.queueSummary(queue?.items.length ?? 0, queue?.paused) : cards.length > 1 ? chat.queueSummary(cards.length) : undefined;
   // One thing in words, the first that holds; the rest as figures at its right.
   const says: { kind: "state" | "queue" | "plan" | "helpers" | "jobs"; icon: ReactNode; text: string } | undefined = said
-    ? { kind: "state", icon: <StateGlyph state={said.state} size={14} />, text: said.text }
+    ? { kind: "state", icon: <StateGlyph state={said.state} team={team} size={14} />, text: said.text }
     : paused
       ? { kind: "queue", icon: <Pause size={14} />, text: queued! }
       : plan

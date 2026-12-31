@@ -260,19 +260,19 @@ test("nests a sub-manager's team beneath it, three levels deep, in the chat list
 test("a manager's ring keeps its dot in its own turn while anyone beneath it works, at any depth", async () => {
   const { user, store } = await openApp("#/topic/t11");
   const ring = (scope: Element) => scope.querySelector(".state-dot")!;
-  const marks = () => [byTitle("Docs lead"), byTitle("API reference lead"), document.querySelector(".chat__glyph")!, document.querySelector(".about__state")!].map((el) => `${ring(el).getAttribute("aria-label")}${ring(el).querySelector(".state-dot__core") ? " ·" : ""}`);
+  const marks = () => [byTitle("Docs lead"), byTitle("API reference lead"), document.querySelector(".chat__glyph")!, document.querySelector(".about__state")!, document.querySelector(".strip__icon")!].map((el) => `${ring(el).getAttribute("aria-label")}${ring(el).querySelector(".state-dot__core") ? " ·" : ""}`);
   await waitFor(() => byTitle("Docs lead"));
   await openAbout(user, "Docs lead");
-  await waitFor(() => expect(marks()).toEqual(["Team working ·", "Team working ·", "Team working ·", "Team working ·"]));
+  await waitFor(() => expect(marks()).toEqual(["Team working ·", "Team working ·", "Team working ·", "Team working ·", "Working ·"]));
   // Both leads take a turn of their own while Endpoint examples works beneath them.
   await mock("/state?topic=t11&state=running");
   await mock("/state?topic=t13&state=running");
-  await waitFor(() => expect(marks()).toEqual(["Working ·", "Working ·", "Working ·", "Working ·"]));
+  await waitFor(() => expect(marks()).toEqual(["Working ·", "Working ·", "Working ·", "Working ·", "Working ·"]));
   // It ends: API reference lead works alone, Docs lead has it at work beneath it.
   await mock("/state?topic=t14&state=idle");
-  await waitFor(() => expect(marks()).toEqual(["Working ·", "Working", "Working ·", "Working ·"]));
+  await waitFor(() => expect(marks()).toEqual(["Working ·", "Working", "Working ·", "Working ·", "Working ·"]));
   await mock("/state?topic=t13&state=idle");
-  await waitFor(() => expect(marks()).toEqual(["Working", "Ready", "Working", "Working"]));
+  await waitFor(() => expect(marks()).toEqual(["Working", "Ready", "Working", "Working", "Working"]));
   // One that asks keeps its sign while its team works.
   await mock("/state?topic=t14&state=running");
   await mock("/state?topic=t11&state=question");

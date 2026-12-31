@@ -76,6 +76,7 @@ struct DashboardCardView: View {
             error: model.answerErrors[agent.cardKey],
             restarting: ended && model.resumingConversations.contains(agent.conversation_key),
             away: away,
+            teamWorks: feed?.look.team == true,
             pinned: pinned,
             muted: muted,
             fullReply: replyInfo.text,
@@ -402,6 +403,8 @@ struct CardBody: View, Equatable {
     var restarting: Bool
     /// Its host, sandbox or share is out of reach: nobody knows what it does now.
     var away = false
+    /// Its ring has the dot: its team works (`RowLook.team`).
+    var teamWorks = false
     var pinned = false
     var muted = false
     var fullReply = ""
@@ -420,7 +423,7 @@ struct CardBody: View, Equatable {
     static func == (a: CardBody, b: CardBody) -> Bool {
         a.agent == b.agent && a.ended == b.ended && a.ago == b.ago && a.place == b.place && a.words == b.words && a.request == b.request
             && a.doing == b.doing && a.picture == b.picture && a.unread == b.unread
-            && a.answer == b.answer && a.error == b.error && a.restarting == b.restarting && a.away == b.away && a.pinned == b.pinned
+            && a.answer == b.answer && a.error == b.error && a.restarting == b.restarting && a.away == b.away && a.teamWorks == b.teamWorks && a.pinned == b.pinned
             && a.muted == b.muted && a.fullReply == b.fullReply && a.hasReplyPeek == b.hasReplyPeek
             && a.replyExpanded == b.replyExpanded && a.team == b.team
     }
@@ -449,7 +452,7 @@ struct CardBody: View, Equatable {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            StateGlyph(state: state, team: agent.topic.map { model.feed($0).look.team } ?? false, size: Quiet.Metrics.icon).frame(minHeight: 21 * min(scale, 2))
+            StateGlyph(state: state, team: teamWorks, size: Quiet.Metrics.icon).frame(minHeight: 21 * min(scale, 2))
             VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                 head
                 if ended { if replyExpanded { reply.padding(.vertical, 4) } } else { line }
