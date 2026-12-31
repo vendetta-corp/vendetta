@@ -38,6 +38,11 @@ impl Desk {
     fn keeps(&self) {
         message_log::begin();
         message_log::start().unwrap();
+        self.keeps_groups();
+    }
+
+    /// The same once the message log is open.
+    fn keeps_groups(&self) {
         let here = Here {
             tmux_socket: self.directory.path().join("no-tmux"),
             scans: Default::default(),
@@ -129,7 +134,28 @@ fn a_worker_whose_keeper_does_not_run_yet_says_that_it_is_starting() {
     let _entered = desk.instance.enter();
     group_keeper::begin();
     all_refused("starting", desk.owner(), "worker_starting: ");
-    desk.keeps();
+    message_log::begin();
+    message_log::start().unwrap();
+    // Joined, it says already that the coordinator has a log which can't be read yet.
+    let folder = vendetta_base::enrollment::directory();
+    std::fs::create_dir_all(&folder).unwrap();
+    let enrollment = folder.join("enrollment.json");
+    let enrolled = json!({"worker_id": "one", "token": "t"}).to_string();
+    std::fs::write(&enrollment, enrolled).unwrap();
+    // The log opens on a thread of its own.
+    let end = Instant::now() + Duration::from_secs(20);
+    let logs = loop {
+        match desk.owner().call("chat_log", json!({})) {
+            Ok(logs) => break logs,
+            Err(error) => assert!(Instant::now() < end, "{error:#}"),
+        }
+        std::thread::yield_now();
+    };
+    let logs = logs["computers"].as_array().unwrap();
+    let its = logs.iter().find(|log| log["worker"] == "coordinator");
+    assert_eq!(its.unwrap()["failed"], true);
+    std::fs::remove_file(enrollment).unwrap();
+    desk.keeps_groups();
     let listed = desk.owner().call("group_list", json!({})).unwrap();
     assert_eq!(listed, json!({"groups": []}));
 }

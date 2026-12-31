@@ -254,7 +254,9 @@ fn computers(shared: &Shared, people: bool) -> Result<wire::LogComputers> {
     let computers = all.into_iter().map(|computer| {
         let name = wire::shared_by(&computer.worker);
         wire::LogComputer {
-            name: (name.or_else(|| state.worker_name(&computer.worker))).map(str::to_owned),
+            name: (name.or_else(|| state.worker_name(&computer.worker)))
+                .or_else(|| (computer.worker == rpc::COORDINATOR).then_some("the coordinator"))
+                .map(str::to_owned),
             worker: computer.worker,
             at: computer.at.map(place),
             as_of: computer.as_of_ms,

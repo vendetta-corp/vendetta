@@ -4,7 +4,7 @@ use super::{Hub, State, transport::entry_message};
 use crate::{app_wire as wire, media_store::Carried};
 use serde_json::json;
 use std::path::Path;
-use vendetta_protocol::rpc::chat_log::LogRow;
+use vendetta_protocol::rpc::chat_log::{COORDINATOR, LogRow};
 
 /// Whether `worker` is a person who shares chats, whose log is read at theirs.
 pub(crate) fn is_shared(worker: &str) -> bool {
@@ -232,7 +232,9 @@ impl State {
     /// A conversation of `worker`, as this endpoint names it.
     pub(crate) fn log_key(&self, worker: &str, conversation: &str) -> Option<String> {
         // One a person shares has theirs in it, and on the coordinator the worker they share with.
-        match worker.is_empty() || self.own_id() == Some(worker) || is_shared(worker) {
+        // The coordinator's own log has the groups alone, which no worker's id is around.
+        let is_own = worker.is_empty() || self.own_id() == Some(worker);
+        match is_own || is_shared(worker) || worker == COORDINATOR {
             true => Some(conversation.to_owned()),
             false => vendetta_protocol::worker_key(worker, conversation),
         }
