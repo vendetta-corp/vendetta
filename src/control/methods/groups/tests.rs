@@ -223,6 +223,10 @@ fn a_turn_is_its_members_alone_and_saved_once() {
     keeper.call("group_member", join(&agent, "g", 1)).unwrap();
     keeper.call("group_member", join(&agent, "h", 1)).unwrap();
     keeper.call("group_member", join(&other, "g", 2)).unwrap();
+    // One that is in the group already stays the member it is.
+    let again = keeper.call("group_member", join(&agent, "g", 3)).unwrap();
+    let again: MemberState = serde_json::from_value(again).unwrap();
+    assert_eq!((again.ok, again.is, again.reason), (false, Some(1), None));
     // Another group, number or agent.
     for (agent, group, no) in [
         (&agent, "none", 1),
@@ -407,7 +411,11 @@ fn a_member_works_in_its_groups_place_alone() {
     made("new", 8);
     let anew = is_in(&keeper).unwrap_err().to_string();
     assert!(anew.starts_with("group_place"), "{anew}");
-    projects::update(&state, |projects| Ok(projects.clear())).unwrap();
+    projects::update(&state, |projects| {
+        projects.clear();
+        Ok(())
+    })
+    .unwrap();
     let gone = is_in(&keeper).unwrap_err().to_string();
     assert!(gone.starts_with("group_place"), "{gone}");
 }

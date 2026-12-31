@@ -48,9 +48,12 @@ request!(GroupMember = "group_member" => MemberState);
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MemberState {
     pub ok: bool,
-    /// Why it is no member, unless `ok`.
+    /// Why it can't be a member.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<NoMember>,
+    /// The number it has in this group already, when it was to join as another: it stays that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Place>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -88,7 +91,8 @@ pub enum NoMember {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GroupTurn {
-    /// The conversation_key the member had last.
+    /// The conversation_key the member had last. Where it has another now, a turn that is not known
+    /// here is not taken: it stays `unknown`, with the present `conversation`.
     pub agent: String,
     pub group: String,
     pub no: u32,

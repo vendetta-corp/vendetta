@@ -108,8 +108,9 @@ impl Groups {
     }
 
     /// Adds `joins`, or takes it as that member's now when its keeper asks again. A number is one
-    /// agent's for good, and one agent is one member of a group.
-    pub fn join(&mut self, joins: Membership) -> Result<()> {
+    /// agent's for good, and one agent is one member of a group: one that is in it under another
+    /// number stays that. Answers the number it has.
+    pub fn join(&mut self, joins: Membership) -> Result<u32> {
         ensure!(
             self.members
                 .iter()
@@ -117,12 +118,15 @@ impl Groups {
                 .all(|known| known.keeper == joins.keeper && known.place == joins.place),
             "This group is kept elsewhere, or is of another place"
         );
-        let another = self.members.iter().any(|known| {
+        let already = self.members.iter().find(|known| {
             known.group == joins.group
                 && known.no != joins.no
                 && known.conversation == joins.conversation
         });
-        ensure!(!another, "This agent is another member of the group");
+        if let Some(known) = already {
+            return Ok(known.no);
+        }
+        let no = joins.no;
         match (self.members.iter_mut()).find(|known| known.is(&joins.group, joins.no)) {
             Some(known) => {
                 ensure!(
@@ -139,7 +143,7 @@ impl Groups {
                 self.members.push(joins);
             }
         }
-        Ok(())
+        Ok(no)
     }
 
     /// These memberships once each went on with its agent; none when nothing changed. `last` is the
@@ -239,7 +243,8 @@ mod tests {
         // Asked again, it is the same.
         groups.join(member("g", 1, "c1", "p1")).unwrap();
         assert_eq!(groups.members.len(), 3);
-        groups.join(member("g", 3, "c1", "p1")).unwrap_err();
+        assert_eq!(groups.join(member("g", 3, "c1", "p1")).unwrap(), 1);
+        assert_eq!(groups.members.len(), 3);
         groups.join(member("g", 1, "c9", "p9")).unwrap_err();
         // The first resumes the second's conversation in its own process.
         let now = groups.followed(&[listed("p1", "c2")], |_| None).unwrap();

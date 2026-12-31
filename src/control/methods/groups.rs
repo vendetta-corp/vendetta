@@ -395,7 +395,15 @@ fn group_member(control: &mut Control, name: &str, arguments: Value) -> Result<V
             conversation: conversation.clone(),
             process: process.clone(),
         };
-        group_members::update(|groups| groups.join(joins))?;
+        let no = group_members::update(|groups| groups.join(joins))?;
+        if no != join.no {
+            return Ok(serde_json::to_value(MemberState {
+                is: Some(no),
+                place: Some(place),
+                conversation,
+                ..MemberState::default()
+            })?);
+        }
         // A member stays: it is no longer one that goes once idle.
         let keys = [conversation.clone(), process];
         let keys: Vec<String> = keys.into_iter().filter(|key| !key.is_empty()).collect();
@@ -404,6 +412,7 @@ fn group_member(control: &mut Control, name: &str, arguments: Value) -> Result<V
     Ok(serde_json::to_value(MemberState {
         ok: true,
         reason: None,
+        is: None,
         place: Some(place),
         name: text(&agent, "title").to_owned(),
         harness,
@@ -423,7 +432,8 @@ fn group_turn(control: &mut Control, name: &str, arguments: Value) -> Result<Val
         "Not the prompt of this turn"
     );
     let known = control.turn_read(&member, &args.turn, &[])?;
-    if known.state != TurnState::Unknown {
+    // Its keeper asks again with the conversation the member has now.
+    if known.state != TurnState::Unknown || args.agent != member.conversation {
         return Ok(serde_json::to_value(known)?);
     }
     ensure!(

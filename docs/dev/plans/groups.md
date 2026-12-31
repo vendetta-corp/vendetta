@@ -106,7 +106,7 @@ coordinator passes on no such call of another worker, and agents, plugins, the a
 
 | Method | Fields | Answer |
 |---|---|---|
-| `group_member` | `join` with the `place`, or none to ask only | `ok` or `reason`; `name`, `harness`, `conversation`, `asks_first`, `shared_with` |
+| `group_member` | `join` with the `place`, or none to ask only | `ok` or `reason`, or `is`, the number it has in this group already; `name`, `harness`, `conversation`, `asks_first`, `shared_with` |
 | `group_turn` | `turn`, `text`, `files`, `starts` (an exited agent) | as `group_read` |
 | `group_read` | `turn`, `have` (the `part`s the keeper has) | `state`, `why`, `waits_for`, `resets_ms`, `conversation`; `replies` `{part, at_ms, text, files, cut}`; `own_chat`; `closed`, when no reply can come any more |
 | `group_file` | `turn`, `part`, `file`, `offset` | a piece of a file of a reply |
@@ -116,6 +116,7 @@ coordinator passes on no such call of another worker, and agents, plugins, the a
 
 - Files of a turn go with `stage_agent_file`, as those of a message that moves.
 - `group_read` answers about the turn it names and nothing else: no other row, title or count of that chat.
+- `group_turn` for a conversation that the member no longer has gives nothing unless its turn is known: `unknown`, with the present `conversation`.
 - `group_stop` cancels a turn that waits, also one that has not arrived. One that runs is interrupted only while the last message of the
   chat is the group's and nothing else went in with it. At a question or an approval it stays `stopping`, and the keeper asks again when the member's state changes.
 - The keeper reads when a member's listing changes, when a link comes back, and after its own start. An idle group asks nothing.

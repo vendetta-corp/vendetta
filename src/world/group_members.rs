@@ -293,7 +293,8 @@ fn a_member_goes_on_with_its_process_and_a_turn_says_that_its_agent_left() {
     assert_eq!(waits.state, TurnState::Waiting);
     assert_eq!(waits.waits_for, Some(TurnWait::Exited));
 
-    // `/clear` in the other, at rest: its next turn goes to the new conversation.
+    // `/clear` in the other, at rest: a turn for the old conversation is not taken, and says which
+    // it has now.
     team.agents.get_mut("api").unwrap().session = "after-clear".into();
     let folder = team
         .worker
@@ -311,8 +312,12 @@ fn a_member_goes_on_with_its_process_and_a_turn_says_that_its_agent_left() {
         now != key
     });
     assert!(now.contains("after-clear"), "{now}");
-    let asked = turn(&key, ("g", 1), 3, "How far?");
-    assert_eq!(ask(&team.worker, &asked).conversation, now);
+    let before = turn(&key, ("g", 1), 3, "How far?");
+    let unknown = ask(&team.worker, &before);
+    assert_eq!(unknown.state, TurnState::Unknown, "{unknown:?}");
+    assert_eq!(unknown.conversation, now);
+    let asked = turn(&now, ("g", 1), 3, "How far?");
+    assert_eq!(ask(&team.worker, &asked).state, TurnState::Waiting);
     works(&team, "api", &asked);
     answers(&team, "api", "GROUP_REPLY");
     let over = reads(&team.worker, &asked, "it is over", |read| {
