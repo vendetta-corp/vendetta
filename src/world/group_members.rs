@@ -479,6 +479,15 @@ fn a_stop_ends_its_own_turn_for_good_and_no_other() {
     works_for_the_owner(&team, "api");
     assert_eq!(stops(&team.worker, &runs, false), StopState::Given);
     assert_eq!(team.agent("api").interrupts(), 1, "the owner's goes on");
+    answers(&team, "api", "OWN_REPLY");
+
+    let last = turn(&key, ("g", 1), 4, "Go on");
+    ask(&team.worker, &last);
+    works(&team, "api", &last);
+    // The log has not read yet what the owner typed.
+    team.worker.prompt_record(team.agent("api"), "Go on");
+    assert_eq!(stops(&team.worker, &last, false), StopState::Given);
+    assert_eq!(team.agent("api").interrupts(), 1, "the owner's goes on");
 }
 
 #[test]
@@ -559,8 +568,8 @@ fn a_stopped_turn_is_not_gone_on_with_after_the_limit() {
         of
     });
     let resets_ms = chrono::Utc::now().timestamp_millis() + 3_000;
-    // The stopped one's ends first: once the other goes on, it would have too.
-    for (name, at) in [("api", resets_ms), ("web", resets_ms + 500)] {
+    // The stopped one's ends more than a check before: once the other goes on, it would have too.
+    for (name, at) in [("api", resets_ms), ("web", resets_ms + 2_500)] {
         team.set(name, json!({"state": "limited", "limit_resets_ms": at}));
     }
     for of in &turns {
