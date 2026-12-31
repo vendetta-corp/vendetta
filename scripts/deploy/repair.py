@@ -228,6 +228,8 @@ def repair_app(path, stamp):
     for name in groups:
         del value["topics"][name]
     value.pop("groups_shown", None)
+    if "saved_ms" in value:  # one much older than its file is taken for an old copy, which lacks the last sends
+        value["saved_ms"] = int(time.time() * 1000)
     replace(path, written(value), path)
 
 
@@ -377,6 +379,12 @@ def look():
     elif agents:
         print(f"first take agents out of [coordinator] in {short(CONFIG)}: the version before refuses it, and lets agents start on this computer unless a [[placement]] rule denies it")
     free = free and agents is False
+    features = features_table()
+    if features is None:
+        print(f"NOT KNOWN whether {short(CONFIG)} has [features], which the version before refuses: this Python reads no TOML")
+    elif features:
+        print(f"first take [features] out of {short(CONFIG)}, which the version before refuses whole")
+    free = free and features is False
     for path in chats_files():
         try:
             value, _ = read(path)
@@ -527,6 +535,17 @@ def agents_setting():
         return None
     coordinator = tomllib.loads(CONFIG.read_text()).get("coordinator")
     return isinstance(coordinator, dict) and "agents" in coordinator
+
+
+def features_table():
+    """Whether coordinator.toml has [features], which the version before refuses; None when this Python reads no TOML."""
+    if not CONFIG.exists():
+        return False
+    try:
+        import tomllib  # not in macOS's Python
+    except ImportError:
+        return None
+    return "features" in tomllib.loads(CONFIG.read_text())
 
 
 def launch_settings():

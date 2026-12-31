@@ -240,10 +240,10 @@ def main() -> None:
         assert "going back is free" in run("--look")
 
         # The apps' files lose the group chats, and that they were ever shown; a look says how many and is free.
-        def app(groups):
+        def app(groups, saved=6):
             topic = {"id": "t1", "name": "Boat – März", "group": "g1"}
             group = {"t2": {"id": "t2", "name": "n", "group_chat": {"chat": {"id": "g", "title": WORDS}, "counted": 4}}} if groups else {}
-            return compact({"topics": {"t1": topic, **group}, "forgotten_ms": 5, **({"groups_shown": True} if groups is not None else {}), "saved_ms": 6})
+            return compact({"topics": {"t1": topic, **group}, "forgotten_ms": 5, **({"groups_shown": True} if groups is not None else {}), "saved_ms": saved})
         shown = [path.with_name("app-topics.json") for path in (own, ann, edge)]
         for path, groups in zip(shown, (True, False, None)):
             write(path, app(groups))
@@ -251,7 +251,11 @@ def main() -> None:
         assert "hides 1 group chats" in said and said.count("group chats") == 1 and "going back is free" in said, said
         for _ in range(2):
             run()
-            assert all(path.read_bytes() == app(None) for path in shown)
+            for path, groups in zip(shown, (True, False, None)):
+                saved = json.loads(path.read_bytes())["saved_ms"]
+                assert path.read_bytes() == app(None, saved), path
+                # Not taken for an old copy put back: it was saved when the file was.
+                assert saved == 6 if groups is None else abs(path.stat().st_mtime * 1000 - saved) < 5000, (path, saved)
         assert [len(list(path.parent.glob("app-topics.json.before-back-*"))) for path in shown] == [1, 1, 0]
 
         # `[coordinator] agents`, either way it is set, is the owner's to take out.
@@ -259,6 +263,9 @@ def main() -> None:
             write(config, b"[coordinator]\nlisten = '127.0.0.1:1'\nagents = " + on + b"\n")
             said = run("--look", ok=False)
             assert "first take agents out of [coordinator]" in said and "NOT free" in said, said
+        write(config, b"[coordinator]\nlisten = '127.0.0.1:1'\n[features]\n")
+        said = run("--look", ok=False)
+        assert "first take [features] out" in said and "NOT free" in said, said
         write(config, b"[coordinator]\nlisten = '127.0.0.1:1'\n# agents = true\n")
         assert "going back is free" in run("--look")
     print("deploy_repair: ok")
