@@ -2,7 +2,7 @@
 //! say of it. `world::group_members` runs them on agents.
 
 use super::*;
-use std::sync::Arc;
+use std::{os::unix::fs::PermissionsExt, sync::Arc};
 use vendetta_agents::agents::{
     group_members::Groups,
     owner::Owner,
@@ -76,6 +76,26 @@ impl Desk {
     fn coordinator(&self) -> Control {
         self.keeper().coordinator_link(true).linked_owner(true)
     }
+}
+
+/// Has the history list `runs`, each a session and its process, the newest last.
+fn record(runs: &[(&str, &str)], session_file: &str) {
+    let now = vendetta_protocol::now_ms_i64();
+    let entries: Vec<Value> = (0..)
+        .zip(runs)
+        .map(|(at, (session, start))| {
+            json!({
+                "boot": "before", "server": "", "pane": "", "tmux_session": "p", "pid": 1,
+                "process_start": start, "provider": fixture::ID, "session_id": session,
+                "state": "idle", "detail": "", "tab": "", "cwd": "/", "project": "p",
+                "title": "Listed", "updated_ms": now + at, "session_file": session_file,
+            })
+        })
+        .collect();
+    vendetta_layers_testing::write_journal(
+        &history::directory().join("journal.json"),
+        &json!(entries).to_string(),
+    );
 }
 
 /// Joins this worker to a coordinator that knows it as `id`; none for no coordinator.
@@ -836,4 +856,79 @@ fn memberships_go_to_another_keeper_and_end_with_it() {
         let row = inbox::find(TURN).unwrap().unwrap();
         assert_eq!(row.state, State::Cancelled);
     }
+}
+
+#[test]
+fn a_join_asked_again_after_a_clear_answers_the_conversation_the_member_has_now() {
+    let desk = Desk::new("group-join-clear");
+    let _entered = desk.instance.enter();
+    desk.begin(&[]);
+    record(&[("one", "1")], "");
+    let mut keeper = desk.keeper();
+    let joined = |keeper: &mut Control, session: &str| {
+        let joined = keeper.call("group_member", join(&key(session), "g", 1));
+        let joined: MemberState = serde_json::from_value(joined.unwrap()).unwrap();
+        assert!(joined.ok, "{joined:?}");
+        joined.conversation
+    };
+    assert_eq!(joined(&mut keeper, "one"), key("one"));
+    record(&[("one", "1"), ("two", "1")], "");
+    group_members::update(|groups| {
+        groups.members[0].conversation = key("two");
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(joined(&mut keeper, "one"), key("two"));
+    // It went on elsewhere, and came back as another.
+    record(&[("one", "1"), ("two", "1"), ("three", "2")], "");
+    assert_eq!(joined(&mut keeper, "three"), key("three"));
+    let groups = group_members::checked().unwrap();
+    assert_eq!(groups.members.len(), 1);
+    assert_eq!(groups.members[0].conversation, key("three"));
+}
+
+#[test]
+fn a_turn_is_unknown_only_once_the_whole_transcript_was_read() {
+    let desk = Desk::new("group-whole");
+    let _entered = desk.instance.enter();
+    desk.begin(&[SESSION]);
+    let agent = key(SESSION);
+    let mut keeper = desk.keeper();
+    keeper.call("group_member", join(&agent, "g", 1)).unwrap();
+    // Taken back here before its chat went where it may have been given.
+    let moved = "8c1f09ab52e6d344";
+    read(&mut keeper, "group_turn", turn_of(&agent, "g", 1, moved));
+    let row = inbox::find(moved).unwrap().unwrap();
+    assert!(row.settle(State::Cancelled, Some("moved")).unwrap());
+    let waits = "9c1f09ab52e6d344";
+    read(&mut keeper, "group_turn", turn_of(&agent, "g", 1, waits));
+
+    // It can't be read yet.
+    let transcript = desk.directory.path().join("listed.jsonl");
+    std::fs::write(&transcript, "{}\n").unwrap();
+    std::fs::set_permissions(&transcript, std::fs::Permissions::from_mode(0)).unwrap();
+    record(&[(SESSION, "1")], transcript.to_str().unwrap());
+    for (method, turn) in [
+        ("group_turn", TURN),
+        ("group_read", TURN),
+        ("group_stop", TURN),
+        ("group_read", moved),
+    ] {
+        let params = match method {
+            "group_turn" => turn_of(&agent, "g", 1, turn),
+            _ => read_of(&agent, "g", 1, turn),
+        };
+        let error = refusal(&mut keeper, method, params);
+        assert!(error.contains("group_log"), "{method}: {error}");
+    }
+    assert!(inbox::find(TURN).unwrap().is_none(), "nothing was saved");
+    // What waits here is known.
+    let known = read(&mut keeper, "group_read", read_of(&agent, "g", 1, waits));
+    assert_eq!(known.state, TurnState::Waiting);
+    record(&[(SESSION, "1")], "");
+    let gone = read(&mut keeper, "group_read", read_of(&agent, "g", 1, moved));
+    assert_eq!(
+        (gone.state, gone.why),
+        (TurnState::Cancelled, Some(TurnEnd::Moved))
+    );
 }

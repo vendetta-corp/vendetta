@@ -102,6 +102,8 @@ pub(super) enum Reason {
     Kept,
     /// Its project's `vendetta.toml` declares it.
     Declared,
+    /// It is a member of a group chat.
+    Member,
     /// Its conversation runs again.
     Live,
     /// It lives at another computer, or moves: here is what a move given up goes on with.
@@ -133,6 +135,7 @@ impl Reason {
         match self {
             Self::Kept => "kept",
             Self::Declared => "declared",
+            Self::Member => "group",
             Self::Live => "live",
             Self::Moved => "moved",
             Self::Master => "master",
@@ -152,6 +155,7 @@ impl Reason {
         match self {
             Self::Kept => "Kept".into(),
             Self::Declared => "Its project's vendetta.toml declares it".into(),
+            Self::Member => "It is a member of a group chat".into(),
             Self::Live => "Its conversation is running again".into(),
             Self::Moved => "It was moved to another computer, or may have been".into(),
             Self::Master => "The Master".into(),
@@ -251,6 +255,7 @@ pub(super) struct Judge {
     ephemeral: Arc<crate::agents::kept::Kept>,
     declared: Result<crate::agents::bindings::Store, String>,
     teams: Result<Arc<crate::agents::teams::Teams>, String>,
+    groups: Result<Arc<crate::agents::group_members::Groups>, String>,
     /// Each schedule's id, provider, and the session it reuses or targets.
     schedules: Result<Vec<(String, String, String)>, String>,
     /// The conversations with a deletion request in the lifecycle journal.
@@ -315,6 +320,8 @@ impl Judge {
             declared: crate::agents::bindings::store()
                 .map_err(|error| format!("Declared agents: {error:#}")),
             teams: crate::agents::teams::checked().map_err(|error| format!("Teams: {error}")),
+            groups: crate::agents::group_members::checked()
+                .map_err(|error| format!("Group chats: {error}")),
             schedules,
             requested: requested().map_err(|error| format!("Deletion requests: {error:#}")),
             master: master.map(str::to_owned),
@@ -376,6 +383,13 @@ impl Judge {
         };
         if names(candidate.conversation) || names(candidate.process) {
             return Err(Reason::Declared);
+        }
+        let groups = (self.groups.as_ref()).map_err(|why| Reason::Unreadable(why.clone()))?;
+        if (groups.members.iter()).any(|member| {
+            member.conversation == candidate.conversation
+                || !member.process.is_empty() && member.process == candidate.process
+        }) {
+            return Err(Reason::Member);
         }
         if crate::agents::master_start::is_master(
             self.master.as_deref(),
@@ -921,6 +935,17 @@ mod tests {
                 "kept-process".to_owned(),
             ]))),
             teams: Ok(Arc::new(teams)),
+            groups: Ok(Arc::new(crate::agents::group_members::Groups {
+                members: vec![crate::agents::group_members::Membership {
+                    group: "g".into(),
+                    no: 1,
+                    keeper: None,
+                    place: vendetta_protocol::rpc::groups::Place::Own {},
+                    conversation: "grouped".into(),
+                    process: "grouped-process".into(),
+                    stopped: None,
+                }],
+            })),
             declared: Ok(Default::default()),
             schedules: Ok(vec![(
                 "daily".into(),
@@ -989,6 +1014,10 @@ mod tests {
             at(candidate("written-to", "work", "s1")),
             Err(Reason::Active)
         );
+        assert_eq!(at(candidate("grouped", "work", "s1")), Err(Reason::Member));
+        let mut by_process = candidate("unnamed", "work", "");
+        by_process.process = "grouped-process";
+        assert_eq!(at(by_process), Err(Reason::Member));
         let mut by_process = candidate("unnamed", "work", "");
         by_process.process = "kept-process";
         assert_eq!(at(by_process), Err(Reason::Kept));

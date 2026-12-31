@@ -365,3 +365,67 @@ fn a_groups_turn_is_quiet_until_the_next_message_while_its_agent_is_a_member() {
     .unwrap();
     assert!(!quiet(later + 1));
 }
+
+#[test]
+fn a_command_ends_no_turn_that_it_comes_into() {
+    let chat = Chat::new("turn-command");
+    let command = |id: &str| entry(id, Kind::Message, "/model", json!({"command": true}));
+    let is_last = || turns::is_last(&conversation(), TURN).unwrap();
+    chat.write(&[message("one", &prompt(TURN)), command("in it")]);
+    assert!(is_last() && !came().next);
+    chat.write(&[reply("its")]);
+    assert_eq!(parts(&came()), ["its/0"]);
+    // After it, one may be a turn of its own.
+    chat.write(&[command("after it"), reply("not its")]);
+    let over = came();
+    assert_eq!((parts(&over), over.next), (vec!["its/0"], true));
+    assert!(!is_last());
+}
+
+#[test]
+fn the_last_reply_is_named_and_whether_its_links_are_checked() {
+    let chat = Chat::new("turn-last");
+    let links = "See [it](vendetta://file?path=a)";
+    chat.write(&[
+        message("one", &prompt(TURN)),
+        reply("first"),
+        entry("second", Kind::Reply, links, Value::Null),
+    ]);
+    let last = |have: &[&str]| {
+        let came = found(have).unwrap().came;
+        (came.last, came.links)
+    };
+    assert_eq!(last(&[]), (Some("second/0".into()), true));
+    assert_eq!(last(&["second/0"]), last(&[]));
+    chat.write(&[notice("back", "sent_back")]);
+    assert_eq!(last(&[]), (Some("first/0".into()), false));
+}
+
+#[test]
+fn a_stopped_turn_does_not_go_on_after_a_limit_and_the_owners_does() {
+    let chat = Chat::new("turn-stopped-limit");
+    let agents = [json!({"id": "a", "conversation_key": conversation()})];
+    let was_stopped = || crate::agents::limit_resume::was_stopped(&agents, "a");
+    chat.write(&[message("one", &prompt(TURN))]);
+    group_members::update(|groups| {
+        groups.join(Membership {
+            group: "g".into(),
+            no: 1,
+            keeper: None,
+            place: Place::Own {},
+            conversation: conversation(),
+            process: "p".into(),
+            stopped: None,
+        })
+    })
+    .unwrap();
+    assert!(!was_stopped());
+    group_members::update(|groups| {
+        groups.stopped("g", 1, TURN);
+        Ok(())
+    })
+    .unwrap();
+    assert!(was_stopped());
+    chat.write(&[message("own", "words")]);
+    assert!(!was_stopped());
+}

@@ -8,7 +8,7 @@ use super::prompts::deliver;
 use super::*;
 use std::sync::Mutex;
 use vendetta_agents::agents::message_log::{
-    Sending, Went,
+    Sending, Went, attached,
     inbox::{self, Kept, Message, State},
 };
 use vendetta_people::people::sandboxes::route::saved as sandboxes;
@@ -121,6 +121,14 @@ pub(super) fn is_given(message: &Message) -> bool {
 /// nobody can say, its owner decides. A group's stops no queue: it ends as refused, or as one that
 /// may have arrived.
 pub(super) fn hand_on(control: &mut Control, id: &str, message: &Message) {
+    if message.is_groups() && !attached::are_kept(&message.kept.files) {
+        let gone = inbox::code(InputBlockReason::FilesGone);
+        let _ = message.settle(State::Refused, Some(&gone));
+        if let Ok(Some(now)) = inbox::find(&message.request) {
+            giving::show(control, &now);
+        }
+        return;
+    }
     if !message.hands_on().unwrap_or(false) {
         return;
     }

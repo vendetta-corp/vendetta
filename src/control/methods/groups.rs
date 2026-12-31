@@ -218,10 +218,20 @@ impl Control {
         };
         // The agent first: what the log has not read by then, it is asked for again.
         let running = self.runs(&member.conversation)?;
-        let Some(found) = turns::find(turn, &member.conversation, have)? else {
-            if is_deleted(&member.conversation)? {
-                deleted(&mut read);
-            }
+        let whole = turns::is_whole(&member.conversation);
+        let found = turns::find(turn, &member.conversation, have)?;
+        if found.is_none() && is_deleted(&member.conversation)? {
+            deleted(&mut read);
+            return Ok(read);
+        }
+        // Another computer may have given it, also where it was taken back here before the chat went
+        // there: its transcript says so.
+        let taken_back = |found: &Turn| found.state == State::Cancelled;
+        ensure!(
+            whole || !found.as_ref().is_none_or(taken_back),
+            "group_log: the message log has not read this chat yet"
+        );
+        let Some(found) = found else {
             return Ok(read);
         };
         ensure!(
@@ -285,6 +295,11 @@ impl Control {
         if let State::Read = found.state {
             read.replies = found.came.replies;
             read.more = found.came.more;
+            if read.state != TurnState::Over {
+                // Its harness may still send that back to work, and it is no reply then.
+                read.replies
+                    .retain(|reply| Some(&reply.part) != found.came.last.as_ref());
+            }
         }
         Ok(read)
     }
@@ -323,7 +338,7 @@ fn came_of(
     let settled = || {
         let rested = rested(turn, is_read);
         let settles = vendetta_protocol::timer("GROUP_SETTLE", SETTLE);
-        rested >= settles || came.replied && standing.rests && !left && is_read
+        rested >= settles || came.replied && !came.links && standing.rests && !left && is_read
     };
     read.own_chat = came.own_chat;
     if came.next || settled() {
@@ -385,6 +400,16 @@ fn takes_files(member: &Membership) -> Result<()> {
     Ok(())
 }
 
+/// Whether `asked` is a conversation that `member` had before the one it is in now.
+fn was_before(asked: &Value, member: &Membership) -> bool {
+    let (conversation, process) = (text(asked, "conversation_key"), text(asked, "process_key"));
+    let last = history::last_conversation(process);
+    conversation != member.conversation
+        && last.as_deref() != Some(conversation)
+        && !process.is_empty()
+        && (process == member.process || last.as_deref() == Some(&*member.conversation))
+}
+
 fn group_member(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     let keeper = control.keeper(name)?;
     let args: GroupMember = serde_json::from_value(arguments)?;
@@ -409,7 +434,15 @@ fn group_member(control: &mut Control, name: &str, arguments: Value) -> Result<V
     if args.join.as_ref().is_some_and(|join| join.place != place) {
         return refused(NoMember::Place, Some(place));
     }
-    let Some(agent) = control.found(&args.agent)? else {
+    let mut agent = control.found(&args.agent)?;
+    // The keeper did not hear that it joined, and the member went on to another conversation since.
+    if let (Some(join), Some(asked)) = (&args.join, &agent)
+        && let Some(known) = group_members::checked()?.of(keeper.as_deref(), &join.group, join.no)
+        && was_before(asked, known)
+    {
+        agent = control.found(&known.conversation)?;
+    }
+    let Some(agent) = agent else {
         return refused(NoMember::Gone, Some(place));
     };
     let harness = text(&agent, "provider").to_owned();

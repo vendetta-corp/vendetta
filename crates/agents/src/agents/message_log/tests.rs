@@ -242,6 +242,71 @@ fn a_transcript_is_read_on_after_a_restart_and_written_once() {
     assert!(fs::read(desk.transcript()).unwrap().starts_with(&before));
 }
 
+/// A keeper as a worker that starts has it.
+fn anew() -> Keeper {
+    let room = Room {
+        accept: 0,
+        delete: 0,
+    };
+    Keeper::new(Log::open(&directory(), room).unwrap()).unwrap()
+}
+
+/// Until then a turn that is not found may be in what was not read.
+#[test]
+fn a_chat_is_whole_once_its_transcript_was_read_as_it_came() {
+    vendetta_layers_testing::serve();
+    let desk = Desk::new("log-whole");
+    let _entered = desk.instance.enter();
+    let transcript = desk.listed();
+    let named = ("fixture".to_owned(), "listed".to_owned());
+    let is_whole = || is_whole(&named);
+    let mut keeper = anew();
+    assert!(!is_whole(), "nothing was read yet");
+    Desk::until_idle(&mut keeper);
+    assert!(is_whole());
+    // It goes on while its agent works.
+    let mut file = fs::File::options().append(true).open(&transcript).unwrap();
+    writeln!(
+        file,
+        "{}",
+        json!({"type": "message", "id": "3",
+        "message": {"role": "user", "content": MARK}})
+    )
+    .unwrap();
+    assert!(is_whole() && !is_read(&named));
+    // It comes back from another computer.
+    arrived(&named.0, &named.1);
+    assert!(!is_whole());
+    let read = (0..20).any(|_| {
+        keeper.step().unwrap();
+        is_whole() && is_read(&named)
+    });
+    assert!(read);
+    // A log made anew has read nothing.
+    drop(keeper);
+    let _keeper = anew();
+    assert!(!is_whole());
+    // One without a transcript has said nothing.
+    assert!(super::is_whole(&("fixture".into(), "another".into())));
+}
+
+/// Nothing more comes of it: whoever waits for what it says need not.
+#[test]
+fn a_transcript_that_is_gone_was_read() {
+    vendetta_layers_testing::serve();
+    let desk = Desk::new("log-gone-read");
+    let _entered = desk.instance.enter();
+    let transcript = desk.listed();
+    let named = ("fixture".to_owned(), "listed".to_owned());
+    let mut keeper = anew();
+    Desk::until_idle(&mut keeper);
+    fs::remove_file(&transcript).unwrap();
+    assert!(!is_read(&named), "it may be written anew");
+    said(&named.0, &named.1);
+    Desk::until_idle(&mut keeper);
+    assert!(is_read(&named) && is_whole(&named));
+}
+
 #[test]
 fn a_question_has_its_answer_and_pictures_are_files() {
     let desk = Desk::new("log-question");
