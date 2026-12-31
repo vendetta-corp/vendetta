@@ -73,6 +73,11 @@ impl Approvals {
         waiting
     }
 
+    /// Whether any is off, in `coordinator.toml` or until the owner confirms.
+    fn any_off(&self) -> bool {
+        (self.off.lock().unwrap().as_ref()).is_some_and(|off| !off.is_empty())
+    }
+
     /// Refuses `plugin`'s `method` while its cards are off. `ask` has a worker
     /// say which of those waiting the owner confirmed.
     fn allow(
@@ -153,8 +158,11 @@ fn ask(link: &Arc<Link>, worker: &str, waiting: &BTreeMap<String, String>) -> Re
 }
 
 /// A worker linked: the one that answers the plugins' rest now hears what
-/// waits, and every other that nothing does there.
+/// waits, and every other that nothing does there. With none off, none is told.
 pub(super) fn announce(coordinator: &Coordinator) {
+    if !coordinator.approvals.any_off() {
+        return;
+    }
     let mut waiting = coordinator.approvals.waiting();
     let told: Vec<_> = (plugins::linked(coordinator).into_iter())
         .map(|(worker, link)| (worker, link, std::mem::take(&mut waiting)))
@@ -201,6 +209,7 @@ mod tests {
         ] {
             let dir = tempfile::tempdir().unwrap();
             let never = started(dir.path(), "[app]\n");
+            assert!(!never.any_off());
             let unasked = |_: &BTreeMap<String, String>| -> Result<Vec<String>> {
                 panic!("a worker is asked nothing")
             };
@@ -209,7 +218,7 @@ mod tests {
             }
             // Off at once, whatever a worker says.
             let off = started(dir.path(), OFF);
-            assert!(!shows(&off, &["app"]) && off.waiting().is_empty());
+            assert!(!shows(&off, &["app"]) && off.waiting().is_empty() && off.any_off());
             for method in CARDS {
                 off.allow("app", method, unasked).unwrap_err();
             }
