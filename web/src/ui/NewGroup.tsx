@@ -20,7 +20,7 @@ export function NewGroup({ onClose }: { onClose: () => void }) {
   const [agents, setAgents] = useState<{ topic: string; name?: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  /** The id each content was asked for by: the same again is one group, however often the answer is lost, and another is another. */
+  /** The id each choice was asked for by: the same again is one group, however often the answer is lost or its agents' titles change, and another is another. */
   const ids = useRef(new Map<string, string>());
   const live = useRef(true);
   useEffect(() => {
@@ -45,9 +45,9 @@ export function NewGroup({ onClose }: { onClose: () => void }) {
     setError(undefined);
     const named = title.trim() || suggested;
     const joining = agents.map(({ topic, name }) => ({ topic, name: name?.trim() || own(topic) }));
-    const content = JSON.stringify([named, joining]);
-    const id = ids.current.get(content) ?? newId();
-    ids.current.set(content, id);
+    const chosen = JSON.stringify([title.trim(), agents.map(({ topic, name }) => [topic, name?.trim() || null])]);
+    const id = ids.current.get(chosen) ?? newId();
+    ids.current.set(chosen, id);
     const outcome = await store.createGroup(id, named, joining);
     if (!live.current) {
       if (outcome.kind !== "done") store.showToast(outcome.message, true);
