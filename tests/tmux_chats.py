@@ -1606,7 +1606,8 @@ def main():
             asker.until(lambda text: 'Esc leave' in text, 'Enter did not open the message box')
             sends = len(stand_in.called('send_message'))
             asker.type('Hose the beds @Bo')
-            asker.shows('@Bob', 'Tab or Enter name it', description='@ did not offer the chat\'s people')
+            asker.until(lambda text: re.search(r'^\s*Bob$', chat_of(text), re.M) and 'Tab or Enter name it' in text,
+                        '@ did not offer the chat\'s people')
             asker.keys('Tab')
             asker.type('please')
             asker.shows('Hose the beds @Bob please', 'Only people see this; the agent won\'t.',
