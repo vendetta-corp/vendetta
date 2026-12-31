@@ -31,7 +31,7 @@ pub use reminders::{acted, configure, hold_ms, names};
 
 use away::{Update, Updates, reread, unread_reply};
 use notice::{notice as build_notice, reach, reminder};
-use reminders::{arm, take_due, waiting};
+use reminders::{arm, is_answered, take_due, waiting};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
@@ -753,7 +753,7 @@ fn send(
     let now_ms = chrono::Utc::now().timestamp_millis();
     let told = match open(tmux_socket, control) {
         Some(control) => {
-            let waiting = waiting(manager, &idle(control), &shown);
+            let waiting = waiting(manager, &agents(control), &shown);
             let (text, about) = build_notice(&shown, &waiting, above, now_ms);
             tell(control, &text, &about)
         }
@@ -771,7 +771,7 @@ fn send(
 }
 
 /// Reminds a manager, once, of members' events it was told of and has not
-/// acted on since: those still in its team.
+/// acted on since: those still in its team, but a question that is over.
 fn remind(
     tmux_socket: &std::path::Path,
     control: &mut Option<Box<dyn crate::agents::handle::Handle>>,
@@ -779,7 +779,7 @@ fn remind(
     events: Vec<Event<()>>,
 ) {
     let teams = crate::agents::teams::current();
-    let events: Vec<Event<()>> = events
+    let mut events: Vec<Event<()>> = events
         .into_iter()
         .filter(|event| {
             [&event.member, &event.process]
@@ -788,6 +788,12 @@ fn remind(
         })
         .map(with_change)
         .collect();
+    if events.iter().any(|event| event.kind == Kind::Question)
+        && let Some(control) = open(tmux_socket, control)
+    {
+        let agents = agents(control);
+        events.retain(|event| !is_answered(event, &agents));
+    }
     if events.is_empty() {
         return;
     }
@@ -886,20 +892,6 @@ fn stands_still(event: &Event<()>, agents: &[serde_json::Value]) -> bool {
                 || state == "running" && agent["background"].is_null())
         }
     }
-}
-
-/// The conversations listed idle, for the members still waiting.
-fn idle(control: &mut dyn crate::agents::handle::Handle) -> HashSet<String> {
-    let Ok(listing) = control.call("list_agents", serde_json::json!({})) else {
-        return HashSet::new();
-    };
-    listing["agents"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|agent| agent["state"] == "idle" && agent["team_member"].is_null())
-        .filter_map(|agent| agent["conversation_key"].as_str().map(str::to_owned))
-        .collect()
 }
 
 vendetta_instance::instance_local! {

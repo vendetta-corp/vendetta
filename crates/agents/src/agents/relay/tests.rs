@@ -907,6 +907,37 @@ fn what_a_restart_leaves_untold_is_counted_once_and_holds_no_text() {
     assert_eq!(owed["a"].before(60_000), 3);
 }
 
+/// A turn of a group ends without a word to the managers, who may know a question from it.
+#[test]
+fn a_question_that_is_over_waits_for_no_manager() {
+    let folder = tempfile::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("relay-over");
+    instance.set_var("XDG_STATE_HOME", folder.path());
+    let _entered = instance.enter();
+    let keys: Vec<String> = ["asked", "ended"].map(str::to_owned).into();
+    crate::agents::teams::update(|teams| teams.assign("m", &keys)).unwrap();
+    let told = [(Kind::Question, &keys[0]), (Kind::Finished, &keys[1])];
+    let told = told.map(|(kind, key)| Event {
+        member: key.clone(),
+        process: format!("p-{key}"),
+        ..event(kind, key, "")
+    });
+    arm("m", &told, 1);
+    let agents = |asks: bool| {
+        let listed = |key: &String| {
+            serde_json::json!({"conversation_key": key, "state": "idle",
+                "question_pending": asks && *key == keys[0]})
+        };
+        keys.iter().map(listed).collect::<Vec<_>>()
+    };
+    let still = |asks| {
+        let waiting = waiting("m", &agents(asks), &[]).into_iter();
+        waiting.map(|event| event.member).collect::<Vec<_>>()
+    };
+    assert_eq!(still(true), keys);
+    assert_eq!(still(false), keys[1..]);
+}
+
 #[test]
 fn a_member_stands_at_its_question_until_it_is_answered() {
     let asked = |kind| Event {
