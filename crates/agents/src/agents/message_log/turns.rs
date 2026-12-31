@@ -284,13 +284,15 @@ fn part(row: &Row) -> String {
 }
 
 /// Marks the agents of a listing quiet whose turn is a group's. Where the log may not have the prompt
-/// of the turn yet, the agent is not marked: a turn of the owner's must alert.
+/// of the turn yet, the agent is not marked: a turn of the owner's must alert. One quiet already is
+/// so for a team update or a schedule, and stays that.
 pub fn mark_quiet(agents: &mut [Value]) {
     for agent in agents {
         let updated_ms = agent["updated_ms"].as_i64().unwrap_or_default();
         // One that left work in the background is over too.
         let runs = agent["state"] == "running" && agent["background"].is_null();
         if agent["flagged"] != true
+            && agent["quiet"] != true
             && let Some(key) = agent["conversation_key"].as_str()
             && match runs {
                 true => runs_quiet(key, updated_ms),
@@ -298,6 +300,7 @@ pub fn mark_quiet(agents: &mut [Value]) {
             }
         {
             agent["quiet"] = true.into();
+            agent["quiet_group"] = true.into();
         }
     }
 }

@@ -579,6 +579,10 @@ pub(crate) fn shared_entry(shares: &Shares, person: &str, entry: &Value) -> Opti
         declared.insert("folder".into(), json!(""));
         declared.remove("worker");
     }
+    // That its turn is a group's is the owner's to know, as in `without_quiet`.
+    if map.remove("quiet_group").is_some() {
+        map.insert("quiet".into(), json!(false));
+    }
     map.insert("share".into(), share_json(share));
     super::log::keep_notices(&mut entry);
     Some(entry)
@@ -1664,6 +1668,42 @@ mod tests {
         assert!(shared_entry(&shares, "bob", &entry).is_none());
         let other = json!({"id": "y", "conversation_key": conversation("site", "b")});
         assert!(shared_entry(&shares, "ana", &other).is_none());
+    }
+
+    /// Its worker goes by the listing where a reply says nothing.
+    #[test]
+    fn a_peer_reads_nothing_of_a_groups_turn_and_a_schedules_stays_quiet() {
+        let a = conversation("groceries", "a");
+        let mut shares = Shares::default();
+        shares
+            .add(Share {
+                id: "s1".into(),
+                project: "groceries".into(),
+                person: "ana".into(),
+                created_ms: 1,
+            })
+            .unwrap();
+        let alerts = |mark: Value, reply: Value| {
+            let mut entry = json!({"id": "x", "conversation_key": a, "process_key": ""});
+            let mut read = json!({"messages": [{"id": "1", "text": "Done."}]});
+            for (at, more) in [(&mut entry, mark), (&mut read["messages"][0], reply)] {
+                at.as_object_mut()
+                    .unwrap()
+                    .extend(more.as_object().unwrap().clone());
+            }
+            let seen = shared_entry(&shares, "ana", &entry).unwrap();
+            without_quiet(&mut read);
+            assert!(!format!("{seen}{read}").contains("group"));
+            assert!(read["messages"][0].get("quiet").is_none());
+            seen["quiet"] == false
+        };
+        let group = json!({"quiet": true, "quiet_group": true});
+        assert!(alerts(group.clone(), json!({"quiet": false})));
+        assert!(alerts(group, json!({"quiet": true})));
+        assert!(alerts(json!({"quiet": false}), json!({"quiet": true})));
+        let schedule = json!({"quiet": true, "quiet_schedule": true});
+        assert!(!alerts(schedule, json!({})));
+        assert!(!alerts(json!({"quiet": true}), json!({})));
     }
 
     #[test]

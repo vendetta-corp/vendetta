@@ -356,11 +356,13 @@ fn a_groups_turn_is_quiet_until_the_next_message_while_its_agent_is_a_member() {
         json!({"state": "running", "conversation_key": conversation(), "updated_ms": later}),
         json!({"state": "running", "conversation_key": conversation(), "updated_ms": later, "flagged": true}),
         json!({"state": "running", "conversation_key": "other", "updated_ms": later}),
+        json!({"state": "running", "conversation_key": conversation(), "updated_ms": later, "quiet": true}),
     ];
     turns::mark_quiet(&mut agents);
+    let marks = |agent: &serde_json::Value| (agent["quiet"] == true, agent["quiet_group"] == true);
     assert_eq!(
-        agents.each_ref().map(|agent| agent["quiet"] == true),
-        [true, false, false]
+        agents.each_ref().map(marks),
+        [(true, true), (false, false), (false, false), (true, false)]
     );
 
     // The owner's own message ends that, for what comes after it.

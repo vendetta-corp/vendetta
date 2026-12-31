@@ -223,6 +223,7 @@ mod tests {
             deletion: None,
             quiet: false,
             quiet_schedule: false,
+            quiet_group: false,
             flagged: false,
             declared: None,
             limit_resets_ms: None,
