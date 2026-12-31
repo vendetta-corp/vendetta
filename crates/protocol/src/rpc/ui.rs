@@ -524,6 +524,16 @@ pub struct ClaudeSource {
     /// The login synced through the coordinator: `off`, `holder`, or `follower`.
     #[serde(default)]
     pub synced: Option<String>,
+    /// The plan's limits as the API's answers last stated them; of the
+    /// coordinator's login, only on the owner's own workers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limits: Vec<crate::relayed::Limit>,
+    /// The account and organization the limits are of, as [`crate::relayed::account_mark`]
+    /// says them: two logins with the same are one subscription. Told where the limits are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
     /// The Codex login the same proxy serves to the same targets (#298).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex: Option<ProxyLogin>,

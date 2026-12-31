@@ -6,7 +6,15 @@
 use crate::{FinalReference, MessageImage};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+
+/// Tells one provider account from another without saying which it is: the
+/// first half of its id's SHA-256, in hex.
+pub fn account_mark(id: &str) -> String {
+    let digest = Sha256::digest(id.trim().as_bytes());
+    digest[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
 
 /// One completed reply read from a transcript.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

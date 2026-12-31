@@ -168,8 +168,7 @@ pub fn parse_claude_json(value: &Value, now_ms: i64) -> Option<ClaudeAccount> {
     }
     let account_key = account_key_from_value(account);
     Some(ClaudeAccount {
-        id: "own:owner:1".into(),
-        label: "Owner".into(),
+        person: None,
         source: AccountSource::Own,
         plan,
         harnesses: vec!["Claude Code".into()],

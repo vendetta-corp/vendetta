@@ -405,10 +405,11 @@ test("shows why usage could not be read, and reads it again", async () => {
   expect(document.querySelector(".toast")).toBeNull();
   await mock("/fail?request=agents.info&clear=1");
   await user.click(dialog().getByRole("button", { name: "Try again" }));
-  // A Claude agent with nothing recorded yet.
+  // A Claude agent with nothing recorded yet: its plan says why it has no limits.
   await waitFor(() => expect(dialog().getByRole("region", { name: "Model" })).toHaveTextContent("Not recorded"));
   expect(dialog().getByRole("region", { name: "Context" })).toHaveTextContent("Not recorded");
   expect(dialog().getByRole("region", { name: "This session" })).toHaveTextContent("Not recorded");
+  expect(dialog().getByRole("region", { name: "Limits" })).toHaveTextContent("Max 20x planNo limits yet: they come with the next answer");
   expect(dialog().queryByRole("alert")).toBeNull();
 });
 

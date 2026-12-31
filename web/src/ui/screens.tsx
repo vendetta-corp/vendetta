@@ -23,7 +23,7 @@ export interface Screen {
   plugin?: boolean;
   /** The home page: the palette calls it Home. */
   home?: boolean;
-  /** The usage plugin's: the rail keeps it at its foot, as a gauge. */
+  /** The usage plugin's: the rail keeps it at its foot. */
   usage?: boolean;
   /** When the computer running this plugin is off. */
   away?: string;

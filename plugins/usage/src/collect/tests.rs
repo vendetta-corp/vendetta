@@ -124,8 +124,12 @@ fn probes_one_agent_per_distinct_login_and_groups_claude_accounts() {
                 "conversation_key": "c:a1b"
             },
             {
-                "id": "a2", "provider": "claude", "title": "sandbox coordinator",
-                "conversation_key": "c:a2", "sandbox": {"name": "box1"}
+                "id": "a2", "provider": "claude", "title": "on another computer",
+                "conversation_key": "c:a2", "worker": "c2"
+            },
+            {
+                "id": "a4", "provider": "claude", "title": "in a sandbox",
+                "conversation_key": "c:a4", "sandbox": {"name": "box1"}
             },
             {
                 "id": "a3", "provider": "codex", "title": "Fix HUD",
@@ -172,11 +176,15 @@ fn probes_one_agent_per_distinct_login_and_groups_claude_accounts() {
         },
         now,
     );
-    // `c:a1b` was skipped because it shares `(claude, None, None, None)` with `c:a1`.
+    // `c:a1b` was skipped because it shares `(claude, None, None, None)` with `c:a1`,
+    // `c:a4` because the proxies tell the limits of the login its sandbox has.
     assert_eq!(probed, vec!["c:a1", "c:a2", "c:a3"]);
     assert_eq!(snapshot.claude_accounts.len(), 2);
-    assert_eq!(snapshot.claude_accounts[0].label, "Owner");
-    assert_eq!(snapshot.claude_accounts[1].label, "Coordinator");
+    assert_eq!(snapshot.claude_accounts[0].source, AccountSource::Own);
+    assert_eq!(
+        snapshot.claude_accounts[1].source,
+        AccountSource::Coordinator
+    );
     assert_eq!(snapshot.codex.plan.as_deref(), Some("pro"));
     assert_eq!(snapshot.codex.limits.len(), 1);
 }
@@ -226,7 +234,7 @@ fn omp_and_claude_code_on_one_account_merge_into_one_card() {
     assert_eq!(snapshot.claude_accounts.len(), 1);
     assert!(snapshot.omp_accounts.is_empty());
     let acc = &snapshot.claude_accounts[0];
-    assert_eq!(acc.label, "Owner");
+    assert_eq!(acc.source, AccountSource::Own);
     assert_eq!(acc.plan.as_deref(), Some("max 20x"));
     assert_eq!(acc.harnesses, vec!["Claude Code", "omp"]);
     assert_eq!(acc.limits.len(), 2);
@@ -235,14 +243,8 @@ fn omp_and_claude_code_on_one_account_merge_into_one_card() {
 
     let built = crate::page::build(&snapshot, false, now);
     let nodes = built["nodes"].as_object().unwrap();
-    assert_eq!(
-        nodes["cards"]["children"],
-        json!(["card:claude:own:owner:1"])
-    );
-    assert_eq!(
-        nodes["card:claude:own:owner:1"]["title"],
-        "Claude · Owner · Max 20x"
-    );
+    assert_eq!(nodes["cards"]["children"], json!(["card:claude:0"]));
+    assert_eq!(nodes["card:claude:0"]["title"], "Claude · Max 20x");
     assert_eq!(nodes["h:claude:0"]["text"], "Claude Code, omp");
 }
 
@@ -319,9 +321,8 @@ fn local_caches_merge_omp_anthropic_and_codex_by_login_and_keep_distinct_keys() 
     let mut snapshot = UsageSnapshot {
         as_of_ms: now,
         claude_accounts: vec![ClaudeAccount {
-            id: "coordinator:coordinator:1".into(),
-            label: "Coordinator".into(),
             source: AccountSource::Coordinator,
+            person: None,
             plan: Some("max 5x".into()),
             harnesses: vec!["Claude Code".into()],
             account_key: AccountKey::default(),
@@ -351,17 +352,17 @@ fn local_caches_merge_omp_anthropic_and_codex_by_login_and_keep_distinct_keys() 
 
     merge_local_caches(
         &mut snapshot,
-        None,
-        Some(&claude_dir),
+        read_claude_local(None, Some(&claude_dir), now),
         &state_dir,
         AccountSource::Own,
         None,
+        &Value::Null,
         now,
     );
 
     assert_eq!(snapshot.claude_accounts.len(), 2);
     let own = &snapshot.claude_accounts[0];
-    assert_eq!(own.label, "Owner");
+    assert_eq!(own.source, AccountSource::Own);
     assert_eq!(own.plan.as_deref(), Some("max 20x"));
     assert_eq!(own.harnesses, vec!["Claude Code", "omp"]);
     assert_eq!(
@@ -373,7 +374,7 @@ fn local_caches_merge_omp_anthropic_and_codex_by_login_and_keep_distinct_keys() 
         44.0
     );
     let coord = &snapshot.claude_accounts[1];
-    assert_eq!(coord.label, "Coordinator");
+    assert_eq!(coord.source, AccountSource::Coordinator);
     assert_eq!(coord.harnesses, vec!["Claude Code"]);
 
     assert_eq!(snapshot.codex.harnesses, vec!["Codex", "omp"]);
@@ -440,18 +441,21 @@ fn omp_on_coordinator_proxy_routes_to_coordinator_card_not_owner() {
     };
     merge_local_caches(
         &mut snapshot,
-        None,
-        Some(&claude_dir),
+        read_claude_local(None, Some(&claude_dir), now),
         &state_dir,
         AccountSource::Coordinator,
         None,
+        &Value::Null,
         now,
     );
 
     assert_eq!(snapshot.claude_accounts.len(), 2);
-    assert_eq!(snapshot.claude_accounts[0].label, "Owner");
+    assert_eq!(snapshot.claude_accounts[0].source, AccountSource::Own);
     assert_eq!(snapshot.claude_accounts[0].harnesses, vec!["Claude Code"]);
-    assert_eq!(snapshot.claude_accounts[1].label, "Coordinator");
+    assert_eq!(
+        snapshot.claude_accounts[1].source,
+        AccountSource::Coordinator
+    );
     assert_eq!(snapshot.claude_accounts[1].harnesses, vec!["omp"]);
     assert_eq!(snapshot.claude_accounts[1].limits[0].used_percent, 77.0);
 }
@@ -491,8 +495,8 @@ fn second_claude_login_without_limits_stays_separate_from_owner() {
         now,
     );
     assert_eq!(snapshot.claude_accounts.len(), 2);
-    assert_eq!(snapshot.claude_accounts[0].label, "Owner");
-    assert_eq!(snapshot.claude_accounts[1].label, "Owner 2");
+    assert_eq!(snapshot.claude_accounts[0].source, AccountSource::Own);
+    assert_eq!(snapshot.claude_accounts[1].source, AccountSource::Own);
 
     // Neither having limits still merges when plans are compatible, and equal
     // non-empty plans also merge without reset times.
@@ -560,8 +564,8 @@ fn claude_grouping_is_independent_of_agent_order() {
     let forward = assemble(
         &json!({
             "agents": [
-                {"id": "a1", "provider": "claude", "conversation_key": "k:acct1", "sandbox": {"name": "s1"}},
-                {"id": "a2", "provider": "claude", "conversation_key": "k:acct2", "sandbox": {"name": "s2"}},
+                {"id": "a1", "provider": "claude", "conversation_key": "k:acct1", "worker": "c1"},
+                {"id": "a2", "provider": "claude", "conversation_key": "k:acct2", "worker": "c2"},
                 {"id": "o1", "provider": "omp", "conversation_key": "k:unkeyed"}
             ]
         }),
@@ -573,9 +577,9 @@ fn claude_grouping_is_independent_of_agent_order() {
     let reverse = assemble(
         &json!({
             "agents": [
-                {"id": "a2", "provider": "claude", "conversation_key": "k:acct2", "sandbox": {"name": "s2"}},
+                {"id": "a2", "provider": "claude", "conversation_key": "k:acct2", "worker": "c2"},
                 {"id": "o1", "provider": "omp", "conversation_key": "k:unkeyed"},
-                {"id": "a1", "provider": "claude", "conversation_key": "k:acct1", "sandbox": {"name": "s1"}}
+                {"id": "a1", "provider": "claude", "conversation_key": "k:acct1", "worker": "c1"}
             ]
         }),
         None,
@@ -641,7 +645,7 @@ fn card(title: &str, used: [&str; 2]) -> (String, Vec<String>) {
 fn elsewhere(readings: &[(&str, &Value)]) -> Value {
     let workers = readings.iter();
     let workers = workers.map(|(name, limits)| json!({"id": name, "name": name, "limits": limits}));
-    json!({"name": "desk", "workers": workers.collect::<Vec<_>>()})
+    json!({"workers": workers.collect::<Vec<_>>()})
 }
 
 #[test]
@@ -692,20 +696,13 @@ fn one_login_on_two_computers_is_one_card_with_the_higher_reading() {
 }
 
 #[test]
-fn two_logins_are_two_cards_named_by_their_computers() {
+fn two_logins_are_two_cards_and_name_no_computer() {
     let here = windows(NOW, (60.0, Some(NOW + 90 * HOUR)), (0.0, None));
     let there = windows(NOW, (75.0, Some(NOW + 50 * HOUR)), (20.0, Some(NOW + HOUR)));
     let answer = elsewhere(&[("attic", &there), ("barn", &there)]);
-    let theirs = card("Antigravity · attic, barn", ["20%", "75%"]);
+    let theirs = card("Antigravity 2", ["20%", "75%"]);
     assert_eq!(
         agy_cards(&here, &answer, false),
-        [card("Antigravity · desk", ["0%", "60%"]), theirs.clone()]
-    );
-    // This one's name isn't known yet.
-    let mut unnamed = answer;
-    unnamed["name"] = Value::Null;
-    assert_eq!(
-        agy_cards(&here, &unnamed, false),
         [card("Antigravity", ["0%", "60%"]), theirs]
     );
 
@@ -729,7 +726,6 @@ fn a_reading_that_fits_no_card_or_two_is_a_card_of_its_own() {
     let shown = |agy_elsewhere: Vec<AgyReading>| {
         let snapshot = UsageSnapshot {
             as_of_ms: NOW,
-            computer: "desk".into(),
             agy: agy_from_limits(
                 read((60.0, Some(week)), (10.0, Some(five))),
                 vec!["Antigravity".into()],
@@ -746,8 +742,8 @@ fn a_reading_that_fits_no_card_or_two_is_a_card_of_its_own() {
     assert_eq!(
         shown(vec![of("attic", "omp", omp.clone())]),
         [
-            card("Antigravity · desk", ["10%", "60%"]),
-            card("Antigravity · attic", ["44%", "33%"])
+            card("Antigravity", ["10%", "60%"]),
+            card("Antigravity 2", ["44%", "33%"])
         ]
     );
     // That computer's agy is on a card: the same login's.
@@ -777,4 +773,166 @@ fn a_computer_that_read_nothing_yet_is_waited_for_and_no_zero() {
     // Away, or too old to say: not there at all.
     assert!(!Elsewhere::of(&elsewhere(&[]), NOW).awaited());
     assert!(agy_cards(&Value::Null, &elsewhere(&[]), false).is_empty());
+}
+
+/// A window's name, percent and time.
+type Shown = (String, f64, Option<i64>);
+
+/// The cards of a computer signed in to `max 20x` by itself, with `infos` as what
+/// its agents say and `sources` as what the proxies heard: whose, plan, and each
+/// window with its percent and time.
+fn claude_cards(
+    infos: &[Value],
+    sources: &Value,
+    now: i64,
+) -> Vec<(AccountSource, Option<String>, Vec<Shown>)> {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join(".claude.json"),
+        json!({"oauthAccount": {
+            "accountUuid": "acct",
+            "organizationType": "claude_max",
+            "organizationRateLimitTier": "default_claude_max_20x"
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let agents: Vec<Value> = (0..infos.len())
+        .map(|at| {
+            json!({"id": at.to_string(), "provider": "claude",
+                "conversation_key": at.to_string(), "worker": at.to_string()})
+        })
+        .collect();
+    let mut snapshot = assemble(
+        &json!({"agents": agents}),
+        None,
+        AgyUsage::default(),
+        |key, _| Some(infos[key.parse::<usize>().unwrap()].clone()),
+        now,
+    );
+    merge_local_caches(
+        &mut snapshot,
+        read_claude_local(None, Some(dir.path()), now),
+        dir.path(),
+        AccountSource::Own,
+        None,
+        sources,
+        now,
+    );
+    (snapshot.claude_accounts.into_iter())
+        .map(|account| {
+            let limits = account.limits.into_iter();
+            let limits = limits.map(|l| (l.name, l.used_percent, l.as_of_ms));
+            (account.source, account.plan, limits.collect())
+        })
+        .collect()
+}
+
+#[test]
+fn the_proxys_limits_are_the_coordinators_card_over_an_idle_agents_older_reading() {
+    let now = 1_800_000_000_000_i64;
+    let weekly = |used: f64, at: Value| {
+        json!({"name": "weekly", "used_percent": used, "window_minutes": 10080,
+            "resets_at_ms": now + 86_400_000, "as_of_ms": at})
+    };
+    let five_hour = json!({"name": "5-hour", "used_percent": 30.0, "window_minutes": 300,
+        "resets_at_ms": now + 3_600_000, "as_of_ms": now});
+    let agent = |limits: Value| {
+        json!({"plan": "max 20x", "limits": limits,
+            "login": {"provider": "claude", "source": "coordinator"}})
+    };
+    let sources = json!({"own": {"present": true}, "coordinator": {
+        "present": true, "limits": [five_hour, weekly(42.0, json!(now))]}});
+    let both = vec![
+        ("5-hour".to_owned(), 30.0, Some(now)),
+        ("weekly".to_owned(), 42.0, Some(now)),
+    ];
+    let max = Some("max 20x".to_owned());
+    // One that says nothing, and two whose readings are undated.
+    let infos = [
+        agent(json!([])),
+        agent(json!([weekly(1.0, Value::Null)])),
+        agent(json!([weekly(10.0, Value::Null)])),
+    ];
+    let mut cards = claude_cards(&infos, &sources, now);
+    cards[0].2.sort_by_key(|limit| limit.0.clone());
+    assert_eq!(
+        cards,
+        [(AccountSource::Coordinator, max.clone(), both.clone())]
+    );
+    // With no agent open the login's limits are known all the same.
+    let cards = claude_cards(&[], &sources, now);
+    assert_eq!(cards, [(AccountSource::Coordinator, None, both)]);
+}
+
+#[test]
+fn a_login_nobody_uses_has_no_card_and_one_in_use_has_its_proxys_limits() {
+    let now = 1_800_000_000_000_i64;
+    assert_eq!(claude_cards(&[], &Value::Null, now), []);
+    let max = Some("max 20x".to_owned());
+    // In use, with nothing read yet: a card, which says that.
+    let own = json!({"plan": "max 20x", "limits": [],
+        "login": {"provider": "claude", "source": "own"}});
+    let cards = claude_cards(&[own], &Value::Null, now);
+    assert_eq!(cards, [(AccountSource::Own, max.clone(), vec![])]);
+    // Only a sandbox uses it: its proxy heard the limits. A window that reset is gone.
+    let sources = json!({"own": {"limits": [
+        {"name": "5-hour", "used_percent": 90.0, "window_minutes": 300, "resets_at_ms": now - 1, "as_of_ms": now},
+        {"name": "weekly", "used_percent": 7.0, "window_minutes": 10080, "resets_at_ms": now + 1, "as_of_ms": now},
+    ]}});
+    let cards = claude_cards(&[], &sources, now);
+    let weekly = vec![("weekly".to_owned(), 7.0, Some(now))];
+    assert_eq!(cards, [(AccountSource::Own, max, weekly)]);
+    // One synced from another computer isn't this one's.
+    let mut synced = sources;
+    synced["own"]["synced"] = json!("follower");
+    assert_eq!(claude_cards(&[], &synced, now), []);
+}
+
+#[test]
+fn one_subscription_is_one_card_whoevers_login_it_was_read_as() {
+    let now = 1_800_000_000_000_i64;
+    let window = |name: &str, minutes: u64, used: f64, resets: i64| {
+        json!({"name": name, "used_percent": used, "window_minutes": minutes,
+            "resets_at_ms": now + resets, "as_of_ms": now})
+    };
+    let mark = vendetta_protocol::relayed::account_mark;
+    let own = json!({"plan": "max 20x", "limits": [window("5-hour", 300, 12.0, HOUR)],
+        "login": {"provider": "claude", "source": "own"}});
+    let heard = |account: Option<&str>, resets: i64| {
+        json!({"coordinator": {"account": account.map(mark),
+            "limits": [window("weekly", 10080, 42.0, 9 * HOUR), window("5-hour", 300, 30.0, resets)]}})
+    };
+    let cards = |infos: &[Value], sources: &Value| {
+        let cards = claude_cards(infos, sources, now).into_iter();
+        let cards = cards.map(|(_, plan, mut limits)| {
+            limits.sort_by(|a, b| a.0.cmp(&b.0));
+            (plan, limits.iter().map(|limit| limit.1).collect::<Vec<_>>())
+        });
+        cards.collect::<Vec<_>>()
+    };
+    let infos = std::slice::from_ref(&own);
+    let max = Some("max 20x".to_owned());
+    // The same account; its windows' ends tell where it isn't named.
+    for sources in [heard(Some("acct"), HOUR), heard(None, HOUR)] {
+        let shown = cards(infos, &sources);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(shown[0].0, max);
+        assert_eq!(shown[0].1.len(), 2);
+    }
+    // Nobody uses this computer's own, but it is the coordinator's: its plan is known.
+    let shown = cards(&[], &heard(Some("acct"), HOUR));
+    assert_eq!(shown, [(max.clone(), vec![30.0, 42.0])]);
+    // Nothing read of one of them yet, and no account named.
+    let mut bare = own.clone();
+    bare["limits"] = json!([]);
+    assert_eq!(
+        cards(&[bare], &heard(None, HOUR)),
+        [(max.clone(), vec![30.0, 42.0])]
+    );
+    // Two accounts are two, even with windows that end together.
+    for sources in [heard(Some("other"), HOUR), heard(None, 2 * HOUR)] {
+        let shown = cards(infos, &sources);
+        assert_eq!(shown, [(max.clone(), vec![12.0]), (None, vec![30.0, 42.0])]);
+    }
 }

@@ -1,5 +1,5 @@
 //! Builds the Usage plugin UI page (`usage`) and its throttled `nav` contribution:
-//! one card per login with its windows as meters, a Refresh button, and the
+//! one card per subscription with its windows as meters, a Refresh button, and the
 //! "As of" timestamp.
 
 use crate::collect::agy_logins;
@@ -60,15 +60,28 @@ fn limit_label(limit: &LimitWindow, prefix: Option<&str>) -> String {
     parts.join(" · ")
 }
 
+/// A reading older than this says when it was read.
+const FRESH_MS: i64 = 2 * 60_000;
+
+/// When the window resets, and an old reading's time.
 fn limit_caption(limit: &LimitWindow, now_ms: i64) -> Option<String> {
-    let resets = limit.resets_at_ms?;
-    let label = format::resets_in(resets, now_ms);
-    let clock = format::clock(resets, now_ms);
-    if !clock.is_empty() && resets > now_ms {
-        Some(format!("{label} ({clock})"))
-    } else {
-        Some(label)
-    }
+    let resets = limit.resets_at_ms.map(|resets| {
+        let label = format::resets_in(resets, now_ms);
+        let clock = format::clock(resets, now_ms);
+        if !clock.is_empty() && resets > now_ms {
+            format!("{label} ({clock})")
+        } else {
+            label
+        }
+    });
+    // The moment rather than "3m ago", which would be a new page each minute.
+    let read = match limit.as_of_ms {
+        Some(at) if now_ms - at <= FRESH_MS => None,
+        Some(at) => Some(format!("as of {}", format::clock(at, now_ms))),
+        None => Some("age unknown".to_owned()),
+    };
+    let parts: Vec<String> = resets.into_iter().chain(read).collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 fn meter(title: &str, used_percent: f64, caption: Option<String>, tone: Option<&str>) -> Value {
@@ -108,6 +121,18 @@ fn harnesses_caption(title: &str, harnesses: &[String]) -> Option<String> {
     Some(harnesses.join(", "))
 }
 
+/// `title`, or for a second subscription that reads the same `Claude 2 · Max 20x`.
+fn numbered(nodes: &Map<String, Value>, title: String) -> String {
+    let taken = |title: &str| nodes.values().any(|node| node["title"] == title);
+    let (name, plan) = match title.split_once(" · ") {
+        Some((name, plan)) => (name, format!(" · {plan}")),
+        None => (title.as_str(), String::new()),
+    };
+    let more = (2..).map(|n| format!("{name} {n}{plan}"));
+    let mut titles = std::iter::once(title.clone()).chain(more);
+    titles.find(|title| !taken(title)).unwrap_or(title.clone())
+}
+
 fn card(
     nodes: &mut Map<String, Value>,
     key: String,
@@ -138,13 +163,14 @@ fn card(
                 "kind": "text",
                 "style": "caption",
                 "tone": "muted",
-                "text": "No limit windows recorded yet",
+                "text": "No limits yet: they come with the next answer",
             }),
         );
         card_children.push(empty_key);
     } else {
         card_children.append(&mut children);
     }
+    let title = numbered(nodes, title);
     nodes.insert(
         key.clone(),
         json!({
@@ -178,8 +204,8 @@ fn build_claude_cards(
         let mut limits = account.limits.clone();
         sort_limits(&mut limits);
         let title = match account.plan.as_deref() {
-            Some(plan) => format!("Claude · {} · {}", account.label, format::plan_name(plan)),
-            None => format!("Claude · {}", account.label),
+            Some(plan) => format!("Claude · {}", format::plan_name(plan)),
+            None => "Claude".to_owned(),
         };
         let mut children = Vec::with_capacity(limits.len());
         for (l_idx, limit) in limits.iter().enumerate() {
@@ -197,7 +223,7 @@ fn build_claude_cards(
         }
         cards.push(card(
             nodes,
-            node_key("card:claude", &account.id),
+            format!("card:claude:{idx}"),
             "claude",
             title,
             format!("h:claude:{idx}"),
@@ -210,7 +236,6 @@ fn build_claude_cards(
 fn build_agy_card(
     nodes: &mut Map<String, Value>,
     login: usize,
-    title: String,
     agy: &AgyUsage,
     now_ms: i64,
     cards: &mut Vec<String>,
@@ -244,14 +269,13 @@ fn build_agy_card(
         nodes,
         format!("card:agy{of}"),
         "agy",
-        title,
+        "Antigravity".to_owned(),
         format!("h:agy{of}"),
         &agy.harnesses,
         children,
     ));
 }
 
-/// One card a login, named by its computers when there are several.
 fn build_agy_cards(
     nodes: &mut Map<String, Value>,
     snapshot: &UsageSnapshot,
@@ -260,20 +284,11 @@ fn build_agy_cards(
     cards: &mut Vec<String>,
 ) {
     if own || snapshot.agy_elsewhere.is_empty() {
-        build_agy_card(nodes, 0, "Antigravity".into(), &snapshot.agy, now_ms, cards);
+        build_agy_card(nodes, 0, &snapshot.agy, now_ms, cards);
         return;
     }
-    let logins = agy_logins(snapshot);
-    let several = logins.len() > 1;
-    for (login, (computers, agy)) in logins.iter().enumerate() {
-        // One whose name isn't known yet goes unnamed.
-        let named = computers.iter().filter(|name| !name.is_empty());
-        let named: Vec<&str> = named.map(String::as_str).collect();
-        let title = match several && !named.is_empty() {
-            true => format!("Antigravity · {}", named.join(", ")),
-            false => "Antigravity".to_owned(),
-        };
-        build_agy_card(nodes, login, title, agy, now_ms, cards);
+    for (login, agy) in agy_logins(snapshot).iter().enumerate() {
+        build_agy_card(nodes, login, agy, now_ms, cards);
     }
 }
 
@@ -437,21 +452,26 @@ pub fn build(snapshot: &UsageSnapshot, own: bool, now_ms: i64) -> Value {
     })
 }
 
-/// The highest of this computer's page: its own app shows the same figure.
-fn peak_limit(snapshot: &UsageSnapshot) -> Option<f64> {
-    snapshot
-        .claude_accounts
-        .iter()
-        .flat_map(|a| &a.limits)
-        .chain(snapshot.agy.tiers.iter().flat_map(|t| &t.limits))
-        .chain(snapshot.codex.limits.iter())
-        .chain(snapshot.omp_accounts.iter().flat_map(|a| &a.limits))
-        .map(|l| l.used_percent)
-        .filter(|v| v.is_finite())
-        .max_by(f64::total_cmp)
+/// The fullest window of this computer's page that is near its limit, by its
+/// subscription's name: its own app shows the same.
+fn near_limit(snapshot: &UsageSnapshot) -> Option<(&str, f64)> {
+    let claude = (snapshot.claude_accounts.iter()).flat_map(|a| &a.limits);
+    let agy = (snapshot.agy.tiers.iter()).flat_map(|t| &t.limits);
+    let omp = (snapshot.omp_accounts.iter())
+        .flat_map(|a| a.limits.iter().map(|limit| (a.label.as_str(), limit)));
+    claude
+        .map(|limit| ("Claude", limit))
+        .chain(agy.map(|limit| ("Antigravity", limit)))
+        .chain(snapshot.codex.limits.iter().map(|limit| ("Codex", limit)))
+        .chain(omp)
+        .map(|(name, limit)| (name, limit.used_percent))
+        .filter(|(_, used)| used.is_finite() && *used >= WARN_PCT)
+        .max_by(|(_, a), (_, b)| a.total_cmp(b))
 }
 
-fn contribution(peak: Option<f64>, tone: Option<&str>) -> Value {
+/// The place in the apps' navigation: it says something only of a
+/// subscription near its limit, by name.
+fn contribution(near: Option<(&str, f64)>) -> Value {
     let mut entry = json!({
         "id": PAGE,
         "slot": "nav",
@@ -460,16 +480,18 @@ fn contribution(peak: Option<f64>, tone: Option<&str>) -> Value {
         "order": 45,
         "on": {"page": PAGE},
     });
-    if let Some(pct) = peak {
-        entry["status"] = with_tone(json!({"text": format::percent(pct)}), tone);
+    if let Some((name, used)) = near {
+        let text = format!("{name} {}", format::percent(used));
+        entry["status"] = with_tone(json!({"text": text}), limit_tone(used));
     }
     entry
 }
 
-/// Throttled nav contribution so minor fluctuations do not resend contributions to every client.
+/// What the navigation shows and since when, so that minor changes are not
+/// sent to every client.
 #[derive(Default)]
 pub struct Nav {
-    shown: Option<(Option<f64>, Option<&'static str>, Instant)>,
+    shown: Option<(Option<(String, f64)>, Instant)>,
 }
 
 impl Nav {
@@ -478,34 +500,26 @@ impl Nav {
     const HOLD: Duration = Duration::from_secs(60);
 
     pub fn next(&mut self, snapshot: &UsageSnapshot, now: Instant) -> Option<Value> {
-        let peak = peak_limit(snapshot);
-        let tone = peak.and_then(limit_tone);
-        let publish = match self.shown {
-            None => true,
-            Some((prev_peak, prev_tone, at)) => {
-                prev_tone != tone
-                    || prev_peak.is_none() != peak.is_none()
-                    || match (prev_peak, peak) {
-                        (Some(a), Some(b)) => {
-                            let diff = (a - b).abs();
-                            diff >= Self::STEP
-                                || (diff >= 0.5 && now.duration_since(at) >= Self::HOLD)
-                        }
-                        _ => false,
-                    }
+        let near = near_limit(snapshot);
+        if let Some((shown, at)) = &self.shown {
+            let kept = now.duration_since(*at);
+            let due = match (shown, near) {
+                (None, None) => false,
+                (Some((_, before)), Some((_, used))) if limit_tone(*before) == limit_tone(used) => {
+                    let moved = (before - used).abs();
+                    let said = shown.as_ref().map(|(name, _)| name.as_str());
+                    let renamed = said != near.map(|(name, _)| name);
+                    kept >= Self::GAP
+                        && (renamed || moved >= Self::STEP || moved >= 0.5 && kept >= Self::HOLD)
+                }
+                _ => true,
+            };
+            if !due {
+                return None;
             }
-        };
-        if !publish {
-            return None;
         }
-        if let Some((_, prev_tone, at)) = self.shown
-            && prev_tone == tone
-            && now.duration_since(at) < Self::GAP
-        {
-            return None;
-        }
-        self.shown = Some((peak, tone, now));
-        Some(contribution(peak, tone))
+        self.shown = Some((near.map(|(name, used)| (name.to_owned(), used)), now));
+        Some(contribution(near))
     }
 }
 
@@ -521,9 +535,8 @@ pub mod tests {
             as_of_ms: now,
             claude_accounts: vec![
                 ClaudeAccount {
-                    id: "own:owner:1".into(),
-                    label: "Owner".into(),
                     source: AccountSource::Own,
+                    person: None,
                     plan: Some("max 20x".into()),
                     harnesses: vec!["Claude Code".into(), "omp".into()],
                     account_key: Default::default(),
@@ -555,9 +568,8 @@ pub mod tests {
                     ],
                 },
                 ClaudeAccount {
-                    id: "coordinator:coordinator:1".into(),
-                    label: "Coordinator".into(),
                     source: AccountSource::Coordinator,
+                    person: None,
                     plan: Some("max 5x".into()),
                     harnesses: vec!["Claude Code".into()],
                     account_key: Default::default(),
@@ -581,7 +593,6 @@ pub mod tests {
                     ],
                 },
             ],
-            computer: "desk".into(),
             agy_elsewhere: Vec::new(),
             agy: AgyUsage {
                 state: SourceState::Ready,
@@ -678,7 +689,7 @@ pub mod tests {
     }
 
     #[test]
-    fn builds_one_card_per_login_without_removed_sections() {
+    fn builds_one_card_per_subscription_without_removed_sections() {
         let snap = sample_snapshot();
         let page = build(&snap, false, snap.as_of_ms);
         assert_eq!(page["page"], "usage");
@@ -696,26 +707,20 @@ pub mod tests {
         assert_eq!(
             nodes["cards"]["children"],
             json!([
-                "card:claude:own:owner:1",
-                "card:claude:coordinator:coordinator:1",
+                "card:claude:0",
+                "card:claude:1",
                 "card:agy",
                 "card:codex",
                 "card:omp:openai",
             ])
         );
-        assert_eq!(nodes["card:claude:own:owner:1"]["style"], "card");
-        assert_eq!(nodes["card:claude:own:owner:1"]["provider"], "claude");
-        assert_eq!(
-            nodes["card:claude:own:owner:1"]["title"],
-            "Claude · Owner · Max 20x"
-        );
+        assert_eq!(nodes["card:claude:0"]["style"], "card");
+        assert_eq!(nodes["card:claude:0"]["provider"], "claude");
+        assert_eq!(nodes["card:claude:0"]["title"], "Claude · Max 20x");
         assert_eq!(nodes["h:claude:0"]["text"], "Claude Code, omp");
-        assert_eq!(
-            nodes["card:claude:coordinator:coordinator:1"]["title"],
-            "Claude · Coordinator · Max 5x"
-        );
+        assert_eq!(nodes["card:claude:1"]["title"], "Claude · Max 5x");
         assert_eq!(nodes["h:claude:1"]["text"], "Claude Code");
-        assert!(nodes["card:claude:coordinator:coordinator:1"]["tone"].is_null());
+        assert!(nodes["card:claude:1"]["tone"].is_null());
         assert_eq!(nodes["m:claude:1:0"]["tone"], "ask");
         assert_eq!(nodes["card:agy"]["provider"], "agy");
         assert!(!nodes.contains_key("h:agy"));
@@ -733,12 +738,54 @@ pub mod tests {
     }
 
     #[test]
+    fn a_second_subscription_that_reads_the_same_is_numbered() {
+        let mut snap = sample_snapshot();
+        snap.claude_accounts[1].plan = Some("max 20x".into());
+        snap.claude_accounts.push(snap.claude_accounts[1].clone());
+        let nodes = build(&snap, false, snap.as_of_ms)["nodes"].clone();
+        let titles = [0, 1, 2].map(|at| nodes[format!("card:claude:{at}")]["title"].clone());
+        assert_eq!(
+            titles,
+            [
+                "Claude · Max 20x",
+                "Claude 2 · Max 20x",
+                "Claude 3 · Max 20x"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_old_reading_says_when_it_was_read_and_an_empty_card_why() {
+        let mut snap = sample_snapshot();
+        let now = snap.as_of_ms;
+        let limits = &mut snap.claude_accounts[0].limits;
+        limits[1].as_of_ms = Some(now - 3 * 3_600_000);
+        limits[2].as_of_ms = None;
+        snap.claude_accounts[1].limits.clear();
+        let nodes = build(&snap, false, now)["nodes"].clone();
+        let caption = |key: &str| nodes[key]["caption"].as_str().unwrap().to_owned();
+        assert_eq!(caption("m:claude:0:0"), "resets in 2h 14m (10:14)");
+        assert_eq!(
+            caption("m:claude:0:1"),
+            "resets in 3d (18 Jan 08:00) · as of 05:00"
+        );
+        assert_eq!(
+            caption("m:claude:0:2"),
+            "resets in 3d (18 Jan 08:00) · age unknown"
+        );
+        assert_eq!(
+            nodes["card:claude:1:empty"]["text"],
+            "No limits yet: they come with the next answer"
+        );
+    }
+
+    #[test]
     fn nav_throttles_small_changes_and_fires_on_tone_or_step() {
         let mut nav = Nav::default();
         let mut snap = sample_snapshot();
         let t0 = Instant::now();
         let first = nav.next(&snap, t0).expect("initial nav publishes");
-        assert_eq!(first["status"]["text"], "84%");
+        assert_eq!(first["status"]["text"], "Claude 84%");
         assert_eq!(first["status"]["tone"], "ask");
 
         // 1% change within 2s is throttled.
@@ -750,8 +797,15 @@ pub mod tests {
         let alarm = nav
             .next(&snap, t0 + Duration::from_secs(3))
             .expect("tone change publishes");
-        assert_eq!(alarm["status"]["text"], "96%");
+        assert_eq!(alarm["status"]["text"], "Claude 96%");
         assert_eq!(alarm["status"]["tone"], "alarm");
+
+        // With none near its limit no figure stands there.
+        snap.claude_accounts[1].limits[0].used_percent = 79.0;
+        let calm = nav.next(&snap, t0 + Duration::from_secs(4)).unwrap();
+        assert!(calm["status"].is_null());
+        snap.claude_accounts[1].limits[0].used_percent = 20.0;
+        assert!(nav.next(&snap, t0 + Duration::from_secs(90)).is_none());
     }
 
     #[test]
