@@ -1,10 +1,11 @@
 //! Account identity matching, deterministic grouping, and cache merging for usage snapshots.
 
 use super::agy_from_limits;
-use super::caches::{merge_limits, read_claude_local, read_omp_limits};
+use super::caches::{merge_limits, parse_limits, read_claude_local, read_omp_limits};
 use crate::model::{
     AccountKey, AccountSource, ClaudeAccount, LimitWindow, OmpAccount, UsageSnapshot,
 };
+use serde_json::Value;
 use std::path::Path;
 
 pub(super) fn add_harness(harnesses: &mut Vec<String>, name: &str) {
@@ -108,6 +109,10 @@ fn plans_equal_non_empty(a: Option<&str>, b: Option<&str>) -> bool {
 pub(super) fn same_account(a: &AccountReading, b: &AccountReading) -> bool {
     if a.source != b.source || a.person_label != b.person_label {
         return false;
+    }
+    // The coordinator has one Claude login, whichever computer read it.
+    if a.source == AccountSource::Coordinator {
+        return true;
     }
     if let (Some(ka), Some(kb)) = (a.account_key.account_hash, b.account_key.account_hash) {
         return ka == kb;
@@ -368,7 +373,8 @@ fn merge_omp_anthropic(
     );
 }
 
-/// Merges local `.claude.json` and `omp-limits.json` caches into `snapshot` by login.
+/// Merges local `.claude.json` and `omp-limits.json` caches, and what the proxies
+/// heard (`claude_sources`), into `snapshot` by login.
 pub fn merge_local_caches(
     snapshot: &mut UsageSnapshot,
     home: Option<&Path>,
@@ -376,20 +382,44 @@ pub fn merge_local_caches(
     state_dir: &Path,
     default_claude_source: AccountSource,
     host_omp_claude_source: Option<AccountSource>,
+    claude_sources: &Value,
     now_ms: i64,
 ) {
+    let heard = |side: &str| parse_limits(&claude_sources[side]["limits"], now_ms);
+    let proxy = |source, limits| AccountReading {
+        source,
+        person_label: None,
+        plan: None,
+        harnesses: Vec::new(),
+        account_key: AccountKey::default(),
+        limits,
+    };
+    let mut own = heard("own");
     for loc in read_claude_local(home, claude_dir, now_ms) {
-        merge_claude_reading(
-            &mut snapshot.claude_accounts,
-            AccountReading {
-                source: loc.source,
-                person_label: None,
-                plan: loc.plan,
-                harnesses: loc.harnesses,
-                account_key: loc.account_key,
-                limits: loc.limits,
-            },
-        );
+        let mut reading = AccountReading {
+            source: loc.source,
+            person_label: None,
+            plan: loc.plan,
+            harnesses: loc.harnesses,
+            account_key: loc.account_key,
+            limits: loc.limits,
+        };
+        // This computer's proxy serves the first: the login `claude` uses here.
+        merge_limits(&mut reading.limits, std::mem::take(&mut own));
+        // Signed in once is no use: a login gets a card for an agent on it or a limit.
+        let used = |acc: &ClaudeAccount| same_account(&claude_as_reading(acc), &reading);
+        if !reading.limits.is_empty() || snapshot.claude_accounts.iter().any(used) {
+            merge_claude_reading(&mut snapshot.claude_accounts, reading);
+        }
+    }
+    let coordinator = heard("coordinator");
+    for (source, limits) in [
+        (AccountSource::Own, own),
+        (AccountSource::Coordinator, coordinator),
+    ] {
+        if !limits.is_empty() {
+            merge_claude_reading(&mut snapshot.claude_accounts, proxy(source, limits));
+        }
     }
 
     let omp = read_omp_limits(&state_dir.join("omp-limits.json"), now_ms);

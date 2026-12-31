@@ -60,15 +60,28 @@ fn limit_label(limit: &LimitWindow, prefix: Option<&str>) -> String {
     parts.join(" · ")
 }
 
+/// A reading older than this says when it was read.
+const FRESH_MS: i64 = 2 * 60_000;
+
+/// When the window resets, and an old reading's time.
 fn limit_caption(limit: &LimitWindow, now_ms: i64) -> Option<String> {
-    let resets = limit.resets_at_ms?;
-    let label = format::resets_in(resets, now_ms);
-    let clock = format::clock(resets, now_ms);
-    if !clock.is_empty() && resets > now_ms {
-        Some(format!("{label} ({clock})"))
-    } else {
-        Some(label)
-    }
+    let resets = limit.resets_at_ms.map(|resets| {
+        let label = format::resets_in(resets, now_ms);
+        let clock = format::clock(resets, now_ms);
+        if !clock.is_empty() && resets > now_ms {
+            format!("{label} ({clock})")
+        } else {
+            label
+        }
+    });
+    // The moment rather than "3m ago", which would be a new page each minute.
+    let read = match limit.as_of_ms {
+        Some(at) if now_ms - at <= FRESH_MS => None,
+        Some(at) => Some(format!("as of {}", format::clock(at, now_ms))),
+        None => Some("age unknown".to_owned()),
+    };
+    let parts: Vec<String> = resets.into_iter().chain(read).collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 fn meter(title: &str, used_percent: f64, caption: Option<String>, tone: Option<&str>) -> Value {
@@ -138,7 +151,7 @@ fn card(
                 "kind": "text",
                 "style": "caption",
                 "tone": "muted",
-                "text": "No limit windows recorded yet",
+                "text": "Not known yet: they come with the next answer",
             }),
         );
         card_children.push(empty_key);
@@ -730,6 +743,31 @@ pub mod tests {
         shared_codex.codex.harnesses = vec!["Codex".into(), "omp".into()];
         let shared_page = build(&shared_codex, false, shared_codex.as_of_ms);
         assert_eq!(shared_page["nodes"]["h:codex"]["text"], "Codex, omp");
+    }
+
+    #[test]
+    fn an_old_reading_says_when_it_was_read_and_an_empty_card_why() {
+        let mut snap = sample_snapshot();
+        let now = snap.as_of_ms;
+        let limits = &mut snap.claude_accounts[0].limits;
+        limits[1].as_of_ms = Some(now - 3 * 3_600_000);
+        limits[2].as_of_ms = None;
+        snap.claude_accounts[1].limits.clear();
+        let nodes = build(&snap, false, now)["nodes"].clone();
+        let caption = |key: &str| nodes[key]["caption"].as_str().unwrap().to_owned();
+        assert_eq!(caption("m:claude:0:0"), "resets in 2h 14m (10:14)");
+        assert_eq!(
+            caption("m:claude:0:1"),
+            "resets in 3d (18 Jan 08:00) · as of 05:00"
+        );
+        assert_eq!(
+            caption("m:claude:0:2"),
+            "resets in 3d (18 Jan 08:00) · age unknown"
+        );
+        assert_eq!(
+            nodes["card:claude:coordinator:coordinator:1:empty"]["text"],
+            "Not known yet: they come with the next answer"
+        );
     }
 
     #[test]

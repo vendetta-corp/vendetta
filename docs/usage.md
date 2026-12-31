@@ -14,10 +14,11 @@ lists its quota windows as meters showing percentage used and when each window r
 multiple harnesses share one login, their readings merge into that login's single card and keep
 the freshest reading for each window:
 
-- **Claude.** One card per account seen across your local metadata (`~/.claude.json`), the
-  coordinator's shared login, `omp`'s Anthropic/Claude provider, and other people's or sandboxes'
-  accounts: plan tier (`Max 20x`, `Max 5x`, `Pro`), 5-hour and weekly meters, and model
-  sub-windows (`Weekly · Opus`, `Weekly · Sonnet`) when present.
+- **Claude.** One card per login: the coordinator's shared one, this computer's own, and `omp`'s
+  Anthropic/Claude provider, with the plan tier (`Max 20x`, `Max 5x`, `Pro`), 5-hour and weekly
+  meters, and model sub-windows (`Weekly · Opus`, `Weekly · Sonnet`) when present. The limits come
+  with every answer Claude gives, headless agents and sandboxes included. A login nobody uses
+  here and with no known limit has no card; other people's limits stay theirs.
 - **Antigravity.** One card per Google login, whichever of your linked computers has it, also
   while no agent runs there, with model-tier meters from `harness-agy`
   (`Gemini Models`, `Claude and GPT models`, and other reported pools) and any `omp` Google
@@ -32,6 +33,8 @@ the freshest reading for each window:
   `$XDG_STATE_HOME/vendetta/omp-limits.json`, automatically dropping expired windows.
 
 Desktop lays the cards out in a responsive grid; on a phone they stack into a single column.
+A reading older than two minutes says when it was read (`as of 14:05`), and one of unknown age says
+so. A window past its reset is dropped. A card without limits says they come with the next answer.
 A meter turns its warning colour when a window approaches or hits its limit; cards stay
 otherwise uniform, and the figure at the rail's foot is the highest percentage used across all
 windows but the Antigravity of other computers.

@@ -364,6 +364,7 @@ fn run() -> Result<()> {
         &vendetta_protocol_rt::state_directory(),
         model::AccountSource::Own,
         None,
+        &serde_json::Value::Null,
         now_ms,
     );
     let mut published = Published::default();

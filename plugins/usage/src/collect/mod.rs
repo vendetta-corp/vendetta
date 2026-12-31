@@ -76,6 +76,8 @@ pub struct CollectorState {
     pub agy_running: bool,
     pub agy_limits: Vec<LimitWindow>,
     pub default_claude_source: Option<AccountSource>,
+    /// What the proxies heard of their Claude logins' limits (`claude_login`'s `sources`).
+    claude_sources: Value,
 }
 
 /// One-line sanitized string bounded to `max` chars.
@@ -119,6 +121,13 @@ fn agy_from_limits(limits: Vec<LimitWindow>, harnesses: Vec<String>) -> AgyUsage
 /// The other computer an agent runs on.
 fn computer_of(entry: &Value) -> Option<&str> {
     entry["worker"].as_str().filter(|name| !name.is_empty())
+}
+
+fn in_sandbox(entry: &Value) -> bool {
+    entry["sandbox"]["name"]
+        .as_str()
+        .or_else(|| entry["sandbox"].as_str())
+        .is_some_and(|name| !name.is_empty())
 }
 
 fn info_cache_key<'a>(conv_key: &'a str, live_id: Option<&'a str>) -> &'a str {
@@ -184,6 +193,7 @@ pub fn collect(
             Some("own") => Some(AccountSource::Own),
             _ => state.default_claude_source,
         };
+        state.claude_sources = status["sources"].clone();
     }
     if state.agy_running
         && (scope.agy_quota || scope.harnesses || scope.agents)
@@ -259,6 +269,7 @@ pub fn collect(
         &state_dir,
         state.default_claude_source.unwrap_or(AccountSource::Own),
         host_omp_claude_source,
+        &state.claude_sources,
         now_ms,
     );
 
@@ -303,6 +314,10 @@ fn assemble_inner(
         }
         // Another computer's limits are asked of it (`Elsewhere`).
         if provider == "agy" && (!agy.tiers.is_empty() || computer_of(entry).is_some()) {
+            continue;
+        }
+        // The proxies tell the limits of the logins Claude has in a sandbox.
+        if provider == "claude" && in_sandbox(entry) {
             continue;
         }
         let person = entry["person"]
@@ -350,10 +365,7 @@ fn assemble_inner(
             .as_str()
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
-        let has_sandbox = entry["sandbox"]["name"]
-            .as_str()
-            .or_else(|| entry["sandbox"].as_str())
-            .is_some_and(|s| !s.is_empty());
+        let has_sandbox = in_sandbox(entry);
         let has_worker = entry["worker"].as_str().is_some_and(|s| !s.is_empty());
         let limits = parse_limits(&info["limits"], now_ms);
         let plan = info["plan"].as_str().and_then(|p| one_line(p, 64));
