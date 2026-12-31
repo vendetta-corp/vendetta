@@ -89,6 +89,7 @@ def main():
                    PATH=str(root / 'bin') + os.pathsep + env['PATH'])
         config = root / 'chooser.toml'
         config.write_text('tui.view = "all"\nicons = "text"\ntui.expand = "panes"\ntui.refresh_ms = 250\n'
+                          'tui.enter = "pane"\n'
                           'tui.confirm_jumps = true\n[tui.preview]\nenabled = false\n'
                           # The tree: every project's agents in one list.
                           '[tui.layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n')

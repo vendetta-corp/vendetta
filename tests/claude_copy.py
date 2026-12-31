@@ -87,7 +87,7 @@ def main():
             (root / 'run').mkdir(mode=0o700)
             port = waiting.free_port()
             (root / 'config/vendetta').mkdir(parents=True)
-            (root / 'config/vendetta/coordinator.toml').write_text(f'[coordinator]\nlisten = "127.0.0.1:{port}"\n')
+            (root / 'config/vendetta/coordinator.toml').write_text(f'[coordinator]\nlisten = "127.0.0.1:{port}"\nagents = true\n')
             env = {key: value for key, value in os.environ.items()
                    if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'VENDETTA_AGENT'))}
             env.update(XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'config'),

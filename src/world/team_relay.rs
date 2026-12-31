@@ -472,6 +472,7 @@ fn turns_soon_after_another_each_reach_the_manager_once_with_their_own_reply() {
     });
     assert!(first.contains("> RELAY_FIRST"), "{first}");
     assert!(!first.contains("RELAY_SECOND"), "{first}");
+    (team.worker.instance).set_var("VENDETTA_TEST_ALERT_HOLD_MS", "200");
     // Two more end within the repeat window of each other.
     ends("RELAY_SECOND");
     team.typed_after("manager", before, "the second turn", |text| {

@@ -18,6 +18,8 @@ use vendetta_protocol_rt::{Answered, Client, deadline};
 
 /// Running agents write their logs several times a second: what is new is asked for this often.
 const REST: Duration = Duration::from_millis(500);
+/// How long it waits for an event before it looks at what waits; `VENDETTA_TEST_LIVE_LOG_LOOK_MS` in a test.
+const LOOK: Duration = Duration::from_secs(1);
 /// How soon what could not be read is tried again; `VENDETTA_TEST_LIVE_LOG_AGAIN_MS` in a test.
 const AGAIN: Duration = Duration::from_secs(5);
 /// How soon a person who is there, but whose log can't be read, is asked again: they may have none.
@@ -125,7 +127,7 @@ impl Follower {
             let failing = |worker: &str| self.none || self.failing.contains(worker);
             self.unsaved.look(shared, failing)?;
         }
-        let mut wait = Duration::from_secs(1);
+        let mut wait = vendetta_protocol::timer("LIVE_LOG_LOOK", LOOK);
         while let Some(event) = self
             .events
             .as_ref()

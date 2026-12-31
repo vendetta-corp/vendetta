@@ -1258,6 +1258,8 @@ fn a_stop_after_a_restart_drops_what_was_left() {
 /// and given again like any, though no other Master is started while that one is not listed yet.
 #[test]
 fn the_main_chat_loses_none_over_a_restart() {
+    // SAFETY: this test's own process, before any other thread reads its environment.
+    unsafe { std::env::set_var("VENDETTA_TEST_OWED_AGAIN_MS", "50") };
     let (directory, harness, mut router) = giving_again();
     configure_master(&harness, &mut router);
     router.configure_master_start(true);

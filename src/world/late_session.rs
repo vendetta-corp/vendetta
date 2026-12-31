@@ -178,7 +178,9 @@ fn a_team_takes_the_key_from_before_the_session_for_its_conversation() {
 
 /// `vendetta agent wait KEY` on `worker`.
 fn waits(worker: &Worker, key: &Value) -> anyhow::Result<()> {
-    let words = ["vendetta", "agent", "wait", key.as_str().unwrap()];
+    let key = key.as_str().unwrap();
+    // Nothing changes there: it waits its whole time out.
+    let words = ["vendetta", "agent", "wait", key, "--timeout", "1"];
     let cli = <crate::Cli as clap::Parser>::try_parse_from(words).unwrap();
     let Some(crate::Action::Agent { command }) = cli.command else {
         unreachable!()

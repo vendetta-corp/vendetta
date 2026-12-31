@@ -231,7 +231,7 @@ fn a_computer_whose_coordinator_stays_away_goes_on_by_itself() {
     written(&a, &["own"]);
     let next = a.0.leave(&[]).unwrap();
     coordinator.cut();
-    next.set_var("VENDETTA_TEST_CHAT_HOMES_WORD_MS", "1500");
+    next.set_var("VENDETTA_TEST_CHAT_HOMES_WORD_MS", "300");
     back(&mut a, next);
     tried_on(&a, "own");
     assert!(!awaits(&a), "{}", a.status());

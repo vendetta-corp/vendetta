@@ -591,6 +591,7 @@ fn quick() {
     unsafe {
         std::env::set_var("VENDETTA_TEST_ROUTER_REST_MS", "50");
         std::env::set_var("VENDETTA_TEST_ROUTER_READ_MS", "100");
+        std::env::set_var("VENDETTA_TEST_LIVE_LOG_LOOK_MS", "50");
         std::env::set_var("VENDETTA_TEST_LIVE_LOG_AGAIN_MS", "50");
         std::env::set_var("VENDETTA_TEST_UNSAVED_AGAIN_MS", "50");
     }

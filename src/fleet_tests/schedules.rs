@@ -570,7 +570,7 @@ fn another_chats_busy_agent_stops_no_schedule() {
 /// With a second agent in the chat's own pane, nothing is sent to either.
 #[test]
 fn a_second_agent_in_its_own_pane_refuses_a_schedule() {
-    timers(&[("SCHEDULE_WORKER_WAIT", "1000")]);
+    timers(&[("SCHEDULE_WORKER_WAIT", "500")]);
     let a = Worker::with_tmux("a", None, |_| String::new());
     let [one, two] =
         a.0.start_two_in_a_pane(a.tmux_socket(), &a.0.dir, ["one", "two"]);

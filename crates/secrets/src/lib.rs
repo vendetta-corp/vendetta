@@ -71,6 +71,9 @@ pub(crate) const SEARCH_DEFAULT: usize = 20;
 pub const FILL_PROGRAM: &str = "type_secret";
 /// A request's command as shown, at most.
 const MAX_COMMAND: usize = 200;
+/// How often the config is looked at for secrets that wait for the owner; `VENDETTA_TEST_SECRETS_PENDING_MS`
+/// in a test.
+const PENDING_EVERY: Duration = Duration::from_secs(5);
 
 /// Who calls, as the control server found from the kernel's peer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -484,7 +487,7 @@ impl Secrets {
                         last_prune = Instant::now();
                     }
                     self.check_pending();
-                    std::thread::sleep(Duration::from_secs(5));
+                    std::thread::sleep(vendetta_protocol::timer("SECRETS_PENDING", PENDING_EVERY));
                 }
             })?;
         Ok(())
