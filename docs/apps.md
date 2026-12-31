@@ -301,7 +301,8 @@ videos, or a voice note. Under it are the choices, each its own menu, in the ord
   the name of a run already going puts the agent on it;
 - the harness, and its login where it has several ("Claude on desk", "Codex on the coordinator",
   "omp's own login");
-- the model, of those the login has, and the effort.
+- the model, of those the login has, and the effort. Both start on what the agent would run with anyway,
+  by name; "Chosen by omp" means the harness doesn't say.
 
 A harness or login the host's [placement rules](configuration.md#placement) refuse shows grayed, and
 a line under the choices says why ("Codex can't start here: …"); picking another host moves off a

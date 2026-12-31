@@ -419,7 +419,7 @@ extension AppModel {
             }
             Haptics.success()
             let project = state.topics[topic]?.group.flatMap { state.groups[$0] }.flatMap { $0.sharedBy == nil ? $0.name : nil }
-            let fallback = launchOptions.flatMap { options in options.choices(for: provider).map { options.team($0, in: project) } }
+            let fallback = launchOptions?.offer(provider, model: choices[provider].model, team: project ?? "", own: ownWorkerName).default
             say("set_team_choice", "done", subject: .about("\(state.displayName(topic))'s \(name)", detail: choices.summary(provider, fallback: fallback)))
             return (choices, false)
         case .failed(let message):

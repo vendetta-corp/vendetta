@@ -449,11 +449,14 @@ struct AgentInfoSheet: View {
                         }]
                     }
                 }
-                if !choices.efforts.isEmpty {
-                    let effort = figures.model?.effort ?? "Default effort"
+                // Its records name a model by its full id, a harness's list often by a short one.
+                let running = (choices.models.first { $0.id == figures.model?.id } ?? choices.models.first { $0.name == name })?.id ?? figures.model?.id
+                let efforts = running.flatMap { model.launchOptions?.offer(choices.provider, model: $0, own: model.ownWorkerName).efforts } ?? choices.efforts
+                if !efforts.isEmpty {
+                    let effort = figures.model?.effort ?? "Effort"
                     InfoPick { Text(effort) }.accessibilityHidden(true).overlay {
                         MenuAsOpened(label: effort, hint: "Switches the effort", identifier: "usage-effort") {
-                            choices.efforts.map { offered in
+                            efforts.map { offered in
                                 let current = offered == figures.model?.effort
                                 return UIAction(title: offered, state: current ? .on : .off) { _ in
                                     if !current { change(LaunchPick(effort: offered)) }
