@@ -1,17 +1,19 @@
 //! Schedule state persistence (`Paths`, `State`), path/prompt validation, and snapshot reads.
 
+use crate::dispatch::not_yet;
 use crate::worker::worker_running;
 use crate::{
     Agents, Conversation, Cron, History, Record, Run, Schedule, Snapshot, Worker, parse_at,
     parse_plain_at, zone,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use chrono::{Local, SecondsFormat};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 pub(crate) const MAX_BYTES: u64 = 8 * 1024 * 1024;
 pub(crate) const MAX_SCHEDULES: usize = 1024;
@@ -225,6 +227,20 @@ impl Paths {
         let file = self.open(name, true)?;
         file.lock()?;
         Ok(file)
+    }
+
+    /// [`Paths::lock`] waited for until `until`, and tried once in any case: a
+    /// [`NotYet`](crate::NotYet) while another, such as a run, still holds it.
+    pub(crate) fn lock_until(&self, name: &str, until: Instant) -> Result<File> {
+        loop {
+            if let Some(lock) = self.try_lock(name)? {
+                return Ok(lock);
+            }
+            if Instant::now() >= until {
+                return Err(not_yet(anyhow!("a run holds the schedules")));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     pub(crate) fn load<T: serde::de::DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {

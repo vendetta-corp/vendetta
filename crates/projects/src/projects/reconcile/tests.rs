@@ -6,6 +6,7 @@ use super::fleet::{shared_binding, taken_binding};
 use super::launch::{Failed, await_listed, brief_note, closed_since, never_showed};
 use super::state::{bind, claim_of, claim_start, cwd_in, record_seen, settle_in, stopped_in};
 use super::*;
+use std::os::unix::fs::OpenOptionsExt;
 use vendetta_protocol::prompt_lines::Own;
 
 #[test]
@@ -732,4 +733,86 @@ fn only_a_file_that_is_gone_takes_its_workflows_along() {
     std::fs::remove_file(&main).unwrap();
     git(&["commit", "-q", "--allow-empty", "-m", "no file"]);
     assert_eq!(workflows(), (Vec::new(), false));
+}
+
+#[test]
+fn a_run_holding_the_schedules_holds_up_no_pass_and_loses_none() {
+    vendetta_layers_testing::serve();
+    let instance = vendetta_instance::Instance::new("held");
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    for name in ["HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME"] {
+        instance.set_var(name, &home);
+    }
+    instance.set_var("VENDETTA_TEST_SCHEDULE_LOCK_MS", "1000");
+    instance.run(|| {
+        let file = "[schedules.daily]\ncron = \"0 9 * * *\"\nprompt = \"Go\"\n";
+        // More projects than the pass could wait for one by one.
+        let folders: Vec<String> = (0..8)
+            .map(|at| {
+                let folder = home.join(format!("shop{at}"));
+                std::fs::create_dir(&folder).unwrap();
+                std::fs::write(folder.join("vendetta.toml"), file).unwrap();
+                for args in [
+                    &["init", "-q", "-b", "main"][..],
+                    &["add", "vendetta.toml"],
+                    &["commit", "-q", "-m", "schedule"],
+                ] {
+                    let made = vendetta_instance::command("git")
+                        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                        .args(args)
+                        .current_dir(&folder)
+                        .env("GIT_CONFIG_NOSYSTEM", "1")
+                        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                        .output()
+                        .unwrap();
+                    assert!(made.status.success(), "{args:?}: {made:?}");
+                }
+                folder.to_str().unwrap().to_owned()
+            })
+            .collect();
+        // Its versions kept, as at any restart: only the held lock makes the
+        // next pass read the files again.
+        let trusted = json!({
+            "trusted_ms": 1,
+            "approved": ["schedule:daily"],
+            "versions": file::versions_in(file),
+        });
+        let shared = folders
+            .iter()
+            .map(|folder| (file::project_key(folder).unwrap(), trusted.clone()));
+        file::adopt_trust(shared.collect()).unwrap();
+        let mut reconciler = Reconciler::new(home.join("unused.sock"), Arc::new(|_, _| {}), None);
+        // Its projects are found already.
+        reconciler.roots = folders.iter().cloned().collect();
+        reconciler.roots_at = Some(Instant::now());
+        reconciler.last_trust = Some(file::trust().unwrap());
+        let heartbeat = vendetta_protocol_rt::Heartbeat::new("test", Duration::from_secs(60));
+        let kept = || vendetta_scheduler::records().unwrap().len();
+        assert_eq!(kept(), 0);
+
+        let state = vendetta_protocol_rt::state_directory().join("schedules/state.lock");
+        let run = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(state)
+            .unwrap();
+        run.lock().unwrap();
+        let (passed, held) = std::sync::mpsc::channel::<()>();
+        // The run ends once the pass is over; long after the bound in any case.
+        let run = std::thread::spawn(move || {
+            let in_time = held.recv_timeout(Duration::from_secs(6)).is_ok();
+            drop(run);
+            in_time
+        });
+        reconciler.pass(&heartbeat).unwrap();
+        let _ = passed.send(());
+        assert!(run.join().unwrap(), "the pass waited for the run");
+        assert_eq!(kept(), 0);
+        // The very next pass, not the next time the files are due.
+        reconciler.pass(&heartbeat).unwrap();
+        assert_eq!(kept(), folders.len());
+    });
 }
