@@ -358,6 +358,7 @@ listen = "{relay_socket}"
         checked('started')
 
         people.restart(person)
+        people.wait_app(person)
         checked('restarted')
 
         box = f'vendetta.{person}.{own_name}'
@@ -380,6 +381,7 @@ listen = "{relay_socket}"
         assert state()[0] == 'false', state()
         people.people('update', '--', person)
         people.wait_running(person, timeout=120)
+        people.wait_app(person)
         checked('updated')
         print('person sidebar test passed')
     except BaseException:
