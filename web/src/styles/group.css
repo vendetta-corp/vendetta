@@ -57,6 +57,10 @@ a.writer:hover {
   padding: 0;
   list-style: none;
 }
+/* Its button is taller than one line. */
+.group-sheet .item:not(:has(.item__sub)) {
+  align-items: center;
+}
 .group-sheet a.item__title {
   color: inherit;
   text-decoration: none;

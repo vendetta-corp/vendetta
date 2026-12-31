@@ -816,6 +816,7 @@ struct ChatDialogs: ViewModifier {
     @Binding var confirmStop: Bool
     @Binding var confirmForceStop: Bool
     @Binding var confirmDelete: Bool
+    @Binding var confirmLeave: Bool
 
     func body(content: Content) -> some View {
         content
@@ -851,6 +852,7 @@ struct ChatDialogs: ViewModifier {
             } message: {
                 Text(model.deletionMessage([.chat(topic ?? "", title: title)]))
             }
+            .modifier(LeaveDialog(topic: topic ?? "", title: title, isPresented: $confirmLeave))
     }
 }
 

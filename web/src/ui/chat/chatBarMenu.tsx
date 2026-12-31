@@ -1,5 +1,5 @@
 // The menu under a chat's title: icons, pending flags, actions, and phone view choices.
-import { AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, Cloud, Flame, Gauge, Hand, ImageIcon, Images, Infinity as Lasting, Info, MailOpen, Pencil, Pin as PinIcon, PinOff, Play, RefreshCw, RotateCw, Search, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Undo2, UserPlus, Users, UsersRound } from "lucide-react";
+import { AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, Cloud, Flame, Gauge, Hand, ImageIcon, Images, Infinity as Lasting, LogOut, Info, MailOpen, Pencil, Pin as PinIcon, PinOff, Play, RefreshCw, RotateCw, Search, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Undo2, UserPlus, Users, UsersRound } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useRef } from "react";
 import { type ChatAction, type ChatMenuItem, chatMenu } from "../../kit/chatMenu";
 import { type ChatState } from "../../kit/chatState";
@@ -9,7 +9,7 @@ import { useOwnName } from "../newAgentForm";
 import { type Topic, unreachableWorker } from "../../kit/models";
 import { type ChatMode, store, useApp } from "../../model/store";
 import { type Confirmation, type MenuItem, separator, useMenu } from "../common";
-import { chatTarget, deleteConfirmation, renameConfirmation, restartAgent, stopConfirmation, stopItem, useStopControl, useUpdateLabel } from "../chatActions";
+import { chatTarget, deleteConfirmation, leaveConfirmation, renameConfirmation, restartAgent, stopConfirmation, stopItem, useStopControl, useUpdateLabel } from "../chatActions";
 import { lifecycleIcons, runLifecycle, snoozeItem } from "../lifecycle";
 import { useChatMenuItems } from "../plugin/slots";
 import { useShortcut } from "../shortcuts";
@@ -48,6 +48,7 @@ const barIcons: Partial<Record<ChatAction, ReactNode>> = {
   pause: <StopCircle size={15} />,
   stop: <StopCircle size={15} />,
   delete: <Trash2 size={15} />,
+  leaveGroup: <LogOut size={15} />,
   takeBack: <Undo2 size={15} />,
 };
 
@@ -200,6 +201,8 @@ export function useChatBarMenu({
         });
       case "delete":
         return onConfirm(deleteConfirmation([chatTarget(topic)]));
+      case "leaveGroup":
+        return onConfirm(leaveConfirmation(topic));
       case "takeBack":
         return void store.takeBackDeletion(topic);
     }

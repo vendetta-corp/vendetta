@@ -16,8 +16,8 @@ export class SendingSlice {
   send(this: AppStore, text: string, topic?: string, replyTo?: ReplyTarget, attachments: Outgoing[] = [], mentions: MentionRef[] = [], page?: PageOrigin, sameAs?: string): string | undefined {
     const trimmed = text.trim();
     if (!trimmed && !attachments.length) return undefined;
-    // What it brings has a view of its own and is never a message.
-    if (trimmed === "/read" && !attachments.length) {
+    // What it brings has a view of its own and is never a message. A group has no terminal: there it is words.
+    if (trimmed === "/read" && !attachments.length && !(topic && this.state.topics[topic]?.groupChat)) {
       this.inspect(topic);
       return undefined;
     }

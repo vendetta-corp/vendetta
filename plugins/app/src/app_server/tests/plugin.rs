@@ -221,6 +221,7 @@ impl Plugin {
             idle: IDLE,
             watch_worker: true,
             coordinator: false,
+            person: false,
         };
         let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
         // Chats of every worker, as the coordinator's app has.

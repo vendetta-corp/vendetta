@@ -2567,11 +2567,14 @@ same name is another person.
 | Method | Notes |
 |---|---|
 | `person_groups {}` | `{groups: [{id, title, you, members: [{no, name, state}], people: [{no, name}], asks?, first, last}], partial?}`: the groups they are in, as number `you`. A member `rests`, `waits`, `works`, or `waits_for_owner`. `first` is the first row they may read and `last` the newest. `asks` are their own, `{row, member, state, why?, again?}`: `why` is `owner`, `you`, `stopped`, `left`, or `failed`. `partial`: some group can't be read now and may be theirs. |
-| `person_group_read {group, before?, after?, limit?}` | A page of at most 100 rows: `{rows, first, last, more?}`, each `{n, at_ms, kind, from, name?, text?, cut?, to_you?, re?, re_earlier?, files?, linked?}`, `kind` `message`, `reply`, `joined`, `left`, or `own_chat`. `to_you`: it names them, or answers a message or an ask of theirs. `re_earlier`: it answers a row from before they came. `linked` counts the files an agent linked in a reply, which stay with the owner. What is for the owner alone leaves a gap in the numbers. |
+| `person_group_read {group, before?, after?, limit?}` | A page of at most 100 rows: `{rows, first, last, more?}`, each `{n, at_ms, kind, from, client_id?, name?, text?, cut?, to_you?, re?, re_earlier?, files?, linked?}`, `kind` `message`, `reply`, `joined`, `left`, or `own_chat`. `client_id`: what their own message was sent under. `to_you`: it names them, or answers a message or an ask of theirs. `re_earlier`: it answers a row from before they came. `linked` counts the files an agent linked in a reply, which stay with the owner. What is for the owner alone leaves a gap in the numbers. |
 | `person_group_file {group, n, file, offset?}` | A piece, at most 4 MiB, of a picture of row `n`, `file` its place among the row's `files` (`{media_type, size, picture?}`): `{media_type, size, data}`, `data` in base64. Any other file is only named by its type and size. |
 | `person_group_send {group, client_id, text, re?, files?, again?}` | Writes their message as `group_send` does the owner's: `{n}`. `files` are up to 20 `{extension, data}` in base64, 8 MiB together. With `again {row, no}` instead it writes nothing: member `no` is asked once more what their message `row` asked. |
 | `person_group_stop {group, no?, row?}` | Stop, as `group_interrupt`. With `row` it only takes back what that message of theirs asks member `no`, while it waits or is held. |
 | `person_group_leave {group}` | They leave; done also when they are not in it. |
+
+The link they are asked over may subscribe to `groups`. The event says only that something changed in a group the person is in, and
+their own worker passes it on as its `groups`: `person_groups` is then read again.
 
 A person has 20 asks until the owner writes again, one for each member a message asks and each `again`; what is over that
 is `held`. They can write 10 messages a minute (`group_too_fast`), while at most 8 of theirs wait and 8 more are held (`group_too_many`), each

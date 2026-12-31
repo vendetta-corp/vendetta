@@ -860,7 +860,7 @@ fn a_groups_member_that_asks_alerts_in_its_own_chat_once() {
                 "left": false, "busy": true, "waits_for": waits_for}],
             "asks": [{"row": 1, "from": 0, "member": 1, "state": "given"}]});
         let group = serde_json::from_value(group).unwrap();
-        (hub.lock().groups_listed(Listed::All(vec![group]))).unwrap();
+        (hub.lock().groups_listed(Listed::owners(vec![group]))).unwrap();
     };
     list(Value::Null);
     harness.lock().agents[0]["state"] = json!("input");

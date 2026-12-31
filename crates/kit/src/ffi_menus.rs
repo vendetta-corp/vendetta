@@ -37,6 +37,7 @@ impl From<chat_menu::Chat> for KitMenuChat {
             group: chat.group,
             group_away: chat.group_away,
             group_closed: chat.group_closed,
+            group_guest: chat.group_guest,
         }
     }
 }

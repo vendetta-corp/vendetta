@@ -5,7 +5,7 @@
 use crate::chat::{self, Chat, ChatChange, Effect};
 use crate::ffi_chat_view::KitDeletionNote;
 use crate::ffi_log::{KitLogBook, KitLogName, KitLogSpan};
-use crate::group::{self, GroupView, Joins};
+use crate::group::{self, GroupView, Invites, Joins};
 use crate::log_view::LogLine;
 use crate::models::{Message, Picture, Topic};
 use crate::rows;
@@ -1423,6 +1423,23 @@ impl ChatEngine {
         self.with(|chat| {
             let group = chat.group_of(Some(topic));
             group.map_or_else(Vec::new, |group| group::read_as_members(group, &titles))
+        })
+    }
+
+    /// The picker's people (`group::invites`), of the answer `people` of `group_people`, as JSON.
+    pub fn group_invites(&self, topic: &str, people: &str) -> Vec<Invites> {
+        let people: wire::GroupPeople = serde_json::from_str(people).unwrap_or_default();
+        self.with(|chat| {
+            let group = chat.group_of(Some(topic));
+            group.map_or_else(Vec::new, |group| group::invites(group, &people.people))
+        })
+    }
+
+    /// What adding the person called `name` means (`group::adding_person`).
+    pub fn group_adding_person(&self, topic: &str, name: &str, all: bool) -> String {
+        self.with(|chat| {
+            let group = chat.group_of(Some(topic));
+            group.map_or_else(String::new, |group| group::adding_person(group, name, all))
         })
     }
 

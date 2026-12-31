@@ -278,7 +278,7 @@ fn the_command_makes_reads_and_deletes_a_group_for_the_owner_alone() {
         assert!(error.starts_with("owner_only"), "{line:?}: {error}");
     }
 
-    owner(&["rename", "Launch", "Page", "--agent", "Site"]);
+    owner(&["rename", "Launch", "Page", "--who", "Site"]);
     owner(&["rename", "Launch", "Release"]);
     let left = owner(&["remove", "Release", "Page"]);
     assert_eq!(left["members"][1]["left"], true);

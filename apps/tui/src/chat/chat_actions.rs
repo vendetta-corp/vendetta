@@ -24,6 +24,8 @@ pub(crate) enum Act {
     Pin(bool),
     Ephemeral(bool),
     Read,
+    /// Out of a group another keeps.
+    LeaveGroup,
     Find,
     Terminal,
     /// Who is in the group.
@@ -176,6 +178,7 @@ pub(crate) fn entries(
             "goTerminal" => Act::SwitchHeadless(false),
             "stop" | "pause" => Act::Stop,
             "delete" => Act::Delete,
+            "leaveGroup" => Act::LeaveGroup,
             "takeBack" => Act::TakeBack { refused: false },
             "snooze" => Act::Snooze(true),
             "unsnooze" => Act::Snooze(false),
@@ -574,6 +577,16 @@ impl ChatView {
             Act::Read => {
                 self.model.mark_read_covering(topic);
                 self.flush();
+            }
+            Act::LeaveGroup => {
+                self.dialog = Some(Dialog::Confirm {
+                    topic: topic.to_owned(),
+                    title: format!("Leave {}?", chat.title),
+                    body: vendetta_kit::group::LEAVING.to_owned(),
+                    action: "group_leave",
+                    args: json!({"topic": topic}),
+                    subject: ToastSubject::default(),
+                });
             }
             Act::Agents => {
                 self.dialog = Some(Dialog::Agents(super::group::Agents::new(topic)));

@@ -194,6 +194,8 @@ impl LogBook {
         }
         let instead = if stand.gone && wire::shared_by(worker).is_some() {
             Some(LogNotice::new("This chat is no longer shared with you"))
+        } else if stand.gone && wire::group_of_host(worker).is_some() {
+            Some(LogNotice::new("You aren't in this group any more"))
         } else if stand.gone {
             Some(LogNotice::new("This chat was deleted").hint("Pick another from the list."))
         } else if stand.read {

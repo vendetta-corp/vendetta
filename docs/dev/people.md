@@ -32,6 +32,8 @@ People under the admin's account (`people::person`, `people::members`), shares (
 
 - The host's worker answers a person's `person_group_*` (`peers/groups.rs`) as whoever the link's socket names, read from the registry at each call; what a call says of its author counts for nothing. On the person's side only the plugin `app` may ask (`refuse_log`). Any failure is said in one of `group_people::said`'s fixed sentences.
 - What a person sees of a group is `protocol::rpc::group_people`, put together field by field in `group-host`'s `person.rs`, never from the owner's `GroupChat`. "Not in it" and "no such group" are said in the same words.
+- News of a group reaches a person's link as the topic `groups` alone, without the group or what is new (`peers/serve.rs`): their app then reads `person_groups`. While that fails it asks again after 2 s, up to every 60 s.
+- A person's app keeps none of a group they left or were taken out of: its log `group:ID` ends with it (`plugins/app/src/app_server/host_groups.rs`).
 
 ### Sharing
 

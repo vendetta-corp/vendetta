@@ -6,10 +6,14 @@ use super::{
     agents::{attachments, chat_conversation},
     connections::client,
     handle::spawn_in,
-    live_log,
+    host_groups, live_log,
     projections::with_references,
 };
-use crate::app::{Attachment, AttachmentKind, State, groups::Listed, ledger::Outcome};
+use crate::app::{
+    Attachment, AttachmentKind, State,
+    groups::{Group, Listed},
+    ledger::Outcome,
+};
 use crate::app_wire as wire;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -20,18 +24,27 @@ use std::{
     io::Read,
     sync::{Arc, MutexGuard, atomic::Ordering},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_media::photo_cache::document_extension;
 use vendetta_protocol::{
     Topic,
-    rpc::{Request, group_chats as rpc, hosts::PROVISIONED_HOST, people::StageAgentFile},
+    rpc::{
+        Request, group_chats as rpc, group_people as persons,
+        hosts::PROVISIONED_HOST,
+        people::{People, StageAgentFile},
+    },
 };
 use vendetta_protocol_rt::{Answered, Client, unanswered};
 
 /// How soon groups that can't be reached are asked for again; `VENDETTA_TEST_GROUPS_AGAIN_MS` in a
 /// test.
 const AGAIN: Duration = Duration::from_secs(2);
+/// The longest rest between two questions for the groups of a host that is away. That its link is
+/// back is told, so this is for what nobody tells.
+const LONGEST: Duration = Duration::from_secs(60);
+/// How long a person who wrote as much as the host takes in a minute writes no more.
+const TOO_FAST: Duration = Duration::from_secs(10);
 /// How long a group that could not take a message takes none, so that the next in the queue is not
 /// saved before it; less than a device lets it rest. `VENDETTA_TEST_GROUP_REST_MS` in a test.
 const REST: Duration = Duration::from_secs(1);
@@ -52,24 +65,61 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
     thread::Builder::new()
         .name("app-groups".into())
         .spawn(move || {
-            let mut events = None;
+            let again = || vendetta_protocol::timer("GROUPS_AGAIN", AGAIN);
+            let (mut events, mut seen) = (None, host_groups::Seen::default());
+            let mut rest = again();
             while !shared.stop.load(Ordering::Acquire) {
-                if follow(&shared, &mut events).is_err() {
-                    events = None;
-                    take(&shared, Listed::Away);
-                    thread::sleep(vendetta_protocol::timer("GROUPS_AGAIN", AGAIN));
+                if follow(&shared, &mut events, &mut seen).is_ok() {
+                    rest = again();
+                    continue;
                 }
+                take(&shared, Listed::Away);
+                if !shared.person {
+                    events = None;
+                    thread::sleep(again());
+                    continue;
+                }
+                // The host may be away for days.
+                if !rests(&shared, events.as_deref(), rest) {
+                    events = None;
+                    thread::sleep(again());
+                }
+                rest = (rest * 2).min(LONGEST);
             }
         })?;
     Ok(())
 }
 
+/// Waits for news of the groups, `rest` at most; false when nobody can tell of any.
+fn rests(shared: &Shared, events: Option<&Client>, rest: Duration) -> bool {
+    let Some(events) = events else {
+        return false;
+    };
+    let until = Instant::now() + rest;
+    while !shared.stop.load(Ordering::Acquire) {
+        let left = until.saturating_duration_since(Instant::now());
+        match events.next_event(left.min(Duration::from_secs(1))) {
+            Ok(None) if !left.is_zero() => {}
+            Ok(_) => return events.drain_events().is_ok(),
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
 /// Lists the groups, then waits for news of them. An error is that they can't be reached.
-fn follow(shared: &Shared, events: &mut Option<Arc<Client>>) -> Result<()> {
+fn follow(
+    shared: &Shared,
+    events: &mut Option<Arc<Client>>,
+    seen: &mut host_groups::Seen,
+) -> Result<()> {
     let changes = {
         let state = shared.hub.lock();
         // A send that found nobody said so.
-        ensure!(events.is_none() || !state.groups_away(), AWAY);
+        ensure!(
+            events.is_none() || shared.person || !state.groups_away(),
+            AWAY
+        );
         state.groups.changes
     };
     let news = match events {
@@ -82,6 +132,12 @@ fn follow(shared: &Shared, events: &mut Option<Arc<Client>>) -> Result<()> {
         }
     };
     list(shared, changes)?;
+    if let Err(error) = seen.look(shared) {
+        ensure!(!is_out_of_reach(&error), error);
+        // One of them has trouble of its own: all are looked at again soon.
+        rests(shared, Some(news), LONGEST);
+        return Ok(());
+    }
     while !shared.stop.load(Ordering::Acquire) {
         if news.next_event(Duration::from_secs(1))?.is_some() {
             // One list tells all that is said by now.
@@ -96,9 +152,19 @@ fn follow(shared: &Shared, events: &mut Option<Arc<Client>>) -> Result<()> {
 /// Takes the list of the groups; `changes` as they were counted when it was found due.
 fn list(shared: &Shared, mut changes: u64) -> Result<()> {
     loop {
-        let listed = match call(shared, &rpc::GroupList {}) {
-            Ok(listed) if listed.partial => Listed::Part(listed.groups),
-            Ok(listed) => Listed::All(listed.groups),
+        let all = if shared.person {
+            call(shared, &persons::PersonGroups {}).map(|listed| Listed::All {
+                groups: listed.groups.into_iter().map(Group::Person).collect(),
+                partial: listed.partial,
+            })
+        } else {
+            call(shared, &rpc::GroupList {}).map(|listed| Listed::All {
+                groups: listed.groups.into_iter().map(Group::Chat).collect(),
+                partial: listed.partial,
+            })
+        };
+        let listed = match all {
+            Ok(listed) => listed,
             Err(error) => {
                 let text = error.to_string();
                 let none =
@@ -133,7 +199,7 @@ fn took(shared: &Shared, mut state: MutexGuard<State>, listed: Listed) {
     shared.hub.changed.notify_all();
 }
 
-fn call<R: Request>(shared: &Shared, asked: &R) -> Result<R::Reply> {
+pub(super) fn call<R: Request>(shared: &Shared, asked: &R) -> Result<R::Reply> {
     client(shared)?.request_timeout(asked, CALL_TIMEOUT)
 }
 
@@ -224,15 +290,24 @@ struct Ask {
     no: u32,
 }
 
+#[derive(Deserialize)]
+struct NewPerson {
+    person: String,
+    name: Option<String>,
+    #[serde(default)]
+    all: bool,
+}
+
 /// The `agents` action when it is of a group; none when it is of anything else, or works in a group
 /// as in any chat.
 pub(super) fn action(shared: &Shared, action: &str, args: &Value) -> Result<Option<Act>> {
     let topic = args["topic"].as_str();
     let group = topic.and_then(|topic| {
         let state = shared.hub.lock();
-        Some(state.group_chat_of(topic)?.chat.id.clone())
+        Some(state.group_chat_of(topic)?.group.clone())
     });
     if action == "group_create" {
+        ensure!(!shared.person, "Only the host makes groups");
         let new: Create = args_of(args)?;
         ensure!(rpc::is_group_id(&new.group), "Invalid group");
         let agents = new.agents.into_iter();
@@ -249,6 +324,24 @@ pub(super) fn action(shared: &Shared, action: &str, args: &Value) -> Result<Opti
             Ok(json!({"topic": topic}))
         })));
     }
+    if action == "group_people" {
+        ensure!(!shared.person, "Only the host adds people");
+        return Ok(Some(Box::new(|shared| {
+            let listed = call(shared, &People {})?.people.into_iter();
+            // The admin is the owner.
+            let people = listed.filter(|person| !person.admin);
+            let people = people.map(|person| wire::GroupInvite {
+                name: match person.display_name.is_empty() {
+                    true => person.name.clone(),
+                    false => person.display_name,
+                },
+                person: person.name,
+            });
+            Ok(serde_json::to_value(wire::GroupPeople {
+                people: people.collect(),
+            })?)
+        })));
+    }
     let (Some(topic), Some(group)) = (topic, group) else {
         ensure!(
             !action.starts_with("group_"),
@@ -257,19 +350,16 @@ pub(super) fn action(shared: &Shared, action: &str, args: &Value) -> Result<Opti
         return Ok(None);
     };
     let topic = topic.to_owned();
+    let group = match group {
+        Group::Chat(group) => group.id,
+        Group::Person(group) => return persons_action(topic, group.id, action, args),
+    };
     Ok(Some(match action {
         "snooze" | "unsnooze" | "settle" | "unsettle" => return Ok(None),
-        "mute" => {
-            let muted = args["muted"].as_bool().context("Missing muted")?;
-            Box::new(move |shared| {
-                shared.hub.lock().mute_group(&topic, muted)?;
-                shared.hub.changed.notify_all();
-                Ok(json!({}))
-            })
-        }
+        "mute" => mute(topic, args)?,
         "delete" => Box::new(move |shared| {
             ask(shared, &rpc::GroupDelete { group })?;
-            shared.hub.lock().group_deleted(&topic)?;
+            shared.hub.lock().group_over(&topic)?;
             shared.hub.changed.notify_all();
             Ok(json!({"deleted": true}))
         }),
@@ -295,6 +385,17 @@ pub(super) fn action(shared: &Shared, action: &str, args: &Value) -> Result<Opti
             let rpc::GroupAgent { agent, name } = member(shared, agent, name)?;
             act(rpc::GroupAdd { group, agent, name })
         }
+        "group_add_person" => {
+            let NewPerson { person, name, all } = args_of(args)?;
+            let name = name.filter(|name| !name.trim().is_empty());
+            act(persons::GroupAddPerson {
+                group,
+                person,
+                worker: None,
+                name,
+                all,
+            })
+        }
         "group_remove" => {
             let Of { no } = args_of(args)?;
             act(rpc::GroupRemove { group, no })
@@ -316,6 +417,49 @@ pub(super) fn action(shared: &Shared, action: &str, args: &Value) -> Result<Opti
     }))
 }
 
+/// What a person may do in a group of the host.
+fn persons_action(topic: String, group: String, action: &str, args: &Value) -> Result<Option<Act>> {
+    Ok(Some(match action {
+        "snooze" | "unsnooze" | "settle" | "unsettle" => return Ok(None),
+        "mute" => mute(topic, args)?,
+        "interrupt" => {
+            let no = args.get("no").filter(|no| !no.is_null());
+            let no = no.map(|_| args_of::<Of>(args)).transpose()?.map(|of| of.no);
+            let row = None;
+            act(persons::PersonGroupStop { group, no, row })
+        }
+        "group_cancel_ask" => {
+            let Ask { row, no } = args_of(args)?;
+            let (row, no) = (Some(row), Some(no));
+            act(persons::PersonGroupStop { group, no, row })
+        }
+        "group_ask_again" => {
+            let Ask { row, no } = args_of(args)?;
+            act(persons::PersonGroupSend {
+                group,
+                again: Some(persons::PersonAskOf { row, no }),
+                ..Default::default()
+            })
+        }
+        "group_leave" => Box::new(move |shared| {
+            ask(shared, &persons::PersonGroupLeave { group })?;
+            shared.hub.lock().group_over(&topic)?;
+            shared.hub.changed.notify_all();
+            Ok(json!({}))
+        }),
+        _ => bail!("Only the host can do that in a group"),
+    }))
+}
+
+fn mute(topic: String, args: &Value) -> Result<Act> {
+    let muted = args["muted"].as_bool().context("Missing muted")?;
+    Ok(Box::new(move |shared| {
+        shared.hub.lock().mute_group(&topic, muted)?;
+        shared.hub.changed.notify_all();
+        Ok(json!({}))
+    }))
+}
+
 fn args_of<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T> {
     // What was wrong may be a name's words.
     T::deserialize(args).map_err(|_| anyhow!("Invalid group request"))
@@ -332,7 +476,7 @@ fn member(shared: &Shared, topic: &str, name: Option<String>) -> Result<rpc::Gro
 /// The group's id when a device writes to a group's chat.
 pub(super) fn written_to(shared: &Shared, topic: Option<&str>) -> Option<String> {
     let state = shared.hub.lock();
-    Some(state.group_chat_of(topic?)?.chat.id.clone())
+    Some(state.group_chat_of(topic?)?.group.id().to_owned())
 }
 
 /// What the owner writes to a group: under its `client_id` it is the same message however often it
@@ -436,8 +580,13 @@ fn said(
         }
     });
     let sent = sent.and_then(|(mut new, attached)| {
-        new.files = attach(shared, client_id, &attached)?;
-        call(shared, &new)
+        if shared.person {
+            call(shared, &persons_message(new, &attached)?)?;
+        } else {
+            new.files = attach(shared, client_id, &attached)?;
+            call(shared, &new)?;
+        }
+        Ok(())
     });
     let Err(error) = sent else {
         shared.hub.lock().groups.detach(client_id);
@@ -455,13 +604,18 @@ fn said(
         return Err(error);
     }
     let text = error.to_string();
+    let mut rest = vendetta_protocol::timer("GROUP_REST", REST);
     let goes_again = match code(&text) {
+        "group_too_fast" => {
+            rest = vendetta_protocol::timer("GROUP_TOO_FAST", TOO_FAST);
+            true
+        }
         // What went ahead of it is there no more, as after a day: it goes anew.
         "group_files" => state.groups.detach(client_id),
         code => TROUBLE.contains(&code) && !state.group_is_lost(&group),
     };
     if goes_again {
-        state.rest_group(group, vendetta_protocol::timer("GROUP_REST", REST));
+        state.rest_group(group, rest);
         return Err(error);
     }
     state.groups.detach(client_id);
@@ -510,17 +664,60 @@ fn message(
     Ok((new, attached))
 }
 
+/// The same message as a person sends it: its files go with it.
+fn persons_message(
+    new: rpc::GroupSend,
+    attached: &[Attachment],
+) -> Result<persons::PersonGroupSend> {
+    let size: u64 = (attached.iter().map(Attachment::size)).sum();
+    if size > PERSONS_FILES {
+        let said = persons::said("group_too_large:");
+        let (_, said) = said.split_once(": ").unwrap_or_default();
+        return Err(Refused(said.to_owned()).into());
+    }
+    let mut files = Vec::with_capacity(attached.len());
+    for it in attached {
+        let read;
+        let bytes = match &it.video {
+            Some(staged) => {
+                read = std::fs::read(staged.path()).map_err(|_| unreadable())?;
+                &read[..]
+            }
+            None => &it.bytes[..],
+        };
+        files.push(persons::PersonUpload {
+            extension: extension(it).to_owned(),
+            data: STANDARD.encode(bytes),
+        });
+    }
+    Ok(persons::PersonGroupSend {
+        group: new.group,
+        client_id: new.client_id,
+        text: new.text,
+        re: new.re,
+        files,
+        again: None,
+    })
+}
+
+/// The most the files of a person's message have together.
+const PERSONS_FILES: u64 = 8 * 1024 * 1024;
+
+fn extension(it: &Attachment) -> &str {
+    match it.kind {
+        AttachmentKind::Photo => vendetta_media::file::extension(&it.mime),
+        AttachmentKind::Video if it.mime == "video/quicktime" => "mov",
+        AttachmentKind::Video => "mp4",
+        _ => document_extension(it.file_name.as_deref()),
+    }
+}
+
 /// Gives what is attached to the message `client_id` to who keeps the groups, but for what went
 /// already: where each file is there.
 fn attach(shared: &Shared, client_id: &str, attached: &[Attachment]) -> Result<Vec<String>> {
     let give = |it: &Attachment| {
         let video = it.kind == AttachmentKind::Video;
-        let extension = match it.kind {
-            AttachmentKind::Photo => vendetta_media::file::extension(&it.mime),
-            AttachmentKind::Video if it.mime == "video/quicktime" => "mov",
-            AttachmentKind::Video => "mp4",
-            _ => document_extension(it.file_name.as_deref()),
-        };
+        let extension = extension(it);
         match &it.video {
             Some(staged) => {
                 let file = File::open(staged.path()).map_err(|_| unreadable())?;

@@ -33,10 +33,12 @@ worker and says that the coordinator needs an update. A worker that leaves takes
 - Of a member that it waits, works or waits for the owner; never what it asks. Errors come from a short list, without name, path or computer. "Answered in its own chat" has no link.
 - Pictures of a message, by the row and their place in it. Of its other files the type and size; of the files an agent links in a reply how many: the log has no more of them.
 - Renames, `/clear` and stops are the owner's: they leave a gap in the numbers.
+- In their app a group is a chat with a log of its own, `group:ID`, and nothing beside it offers more: no New group, no changes, no chats or tasks in the `@` menu.
+  A notification says who wrote to them, never what.
 - While the keeper is away: what their device has. What they write waits there and goes once, [as the owner's](groups.md#while-something-is-out-of-reach).
 
 The sheet that adds someone says: "Ana can read what is said here from now on and ask these agents, which answer from all they know. Approvals stay
-yours." When the group has an agent outside a sandbox it adds: "These agents work with your files."
+yours." Beside it **From now on** or **All that was said** is chosen. When the group has an agent outside a sandbox it adds: "These agents work with your files."
 
 ## What a person's message does
 
@@ -44,6 +46,7 @@ yours." When the group has an agent outside a sandbox it adds: "These agents wor
 - A turn that only a person asks for says `unless_paused` to the member's worker, which knows who is paused.
 - The prompt says `From the person "Ana"` and quotes the words; the author is the link's, never the text's. A person's words are never the owner's: no command, no
   approval, no end of planning.
+- `group_too_fast` is no refusal in the app: the message rests 10 s on the device and goes again, before what was written after it.
 - **How much:** 20 asks a person until the owner writes again, one for each agent addressed, Resend included; more are held for **Let it answer**. 10 messages a minute, 8 that wait and 8 more held, 8 MiB
   of attachments a message. The owner's asks go first. A person's message never starts the count of the agents' 6 again.
 - A message that addresses nobody is for the people alone. Agents read it only as part of what was said since their last turn.

@@ -160,8 +160,8 @@ impl ChatView {
                 let writer = (self.open_group())
                     .and_then(|(_, group)| vendetta_kit::group::writer(group, &found));
                 let who = match (found.from, writer) {
-                    (Sender::Owner, _) => "You".to_owned(),
                     (_, Some(writer)) => writer.name,
+                    (Sender::Owner, _) => "You".to_owned(),
                     _ => self.held_title().unwrap_or_else(|| "Agent".to_owned()),
                 };
                 self.reader = Some(match &found.approval {

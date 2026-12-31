@@ -12,7 +12,6 @@ struct NewGroupForm: View {
     @State private var query = ""
     @State private var busy = false
     @State private var failure: String?
-    @State private var ids = GroupIds()
     @State private var stands = Stands()
     @State private var worked = WorkedOut<Asked, Bool>()
 
@@ -152,7 +151,7 @@ struct NewGroupForm: View {
         busy = true
         failure = nil
         let named = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let id = ids.id(title: title, agents: agents.map { ($0.topic, $0.typed) })
+        let id = model.groupIds.id(title: title, agents: agents.map { ($0.topic, $0.typed) })
         let joining = agents.map { (topic: $0.topic, name: name($0)) }
         let title = named.isEmpty ? suggested : named
         Task {

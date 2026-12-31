@@ -6,12 +6,16 @@ enum GroupWords {
     static let kit = groupWords()
 }
 
-/// A chat of several agents: making one, and changing who is in it and what each is asked. What it became comes
+/// A chat of several agents and people: making one, and changing who is in it and what each is asked. What it became comes
 /// with the chat's own event.
 extension AppModel {
     /// What `changeGroup` asks for.
     enum GroupChange {
         case add(agent: String)
+        /// `all`: they read what was said so far, too.
+        case addPerson(String, all: Bool)
+        /// Out of a group another keeps.
+        case leave
         case remove(UInt32)
         case rename(UInt32, String)
         /// Lets a held ask go, or asks again after one ended without an answer.
@@ -23,6 +27,8 @@ extension AppModel {
         var action: String {
             switch self {
             case .add: "group_add"
+            case .addPerson: "group_add_person"
+            case .leave: "group_leave"
             case .remove: "group_remove"
             case .rename: "group_rename_member"
             case .askAgain: "group_ask_again"
@@ -34,6 +40,8 @@ extension AppModel {
         var args: [String: JSON] {
             switch self {
             case .add(let agent): ["agent": .string(agent)]
+            case .addPerson(let person, let all): ["person": .string(person), "all": .bool(all)]
+            case .leave: [:]
             case .remove(let no), .stop(let no): ["no": .number(Double(no))]
             case .rename(let no, let name): ["no": .number(Double(no)), "name": .string(name)]
             case .askAgain(let ask), .cancel(let ask): ["row": .number(Double(ask.row)), "no": .number(Double(ask.member))]
@@ -51,6 +59,7 @@ extension AppModel {
         switch outcome {
         case .done(let value):
             Haptics.success()
+            groupIds.made(id)
             if let topic = value["topic"].string {
                 opening = (topic, asked)
                 openCreated()
@@ -68,6 +77,14 @@ extension AppModel {
         return group ? GroupWords.kit.deleting : AgentDeletion.message(deletions)
     }
 
+    /// Whom the owner can add to the group, as the server answers; else why that can't be read.
+    func groupPeople(_ topic: String) async -> Result<JSON, GroupPeopleError> {
+        switch await request("agents", "group_people", ["topic": .string(topic)], timeout: 30) {
+        case .done(let value): .success(value)
+        case .failed(let message), .uncertain(let message): .failure(GroupPeopleError(says: message))
+        }
+    }
+
     @discardableResult
     func changeGroup(_ topic: String, _ change: GroupChange) async -> Bool {
         var args = change.args
@@ -83,10 +100,15 @@ extension AppModel {
     }
 }
 
+struct GroupPeopleError: Error { var says: String }
+
 /// The groups New chat asked for: the same choice again is the same group, however often the answer is lost or its
-/// agents' titles change, and another is another.
+/// agents' titles change or its form is closed, and another is another.
 struct GroupIds {
     private var ids: [[String?]: String] = [:]
+
+    /// It was made: the same choice is another group next time.
+    mutating func made(_ id: String) { ids = ids.filter { $0.value != id } }
 
     /// `title` and each agent's name as typed; empty where the app fills it in.
     mutating func id(title: String, agents: [(topic: String, typed: String)]) -> String {

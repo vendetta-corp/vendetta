@@ -1,7 +1,7 @@
 //! A group as the apps show it: the words of its members and asks, whom a message would ask, and
 //! which agents can join.
 use serde_json::{Value, json};
-use vendetta_app_wire::{Harness, TopicGroup};
+use vendetta_app_wire::{GroupInvite, Harness, TopicGroup};
 use vendetta_kit::group::{self, ASKS_NOBODY, AskAction, Joins};
 use vendetta_kit::models::{Message, Topic};
 use vendetta_kit::{row_look, rows};
@@ -13,6 +13,9 @@ fn group(value: Value) -> TopicGroup {
         {"no": 1, "name": "Ana", "topic": "t1", "harness": "claude", "left": false, "busy": false},
         {"no": 2, "name": "Bo", "topic": "t2", "harness": "codex", "left": false, "busy": false},
         {"no": 3, "name": "Cy", "harness": "omp", "left": true, "busy": false},
+    ], "people": [
+        {"no": 4, "name": "Dee", "person": "dee"},
+        {"no": 5, "name": "Eli", "person": "eli", "left": true},
     ], "asks": [], "away": false});
     for (key, value) in value.as_object().unwrap() {
         full[key] = value.clone();
@@ -71,6 +74,18 @@ fn each_ask_says_how_it_stands_and_offers_what_can_be_done() {
         (
             ("cancelled", 0, Some("owner"), false),
             ("You took back what Bo was asked", None, false),
+        ),
+        (
+            ("cancelled", 4, Some("author"), false),
+            ("Dee took back what Bo was asked", None, false),
+        ),
+        (
+            ("unanswered", 0, Some("stopped"), true),
+            ("Bo was stopped", resend, false),
+        ),
+        (
+            ("held", 4, None, false),
+            ("Dee asks Bo", Some(AskAction::LetAnswer), true),
         ),
     ];
     for ((state, from, why, again), (words, action, cancels)) in cases {
@@ -207,6 +222,168 @@ fn a_message_that_names_nobody_says_so_before_it_goes() {
     assert!(!nobody("and why?", Some(2)));
     assert!(nobody("and why?", Some(3)) && nobody("and why?", Some(0)));
     assert!(!nobody("@Ana, and why?", Some(3)));
+}
+
+/// The same group as Dee has it: only who is in it now, and only her asks.
+fn dees(asks: Value) -> TopicGroup {
+    serde_json::from_value(json!({"you": 4, "asks": asks,
+        "members": [{"no": 1, "name": "Ana"}, {"no": 2, "name": "Bo"}],
+        "people": [{"no": 4, "name": "Dee"}, {"no": 6, "name": "Fay"}]}))
+    .unwrap()
+}
+
+#[test]
+fn a_person_is_offered_nothing_that_is_the_owners() {
+    let says = |state: &str, why: Option<&str>, again: bool| {
+        let view = group::view(&dees(json!([ask(state, 4, why, again)])), NOW);
+        let line = view.asks.into_iter().next().unwrap();
+        assert_eq!(line.card, None);
+        (line.words, line.action, line.cancels)
+    };
+    let held = "Bo answers once the owner lets it";
+    assert_eq!(says("held", None, true), (held.to_owned(), None, true));
+    let took = "The owner took back what Bo was asked";
+    assert_eq!(
+        says("cancelled", Some("owner"), false),
+        (took.to_owned(), None, false)
+    );
+    let took = "You took back what Bo was asked";
+    assert_eq!(says("cancelled", Some("author"), false).0, took);
+    let failed = says("unanswered", Some("failed"), true);
+    let resend = Some(AskAction::Resend);
+    assert_eq!(failed, ("Bo couldn't answer".to_owned(), resend, false));
+
+    let mut group = dees(json!([ask("given", 4, None, false)]));
+    let row = |group: &TopicGroup| {
+        let view = group::view(group, NOW);
+        (view.asks[0].words.clone(), view.members[1].words.clone())
+    };
+    group.members[1].waits_for = Some("owner".into());
+    let waits = ("Bo waits for the owner", "Waits for the owner");
+    assert_eq!(row(&group), (waits.0.to_owned(), waits.1.to_owned()));
+    group.members[1].waits_for = Some("turn".into());
+    assert_eq!(row(&group).1, "Waits its turn");
+
+    let view = group::view(&group, NOW);
+    assert!(!view.changes && view.leaves && view.stops);
+    let people: Vec<_> = (view.people.iter())
+        .map(|row| (row.no, row.name.as_str(), row.words.as_str()))
+        .collect();
+    let there = [(0, "The owner", ""), (4, "Dee", "You"), (6, "Fay", "")];
+    assert_eq!(people, there);
+    group.away = true;
+    assert!(!group::view(&group, NOW).leaves);
+    // No chat of theirs is any of the group's.
+    let titles = ["Notes".to_owned(), "Bo".to_owned()];
+    assert_eq!(group::read_as_members(&group, &titles), [0, 1]);
+}
+
+/// One who wrote it, and what each reader is told of who did.
+#[test]
+fn every_row_is_told_by_name_and_a_person_never_as_an_agent_or_the_owner() {
+    let said = |by: u32, more: Value| {
+        let mut said = json!({"n": by + 1, "by": by});
+        for (key, value) in more.as_object().unwrap() {
+            said[key] = value.clone();
+        }
+        let is_agent = (1..4).contains(&by);
+        let from = if is_agent { "agent" } else { "owner" };
+        let mut message = json!({"id": format!("m{by}"), "ts": NOW, "from": from, "kind": "text", "rev": 0, "format": "markdown",
+            "text": "words", "in_group": said});
+        if !is_agent && more["yours"] != true {
+            message["origin"] = json!({"kind": "person", "name": "Then"});
+        }
+        Message::from_json(message).unwrap()
+    };
+    let look = |group: &TopicGroup, message: &Message| {
+        let options = rows::RowsOptions {
+            rows: 60,
+            show_thinking: false,
+            show_tool_calls: true,
+            show_live_diffs: true,
+            running: false,
+            mode: vendetta_kit::transcript::ViewMode::Reply,
+        };
+        let list = [message.clone()];
+        let drawn = rows::chat_rows(&list, &options);
+        row_look::looks(&list, &drawn, |_| 0, Some(group)).remove(0)
+    };
+    let writer = |group: &TopicGroup, message: &Message| {
+        let look = look(group, message);
+        (look.kind, look.writer.map(|writer| writer.name))
+    };
+    use row_look::RowKind::{Bubble, Origin};
+    let owners = group(json!({}));
+    let none = || json!({});
+    let dee = said(4, none());
+    assert_eq!(writer(&owners, &dee), (Origin, Some("Dee".into())));
+    assert_eq!(row_look::sender_name(&dee, Some(&owners)), "Dee");
+    assert_eq!(
+        writer(&owners, &said(1, none())),
+        (Bubble, Some("Ana".into()))
+    );
+    let own = said(0, json!({"yours": true}));
+    assert_eq!(writer(&owners, &own), (Bubble, None));
+
+    let hers = dees(json!([]));
+    let own = said(4, json!({"yours": true}));
+    assert_eq!(writer(&hers, &own), (Bubble, None));
+    assert_eq!(row_look::sender_name(&own, Some(&hers)), "You");
+    let owner = said(0, none());
+    assert_eq!(writer(&hers, &owner), (Origin, Some("the owner".into())));
+    assert_eq!(row_look::sender_name(&owner, Some(&hers)), "The owner");
+    // One who left is told by the name they had.
+    let left = said(3, json!({"name": "Cy"}));
+    assert_eq!(writer(&hers, &left), (Bubble, Some("Cy".into())));
+
+    let more = json!({"cut": true, "re_earlier": true, "linked": 2,
+        "withheld": [{"mime": "text/plain", "size": 9}]});
+    let look = look(&hers, &said(1, more));
+    assert_eq!(look.quote.as_deref(), Some("An earlier message"));
+    assert_eq!(
+        look.marks,
+        [
+            "It was longer. The rest stays with the owner.",
+            "A file (9 bytes) only the owner can open.",
+            "2 linked files stay with the owner."
+        ]
+    );
+}
+
+#[test]
+fn a_person_is_added_with_what_that_means_said() {
+    let invite = |person: &str, name: &str| GroupInvite {
+        person: person.into(),
+        name: name.into(),
+    };
+    let mut group = group(json!({}));
+    let people = [
+        invite("dee", "Dee"),
+        invite("eli", "Eli"),
+        invite("al", "al"),
+    ];
+    let rows = group::invites(&group, &people);
+    let rows: Vec<_> = (rows.iter())
+        .map(|row| (row.person.as_str(), row.why.as_deref()))
+        .collect();
+    let there = Some("In the group already");
+    assert_eq!(rows, [("al", None), ("eli", None), ("dee", there)]);
+    assert_eq!(
+        group::adding_person(&group, "Eli", false),
+        "Eli can read what is said here from now on and ask these agents, which answer from all \
+         they know. Approvals stay yours. These agents work with your files."
+    );
+    group.sandbox = Some("play".into());
+    assert_eq!(
+        group::adding_person(&group, "Eli", true),
+        "Eli can read all that was said here and ask these agents, which answer from all they \
+         know. Approvals stay yours."
+    );
+    let dee = group.people[0].clone();
+    group.people = vec![dee; 32];
+    assert!(group::view(&group, NOW).full_of_people.is_some());
+    let why = group::invites(&group, &people)[0].why.clone();
+    assert_eq!(why.as_deref(), Some("A group has 32 people at most"));
 }
 
 /// "Backend", and "Backend API" as the last of the others.

@@ -132,14 +132,30 @@ export function logGroup(topic: string, id: string) {
   topics[topic].log = { worker: computers[0].worker, chat: id };
 }
 
+/** One another keeps, which has a log to itself. */
+export function logHostGroup(topic: string, id: string) {
+  const worker = `group:${id}`;
+  computers = [...computers.filter((c) => c.worker !== worker), { worker, name: topics[topic].title, epoch: `${id}-1`, rev: 0, chats: new Map(), rows: [], gone: [] }];
+  chat(computers.at(-1)!, id, { title: topics[topic].title });
+  topics[topic].log = { worker, chat: id };
+}
+
+/** It is over for this reader: its log goes. */
+export function endGroupLog(topic: string) {
+  const { worker } = topics[topic].log;
+  computers = computers.filter((c) => c.worker !== worker);
+  lines.delete(topic);
+  tell(worker);
+}
+
 /** Writes a row of a group's chat; it is told as any change is, and the list's line follows. */
 export function logGroupRow(topic: string, kind: string, ts: number, fields: J): J {
-  const id = topics[topic].log.chat;
-  const made = row(computers[0], id, kind, ts, fields);
+  const { worker, chat: id } = topics[topic].log;
+  const made = row(computers.find((c) => c.worker === worker)!, id, kind, ts, fields);
   const { unread } = lines.get(topic) ?? { unread: 0 };
   const said = kind === "reply" ? { preview: fields.text, unread: unread + 1 } : {};
   emit({ type: "chat_line", ...line(topic, said) });
-  tell(computers[0].worker);
+  tell(worker);
   return made;
 }
 

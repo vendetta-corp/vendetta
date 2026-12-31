@@ -4,7 +4,7 @@
 use super::{Shared, log, unsaved::Unsaved};
 use crate::app::groups::{GroupRow, Uncounted};
 use crate::app::live_log::{KeptChat, RowRead, in_a_line};
-use crate::app::{in_group, log_is_shared as is_shared};
+use crate::app::{LogOf, State, in_group, log_is_shared as is_shared, log_of};
 use crate::app_wire as wire;
 use anyhow::{Context, Result};
 use std::{
@@ -78,6 +78,13 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
 }
 
 impl Follower {
+    fn of(&self) -> LogOf {
+        match self.people {
+            true => LogOf::Person,
+            false => LogOf::Computer,
+        }
+    }
+
     fn step(&mut self, shared: &Arc<Shared>) -> Result<()> {
         if self.events.as_ref().is_none_or(Client::closed) {
             let client = log::connect(shared, self.people)?;
@@ -111,7 +118,10 @@ impl Follower {
         }
         self.place_reads(shared)?;
         if !self.people {
-            self.count_groups(shared)?;
+            // Those of the host are looked at as they are listed (`host_groups.rs`).
+            if !shared.person {
+                count_groups(shared, |worker, error| self.passed_over(worker, error))?;
+            }
             let failing = |worker: &str| self.none || self.failing.contains(worker);
             self.unsaved.look(shared, failing)?;
         }
@@ -174,7 +184,7 @@ impl Follower {
         self.stands.retain(|worker, _| there.contains(worker));
         let (known, lacks_groups) = {
             let state = shared.hub.lock();
-            (state.logged_workers(self.people), state.lacks_groups())
+            (state.logged_workers(self.of()), state.lacks_groups())
         };
         // Nothing but its log has a group's messages: the coordinator's keeps its chats meanwhile.
         let waits = |worker: &str| {
@@ -213,7 +223,7 @@ impl Follower {
                 after: at.clone(),
                 open: Vec::new(),
             };
-            let changes: rpc::LogChanges = log::call(shared, self.people, &asked)?;
+            let changes: rpc::LogChanges = log::ask(shared, &asked)?;
             // One that is behind tells when it has more.
             if changes.behind {
                 break;
@@ -240,69 +250,92 @@ impl Follower {
         Ok(())
     }
 
-    /// Finds up to which row the chats were read whose messages are not all read: by the time of the last
-    /// one that was, as a row and a message share no number.
+    /// [`place_read_in`] for the logs followed here.
     fn place_reads(&mut self, shared: &Shared) -> Result<()> {
-        let unplaced = shared.hub.lock().unplaced_reads(self.people);
-        let mut unplaced = unplaced.into_iter();
-        while let Some((topic, log, until_ms)) = unplaced.next() {
-            let asked = rpc::ChatLogRow {
-                worker: log.worker.clone(),
-                chat: log.chat.clone(),
-                key: None,
-                until_ms: Some(until_ms),
-            };
-            let found: rpc::OneLogRow = match log::call(shared, self.people, &asked) {
-                Ok(found) => found,
-                Err(error) if error.is::<Answered>() => {
-                    self.passed_over(&log.worker, error)?;
-                    self.later.push((topic, log));
-                    continue;
-                }
-                Err(error) => {
-                    let mut state = shared.hub.lock();
-                    state.still_unplaced(topic, &log);
-                    for (topic, log, _) in unplaced {
-                        state.still_unplaced(topic, &log);
-                    }
-                    return Err(error);
-                }
-            };
-            if let Some(n) = found.row.and_then(|row| row.n) {
-                shared
-                    .hub
-                    .lock()
-                    .place_read(&topic, &log, n.cast_unsigned());
-            }
-        }
-        Ok(())
+        let of = self.of();
+        place_read_in(shared, of, |topic, log, error| {
+            self.passed_over(&log.worker, error)?;
+            self.later.push((topic, log));
+            Ok(())
+        })
     }
+}
 
-    /// Looks at what is new in the groups, for what is unread there: no message of theirs comes here.
-    fn count_groups(&mut self, shared: &Shared) -> Result<()> {
-        let uncounted = shared.hub.lock().uncounted_groups();
-        for Uncounted {
-            topic,
-            log,
-            counted,
-        } in uncounted
-        {
-            match rows_after(shared, &log, counted) {
-                Ok(rows) => shared.hub.lock().count_group(&topic, &log, &rows),
-                Err(error) => self.passed_over(&log.worker, error)?,
+/// Finds up to which row the chats were read whose messages are not all read: by the time of the
+/// last one that was, as a row and a message share no number. `passed_over` takes a chat whose log
+/// can't be read.
+fn place_read_in(
+    shared: &Shared,
+    of: LogOf,
+    mut passed_over: impl FnMut(String, wire::ChatInLog, anyhow::Error) -> Result<()>,
+) -> Result<()> {
+    let unplaced = shared.hub.lock().unplaced_reads(of);
+    let mut unplaced = unplaced.into_iter();
+    while let Some((topic, log, until_ms)) = unplaced.next() {
+        let asked = rpc::ChatLogRow {
+            worker: log.worker.clone(),
+            chat: log.chat.clone(),
+            key: None,
+            until_ms: Some(until_ms),
+        };
+        let found = match log::ask(shared, &asked) {
+            Ok(found) => found,
+            Err(error) if error.is::<Answered>() => {
+                passed_over(topic, log, error)?;
+                continue;
             }
-            shared.hub.changed.notify_all();
+            Err(error) => {
+                let mut state = shared.hub.lock();
+                state.still_unplaced(topic, &log);
+                for (topic, log, _) in unplaced {
+                    state.still_unplaced(topic, &log);
+                }
+                return Err(error);
+            }
+        };
+        if let Some(n) = found.row.and_then(|row| row.n) {
+            let mut state = shared.hub.lock();
+            state.place_read(&topic, &log, n.cast_unsigned());
         }
-        Ok(())
     }
+    Ok(())
+}
+
+/// [`place_read_in`] for the groups of the host this person is in.
+pub(super) fn place_reads(shared: &Shared) -> Result<()> {
+    place_read_in(shared, LogOf::Host, |topic, log, _| {
+        shared.hub.lock().still_unplaced(topic, &log);
+        Ok(())
+    })
+}
+
+/// Looks at what is new in the groups, for what is unread there: no message of theirs comes here.
+/// `passed_over` takes one whose log can't be read, by its worker.
+pub(super) fn count_groups(
+    shared: &Shared,
+    mut passed_over: impl FnMut(&str, anyhow::Error) -> Result<()>,
+) -> Result<()> {
+    let uncounted = shared.hub.lock().uncounted_groups();
+    for new in uncounted {
+        match rows_after(shared, &new) {
+            Ok(rows) => {
+                let mut state = shared.hub.lock();
+                state.count_group(&new.topic, &new.log, &rows);
+            }
+            Err(error) => passed_over(&new.log.worker, error)?,
+        }
+        shared.hub.changed.notify_all();
+    }
+    Ok(())
 }
 
 /// How many rows of a group one question reads, and how many of its new ones are looked at.
 const PAGE: usize = 100;
 const COUNTED: usize = 500;
 
-/// The rows of a chat behind place `after`, the newest [`COUNTED`] at most, oldest first.
-fn rows_after(shared: &Shared, log: &wire::ChatInLog, after: u64) -> Result<Vec<GroupRow>> {
+/// The rows of a chat that were not looked at, the newest [`COUNTED`] at most, oldest first.
+fn rows_after(shared: &Shared, new: &Uncounted) -> Result<Vec<GroupRow>> {
+    let (log, after) = (&new.log, new.counted);
     let mut found = Vec::new();
     let mut before = None;
     loop {
@@ -312,23 +345,42 @@ fn rows_after(shared: &Shared, log: &wire::ChatInLog, after: u64) -> Result<Vec<
             before,
             limit: Some(PAGE),
         };
-        let page: rpc::LogPage = log::call(shared, false, &asked)?;
+        let page = log::ask(shared, &asked)?;
         before = page.rows.iter().find_map(|row| row.n);
-        let new = page.rows.iter().rev().filter_map(|row| {
-            let n = row.n?.cast_unsigned();
-            (n > after).then_some(GroupRow {
-                n,
-                at_ms: row.at_ms,
-                is_reply: row.kind == "reply",
-            })
-        });
-        found.extend(new);
+        let state = shared.hub.lock();
+        let rows = page.rows.iter().rev();
+        let rows = rows.filter_map(|row| group_row(&state, &new.topic, row));
+        found.extend(rows.filter(|row| row.n > after));
+        drop(state);
         let is_there = before.is_none_or(|n| n.cast_unsigned() <= after + 1);
         if is_there || !page.more || found.len() >= COUNTED {
             found.reverse();
             return Ok(found);
         }
     }
+}
+
+/// A row of the group `topic` as its unread are counted: replies, and what others wrote.
+fn group_row(state: &State, topic: &str, row: &rpc::LogRow) -> Option<GroupRow> {
+    let group = state.group_chat_of(topic).map(|record| &record.group);
+    let you = group.map_or(wire::GROUP_OWNER, |group| group.you());
+    let answers = row.kind == "reply";
+    let said = in_group(row).filter(|_| answers || row.kind == "message");
+    let others = said.filter(|said| said.by != you);
+    // The owner is told by the group's keeper.
+    let to_you =
+        (others.as_ref()).filter(|said| you != wire::GROUP_OWNER && said.to.contains(&you));
+    let to_you = to_you.map(|said| {
+        let name = said.name.as_deref();
+        let name = name.or_else(|| group?.name_of(said.by));
+        (name.unwrap_or("Someone").to_owned(), answers)
+    });
+    Some(GroupRow {
+        n: row.n?.cast_unsigned(),
+        at_ms: row.at_ms,
+        counts: others.is_some(),
+        to_you,
+    })
 }
 
 fn list(shared: &Shared, worker: &str) -> Result<()> {
@@ -341,7 +393,7 @@ fn list(shared: &Shared, worker: &str) -> Result<()> {
             after,
             limit: None,
         };
-        let listed: rpc::LogChats = log::call(shared, is_shared(worker), &asked)?;
+        let listed: rpc::LogChats = log::ask(shared, &asked)?;
         after = (listed.chats.last()).map(|last| (last.at_ms, last.id.clone()));
         taken += listed.chats.len();
         chats.append(&mut kept(shared, worker, listed.chats));
@@ -389,9 +441,10 @@ fn kept(shared: &Shared, worker: &str, chats: Vec<rpc::LogChat>) -> Vec<(String,
 pub(super) fn row_read(shared: &Shared, mark: &wire::ReadMark) -> Option<RowRead> {
     let (topic, n, log_chat) = (mark.topic.as_ref()?, mark.n?, mark.log_chat.as_ref()?);
     let (log, newest_n, newest_ms) = shared.hub.lock().newest_row(topic, log_chat)?;
+    let of = log_of(&log.worker);
     let at_ms = if n >= newest_n {
         newest_ms
-    } else if is_shared(&log.worker) {
+    } else if of == LogOf::Person {
         // Who shares it may take their time, and the device's next words wait for this.
         0
     } else {
@@ -401,7 +454,13 @@ pub(super) fn row_read(shared: &Shared, mark: &wire::ReadMark) -> Option<RowRead
             before: Some(n.saturating_add(1).cast_signed()),
             limit: Some(1),
         };
-        let page: Result<rpc::LogPage> = log::call(shared, false, &asked);
+        // So may the host of a group: what is unread there is known by its rows alone.
+        let limit = if of == LogOf::Host {
+            QUOTED
+        } else {
+            super::CALL_TIMEOUT
+        };
+        let page = deadline::by(Instant::now() + limit, || log::ask(shared, &asked));
         // Not to be had, its messages are read up to the one the device names.
         let row = page.ok().and_then(|page| page.rows.into_iter().next());
         row.map_or(0, |row| row.at_ms)
@@ -425,6 +484,15 @@ impl std::fmt::Display for NotRead {
     }
 }
 
+/// How long a message waits for the row it replies to. The device's next words wait for one of a
+/// chat someone shares; what goes to a group has a lane of its own.
+pub(super) fn quoted_within(of: LogOf) -> Duration {
+    match of {
+        LogOf::Person => QUOTED,
+        LogOf::Computer | LogOf::Host => super::CALL_TIMEOUT,
+    }
+}
+
 /// The row `key` of the kept `chat`, that a message replies to.
 pub(super) fn replied_to(
     shared: &Shared,
@@ -434,16 +502,14 @@ pub(super) fn replied_to(
 ) -> Result<wire::Message> {
     const GONE: &str = "The replied-to message is no longer available";
     let log = shared.hub.lock().log_with(topic, chat).context(GONE)?;
-    let people = is_shared(&log.worker);
+    let limit = quoted_within(log_of(&log.worker));
     let asked = rpc::ChatLogRow {
         worker: log.worker,
         chat: log.chat,
         key: Some(key.parse().ok().context(GONE)?),
         until_ms: None,
     };
-    // The device's next words wait for this one, and who shares the chat may take their time.
-    let limit = if people { QUOTED } else { super::CALL_TIMEOUT };
-    let found = deadline::by(Instant::now() + limit, || log::call(shared, people, &asked));
+    let found = deadline::by(Instant::now() + limit, || log::ask(shared, &asked));
     let found: rpc::OneLogRow = match found {
         Err(error) if super::groups::is_out_of_reach(&error) => {
             return Err(error.context(NotRead));

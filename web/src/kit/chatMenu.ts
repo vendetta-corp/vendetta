@@ -45,6 +45,7 @@ export type ChatAction =
   | "pause"
   | "stop"
   | "delete"
+  | "leaveGroup"
   | "takeBack"
   | "photos"
   | "refresh"

@@ -145,6 +145,8 @@ struct Slot {
     untold: Option<u32>,
     /// As the apps saw it last.
     shown: GroupChat,
+    /// Its newest row then, while people are in it: what they are told of it is no more than this.
+    told_people: Option<i64>,
 }
 
 /// The calls to one worker.
@@ -438,6 +440,12 @@ impl<H: Home> Groups<H> {
         let mut changed = std::mem::take(&mut state.changed);
         for (id, slot) in &mut state.groups {
             let shown = slot.view(id);
+            let group = slot.keeper.as_ref().map(Keeper::group);
+            let told_people = group
+                .filter(|group| group.people().next().is_some())
+                .map(|group| group.taken);
+            changed |= slot.told_people != told_people;
+            slot.told_people = told_people;
             if shown != slot.shown {
                 slot.shown = shown;
                 changed = true;

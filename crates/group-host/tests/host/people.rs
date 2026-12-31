@@ -159,12 +159,17 @@ fn a_person_is_told_these_fields_and_no_other() {
         serde_json::json!([
             {"n": n - 1, "at_ms": null, "kind": "joined", "from": 3, "name": "Ana"},
             {"n": n, "at_ms": null, "kind": "message", "from": 3, "name": "Ana",
-             "text": "@Api look", "files": [
+             "text": "@Api look", "client_id": "hers", "files": [
                 {"media_type": "image/png", "size": 1, "picture": true},
                 {"media_type": "application/pdf", "size": 4},
             ]},
         ])
     );
+    // Another's name of a message is not told.
+    add(&life, "eve", true);
+    let eve = life.person("", "eve", SINCE);
+    let mut hers = all(&life, &eve).into_iter();
+    assert!(hers.any(|row| row.n == n && row.client_id.is_none()));
     assert_eq!(piece(&life, &ana, n, 0).unwrap().size, 1);
     // Another file, and one that is not there.
     for file in [1, 2, usize::MAX] {
@@ -517,4 +522,18 @@ fn a_person_writes_ten_messages_a_minute_by_the_logs_own_clock() {
     let sent = life.message("more", "@Api more");
     let refused = life.ask(|groups| groups.person_send(&ana, ID, sent));
     assert_eq!(refused, Err(Error::TooFast), "ten in this minute");
+}
+
+/// Nothing else changes with a message that asks nobody: their apps read on by this alone.
+#[test]
+fn news_comes_with_each_row_once_people_read_it() {
+    let life = Life::group_of(&["Api"]);
+    let changes = || life.shared.0.lock().unwrap().changes;
+    let before = changes();
+    life.send("To nobody");
+    assert_eq!(changes(), before);
+    add(&life, "ana", false);
+    let before = changes();
+    life.send("Still to nobody");
+    assert_eq!(changes(), before + 1);
 }

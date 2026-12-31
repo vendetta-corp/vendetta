@@ -1561,6 +1561,10 @@
     {"name": "bar: a group", "menu": "bar", "chat": {"group": true}, "context": {"voiceMode": true, "unread": true}, "sections": [["interrupt", "photos", "refresh", "search"], ["snooze", "settle", "mute", "read"], ["rename", "delete"]], "items": {"interrupt": {"title": "Stop", "enabled": false}, "delete": {"title": "Delete group…"}}},
     {"name": "bar: a group whose keeper is away", "menu": "bar", "chat": {"group": true, "groupAway": true}, "context": {}, "sections": [["photos", "refresh", "search"], ["snooze", "settle", "mute"]]},
     {"name": "swipes: a group", "menu": "swipes", "chat": {"group": true}, "context": {"voice": true, "unread": true}, "sections": [["read"], ["delete", "snooze", "settle"]]},
-    {"name": "swipes: a group whose keeper is away", "menu": "swipes", "chat": {"group": true, "groupAway": true}, "context": {"voice": true}, "sections": [[], ["snooze", "settle"]]}
+    {"name": "swipes: a group whose keeper is away", "menu": "swipes", "chat": {"group": true, "groupAway": true}, "context": {"voice": true}, "sections": [[], ["snooze", "settle"]]},
+    {"name": "another's group: it is left, not changed", "chat": {"group": true, "groupGuest": true}, "context": {"voice": true, "canMove": true}, "sections": [["mute", "snooze", "settle", "leaveGroup"]], "items": {"leaveGroup": {"title": "Leave group…", "destructive": true}}},
+    {"name": "another's group that takes nothing more", "chat": {"group": true, "groupGuest": true, "groupClosed": true}, "context": {}, "sections": [["mute", "snooze", "settle", "leaveGroup"]]},
+    {"name": "another's group while its host is away", "chat": {"group": true, "groupGuest": true, "groupAway": true}, "context": {}, "sections": [["mute", "snooze", "settle"]]},
+    {"name": "swipes: another's group", "menu": "swipes", "chat": {"group": true, "groupGuest": true}, "context": {"unread": true}, "sections": [["read"], ["leaveGroup", "snooze", "settle"]], "items": {"leaveGroup": {"title": "Leave", "destructive": true}}}
   ]
 }

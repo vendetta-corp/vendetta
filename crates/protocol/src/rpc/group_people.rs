@@ -169,6 +169,9 @@ pub struct PersonRow {
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
+    /// Their app's id of it, on what they wrote themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
     /// The row was longer.
     #[serde(default, skip_serializing_if = "off")]
     pub cut: bool,
