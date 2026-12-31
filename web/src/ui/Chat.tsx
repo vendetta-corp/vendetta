@@ -563,6 +563,12 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         {refreshPull.indicator}
         {voiceElsewhere && <VoicePill />}
         {speakingHere && !voiceHere && !command && !beside && <ListenBar />}
+        {/* What the group's strip says, also while there is none: a screen reader hears only what changes in it. */}
+        {group && (
+          <span className="visually-hidden" role="status">
+            {group.says}
+          </span>
+        )}
         <MessageBox topic={topic} info={info} away={unheard} terminal={standing === "approval" && !shared && !group ? terminalApproval(messages, (m) => showsButtons(m, shared)) : undefined}>
           {group && info && !voiceHere && <GroupStrip view={group} state={info.state} onOpen={openDetails} />}
           {topic && info?.deletion && !info.deletion.instead && !voiceHere && <DeletionLine topic={topic} note={info.deletion} />}

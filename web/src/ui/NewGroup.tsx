@@ -12,7 +12,7 @@ const newId = () => [...crypto.getRandomValues(new Uint8Array(8))].map((byte) =>
 
 /** Its body and foot, under New chat's head. */
 export function NewGroup({ onClose }: { onClose: () => void }) {
-  const state = useApp((s) => s.state);
+  const all = useApp((s) => s.state.topics);
   const harnesses = useApp((s) => s.harnesses);
   const online = useApp((s) => s.link.kind === "online");
   const [title, setTitle] = useState("");
@@ -20,7 +20,8 @@ export function NewGroup({ onClose }: { onClose: () => void }) {
   const [agents, setAgents] = useState<{ topic: string; name?: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const id = useRef<string>(undefined);
+  /** The id each content was asked for by: the same again is one group, however often the answer is lost, and another is another. */
+  const ids = useRef(new Map<string, string>());
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -28,8 +29,8 @@ export function NewGroup({ onClose }: { onClose: () => void }) {
   }, []);
   const topics = agents.map((agent) => agent.topic);
   const picked = topics.join("\n");
-  const joins = useMemo(() => joinable(state, undefined, picked ? picked.split("\n") : [], harnesses), [state, picked, harnesses]);
-  const own = (topic: string) => chat.displayName(state, topic);
+  const joins = useMemo(() => joinable(store.state, undefined, picked ? picked.split("\n") : [], harnesses), [all, picked, harnesses]);
+  const own = (topic: string) => chat.displayName({ topics: all }, topic);
   const suggested = groupTitleOf(agents.map((agent) => agent.name?.trim() || own(agent.topic)));
   // One that can't join any more, such as a chat deleted meanwhile, holds the group up with its reason in the list.
   const ready = agents.length > 0 && topics.every((topic) => joins.some((it) => it.topic === topic && !it.why));
@@ -42,12 +43,12 @@ export function NewGroup({ onClose }: { onClose: () => void }) {
     if (!ready || busy) return;
     setBusy(true);
     setError(undefined);
-    id.current ??= newId();
-    const outcome = await store.createGroup(
-      id.current,
-      title.trim() || suggested,
-      agents.map(({ topic, name }) => ({ topic, name: name?.trim() || own(topic) })),
-    );
+    const named = title.trim() || suggested;
+    const joining = agents.map(({ topic, name }) => ({ topic, name: name?.trim() || own(topic) }));
+    const content = JSON.stringify([named, joining]);
+    const id = ids.current.get(content) ?? newId();
+    ids.current.set(content, id);
+    const outcome = await store.createGroup(id, named, joining);
     if (!live.current) {
       if (outcome.kind !== "done") store.showToast(outcome.message, true);
       return;
@@ -73,8 +74,8 @@ export function NewGroup({ onClose }: { onClose: () => void }) {
           <ul className="new-group__agents" aria-label="Agents of the group">
             {agents.map(({ topic, name }) => (
               <li key={topic} className="new-group__agent">
-                {state.topics[topic] && <TopicGlyph topic={state.topics[topic]} />}
-                <ChatPicture avatar={state.topics[topic]?.avatar} />
+                {all[topic] && <TopicGlyph topic={all[topic]} />}
+                <ChatPicture avatar={all[topic]?.avatar} />
                 <input
                   value={name ?? own(topic)}
                   aria-label={`What the group calls ${own(topic)}`}

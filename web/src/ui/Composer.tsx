@@ -335,7 +335,8 @@ export function Composer({
   // The mic, while nothing is typed; it keeps its place through a recording.
   const speaks = recording || (voiceOn && !canSend && !group);
   /** What a group's owner should know before it goes: that it waits here, or that nobody will answer. */
-  const groupSays = group?.note ?? (group && canSend && !mentions && topic && asksNobody(store.state, topic, text, replyTo?.id) ? GROUP_WORDS.asksNobody : undefined);
+  const nobody = group && !group.closed && canSend && !mentions && topic && asksNobody(store.state, topic, text, replyTo?.id);
+  const groupSays = [group?.note, nobody && GROUP_WORDS.asksNobody].filter(Boolean).join(" ");
 
   const send = () => {
     if (topic && store.queueing.has(topic)) return;

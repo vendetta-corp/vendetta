@@ -163,7 +163,7 @@ export function discard(state: ChatState, clientId: string): ChatState {
   return call(state, (e) => e.discard(clientId))[0];
 }
 
-export function displayName(state: ChatState, topic?: string): string {
+export function displayName(state: Pick<ChatState, "topics">, topic?: string): string {
   return (topic && state.topics[topic]?.title) || "Vendetta";
 }
 

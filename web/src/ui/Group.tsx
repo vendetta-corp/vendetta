@@ -45,9 +45,11 @@ export function WriterLine({ writer }: { writer: Writer }) {
 
 /** What one agent asks the owner in its own chat, answered here too. */
 function MemberCard({ topic }: { topic: string }) {
-  const state = useApp((s) => s.state);
+  const own = useApp((s) => s.state.topics[topic]);
+  const messages = useApp((s) => s.state.messages[topic]);
   const away = useApp((s) => awayHosts(s.state, s.endpoints));
-  const cards = useMemo(() => openCards(state, away).filter((card) => card.topic === topic).sort((a, b) => a.ts - b.ts), [state, away, topic]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const cards = useMemo(() => openCards(store.state, away).filter((card) => card.topic === topic).sort((a, b) => a.ts - b.ts), [own, messages, away, topic]);
   return <div className="ask-line__card">{cards.length ? cards.map((card) => <Asking key={card.message} card={card} />) : <Waiting topic={topic} />}</div>;
 }
 
@@ -63,12 +65,12 @@ function AskRow({ topic, ask }: { topic: string; ask: AskLine }) {
       <div className="ask-line__says">
         <span className="ask-line__words">{ask.words}</span>
         {ask.title && (
-          <Button size="sm" variant={ask.action === "letAnswer" ? "secondary" : "ghost"} disabled={busy} onClick={() => void act("group_ask_again")}>
+          <Button size="sm" variant={ask.action === "letAnswer" ? "secondary" : "ghost"} disabled={busy} label={`${ask.title}: ${ask.name}`} onClick={() => void act("group_ask_again")}>
             {ask.title}
           </Button>
         )}
         {ask.cancels && (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act("group_cancel_ask")}>
+          <Button size="sm" variant="ghost" disabled={busy} label={`Cancel: ${ask.name}`} onClick={() => void act("group_cancel_ask")}>
             Cancel
           </Button>
         )}
@@ -110,19 +112,20 @@ export function GroupStrip({ view, state, onOpen }: { view: GroupView; state: Ag
 
 /** Agents to pick from, those that can't join greyed with the reason. `picked` shows which are in already. */
 export function AgentPicker({ joins, picked, busy, onPick }: { joins: Joins[]; picked?: readonly string[]; busy?: string; onPick: (topic: string) => void }) {
-  const state = useApp((s) => s.state);
+  const topics = useApp((s) => s.state.topics);
+  const groups = useApp((s) => s.state.groups);
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const says = (topic: Topic) => {
-    const project = topic.group ? state.groups[topic.group] : undefined;
-    return `${chat.displayName(state, topic.id)}\n${project ? groupTitle(project) : ""}`.toLowerCase();
+    const project = topic.group ? groups[topic.group] : undefined;
+    return `${chat.displayName({ topics }, topic.id)}\n${project ? groupTitle(project) : ""}`.toLowerCase();
   };
-  const shown = joins.filter((it) => state.topics[it.topic] && (!q || says(state.topics[it.topic]).includes(q)));
+  const shown = joins.filter((it) => topics[it.topic] && (!q || says(topics[it.topic]).includes(q)));
   return (
     <>
       <span className="search">
         <Search size={15} aria-hidden />
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find an agent" aria-label="Find an agent" autoFocus={!picked && finePointer()} />
+        <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && e.preventDefault()} placeholder="Find an agent" aria-label="Find an agent" autoFocus={!picked && finePointer()} />
       </span>
       {!shown.length && <p className="project-picker__none">{joins.length ? "No agent matches." : "There is no agent to add."}</p>}
       <div className="rows group-picker" role="list" aria-label="Agents to pick from">
@@ -131,7 +134,7 @@ export function AgentPicker({ joins, picked, busy, onPick }: { joins: Joins[]; p
           return (
             <div role="listitem" key={topic}>
               <button type="button" className={cx("item project-option", chosen && "is-chosen")} aria-pressed={picked ? chosen : undefined} disabled={!!why || !!busy} onClick={() => onPick(topic)}>
-                <AgentPick topic={state.topics[topic]} title={chat.displayName(state, topic)} className="project-option__title" says={why && <span className="item__sub is-prose">{why}</span>} />
+                <AgentPick topic={topics[topic]} title={chat.displayName({ topics }, topic)} className="project-option__title" says={why && <span className="item__sub is-prose">{why}</span>} />
                 {busy === topic && <Spinner label="Adding" />}
               </button>
             </div>
@@ -144,10 +147,11 @@ export function AgentPicker({ joins, picked, busy, onPick }: { joins: Joins[]; p
 
 /** Adds one agent to the group at a tap. */
 function AddAgent({ topic, onClose }: { topic: string; onClose: () => void }) {
-  const state = useApp((s) => s.state);
+  const topics = useApp((s) => s.state.topics);
   const harnesses = useApp((s) => s.harnesses);
   const [busy, setBusy] = useState<string>();
-  const joins = useMemo(() => joinable(state, topic, [], harnesses), [state, topic, harnesses]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const joins = useMemo(() => joinable(store.state, topic, [], harnesses), [topics, topic, harnesses]);
   const add = async (agent: string) => {
     setBusy(agent);
     const outcome = await store.changeGroup("group_add", { topic, agent });

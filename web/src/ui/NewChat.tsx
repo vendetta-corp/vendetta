@@ -123,6 +123,12 @@ export function NewChat({ project: from, draft, inTeam: joins, onClose }: { proj
       void recorder.finish(true);
     };
   }, [recorder, back]);
+  /** A group is written to once it is made: a recording ends as it does with the form. */
+  const toGroup = () => {
+    void recorder.finish(true);
+    setCancelling(false);
+    setKind("group");
+  };
   // Asked on every opening, as on iOS: a project or a new model may have come since. Again once
   // connected: a form opened before that has neither.
   useEffect(() => {
@@ -250,7 +256,7 @@ export function NewChat({ project: from, draft, inTeam: joins, onClose }: { proj
               items={[
                 { label: "Agent", detail: "Does what you ask itself", selected: !managing && !grouping, onSelect: () => setKind("agent") },
                 { label: "Manager", detail: "Runs a team of agents in the project", selected: managing, onSelect: () => setKind("manager") },
-                ...(groupChats && !inTeam ? [{ label: "Group", detail: "Several agents in one chat", selected: grouping, onSelect: () => setKind("group") }] : []),
+                ...(groupChats && !inTeam ? [{ label: "Group", detail: "Several agents in one chat", selected: grouping, onSelect: toGroup }] : []),
               ]}
             />
           </h2>

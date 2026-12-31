@@ -1,11 +1,13 @@
 // Group chats against the mock's (mock/groups.ts): who wrote what, how each ask stands, its agents, making one, and
 // nothing of it with the switch off. What an ask offers and says is the kit's (crates/kit/tests/group.rs); from making
 // one to a reply in a browser: e2e/group.spec.ts.
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
+import type { Recorder as Mic } from "../model/recorder";
 import { type Opened, agentsSent, all, chatTitle, main, mock, newAgent, openApp, screen, sentFrames, strip, waitFor, within } from "../test/app";
 
 /** Opens the mock's group `show` names, as this app sees it. */
 const openGroup = (show: string, topic = `group-${show}`) => openApp(`#/topic/${topic}`, { before: async () => void (await mock(`/groups?show=${show}`)) });
+afterEach(() => void vi.restoreAllMocks());
 const field = () => screen.getByRole("textbox", { name: "Message" });
 const writers = () => all(".chat__scroll .writer__name").map((el) => el.textContent);
 const notices = () => all(".chat__scroll .quiet-line").map((el) => el.textContent?.trim());
@@ -31,11 +33,11 @@ test("each ask says how it stands with its buttons: let it answer, take one back
   const { user } = await openGroup("full");
   await waitFor(() => expect(asks().length).toBeGreaterThan(5));
   const line = (words: RegExp) => within(all(".ask-line").find((el) => words.test(el.querySelector(".ask-line__words")!.textContent!))!);
-  await user.click(line(/^Search asks Release/).getByRole("button", { name: "Let it answer" }));
+  await user.click(line(/^Search asks Release/).getByRole("button", { name: "Let it answer: Release" }));
   expect(agentsSent("group_ask_again").at(-1)).toMatchObject({ topic: "group-full", no: 8 });
-  await user.click(line(/may not have got this/).getByRole("button", { name: "Resend" }));
+  await user.click(line(/may not have got this/).getByRole("button", { name: "Resend: Release" }));
   expect(agentsSent("group_ask_again")).toHaveLength(2);
-  await user.click(line(/^Customer mails is at its usage limit/).getByRole("button", { name: "Cancel" }));
+  await user.click(line(/^Customer mails is at its usage limit/).getByRole("button", { name: "Cancel: Customer mails" }));
   expect([...agentsSent("group_cancel_ask")]).toMatchObject([{ topic: "group-full", no: 4 }]);
   await waitFor(() => expect(asks()).toContain("You took back what Customer mails was asked"));
 });
@@ -44,6 +46,7 @@ test("a member's question is answered where it was asked", async () => {
   const { user } = await openGroup("question");
   const card = await waitFor(() => within(document.querySelector<HTMLElement>(".ask-line__card")!));
   expect(asks()).toEqual(["HUD has a question for you"]);
+  expect(all(".chat__bottom > [role=status]").map((el) => el.textContent)).toEqual(["HUD has a question for you"]);
   await user.click(card.getAllByRole("button")[0]);
   await waitFor(() => expect([...sentFrames(["press"])]).toMatchObject([{ topic: "t2" }]));
 });
@@ -65,10 +68,40 @@ test("@ offers the group's agents first, and a message that asks nobody says so 
   await waitFor(() => expect([...sentFrames(["send"])]).toMatchObject([{ topic: "group-plain", text: "thanks" }]));
 });
 
+test("@ leaves out the chats and tasks that would read as one of the group's agents", async () => {
+  const { user } = await openGroup("plain");
+  for (const member of ['{"no":1,"name":"Release"}', '{"no":2,"name":"Renew"}']) await mock(`/groups?topic=group-plain&member=${encodeURIComponent(member)}`);
+  await user.type(field(), "@Re");
+  const names = () => all(".mention__name").map((el) => el.textContent);
+  await waitFor(() => expect(names().slice(0, 2)).toEqual(["Release", "Renew"]));
+  expect(names().filter((name) => /^(Release|Renew)/.test(name!))).toEqual(["Release", "Renew"]);
+});
+
+test("a question in a group is one stop of what needs the owner: its agent's own chat", async () => {
+  const { store } = await openGroup("question");
+  await waitFor(() => expect(store.state.topics.t2?.state).toBe("question"));
+  const { stepWaiting } = await import("./shortcuts");
+  const open = () => (store.route.kind === "topic" ? store.route.topic : undefined);
+  const stops: (string | undefined)[] = [];
+  do {
+    const from = open();
+    stepWaiting(true);
+    await waitFor(() => expect(open()).not.toBe(from));
+    stops.push(open());
+  } while (stops.indexOf(stops.at(-1)) === stops.length - 1);
+  expect(stops).toEqual(expect.arrayContaining(["t2", "t3"]));
+  expect(stops).not.toContain("group-question");
+});
+
 test("while its keeper is away what is written waits here, and goes by itself after", async () => {
   const { user } = await openGroup("away", "group-plain");
   await waitFor(() => expect(note()).not.toBe(""));
+  expect(note()).not.toMatch(/asks nobody/);
+  await user.type(field(), "hello");
+  await waitFor(() => expect(note()).toMatch(/can't be reached.*This asks nobody/));
+  await user.clear(field());
   await user.type(field(), "@Copy are you there?");
+  expect(note()).not.toMatch(/asks nobody/);
   await user.keyboard("{Enter}");
   await waitFor(() => expect(field()).toHaveTextContent(/^$/));
   expect(main().getByText(/are you there\?/)).toBeInTheDocument();
@@ -109,12 +142,17 @@ test("its agents: stop one or all, rename, take out, add", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add agent" })).toBeNull());
 });
 
-test("New chat makes a group of the agents picked, by the names typed", async () => {
-  const { user } = await openApp("#/", { before: async () => void (await mock("/groups")) });
+/** New chat, turned to a group. */
+async function newGroup(user: Opened["user"]) {
   await newAgent(user);
   await user.click(document.querySelector(".new-chat__type")!);
   await user.click(await screen.findByRole("menuitemradio", { name: /^Group/ }));
-  const making = await dialog("New group");
+  return dialog("New group");
+}
+
+test("New chat makes a group of the agents picked, by the names typed", async () => {
+  const { user } = await openApp("#/", { before: async () => void (await mock("/groups")) });
+  const making = await newGroup(user);
   const create = making.getByRole("button", { name: "Create the group" });
   expect(create).toBeDisabled();
   for (const at of [0, 1]) await user.click(all(".group-picker button:not(:disabled)")[at]);
@@ -129,6 +167,51 @@ test("New chat makes a group of the agents picked, by the names typed", async ()
   await screen.findByRole("main", { name: "Launch" });
   await waitFor(() => expect(notices()[0]).toBe("Ada joined"));
   expect(strip()).toBeNull();
+});
+
+test("Enter in Find an agent makes no group, and one asked for again is the same only with the same content", async () => {
+  const { user } = await openApp("#/", { before: async () => void (await mock("/groups"), await mock("/fail?request=agents.group_create&message=No answer")) });
+  const making = await newGroup(user);
+  await user.click(all(".group-picker button:not(:disabled)")[0]);
+  await user.type(making.getByRole("textbox", { name: "Find an agent" }), "e{Enter}");
+  expect(agentsSent("group_create")).toHaveLength(0);
+  const name = making.getByRole("textbox", { name: "Name" });
+  const press = async (title: string, times: number) => {
+    await user.clear(name);
+    await user.type(name, title);
+    await user.click(making.getByRole("button", { name: "Create the group" }));
+    await waitFor(() => expect(agentsSent("group_create")).toHaveLength(times));
+    await making.findByRole("alert");
+    return (agentsSent("group_create")[times - 1] as { group: string }).group;
+  };
+  const first = await press("One", 1);
+  expect(await press("One", 2)).toBe(first);
+  expect(await press("Two", 3)).not.toBe(first);
+  expect(await press("One", 4)).toBe(first);
+});
+
+test("turning New chat to a group ends a voice note being recorded, unsent", async () => {
+  const { user } = await openApp("#/", { before: async () => void (await mock("/groups")) });
+  // The app's own copy, loaded as it opened.
+  const { Recorder } = await import("../model/recorder");
+  vi.spyOn(Recorder.prototype, "start").mockImplementation(async function (this: Mic) {
+    this.active = true;
+    return true;
+  });
+  const finish = vi.spyOn(Recorder.prototype, "finish").mockImplementation(async function (this: Mic) {
+    this.active = false;
+    return undefined;
+  });
+  await newAgent(user);
+  const mic = screen.getByRole("button", { name: "Record a voice message" });
+  await waitFor(() => expect(mic).not.toHaveAttribute("aria-disabled"));
+  mic.focus();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(document.querySelector(".new-chat .recording")).not.toBeNull());
+  await user.click(document.querySelector(".new-chat__type")!);
+  await user.click(await screen.findByRole("menuitemradio", { name: /^Group/ }));
+  await dialog("New group");
+  expect([...finish.mock.calls]).toEqual([[true]]);
 });
 
 test("switched off, nothing of it shows", async () => {
