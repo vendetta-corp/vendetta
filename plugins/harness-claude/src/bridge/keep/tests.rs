@@ -1264,21 +1264,110 @@ fn a_launch_names_its_conversation() {
     assert!(launch(&["env"]).is_err());
 }
 
+/// A Claude started with `arguments`, the owner's variable `set`.
+fn started_with(set: &str, arguments: &[&str]) -> start::Launch {
+    let set = format!("CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS={set}");
+    let words = ["env", &set, "--", "claude"].into_iter();
+    let words: Vec<_> = words.chain(arguments.iter().copied()).collect();
+    read_launch::<Keeper>(
+        &words
+            .iter()
+            .map(|word| word.to_string())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap()
+}
+
 #[test]
 fn a_launch_says_whether_removals_are_checked() {
-    let off = |set: &str, flag: &[&str]| {
-        let set = format!("CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS={set}");
-        let words = ["env", &set, "--", "claude"]
-            .into_iter()
-            .chain(flag.iter().copied());
-        let words: Vec<_> = words.map(|word| word.to_string()).collect();
-        read_launch::<Keeper>(&words).unwrap().removals_off
-    };
+    let off = |set: &str, flag: &[&str]| started_with(set, flag).removals_off;
     assert!(off("1", &["--dangerously-skip-permissions"]));
     assert!(!off("0", &[]) && !off("true", &[]) && !off("", &[]));
     // Claude tells of no tool denied this way.
-    assert!(!off("1", &["--disallowedTools", "Bash(git push:*)"]));
-    assert!(!off("1", &["--disallowed-tools=Read"]));
+    for (list, expected) in [
+        ("Workflow,CronCreate,ScheduleWakeup,ReportFindings", true),
+        ("Workflow CronCreate, mcp__files__remove", true),
+        ("Agent(Explore, Bash),WebFetch(domain:a.b)", true),
+        ("", true),
+        ("Bash", false),
+        ("Workflow,Bash(git push:*)", false),
+        ("Workflow Read(~/.ssh/**)", false),
+        ("WebFetch(domain:a.b),Edit", false),
+        ("Workflow,\tWrite", false),
+        ("Monitor", false),
+        ("*", false),
+        ("Workflow,B*", false),
+        // Nothing Claude would take as a whole rule.
+        ("Agent(Explore, Bash", false),
+        ("Agent(a)Bash", false),
+        ("Bash (git push:*)", false),
+        ("'Bash'", false),
+        ("Workflow;Bash", false),
+    ] {
+        for flag in ["--disallowedTools", "--disallowed-tools"] {
+            assert_eq!(off("1", &[&format!("{flag}={list}")]), expected, "{list}");
+            assert_eq!(off("1", &[flag, list, "--verbose"]), expected, "{list}");
+            assert_eq!(off("1", &[flag, "Workflow", list]), expected, "{list}");
+        }
+    }
+    let flag = "--disallowedTools";
+    assert!(!off("1", &[flag]) && !off("1", &[flag, "--verbose"]));
+    assert!(!off(
+        "1",
+        &["--disallowedTools=Workflow", "--disallowed-tools=Bash"]
+    ));
+    assert!(off("1", &["--disallowedTools=Workflow", "--name", "Bash"]));
+}
+
+/// All that Vendetta adds to a Claude itself: an option that keeps the checks on would bring back
+/// the prompts of every agent.
+#[test]
+fn nothing_vendetta_starts_claude_with_keeps_the_removal_checks_on() {
+    use vendetta_harness::wire;
+    use vendetta_keeper::keep::Launch as _;
+    let served = vendetta_harness::served::Served::new(&vendetta_harness_claude::Claude);
+    let request = wire::LaunchRequest {
+        choice: wire::Choice {
+            model: Some("opus".into()),
+            effort: Some("high".into()),
+        },
+        profile: Some(vendetta_protocol::Profile {
+            name: "limited".into(),
+            description: String::new(),
+            provider: vendetta_protocol::ProviderId::new("claude").unwrap(),
+            skills: Some(Vec::new()),
+            tools: Some(vec!["Read".into(), "Bash".into()]),
+            model: Some("sonnet".into()),
+        }),
+        unattended: true,
+        name: Some("Gym refund".into()),
+        session: Some(UUID.into()),
+        instructions: None,
+    };
+    let built = vendetta_harness::Harness::launch(&served, &request).unwrap();
+    assert!(built.environment.is_empty());
+    // What an owner may have in `args` leads.
+    let mut arguments = vec!["--disallowedTools=Workflow,CronCreate,ScheduleWakeup,ReportFindings"];
+    arguments.extend(built.arguments.iter().map(String::as_str));
+    let launch = started_with("1", &arguments);
+    assert!(launch.removals_off, "{arguments:?}");
+
+    let command = launch.command();
+    let whole: Vec<_> = command
+        .get_args()
+        .map(|a| a.to_str().unwrap().to_owned())
+        .collect();
+    assert!(!removals::denied(&whole), "{whole:?}");
+    let at = whole.iter().position(|a| a == "--settings").unwrap();
+    let settings: Value = serde_json::from_str(&whole[at + 1]).unwrap();
+    assert!(
+        removals::unruled(&json!({"effective": settings})),
+        "{settings}"
+    );
+    let hooks = hooks::initialize(Some(""))["hooks"].take();
+    let events = hooks.as_object().unwrap().keys();
+    let listing = json!({"hooks": events.map(|event| json!({"event": event})).collect::<Vec<_>>()});
+    assert!(removals::unhooked(&listing), "{listing}");
 }
 
 #[test]

@@ -34,11 +34,47 @@ const RULED: &[&str] = &["Bash", "Monitor", "Read", "Edit", "Write"];
 /// Whether the owner turned the checks off for a Claude started with `arguments` in this
 /// process's environment. Tools denied by an argument stand in no settings Claude tells of.
 pub(super) fn off(arguments: &[String]) -> bool {
-    let denies = |argument: &String| {
-        let flag = argument.split('=').next().unwrap_or_default();
-        matches!(flag, "--disallowedTools" | "--disallowed-tools")
-    };
-    std::env::var(VARIABLE).is_ok_and(|set| set == "1") && !arguments.iter().any(denies)
+    std::env::var(VARIABLE).is_ok_and(|set| set == "1") && !denied(arguments)
+}
+
+/// Whether `arguments` deny a tool whose rules keep the checks on, or may.
+pub(super) fn denied(arguments: &[String]) -> bool {
+    arguments.iter().enumerate().any(|(at, argument)| {
+        let (flag, list) = match argument.split_once('=') {
+            Some((flag, list)) => (flag, Some(list)),
+            None => (&**argument, None),
+        };
+        if !matches!(flag, "--disallowedTools" | "--disallowed-tools") {
+            return false;
+        }
+        let more = arguments[at + 1..].iter().map(String::as_str);
+        let more = more.take_while(|argument| !argument.starts_with('-'));
+        let mut lists = list.into_iter().chain(more).peekable();
+        lists.peek().is_none() || lists.any(names_ruled)
+    })
+}
+
+/// Whether a `list` of rules, split at its commas and spaces as Claude does, has one that keeps the
+/// checks on, or one that is no whole rule.
+fn names_ruled(list: &str) -> bool {
+    let mut inside = false;
+    let mut rules = list.split(|c: char| {
+        inside = c == '(' || inside && c != ')';
+        !inside && (c == ',' || c.is_whitespace())
+    });
+    rules.any(|rule| {
+        let name = rule.split('(').next().unwrap_or_default();
+        let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+        let whole = name.chars().all(word)
+            && (name.len() == rule.len() || !name.is_empty() && rule.ends_with(')'));
+        !whole || keeps(rule)
+    })
+}
+
+/// Whether a deny or ask `rule` keeps the checks on.
+fn keeps(rule: &str) -> bool {
+    let tool = rule.split('(').next().unwrap_or_default();
+    tool.contains('*') || RULED.contains(&tool.trim())
 }
 
 /// Whether `request` asks for nothing but one of these checks.
@@ -62,15 +98,12 @@ pub(super) fn asks(request: &Value) -> bool {
 }
 
 /// Whether Claude's `settings` leave the checks off.
-fn unruled(settings: &Value) -> bool {
+pub(super) fn unruled(settings: &Value) -> bool {
     let effective = &settings["effective"];
     let rules = &effective["permissions"];
     let ruled = |kind: &str| match &rules[kind] {
         Value::Null => false,
-        Value::Array(rules) => rules.iter().any(|rule| {
-            let tool = rule.as_str().and_then(|rule| rule.split('(').next());
-            tool.is_none_or(|tool| tool.contains('*') || RULED.contains(&tool.trim()))
-        }),
+        Value::Array(rules) => rules.iter().any(|rule| rule.as_str().is_none_or(keeps)),
         _ => true,
     };
     let blocks = &rules["blockReadsOutsideWorkingDirectories"];
@@ -83,7 +116,7 @@ fn unruled(settings: &Value) -> bool {
 
 /// Whether `listing` has no hook that may answer the prompt itself: it runs beside the keeper's
 /// answer, and the first one counts.
-fn unhooked(listing: &Value) -> bool {
+pub(super) fn unhooked(listing: &Value) -> bool {
     let hooks = listing["hooks"].as_array();
     hooks.is_some_and(|hooks| {
         let event = |hook: &Value| {
