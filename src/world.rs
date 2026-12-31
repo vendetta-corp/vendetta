@@ -209,6 +209,12 @@ impl Agent {
             .collect()
     }
 
+    /// How many times its bridge was told to end a turn.
+    pub(crate) fn interrupts(&self) -> usize {
+        std::fs::read_to_string(self.dir.join(format!("interrupts-{}.log", self.pid)))
+            .map_or(0, |text| text.lines().count())
+    }
+
     /// The photos its bridge took, each `{mime_type, data}`, in order.
     pub(crate) fn photos(&self) -> Vec<Value> {
         std::fs::read_to_string(self.dir.join(format!("images-{}.log", self.pid)))
@@ -1161,6 +1167,12 @@ pub(crate) fn agent_main() {
             }
             // The turn just ends: it holds no message that could go now.
             Some("interrupt") => {
+                let mut file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(dir.join(format!("interrupts-{pid}.log")))
+                    .unwrap();
+                writeln!(file, "ended").unwrap();
                 response["submitted"] = json!(request["held"] != true);
             }
             Some(op @ ("text" | "image")) => {

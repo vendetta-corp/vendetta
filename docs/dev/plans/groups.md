@@ -144,24 +144,24 @@ turn: made ─▶ waits ─▶ given ─▶ running ─▶ over (why)
 
 The keeper calls; the member's worker answers. Each goes to the computer that runs the agent, or ran it last, and on that host stays outside the sandbox: its log
 and inbox have the sandbox's chats. Two callers may make them: the coordinator itself, over its link to a worker that is joined to it, and else the worker itself. The
-coordinator passes on no such call of another worker, and agents, plugins, the apps, people and hosts Vendetta made are refused. Each names `agent`, `group` and
+coordinator passes on no such call of another worker, and agents, plugins, the apps, people and hosts Vendetta made are refused. Each but the last two names `agent`, `group` and
 `no`, and is refused when the membership is another's or the agent's place is no longer the group's, which `join` named.
 
 | Method | Fields | Answer |
 |---|---|---|
 | `group_member` | `join` with the `place`, or none to ask only | `ok` or `reason`, or `is`, the number it has in this group already; `name`, `harness`, `conversation`, `asks_first`, `shared_with` |
 | `group_turn` | `turn`, `text`, `files`, `starts` (an exited agent) | as `group_read` |
-| `group_read` | `turn`, `have` (the `part`s the keeper has) | `state`, `why`, `waits_for`, `resets_ms`, `conversation`; `replies` `{part, at_ms, text, files, cut}`; `own_chat`; `closed`, when no reply can come any more |
-| `group_file` | `turn`, `part`, `file`, `offset` | a piece of a file of a reply |
-| `group_stop` | `turn`, `only_waiting` | `state`: cancelled, given, stopping, or over |
-| `group_leave` | none | done, also when it was no member |
+| `group_read` | `turn`, `have` (the `part`s the keeper has) | `state`, `why`, `waits_for`, `resets_ms`, `conversation`; `replies` `{part, at_ms, text, files, cut}`; `own_chat`; `closed`, when no reply can come any more. `unknown` only once the log has read the chat whole, an error until then; the last reply only once the turn is over |
+| `group_file` | `turn`, `file` | stages a file for a turn, as `stage_agent_file` does |
+| `group_stop` | `turn`, `only_waiting` | `state`: `cancelled`, never given and never will be; or `given`, interrupted unless `only_waiting` |
+| `group_leave` | no agent | done, also when it was no member |
 | `group_kept` | `groups`, no agent | done: every other membership of this keeper's ends |
 
-- Files of a turn go with `stage_agent_file`, as those of a message that moves.
+- Files of a turn are staged with `group_file` first: the prompt names their paths. A member in a sandbox takes none.
 - `group_read` answers about the turn it names and nothing else: no other row, title or count of that chat.
 - `group_turn` for a conversation that the member no longer has gives nothing unless its turn is known: `unknown`, with the present `conversation`.
 - `group_stop` cancels a turn that waits, also one that has not arrived, and that for good. With `only_waiting`, which the keeper asks
-  with to write a turn anew, one that was given goes on. Without, one that runs is interrupted only while the last message of the chat is the group's and nothing else went in with it. At a question or an approval it stays `stopping`, and the keeper asks again when the member's state changes.
+  with to write a turn anew, one that was given goes on. Without, one that runs is interrupted only while the last message of the chat is the group's and nothing else went in with it. At a question it stays, and waits for the owner.
 - **After a move** the worker looks for a turn in the chat's transcript first, and only then in its own inbox: one that was given elsewhere is that one, also where
   an older row here says `moved`. Until its log has read the whole transcript as it came, it answers an error for a turn it did not find, never `unknown` or
   `cancelled`. The keeper closes a given turn at `unknown`, and gives one again that was not.
@@ -256,7 +256,7 @@ One row, one test. **M** member's side, **K** keeper, **A** app and clients.
 | 39 | Disk full; log damaged; group file damaged or newer | Not taken, says so, a reply copied in later; all out of use; that group alone | log's own check | M, K |
 | 40 | The keeper's clock steps back | Order kept | row number | K |
 | 41 | Log checks, the copier, the app's check of its chats | A group is no missing conversation; its file goes with its rows | constant check | K, A |
-| 42 | A reply attaches a path of its computer; a sandbox's names one of the host's | The file of where it ran, or none | the log's own files | M |
+| 42 | A reply attaches a path of its computer; a sandbox's names one of the host's | The reply says how many files it has, and never where they are | the log's own files | M |
 | 43 | A member asks or needs approval while only Telegram or Discord is at hand | Alerts there in its own chat, once | alerts as today | A |
 | 44 | The switch is off | No method makes a group, no client shows one | `features.groups` | K, A |
 | 45 | Joining breaks off at each step, a turn waiting, one running; `group_kept` comes between 2 and 3; the group is deleted at the coordinator in between | Goes on at the next link; no row doubled, no turn given twice; its memberships stay; stays deleted | log source, inbox request, the file here | K, each step |
@@ -278,7 +278,7 @@ quiet, members, asks, count and Stop. Dropped, as the inbox and the log do it: t
 
 - **1. Members' side.** Nothing calls it yet.
   - **a.** `group_member`, `group_turn`, `group_read` and who may call them, the prompt line, the group's own rows in the inbox, membership and place, quiet. Until b a
-    turn carries no files, and a reply says only how many it has. Rows M of 3, 5, 6, 10 to 12, 14, 15, 17 to 19, 21, 26, 27, 29, 30, 34, 35, 37 and 39; of 13 the
+    turn carries no files. A reply says only how many it has. Rows M of 3, 5, 6, 10 to 12, 14, 15, 17 to 19, 21, 26, 27, 29, 30, 34, 35, 37 and 39; of 13 the
     cancel, of 16 the reasons, of 20 all but a turn that waits.
   - **b.** `group_stop`, `group_file`, `group_leave`, `group_kept`, files of a turn, auto-delete, a turn over a limit, moves, `/clear` with a turn waiting, leaving the
     coordinator. Rows M of 13, 16 and 20 that are left, 22 to 25, 32, 33, 38 and 42.

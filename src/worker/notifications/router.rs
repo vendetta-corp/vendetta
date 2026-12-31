@@ -590,7 +590,7 @@ impl Router<'_> {
             && (happened.quiet
                 || relay::quiet(&happened.key, chrono::Utc::now().timestamp_millis())
                     && !relay::marked_after(&happened.key, happened.updated_ms)
-                || turns::is_quiet(&happened.key, happened.updated_ms));
+                || turns::was_quiet(&happened.key, happened.updated_ms));
         // A manager that exits with members left, in no team itself, tells
         // the owner: nobody else hears of them now.
         if exited && manager.is_none() && !muted && !master {

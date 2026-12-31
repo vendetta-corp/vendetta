@@ -192,9 +192,9 @@ impl Groups {
         }
     }
 
-    /// Adds `joins`, or takes it as that member's now when its keeper asks again. A number is one
-    /// agent's for good, and one agent is one member of a group: one that is in it under another
-    /// number stays that. Answers the number it has.
+    /// Adds `joins`, or takes it as that member's now when its keeper asks again: its chat may have
+    /// gone on elsewhere and come back as another conversation. One agent is one member of a group:
+    /// one that is in it under another number stays that. Answers the number it has.
     pub fn join(&mut self, joins: Membership) -> Result<u32> {
         ensure!(
             self.members
@@ -214,11 +214,10 @@ impl Groups {
         let no = joins.no;
         match (self.members.iter_mut()).find(|known| known.is(&joins.group, joins.no)) {
             Some(known) => {
-                ensure!(
-                    known.conversation == joins.conversation,
-                    "This number is another agent's"
-                );
-                *known = joins;
+                *known = Membership {
+                    stopped: known.stopped.take(),
+                    ..joins
+                };
             }
             None => {
                 ensure!(
@@ -238,9 +237,9 @@ impl Groups {
         for (at, member) in self.members.iter().enumerate() {
             let runs = |agent: &&Listed| agent.conversation == member.conversation;
             let went = match listed.iter().find(runs) {
+                Some(agent) if agent.process == member.process => continue,
                 // A resume.
-                Some(agent) if agent.process != member.process => agent,
-                Some(_) => continue,
+                Some(agent) => agent,
                 None => {
                     let its = |agent: &&Listed| {
                         !member.process.is_empty()
@@ -250,12 +249,12 @@ impl Groups {
                     let Some(agent) = listed.iter().find(its) else {
                         continue;
                     };
-                    if last(agent.process).is_some_and(|last| last != agent.conversation) {
-                        continue;
-                    }
                     agent
                 }
             };
+            if last(went.process).is_some_and(|last| last != went.conversation) {
+                continue;
+            }
             let members = &now.as_ref().unwrap_or(self).members;
             let taken = members.iter().enumerate().any(|(other_at, other)| {
                 other_at != at
@@ -318,6 +317,9 @@ mod tests {
         assert!(groups.followed(&[listed("p1", "c1")], none).is_none());
         let last = |_: &str| Some("c2".to_owned());
         assert!(groups.followed(&[listed("p2", "c1")], last).is_none());
+        // Nor is it resumed where a process went on to another by now.
+        let last = |_: &str| Some("c3".to_owned());
+        assert!(groups.followed(&[listed("p3", "c2")], last).is_none());
     }
 
     #[test]
@@ -331,7 +333,12 @@ mod tests {
         assert_eq!(groups.members.len(), 3);
         assert_eq!(groups.join(member("g", 3, "c1", "p1")).unwrap(), 1);
         assert_eq!(groups.members.len(), 3);
-        groups.join(member("g", 1, "c9", "p9")).unwrap_err();
+        // One whose chat went on elsewhere came back as another conversation.
+        groups.stopped("g", 1, "t");
+        assert_eq!(groups.join(member("g", 1, "c9", "p9")).unwrap(), 1);
+        assert_eq!(is(&groups, 1), ("c9", "p9"));
+        assert_eq!(groups.get("g", 1).unwrap().stopped.as_deref(), Some("t"));
+        groups.join(member("g", 1, "c1", "p1")).unwrap();
         // The first resumes the second's conversation in its own process.
         let now = groups.followed(&[listed("p1", "c2")], |_| None).unwrap();
         assert_eq!(is(&now, 1), ("c1", "p1"));
