@@ -27,8 +27,8 @@ import { QuickVoiceNote, RecordingBar, VoiceButton, VoiceModeButton } from "./co
 
 export { AttachmentTray, QuickVoiceNote, RecordingBar, VoiceButton, attachAll, prepareFiles };
 
-/** What the next turn runs on, which opens Usage, and how full the agent's context is, which opens its details. */
-function ComposerFacts({ topic, running, onUsage, onDetails }: { topic: string; running: boolean; onUsage: () => void; onDetails: () => void }) {
+/** What the next turn runs on and how full the agent's context is: one button, which opens the agent's details over itself. */
+function ComposerFacts({ topic, running, onDetails }: { topic: string; running: boolean; onDetails: (over: HTMLElement) => void }) {
   const facts = useAgentFacts(topic, running);
   const mode = useApp((s) => s.state.topics[topic]?.permissionMode);
   if (!facts?.supported) return null;
@@ -38,24 +38,26 @@ function ComposerFacts({ topic, running, onUsage, onDetails }: { topic: string; 
     { part: "effort", text: facts.model?.effort },
     { part: "mode", text: mode && permissionModeLabel(mode) },
   ].filter(({ text }) => text);
+  if (!setting.length && percent === undefined) return null;
+  const label = [...setting.map(({ text }) => text), ...(percent === undefined ? [] : [contextLabel(percent)])].join(", ");
   return (
-    <>
+    <button type="button" className="composer__facts" aria-haspopup="dialog" aria-label={label} title={percent === undefined ? undefined : contextLine(facts.context)} onClick={(event) => onDetails(event.currentTarget)}>
       {setting.length > 0 && (
-        <button type="button" className="composer__setting" onClick={onUsage} title="Model, effort and permission mode: change them in Usage">
+        <span className="composer__setting">
           {setting.map(({ part, text }, i) => (
             <span key={part} className={`composer__${part}`}>
               {i > 0 && " · "}
               {text}
             </span>
           ))}
-        </button>
+        </span>
       )}
       {percent !== undefined && (
-        <button type="button" className="composer__setting composer__context num" data-fill={fill(percent)} onClick={onDetails} title={contextLine(facts.context)} aria-label={contextLabel(percent)}>
+        <span className="composer__context num" data-fill={fill(percent)}>
           {contextFigure(percent)}
-        </button>
+        </span>
       )}
-    </>
+    </button>
   );
 }
 
@@ -67,7 +69,6 @@ export function Composer({
   running,
   pending,
   clearPending,
-  onUsage,
   onDetails,
 }: {
   topic?: string;
@@ -79,10 +80,8 @@ export function Composer({
   running: boolean;
   pending: Outgoing[];
   clearPending: () => void;
-  /** Its model and effort open Usage, where they change. */
-  onUsage?: () => void;
-  /** How full its context is opens the agent's details, as Details in the chat's menu does. */
-  onDetails?: () => void;
+  /** Its model and context open the agent's details over what was pressed. */
+  onDetails: (over: HTMLElement) => void;
 }) {
   const [text, setText] = useState(() => store.draft(topic));
   const [attachments, setAttachments] = useState<Outgoing[]>([]);
@@ -513,7 +512,7 @@ export function Composer({
       </div>
       <div className={cx("composer__row", running && "is-running")}>
         {!recording && <Button variant="ghost" size="sm" label="Attach" icon={<Plus size={17} />} onClick={attachMenu.fromButton} className="composer__attach" />}
-        {topic && onUsage && !recording && !noting && <ComposerFacts topic={topic} running={running} onUsage={onUsage} onDetails={onDetails ?? onUsage} />}
+        {topic && !recording && !noting && <ComposerFacts topic={topic} running={running} onDetails={onDetails} />}
         <span className="composer__gap" />
         {/* While Alt is held over an empty box: the key that reaches it from outside, or Esc that leaves it once inside. */}
         {!recording && !text && !expanded && hintsShown && (

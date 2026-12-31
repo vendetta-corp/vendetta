@@ -208,13 +208,10 @@
     height: 44px;
     min-height: 44px;
   }
-  .composer__setting {
+  .composer__facts {
     height: 44px;
     padding: 0 6px;
     font-size: var(--text-sm);
-  }
-  .composer__setting + .composer__context {
-    margin-left: 0;
   }
   .composer__row :is(.send-button, .stop-button) {
     width: 34px;

@@ -504,20 +504,40 @@ function Actions({ topic, info, onUsage, onConfirm }: { topic: string; info: Top
   );
 }
 
-/** Between the title bar and the window, and the least left to the window's edge. */
+/** Between the window and what it stands by, the least left to the app's edge, and the tallest it gets. */
 const GAP = 6;
 const EDGE = 12;
+const TALLEST = 640;
 
-export function AgentInfoWindow({ name, under, onClose, onUsage, ...about }: AboutProps & { name: string; /** The title it stands under. */ under: RefObject<HTMLElement | null>; onClose: (refocus: boolean) => void; onUsage: () => void }) {
+export function AgentInfoWindow({
+  name,
+  under,
+  over,
+  onClose,
+  onUsage,
+  ...about
+}: AboutProps & {
+  name: string;
+  /** The title it stands under. */
+  under: RefObject<HTMLElement | null>;
+  /** The composer's line, when that opened it: it stands over that, and a press there is left to it. */
+  over?: HTMLElement;
+  onClose: (refocus: boolean) => void;
+  onUsage: () => void;
+}) {
   const phone = usePhone();
   const ref = useRef<HTMLElement>(null);
-  const [at, setAt] = useState<{ left: number; top: number }>();
+  const [at, setAt] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number }>();
   const { topic, info } = about;
   const place = useCallback(() => {
-    const title = under.current?.getBoundingClientRect();
+    const by = over ?? under.current;
+    // The composer's line is gone while it records: the window stays where it was.
+    if (!by?.isConnected) return;
+    const { left, top, bottom } = by.getBoundingClientRect();
     const width = ref.current?.offsetWidth ?? 0;
-    if (title) setAt({ left: Math.max(EDGE, Math.min(title.left, window.innerWidth - width - EDGE)), top: title.bottom + GAP });
-  }, [under]);
+    const room = (over ? top : window.innerHeight - bottom) - GAP - EDGE;
+    setAt({ left: Math.max(EDGE, Math.min(left, window.innerWidth - width - EDGE)), ...(over ? { bottom: window.innerHeight - top + GAP } : { top: bottom + GAP }), maxHeight: Math.min(TALLEST, room) });
+  }, [under, over]);
   useLayoutEffect(() => {
     if (phone) return;
     place();
@@ -528,10 +548,10 @@ export function AgentInfoWindow({ name, under, onClose, onUsage, ...about }: Abo
   useEffect(() => {
     if (phone) return;
     // A menu or a dialog it opened is a part of it.
-    const over = (target: EventTarget | null) => target instanceof Element && !!target.closest(".menu-layer, dialog, .toast");
+    const within = (target: EventTarget | null) => target instanceof Element && !!target.closest(".menu-layer, dialog, .toast");
     const press = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (!ref.current?.contains(target) && !over(event.target)) onClose(false);
+      if (!ref.current?.contains(target) && !over?.contains(target) && !within(event.target)) onClose(false);
     };
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || document.querySelector(".menu-layer, dialog[open]")) return;
@@ -547,7 +567,7 @@ export function AgentInfoWindow({ name, under, onClose, onUsage, ...about }: Abo
       window.removeEventListener("pointerdown", press, true);
       window.removeEventListener("keydown", key, true);
     };
-  }, [phone, onClose]);
+  }, [phone, over, onClose]);
   const usage = () => {
     onClose(false);
     onUsage();

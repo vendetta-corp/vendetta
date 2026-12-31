@@ -6,7 +6,7 @@ import { type Opened, all, go, mock, openApp, reloadApp, screen, sentFrames, str
 
 const field = () => screen.getByRole("textbox", { name: "Message" });
 /** The row's buttons, without its model and context figures. */
-const buttons = () => all(".composer__row button:not(.composer__setting)").map((el) => el.getAttribute("aria-label") ?? el.textContent?.trim());
+const buttons = () => all(".composer__row button:not(.composer__facts)").map((el) => el.getAttribute("aria-label") ?? el.textContent?.trim());
 const send = () => within(document.querySelector<HTMLElement>(".composer__row")!).getByRole("button", { name: "Send" });
 /** The queued messages as the message box counts them: one shows as itself, more on its strip. */
 const queued = () => strip()?.textContent?.match(/\d+ queued/)?.[0] ?? (all(".queued__card").length ? `${all(".queued__card").length} queued` : "");

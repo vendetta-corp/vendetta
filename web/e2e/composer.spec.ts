@@ -22,7 +22,7 @@ async function shot(page: Page, name: string) {
 
 const row = (page: Page) => page.locator(".composer__row");
 /** The row's buttons, without its model and context figures. */
-const buttons = async (page: Page) => (await row(page).locator("button:not(.composer__setting)").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label") ?? el.textContent?.trim())));
+const buttons = async (page: Page) => (await row(page).locator("button:not(.composer__facts)").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label") ?? el.textContent?.trim())));
 
 for (const size of [
   { name: "desktop", viewport: { width: 1600, height: 1000 } },
@@ -126,5 +126,27 @@ for (const touch of [false, true]) {
       expect(voice.height).toBeGreaterThanOrEqual(44);
       expect(await pressed(row(page).getByRole("button", { name: "Stop" }), 21)).toEqual(ALL_AROUND);
     });
+  });
+}
+
+for (const width of [1600, 900]) {
+  test(`the agent's details stand over the composer's line that opened them (${width})`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page, "#/topic/t1");
+    const line = row(page).locator(".composer__facts");
+    await expect(line).toContainText("71%");
+    await line.click();
+    const about = page.getByRole("dialog", { name: /^About / });
+    await expect(about.getByRole("combobox", { name: "Switch model" })).toBeVisible();
+    const placed = async () => {
+      const [box, by] = [(await about.boundingBox())!, (await line.boundingBox())!];
+      return { gap: Math.round(by.y - box.y - box.height), left: Math.round(box.x - by.x), inside: box.y >= 0 && box.x + box.width <= page.viewportSize()!.width };
+    };
+    await expect.poll(placed).toEqual({ gap: 6, left: 0, inside: true });
+    // A low window: it gets shorter and scrolls, still over the line.
+    await page.setViewportSize({ width, height: 460 });
+    await expect.poll(placed).toEqual({ gap: 6, left: 0, inside: true });
+    await line.click();
+    await expect(about).toHaveCount(0);
   });
 }
