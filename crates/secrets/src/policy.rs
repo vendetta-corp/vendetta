@@ -34,6 +34,9 @@ pub struct FromConfig {
     /// Each `{ command = [...] }` value under a `[plugins.NAME]` table: the
     /// plugin and the value's path, never the command (it may hold a token).
     pub commanded: Vec<(String, Vec<String>)>,
+    /// Why a layer over the file was left out. What it says isn't known, so
+    /// nothing waits for the owner, and what was confirmed stays as it is.
+    pub problem: Option<String>,
 }
 
 impl FromConfig {
@@ -44,23 +47,20 @@ impl FromConfig {
 }
 
 /// The config file the worker runs with, read now with its layers: an absent
-/// file has none, and an unreadable layer is an error as the file itself is.
+/// file has none, and an unreadable layer is left out and named.
 pub fn read_config(path: &std::path::Path) -> Result<FromConfig> {
     let raw = match std::fs::read_to_string(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         other => other.with_context(|| format!("Read {}", path.display()))?,
     };
-    let text = if raw.is_empty() {
-        raw
+    let (text, problem) = if raw.is_empty() {
+        (raw, None)
     } else {
-        let (text, problem) = vendetta_protocol_rt::config::layered_text_with_problem(path, &raw)?;
-        // What an unreadable layer turns off is not known.
-        if let Some(problem) = problem {
-            anyhow::bail!("{problem}");
-        }
-        text
+        vendetta_protocol_rt::config::layered_text_with_problem(path, &raw)?
     };
-    parse_config(&text)
+    let mut found = parse_config(&text)?;
+    found.problem = problem;
+    Ok(found)
 }
 
 pub(crate) fn parse_config(raw: &str) -> Result<FromConfig> {
@@ -162,6 +162,7 @@ fn plugin_tables(plugins: &toml::Table, prefix: &str) -> FromConfig {
         references,
         commands,
         commanded,
+        problem: None,
     }
 }
 
@@ -991,10 +992,9 @@ item = "pass://Agents/a"
         assert_eq!(found.references[0].plugin, "ntfy");
     }
 
-    /// The computer's own `config.toml` still reads, but what its coordinator's
-    /// file turns off is not known.
+    /// The computer's own `config.toml` holds still, and the file left out is named.
     #[test]
-    fn an_unreadable_coordinator_file_is_an_unreadable_config() {
+    fn an_unreadable_coordinator_file_is_named() {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path().join("state");
         let instance = vendetta_instance::Instance::new("policy-layers");
@@ -1020,15 +1020,21 @@ item = "pass://Agents/a"
         }
         let config = dir.path().join("config.toml");
         let coordinator = dir.path().join("coordinator.toml");
-        std::fs::write(&config, "[coordinator]\nurl = 'http://127.0.0.1:1'\n").unwrap();
+        std::fs::write(
+            &config,
+            "[coordinator]\nurl = 'http://127.0.0.1:1'\n[plugins.local-secrets]\ncommand = ['mine']\n",
+        )
+        .unwrap();
         instance.run(|| {
             let off = "[plugins.telegram]\nsecret_approvals = false\n";
             std::fs::write(&coordinator, off).unwrap();
             let found = read_config(&config).unwrap();
-            assert!(!approvals_on(&found.policy, "telegram"));
+            assert!(!approvals_on(&found.policy, "telegram") && found.problem.is_none());
             std::fs::write(&coordinator, "[plugins.telegram\n").unwrap();
-            let error = format!("{:#}", read_config(&config).unwrap_err());
-            assert!(error.contains("coordinator.toml"), "{error}");
+            let found = read_config(&config).unwrap();
+            assert_eq!(found.command("local-secrets"), ["mine"]);
+            let problem = found.problem.unwrap();
+            assert!(problem.contains("coordinator.toml"), "{problem}");
         });
     }
 }

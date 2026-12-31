@@ -15,10 +15,12 @@ use std::{
 };
 use vendetta_protocol::secrets as wire;
 
-/// The calls that show approval cards, or answer one.
+/// The calls that show approval cards, answer one, or list and end what one gave.
 const CARDS: &[&str] = &[
     wire::SECRET_REQUESTS,
     wire::SECRET_DECIDE,
+    wire::SECRET_GRANTS,
+    wire::SECRET_REVOKE,
     wire::SECRET_POLICY_CONFIRM,
 ];
 
@@ -79,6 +81,9 @@ impl Approvals {
         method: &str,
         ask: impl FnOnce(&BTreeMap<String, String>) -> Result<Vec<String>>,
     ) -> Result<()> {
+        if method == wire::SECRET_APPROVALS_CONFIRMED {
+            bail!("owner_only: the coordinator alone asks {method}");
+        }
         if !CARDS.contains(&method) {
             return Ok(());
         }
@@ -93,7 +98,10 @@ impl Approvals {
         match ask(&self.waiting()) {
             Ok(confirmed) if confirmed.iter().any(|name| name == plugin) => {}
             Ok(_) => return refused("confirm them with `vendetta secret confirm`"),
-            Err(error) => return refused(&format!("no worker could be asked: {error:#}")),
+            // Not `owner_only`: the plugin asks again.
+            Err(error) => {
+                bail!("{plugin}'s secret approvals: no worker could be asked: {error:#}")
+            }
         }
         if let Some(off) = &mut *self.off.lock().unwrap() {
             off.remove(plugin);
@@ -212,7 +220,9 @@ mod tests {
             let id = again.waiting()["app"].clone();
             assert!(!shows(&again, &[]) && !shows(&again, &["ntfy"]), "{on}");
             let away = |_: &BTreeMap<String, String>| bail!("worker_unreachable: away");
-            again.allow("app", wire::SECRET_REQUESTS, away).unwrap_err();
+            let error = (again.allow("app", wire::SECRET_REQUESTS, away)).unwrap_err();
+            assert!(!format!("{error:#}").starts_with("owner_only"), "{error:#}");
+            (again.allow("app", wire::SECRET_APPROVALS_CONFIRMED, unasked)).unwrap_err();
             // The same off after a restart, until the owner's yes.
             let again = started(dir.path(), on);
             assert_eq!(again.waiting()["app"], id);

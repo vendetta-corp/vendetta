@@ -146,8 +146,8 @@ enum Stage {
         coordinator: bool,
         forget: Option<String>,
     },
-    /// A coordinator's plugin relayed for its `secret_config` and
-    /// `secret_confirmed` calls alone.
+    /// A coordinator's plugin relayed for its `secret_config`, `secret_confirmed`
+    /// and `secret_approvals_confirmed` calls alone.
     Secrets {
         name: String,
     },

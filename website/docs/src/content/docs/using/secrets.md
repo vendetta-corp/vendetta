@@ -169,8 +169,9 @@ boundary.
 
 Telegram and Discord show cards unless their table says `secret_approvals = false`. Off applies
 at once; removing the line, or `true`, shows cards again once you confirm it with `vendetta secret confirm`.
-The same goes for the coordinator's app (`[plugins.app]` in `coordinator.toml`): confirm it on the
-Master's computer, where it is listed as `coordinator-app`.
+The same goes for the coordinator's app (`[plugins.app]` in `coordinator.toml`) once the coordinator
+restarts: confirm it on the Master's computer (another linked one while that is away), where it is
+listed as `coordinator-app`.
 They never show an ask or a confirmation (below): those are in the apps and the chooser.
 With a coordinator, one turned off on a worker shows no card of that worker's agents anywhere.
 

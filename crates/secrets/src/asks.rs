@@ -198,7 +198,7 @@ impl Secrets {
         Ok(match subject {
             ConfirmSubject::Secrets => {
                 // What waits isn't known while the config can't be read.
-                self.current()?;
+                self.confirmable()?;
                 let view = self.policy_view()?;
                 view.config_pending.map(|pending| {
                     let changes = card_changes(&view.config, &pending);

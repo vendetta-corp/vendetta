@@ -2424,7 +2424,7 @@ connects to its socket and declares `secrets-SCHEME` with `set_services`, `servi
 confirmed in `secrets-confirmed.json`. A coordinator's `local://` is never served to agents.
 
 A coordinator's plugin whose table says `secret_approvals = false` has its `secret_requests`,
-`secret_decide` and `secret_policy_confirm` refused `owner_only`, and once the table no longer says so,
+`secret_decide`, `secret_grants`, `secret_revoke` and `secret_policy_confirm` refused `owner_only`, and once the table no longer says so,
 until the owner confirms it. The coordinator keeps each such off with an id in
 `secret-approvals-off.json` and tells the Master's worker `secret_approvals_confirmed {off: {PLUGIN: ID}}`
 (from a `coordinator-NAME` plugin only), all that wait each time; the worker lists them in `config_pending` as

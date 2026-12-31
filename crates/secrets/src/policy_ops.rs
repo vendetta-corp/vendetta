@@ -26,7 +26,7 @@ impl Secrets {
     pub(crate) fn policy_view(&self) -> Result<PolicyView> {
         // An unreadable config grants nothing of its own, and nothing of it waits.
         let read = self.current().ok();
-        let readable = read.is_some();
+        let readable = read.as_ref().is_some_and(|read| read.problem.is_none());
         let current = read.unwrap_or_default();
         self.with_store(|store| {
             Ok(PolicyView {
@@ -377,7 +377,7 @@ impl Secrets {
 
     pub(crate) fn confirm_without_settling(&self, who: &Who, hash: &str) -> Result<()> {
         let actor = actor_of(who);
-        let current = self.current()?;
+        let current = self.confirmable()?;
         self.with_store(|store| {
             let claims = self.claims(&current);
             let pending = policy::pending(&current, &store.confirmed, &claims)
@@ -469,6 +469,15 @@ impl Secrets {
                 })
                 .collect();
             current.references.extend(bound);
+        }
+        Ok(current)
+    }
+
+    /// [`Self::current`] to confirm: an error while any layer can't be read.
+    pub(crate) fn confirmable(&self) -> Result<policy::FromConfig> {
+        let current = self.current()?;
+        if let Some(problem) = &current.problem {
+            anyhow::bail!("{problem}");
         }
         Ok(current)
     }
