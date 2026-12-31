@@ -2808,7 +2808,13 @@ pub fn delivered(hooks: &Hooks, event: Event) {
     if event == Event::Workers {
         super::coordinator::want_workers();
     }
-    if passed_on(&event) {
+    // Its groups changed, which no worker passes on: their keeper alone tells of them.
+    let of_groups = match &event {
+        Event::Groups => true,
+        Event::ChatLog { worker } => worker == vendetta_protocol::rpc::chat_log::COORDINATOR,
+        _ => false,
+    };
+    if passed_on(&event) || of_groups && vendetta_agents::agents::group_keeper::kept().is_some() {
         (hooks.deliver)(&event);
     }
 }

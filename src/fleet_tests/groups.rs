@@ -8,7 +8,7 @@ use super::{
     *,
 };
 use vendetta_protocol::{
-    Event, logged_key,
+    Event, Topic, logged_key,
     prompt_lines::Own as Line,
     rpc::{
         chat_log::COORDINATOR,
@@ -180,6 +180,16 @@ impl Place {
         worker_key(&self.id, &self.own).unwrap()
     }
 
+    /// An app there, which hears of groups and of what is written in chats.
+    fn app(&self) -> Client {
+        let app = self.worker.0.run(|| {
+            let socket = vendetta_protocol_rt::socket_path().unwrap();
+            Client::connect(&socket, "world").unwrap()
+        });
+        app.subscribe(&[Topic::Groups, Topic::ChatLog]).unwrap();
+        app
+    }
+
     /// Until its owner is answered by the keeper.
     fn linked(&self) {
         wait(
@@ -256,12 +266,24 @@ fn refused(who: &str, answer: Result<Value>, with: &str) {
 fn a_group_over_two_computers_is_one_at_every_app_and_goes_on_over_a_cut_link() {
     let (keeper, a, b) = world();
     let made = create(&a, &b);
+    let app = a.app();
     // Each app names an agent as the lists there do.
     assert_eq!(agents(&made), [&*a.own, &*b.key()]);
     assert_eq!(agents(&b.group()), [&*a.key(), &*b.own]);
     assert_eq!(agents(&keeper.group()), [&*a.key(), &*b.key()]);
 
     let first = b.send("first", "@api How far is it?");
+    // What another computer's app wrote is told of at each.
+    let worker = COORDINATOR.to_owned();
+    let mut untold = vec![Event::Groups, Event::ChatLog { worker }];
+    wait(
+        || "a's app hears of the group and of its words".into(),
+        || {
+            let event = app.next_event(Duration::from_millis(100)).unwrap();
+            untold.retain(|told| Some(told) != event.as_ref());
+            untold.is_empty().then_some(())
+        },
+    );
     a.works(1, "How far is it?");
     a.answers("Nearly. @web, is the page done?");
     a.asked((first, 1), AskIs::Answered);

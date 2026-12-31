@@ -181,8 +181,7 @@ impl Coordinator {
             |to| {
                 std::fs::create_dir_all(to.parent().unwrap()).unwrap();
                 assert!(!to.exists());
-                let mut copy = std::process::Command::new("cp");
-                assert!(copy.arg("-R").args([&from, to]).status().unwrap().success());
+                copy_state(&from, to);
             },
         );
         self.direct = again.url();
@@ -227,6 +226,28 @@ impl Coordinator {
     /// coordinator, until `held` is false.
     pub(crate) fn hold(&self, held: bool) {
         self.relay.held.store(held, Ordering::Release);
+    }
+}
+
+/// Copies a coordinator's folder, but for the files it was still writing: links that end write
+/// `workers.json` once more, each time a new file that then takes its place.
+fn copy_state(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        if name.to_string_lossy().contains(".tmp.") {
+            continue;
+        }
+        let (from, to) = (entry.path(), to.join(name));
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            copy_state(&from, &to);
+        } else if kind.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(&from).unwrap(), &to).unwrap();
+        } else if kind.is_file() {
+            std::fs::copy(&from, &to).unwrap();
+        }
     }
 }
 
