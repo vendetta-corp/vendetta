@@ -63,10 +63,14 @@ impl Peer {
 }
 
 /// Whether the caller is told of the owner's group chats: the owner, a plugin that relays their
-/// decisions, as their app does, and one that delivers alerts.
+/// decisions, as their app does, one that delivers alerts, and the coordinator for its own of
+/// these.
 pub(super) fn hears_groups(peer: &Peer, control: &Control) -> bool {
     if let Some((_, manifest)) = peer.supervised() {
         return manifest.delivers_alerts || manifest.approves_secrets;
+    }
+    if control.tells_coordinator() {
+        return true;
     }
     let owner = !control.is_coordinator_link()
         && !control.is_sandbox_link()

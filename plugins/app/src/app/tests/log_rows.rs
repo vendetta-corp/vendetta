@@ -792,3 +792,15 @@ fn a_page_opens_without_the_remembered_chat_of_an_agent_that_may_not_show_it() {
         assert_eq!(opened["topic"], json!(topic), "{page}");
     }
 }
+
+/// Else the device that sent it draws it twice: as it sent it, and as the row.
+#[test]
+fn a_groups_row_says_what_its_app_sent_it_as() {
+    let row = |source: &str| LogRow {
+        source: Some(source.into()),
+        ..LogRow::default()
+    };
+    let sent = |source| crate::app::request_of(&row(source));
+    assert_eq!(sent("send:c-1/0").as_deref(), Some("c-1"));
+    assert_eq!(sent("turn:c-1/0"), None);
+}

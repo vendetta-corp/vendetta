@@ -211,6 +211,7 @@ impl<J: Joined> Bringer<J> {
     fn bring_rows<H: Home>(&self, groups: &Groups<H>, mut next: GroupBring) -> Result<i64, Why> {
         // How far it is, and whether it can take the group, before anything is sent.
         let mut stands: GroupBrought = self.asks(GROUP_BRING, &next)?;
+        groups.goes_on(&next.group);
         next.file = None;
         loop {
             next.rows = self.rows(groups, &next.group, stands.n)?;
@@ -448,6 +449,17 @@ impl<H: Home> Groups<H> {
             && slot.there.as_deref() != worker
         {
             slot.there = worker.map(str::to_owned);
+            state.changed = true;
+        }
+        self.done(state);
+    }
+
+    /// The coordinator takes the group: what kept it here before is over.
+    fn goes_on(&self, id: &str) {
+        let mut state = self.state();
+        if let Some(slot) = state.groups.get_mut(id)
+            && slot.rests.take().is_some()
+        {
             state.changed = true;
         }
         self.done(state);

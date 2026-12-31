@@ -6,7 +6,7 @@ pub(in crate::control) mod inbox;
 pub(super) use hearing::unheard;
 mod interaction;
 pub(in crate::control::methods) mod prompts;
-mod queue;
+pub(in crate::control::methods) mod queue;
 
 use super::*;
 use vendetta_protocol::relayed::AgentJobs;
@@ -163,6 +163,12 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
             final_reference: message.final_reference.clone(),
             images_error: None,
             error: message.error,
+            quiet: message.record.as_ref().and_then(|record| {
+                vendetta_agents::agents::message_log::turns::is_reply_quiet(
+                    &conversation,
+                    record.ts_ms,
+                )
+            }),
             record: message.record.clone(),
         })
         .collect();

@@ -30,6 +30,8 @@ pub(super) const NO_LOG: &str = "Nothing was queued: this chat's messages can't 
 /// The turns of one conversation since a message of its queue went, or since it had one.
 struct Turns {
     went: Instant,
+    /// The message that went.
+    request: String,
     /// One was seen since.
     ran: bool,
     idle: Option<Instant>,
@@ -39,9 +41,10 @@ vendetta_instance::instance_local! {
     static TURNS: Mutex<HashMap<String, Turns>> = Mutex::new(HashMap::new());
 }
 
-fn turns(ran: bool) -> Turns {
+fn turns(request: &str, ran: bool) -> Turns {
     Turns {
         went: Instant::now(),
+        request: request.to_owned(),
         ran,
         idle: None,
     }
@@ -51,13 +54,23 @@ fn turns(ran: bool) -> Turns {
 pub(super) fn begins(conversation: &str) {
     let mut all = TURNS.lock().unwrap();
     all.entry(conversation.to_owned())
-        .or_insert_with(|| turns(true));
+        .or_insert_with(|| turns("", true));
 }
 
-/// One of its queue goes now.
-pub(super) fn goes(conversation: &str) {
+/// `request` goes now.
+pub(super) fn goes(conversation: &str, request: &str) {
     let mut all = TURNS.lock().unwrap();
-    all.insert(conversation.to_owned(), turns(false));
+    all.insert(conversation.to_owned(), turns(request, false));
+}
+
+/// The turn of `request` is over: one that nothing waited behind was seen by nobody here.
+pub(in crate::control::methods) fn ended(conversation: &str, request: &str) {
+    let mut all = TURNS.lock().unwrap();
+    if let Some(turns) = all.get_mut(conversation)
+        && turns.request == request
+    {
+        turns.ran = true;
+    }
 }
 
 /// Whether the turn of the agent `id` has ended, and that of the message that went last. After a
@@ -78,7 +91,7 @@ fn is_over(conversation: &str, agent: &Value) -> bool {
     let mut all = TURNS.lock().unwrap();
     let turns = all
         .entry(conversation.to_owned())
-        .or_insert_with(|| turns(false));
+        .or_insert_with(|| turns("", false));
     turns.ran |= is("running");
     if !idle {
         turns.idle = None;
@@ -321,14 +334,19 @@ mod tests {
         begins("chat");
         assert!(!next("running"));
         assert!(next("idle"));
-        goes("chat");
+        goes("chat", "one");
         assert!(!next("idle"), "its turn was not seen yet");
         assert!(!next("running"));
         assert!(!next("approval"));
         let compacts = json!({"state": "idle", "compacting_ms": 1});
         assert!(!is_over("chat", &compacts), "it compacts after its turn");
         assert!(next("input"));
-        goes("chat");
+        goes("chat", "two");
+        ended("chat", "one");
+        assert!(!next("idle"), "that was the one before");
+        ended("chat", "two");
+        assert!(next("idle"));
+        goes("chat", "three");
         desk.instance.set_var("VENDETTA_TEST_QUEUE_UNSEEN_MS", "0");
         assert!(next("idle"), "too short to be seen");
     }

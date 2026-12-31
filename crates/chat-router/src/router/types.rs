@@ -126,6 +126,9 @@ pub struct Message {
     pub(super) final_reference: Option<vendetta_protocol::FinalReference>,
     #[serde(default)]
     pub(super) schedule_run: Option<String>,
+    /// Whether it is quiet, where its agent's `quiet` does not say.
+    #[serde(default)]
+    pub(super) quiet: Option<bool>,
     #[serde(default)]
     pub(super) record: Option<vendetta_protocol::relayed::Record>,
 }

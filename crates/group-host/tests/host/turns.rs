@@ -177,7 +177,7 @@ fn an_idle_group_asks_nothing() {
     let before = life.calls();
     for state in ["running", "idle"] {
         life.listed("Api", state);
-        life.groups.grew(&[key("Api")]);
+        life.groups.grew("", &[key("Api")]);
     }
     life.groups.log_opened();
     // What comes after all that is the only call.
@@ -214,7 +214,7 @@ fn a_turn_is_read_when_its_agent_changes_and_not_while_it_writes() {
     life.until_group(|group| group.asks[0].state == AskIs::Given);
     life.listed("Api", "running");
     life.until(|world| world.count("group_read") == 1);
-    life.groups.grew(&[key("Api")]);
+    life.groups.grew("", &[key("Api")]);
     life.listed("Api", "running");
     life.replies("Api", "Done.");
     life.until_group(|group| group.asks[0].state == AskIs::Answered);

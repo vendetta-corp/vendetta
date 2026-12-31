@@ -11,6 +11,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use vendetta_agents::agents::message_log::turns;
 use vendetta_protocol::{sandbox_identity, sandbox_key};
 use vendetta_protocol_rt::deadline;
 
@@ -135,10 +136,28 @@ pub(super) fn by_id(
     if method == "agent_info" {
         crate::claude_proxy::state_limits(&target.sandbox, &mut result);
     }
+    if method == "read_agent_messages" {
+        mark_quiet(links, &target, &mut result);
+    }
     if matches!(method, "read_agent_messages" | "read_agent_history") {
         note_read(control, &target, method, &result);
     }
     Ok(Some(result))
+}
+
+/// Says of each reply of a member of a group chat whether it is quiet: its host knows the groups.
+fn mark_quiet(links: &Links, target: &Target, result: &mut Value) {
+    let keys = target_keys(links, target);
+    let Some(conversation) = keys.last() else {
+        return;
+    };
+    for message in result["messages"].as_array_mut().into_iter().flatten() {
+        if let Some(at_ms) = message["record"]["ts_ms"].as_i64()
+            && let Some(quiet) = turns::is_reply_quiet(conversation, at_ms)
+        {
+            message["quiet"] = json!(quiet);
+        }
+    }
 }
 
 /// A sandbox member's replies its host manager read, noted as the host's own

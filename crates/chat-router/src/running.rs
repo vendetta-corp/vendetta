@@ -726,10 +726,13 @@ impl Router {
                     self.save()?;
                     self.active()?;
                     // A quiet turn's reply shows as any does, without a sound.
-                    self.transport.unrecorded().set_quiet(agent.quiet);
+                    let quiet = message
+                        .quiet
+                        .map_or(agent.quiet, |its| its && !agent.flagged);
+                    self.transport.unrecorded().set_quiet(quiet);
                     self.transport
                         .unrecorded()
-                        .set_routine(agent.quiet && !agent.quiet_schedule);
+                        .set_routine(quiet && !agent.quiet_schedule);
                     // Once a reply, however many parts it takes.
                     self.transport
                         .unrecorded()

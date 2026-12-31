@@ -425,6 +425,28 @@ fn a_quiet_turns_reply_and_progress_go_quietly_and_its_question_does_not() {
     );
 }
 
+/// It is sent once its agent may be at another turn.
+#[test]
+fn a_reply_that_says_whether_it_is_quiet_is_sent_so_whatever_its_agent_is() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    let mut last = "baseline".to_owned();
+    for (at, (agent, reply)) in [(false, true), (true, false)].into_iter().enumerate() {
+        let (next, text) = (format!("batch-{at}"), format!("Reply {at}."));
+        let mut answer = batch(&next, &[(&format!("reply-{at}"), &text)], false);
+        answer["messages"][0]["quiet"] = json!(reply);
+        {
+            let mut h = harness.lock();
+            h.agents[0]["quiet"] = json!(agent);
+            h.batches.insert(Some(last), answer);
+        }
+        router.tick().unwrap();
+        let sent = sent_with_quiet(&harness);
+        assert!(sent.contains(&(text, reply)), "{sent:?}");
+        last = next;
+    }
+}
+
 /// The texts sent, each with whether the transport's routine switch was on.
 fn sent_with_routine(harness: &Arc<Mutex<Harness>>) -> Vec<(String, bool)> {
     let harness = harness.lock();

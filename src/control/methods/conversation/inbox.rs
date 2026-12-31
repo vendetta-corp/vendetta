@@ -1809,7 +1809,7 @@ fn later(
         if !queue::is_its_turn(&mut control, &claim.0, &id) {
             return asked(request, Now::Queued);
         }
-        queue::goes(&claim.0);
+        queue::goes(&claim.0, request);
         if !queue::is_given(&message) {
             return queue::hand_on(&mut control, &id, &message);
         }

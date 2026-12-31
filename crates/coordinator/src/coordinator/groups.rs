@@ -21,9 +21,9 @@ use vendetta_agents::agents::{
     staged,
 };
 use vendetta_group_host::{Alert, Error as GroupError, Groups, Home};
-use vendetta_message_log::{Error, Log, Room};
+use vendetta_message_log::{Chat, Error, Log, Room};
 use vendetta_protocol::{
-    Event,
+    Event, logged_key,
     rpc::{
         Request,
         chat_log::{COORDINATOR, LogComputer},
@@ -318,6 +318,23 @@ pub(super) fn listed(coordinator: &Coordinator, id: &str) {
         && let Some(last) = coordinator.router.last_agents(id)
     {
         groups.listed(id, &last.agents);
+    }
+}
+
+/// Whether a group waits for something of its members.
+pub(super) fn waits(coordinator: &Coordinator) -> bool {
+    (coordinator.groups.now()).is_some_and(|groups| groups.waits())
+}
+
+/// The copy of worker `id`'s log has new rows of these chats.
+pub(super) fn logs_grew(coordinator: &Coordinator, id: &str, chats: &[(i64, Chat)]) {
+    let keys = chats.iter().filter_map(|(_, chat)| {
+        let conversation = chat.conversation.as_deref()?;
+        Some(logged_key(&chat.harness, conversation))
+    });
+    let keys: Vec<_> = keys.collect();
+    if let Some(groups) = coordinator.groups.now().filter(|_| !keys.is_empty()) {
+        groups.grew(id, &keys);
     }
 }
 

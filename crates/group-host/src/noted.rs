@@ -141,12 +141,13 @@ impl<H: Home> Groups<H> {
         }
     }
 
-    /// The log has new rows of these conversations. What an agent writes while it works ends no
-    /// turn.
-    pub fn grew(&self, agents: &[String]) {
+    /// The log of a worker has new rows of these conversations, by the keys it lists them by. What an
+    /// agent writes while it works ends no turn.
+    pub fn grew(&self, line: &str, agents: &[String]) {
         self.note(|noted| {
-            for agent in agents {
-                if let Some(seen) = noted.watched.get(agent)
+            for (agent, seen) in &noted.watched {
+                if self.home.line(agent) == line
+                    && agents.contains(&self.home.listed_as(agent))
                     && !seen.as_ref().is_some_and(Seen::works)
                 {
                     noted.came.woken.insert(agent.clone());

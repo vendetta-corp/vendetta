@@ -292,11 +292,54 @@ fn own(who: u64, text: &str) -> (u64, String) {
     (who, text.to_owned())
 }
 
+/// The owner is told `text` of the group at the coordinator's app and at `b`'s, and nobody else.
+fn only_the_owner_is_told(keeper: &Keeper, b: &Place, text: &str) {
+    let of_group = |listed: Value| listed.to_string().contains(text);
+    wait(
+        || "the coordinator's app lists it".into(),
+        || of_group(keeper.does("alerts", json!({}))).then_some(()),
+    );
+    wait(
+        || "the owner lists it at another computer".into(),
+        || of_group(b.does("alerts", json!({}))).then_some(()),
+    );
+    assert!(!of_group(b.worker.call("alerts", json!({}))));
+}
+
 fn refused(who: &str, answer: Result<Value>, with: &str) {
     // Not with the answer: it has a chat's words.
     assert!(answer.is_err(), "{who} was answered");
     let error = format!("{:#}", answer.unwrap_err());
     assert!(error.contains(with), "{who}: {error}");
+}
+
+#[test]
+fn a_reply_that_comes_to_the_log_after_its_agent_rests_is_heard_at_once() {
+    timers(QUICK);
+    // Nothing but the copy of its computer's log says so.
+    timers(&[("GROUP_AGAIN", "600000"), ("GROUP_SETTLE", "600000")]);
+    let keeper = Keeper::start("");
+    let a = Place::join(&keeper.coordinator, "a");
+    keeper.serves();
+    let agents = json!([{"agent": a.own, "name": "api"}]);
+    a.does(
+        "group_create",
+        json!({"group": GROUP, "title": "Launch", "agents": agents}),
+    );
+    let first = a.send("first", "@api How far is it?");
+    a.works(1, "How far is it?");
+    a.asked((first, 1), AskIs::Given);
+    let idle = json!({"state": "idle", "detail": "Done"});
+    a.worker.0.status(&a.agent, idle);
+    wait(
+        || "the coordinator hears that it rests".into(),
+        || {
+            let agents = keeper.does("list_agents", json!({}));
+            (agents["agents"][0]["state"] == "idle").then_some(())
+        },
+    );
+    a.worker.0.answer_record(&a.agent, "Nearly.");
+    a.asked((first, 1), AskIs::Answered);
 }
 
 #[test]
@@ -324,6 +367,7 @@ fn a_group_over_two_computers_is_one_at_every_app_and_goes_on_over_a_cut_link() 
     a.works(1, "How far is it?");
     a.answers("Nearly. @web, is the page done?");
     a.asked((first, 1), AskIs::Answered);
+    only_the_owner_is_told(&keeper, &b, "Launch: api replied to you.");
     b.works(1, "is the page done?");
 
     // Its links go while a turn runs.

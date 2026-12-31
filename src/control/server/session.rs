@@ -361,25 +361,26 @@ impl Session {
                     })(),
                     "alerts" => (|| -> Result<Value> {
                         let _: vendetta_protocol::rpc::alerts::ListAlerts = arguments(params)?;
-                        let mut alerts: Vec<_> = {
+                        let alerts: Vec<_> = {
                             let hub = hub.lock().unwrap();
                             hub.alerts.list().into_iter().cloned().collect()
                         };
-                        let of_group = |alert: &vendetta_protocol::rpc::alerts::Alert| {
-                            let target = alert.origin.target.as_ref();
-                            target.is_some_and(|target| target.kind == GROUP)
-                        };
-                        if alerts.iter().any(of_group) && !hears_groups(peer, control) {
+                        let mut listed =
+                            serde_json::to_value(vendetta_protocol::rpc::alerts::Alerts {
+                                alerts,
+                            })?;
+                        if !listed_own {
+                            listed = crate::worker::fleet::alerts(listed);
+                        }
+                        let of_group = |alert: &Value| alert["origin"]["target"]["kind"] == GROUP;
+                        // Other computers' are among them.
+                        if let Some(alerts) = listed["alerts"].as_array_mut()
+                            && alerts.iter().any(of_group)
+                            && !hears_groups(peer, control)
+                        {
                             alerts.retain(|alert| !of_group(alert));
                         }
-                        let local = serde_json::to_value(vendetta_protocol::rpc::alerts::Alerts {
-                            alerts,
-                        })?;
-                        Ok(if listed_own {
-                            local
-                        } else {
-                            crate::worker::fleet::alerts(local)
-                        })
+                        Ok(listed)
                     })(),
                     "activity" => (|| -> Result<Value> {
                         // Inside a sandbox, its host's link reads it too, to route

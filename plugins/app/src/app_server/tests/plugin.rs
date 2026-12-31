@@ -62,6 +62,7 @@ impl Worker {
         writer: &Writer,
         answer: &dyn Fn(&str, &Value) -> Reply,
     ) {
+        let mut reads_log = false;
         for line in BufReader::new(stream).lines() {
             let Ok(line) = line else { break };
             let frame: Value = serde_json::from_str(&line).unwrap();
@@ -73,7 +74,12 @@ impl Worker {
                 .push((method.clone(), params.clone()));
             let reply = match method.as_str() {
                 "hello" => {
+                    reads_log = params["plugin"] == "message-log";
                     Reply::Ok(json!({"protocol":vendetta_protocol::PROTOCOL,"tmux_socket":""}))
+                }
+                // As the coordinator answers there.
+                "subscribe" if reads_log && params["topics"] != json!(["chat_log"]) => {
+                    Reply::Err("Only chat_log is told here".into())
                 }
                 "subscribe" => {
                     self.subscribers.lock().unwrap().push((writer.clone(), 0));

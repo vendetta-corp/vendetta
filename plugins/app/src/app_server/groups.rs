@@ -6,7 +6,7 @@ use super::{
     agents::{attachments, chat_conversation},
     connections::client,
     handle::spawn_in,
-    host_groups, live_log, log,
+    host_groups, live_log,
     projections::with_references,
 };
 use crate::app::{
@@ -80,7 +80,7 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                     continue;
                 }
                 // The host may be away for days.
-                if !rests(&shared, events.as_ref(), rest) {
+                if !rests(&shared, events.as_deref(), rest) {
                     events = None;
                     thread::sleep(again());
                 }
@@ -110,7 +110,7 @@ fn rests(shared: &Shared, events: Option<&Client>, rest: Duration) -> bool {
 /// Lists the groups, then waits for news of them. An error is that they can't be reached.
 fn follow(
     shared: &Shared,
-    events: &mut Option<Client>,
+    events: &mut Option<Arc<Client>>,
     seen: &mut host_groups::Seen,
 ) -> Result<()> {
     let changes = {
@@ -125,7 +125,8 @@ fn follow(
     let news = match events {
         Some(events) => events,
         None => {
-            let client = log::connect(shared, false)?;
+            // Not one for the log: the coordinator tells such a one of nothing else.
+            let client = shared.connections.connect()?;
             client.subscribe(&[Topic::Groups])?;
             events.insert(client)
         }

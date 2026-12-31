@@ -671,6 +671,10 @@ pub struct AgentMessage {
     /// Its harness's own words for why the turn ended without a reply.
     #[serde(default, skip_serializing_if = "off")]
     pub error: bool,
+    /// Of a member of a group chat: whether it is quiet, as its turn was that group's or a team
+    /// update's. Else the agent's own `quiet` says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet: Option<bool>,
     /// The record it was read from: `read_agent_history` gives the same `ts_ms` and `key`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub record: Option<crate::relayed::Record>,

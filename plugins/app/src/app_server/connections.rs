@@ -160,7 +160,8 @@ impl Connections {
         Ok(client)
     }
 
-    fn connect(&self) -> Result<Arc<Client>> {
+    /// One of its own.
+    pub(super) fn connect(&self) -> Result<Arc<Client>> {
         let connected = deadline::by(Instant::now() + CALL_TIMEOUT, || {
             Client::connect(&self.control, "messaging")
         });
