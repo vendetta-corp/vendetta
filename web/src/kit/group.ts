@@ -29,6 +29,8 @@ export interface AskLine {
   /** The message, by its `inGroup.n`, and the member, as the actions name them. */
   row: number;
   member: number;
+  /** The agent's name, for what a screen reader says of a press. */
+  name: string;
   words: string;
   action: "letAnswer" | "resend" | null;
   /** What that press is called; both go out as `group_ask_again`. */
@@ -82,6 +84,9 @@ export function groupView(state: ChatState, topic: string, nowMs: number): Group
 
 /** Whether `text`, a reply to the message `reply` or to none, asks no one of the group. */
 export const asksNobody = (state: ChatState, topic: string, text: string, reply?: string): boolean => engineReading(state)?.groupAsksNobody(topic, text, reply) ?? false;
+
+/** Which of `titles` the `@` menu of the group `topic` leaves out, by their places: each would ask one of its agents. */
+export const readAsMembers = (state: ChatState, topic: string, titles: string[]): Set<number> => new Set(engineReading(state)?.groupReadAsMembers(topic, titles));
 
 /** The agents for `group`, or for a new one, those that can join first; `picked` are the chats picked so far. */
 export function joinable(state: ChatState, group: string | undefined, picked: readonly string[], harnesses: Wire.Harness[]): Joins[] {

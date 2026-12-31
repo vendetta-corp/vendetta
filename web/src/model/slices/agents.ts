@@ -3,6 +3,7 @@
 import { KIT } from "../../kit/constants";
 import { activity, displayName } from "../../kit/chatState";
 import type * as Wire from "../../kit/wire";
+import { readAsMembers } from "../../kit/group";
 import { obj, str } from "../../kit/models";
 import { type HistoryEntry, type ProjectSession, RESUME_WAIT, parseHistory, parseProjects, resumeKey, stillResuming, tagged } from "../../kit/support";
 import { type PictureChoice, avatarArgs } from "../../kit/avatar";
@@ -66,8 +67,8 @@ export class AgentsSlice {
 
   // MARK: Agents
 
-  /** What the message box can @mention: every agent's chat, but those of a group's `members`, who go by their names there, and the open tasks. History supplies the harness a chat lacks. */
-  mentionable(this: AppStore, members?: readonly { topic: string | null }[]): Mentionable {
+  /** What the message box can @mention: every agent's chat and the open tasks. In a `group` its agents go by their names there, and what would read as one of them is left out. History supplies the harness a chat lacks. */
+  mentionable(this: AppStore, group?: { topic: string; members: readonly { topic: string | null }[] }): Mentionable {
     // The list as the projects' pages show it, a move still on its way included.
     const { list, topics, groups } = this.view;
     const entries = new Map<string, HistoryEntry>();
@@ -77,14 +78,14 @@ export class AgentsSlice {
       const master = topic.id === list.master;
       // One Master, as the list has it.
       if (topic.master && !master) continue;
-      if (topic.groupChat || members?.some((member) => member.topic === topic.id)) continue;
-      const group = topic.group ? groups[topic.group] : undefined;
+      if (topic.groupChat || group?.members.some((member) => member.topic === topic.id)) continue;
+      const project = topic.group ? groups[topic.group] : undefined;
       const provider = topic.provider ?? entries.get(topic.id)?.provider;
       chats.push({
         topic: topic.id,
         title: master ? "Master" : displayName(this.state, topic.id),
-        project: group && topic.group,
-        projectTitle: group ? groupTitle(group) : "Other",
+        project: project && topic.group,
+        projectTitle: project ? groupTitle(project) : "Other",
         computer: placeFull(this.workerNameOf(topic.worker), topic.sandbox?.name) ?? "",
         manager: this.managerNameOf(topic.id) ?? "",
         harness: provider ? providerName(provider) : "",
@@ -93,7 +94,9 @@ export class AgentsSlice {
       });
     }
     const open = (this.tasks?.tasks ?? []).filter((task) => task.status !== "done" && task.status !== "canceled");
-    return { sections: (list.sections ?? []).map((section) => section.id), chats, tasks: open.map(({ id, title, projectIds }) => ({ id, title, project: projectIds[0] ?? "Personal" })) };
+    const asks = group && readAsMembers(this.state, group.topic, [...chats, ...open].map((it) => it.title));
+    const offered = <T>(all: T[], from: number): T[] => (asks ? all.filter((_, at) => !asks.has(from + at)) : all);
+    return { sections: (list.sections ?? []).map((section) => section.id), chats: offered(chats, 0), tasks: offered(open, chats.length).map(({ id, title, projectIds }) => ({ id, title, project: projectIds[0] ?? "Personal" })) };
   }
 
   async refreshProjects(this: AppStore): Promise<void> {

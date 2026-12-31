@@ -919,14 +919,6 @@ impl WebChatEngine {
         Some(quote.to_string())
     }
 
-    /// One message's row as JSON (`row_look::look`), drawn alone, away from its chat: a member's
-    /// card in its group.
-    #[wasm_bindgen(js_name = messageLook)]
-    pub fn message_look(&self, topic: Option<String>, id: &str) -> Option<String> {
-        let message = self.chat.shown(topic.as_deref(), id)?;
-        serde_json::to_string(&crate::row_look::look(&message, None, true, true)).ok()
-    }
-
     /// A group's chat as it stands now, as JSON (`group::GroupView`); none for another chat.
     #[wasm_bindgen(js_name = groupView)]
     pub fn group_view(&self, topic: &str, now_ms: f64) -> Option<String> {
@@ -942,6 +934,16 @@ impl WebChatEngine {
         self.chat
             .group_of(Some(topic))
             .is_some_and(|group| crate::group::asks_nobody(group, text, replied.as_ref()))
+    }
+
+    /// The places of those of `titles` that a group's `@` leaves out (`group::read_as_members`);
+    /// none of another chat's.
+    #[wasm_bindgen(js_name = groupReadAsMembers)]
+    pub fn group_read_as_members(&self, topic: &str, titles: Vec<String>) -> Vec<u32> {
+        let group = self.chat.group_of(Some(topic));
+        group.map_or_else(Vec::new, |group| {
+            crate::group::read_as_members(group, &titles)
+        })
     }
 
     /// The picker's agents as JSON (`group::joins`), for `group`'s chat or a new group, with the

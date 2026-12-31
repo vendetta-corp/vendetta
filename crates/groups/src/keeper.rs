@@ -704,12 +704,14 @@ impl Keeper {
     }
 
     /// Whom a text of `from` names. A name is first whose it was `then`, as its prompt said, and
-    /// then whose it is now.
+    /// then whose it is now. One of those who left asks nobody: "@Backend API" is not Backend.
     fn named(&self, from: No, then: &[(No, String)], text: &str) -> Vec<No> {
         let then = then.iter().map(|(no, name)| (name.as_str(), *no));
         let now = self.group.agents().map(|one| (one.name.as_str(), one.no));
+        let left = self.group.members.iter().filter(|one| !one.is_in());
+        let left = left.map(|one| (one.name.as_str(), one.no));
         let owner = names::RESERVED[..2].iter().map(|name| (*name, OWNER));
-        let names: Vec<(&str, No)> = then.chain(now).chain(owner).collect();
+        let names: Vec<(&str, No)> = then.chain(now).chain(left).chain(owner).collect();
         let mut found = vendetta_group_names::find(text, &names);
         found.retain(|no| *no != from && (*no == OWNER || self.group.is_agent(*no)));
         found

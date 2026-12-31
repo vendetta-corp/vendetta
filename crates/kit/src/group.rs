@@ -73,6 +73,8 @@ pub struct AskLine {
     /// The message, by its `in_group.n`, and the member, as the actions name them.
     pub row: u64,
     pub member: u32,
+    /// The agent's name, which a screen reader says after what a press is called.
+    pub name: String,
     pub words: String,
     pub action: Option<AskAction>,
     /// What that press is called.
@@ -250,6 +252,7 @@ fn line(group: &TopicGroup, ask: &GroupAsk, now_ms: i64) -> Option<AskLine> {
     Some(AskLine {
         row: ask.row,
         member: ask.member,
+        name: name.clone(),
         words,
         action,
         title: action.map(AskAction::title),
@@ -314,18 +317,34 @@ pub fn view(group: &TopicGroup, now_ms: i64) -> GroupView {
 /// Whether what is written now, an answer to `replied` or to nothing, would ask no agent, which the
 /// composer says before it goes. The group's keeper reads the names by the same code.
 pub fn asks_nobody(group: &TopicGroup, text: &str, replied: Option<&Message>) -> bool {
-    let is_in = |no: u32| (group.members.iter()).any(|member| member.no == no && !member.left);
     let by = replied.and_then(|message| message.in_group.as_ref());
-    if by.is_some_and(|message| is_in(message.by)) {
-        return false;
-    }
-    let members = group.members.iter().filter(|member| !member.left);
-    let names: Vec<(&str, u32)> = members
+    !by.is_some_and(|message| is_in(group, message.by)) && !names_member(group, text)
+}
+
+fn is_in(group: &TopicGroup, no: u32) -> bool {
+    (group.members.iter()).any(|member| member.no == no && !member.left)
+}
+
+/// Whether `text` names an agent of the group. A name of one that left is read too, after those of
+/// now, and asks nobody: "@Backend API" is not Backend.
+fn names_member(group: &TopicGroup, text: &str) -> bool {
+    let (now, left): (Vec<_>, Vec<_>) = group.members.iter().partition(|member| !member.left);
+    let names: Vec<(&str, u32)> = (now.into_iter().chain(left))
         .map(|member| (member.name.as_str(), member.no))
         .chain(OWNER_NAMES.map(|name| (name, GROUP_OWNER)))
         .collect();
     let named = vendetta_group_names::find(text, &names);
-    !named.into_iter().any(is_in)
+    named.into_iter().any(|no| is_in(group, no))
+}
+
+/// Which of `titles`, chats or tasks that `@` could name, the group's `@` leaves out, by their
+/// places: written after an `@`, each would ask an agent of the group.
+pub fn read_as_members(group: &TopicGroup, titles: &[String]) -> Vec<u32> {
+    (0..)
+        .zip(titles)
+        .filter(|(_, title)| names_member(group, &format!("@{title} ")))
+        .map(|(place, _)| place)
+        .collect()
 }
 
 /// The sandbox a chat's agent works in; none outside every sandbox.

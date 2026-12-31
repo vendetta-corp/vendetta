@@ -46,7 +46,7 @@ export function useMentions(topic: string | undefined, term: string | undefined,
   useEffect(() => {
     if (!open) setAt(START);
   }, [open]);
-  const all = useMemo(() => (open ? store.mentionable(members) : undefined), [open, members, view, history, tasks, workers, harnesses]);
+  const all = useMemo(() => (open ? store.mentionable(topic && members ? { topic, members } : undefined) : undefined), [open, topic, members, view, history, tasks, workers, harnesses]);
   const shown = useMemo(() => {
     if (!all || term === undefined) return undefined;
     const first = [...(members ?? []).map(memberMention), ...people.map(personMention), ...photoNumbers(attachments).map(photoMention)];

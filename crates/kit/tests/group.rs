@@ -205,6 +205,44 @@ fn a_message_that_names_nobody_says_so_before_it_goes() {
     assert!(!nobody("@Ana, and why?", Some(3)));
 }
 
+/// "Backend", and "Backend API" as the last of the others.
+fn backends(others: Value) -> TopicGroup {
+    let mut members = vec![json!({"no": 1, "name": "Backend", "topic": "t1", "harness": "claude"})];
+    members.extend(others.as_array().unwrap().iter().cloned());
+    group(json!({ "members": members }))
+}
+
+#[test]
+fn the_name_of_one_that_left_asks_nobody_until_another_has_it() {
+    let left = json!({"no": 2, "name": "Backend API", "harness": "codex", "left": true});
+    let gone = backends(json!([left]));
+    assert!(group::asks_nobody(&gone, "@Backend API go on", None));
+    assert!(!group::asks_nobody(&gone, "@Backend go on", None));
+    let new = json!({"no": 3, "name": "Backend API", "topic": "t3", "harness": "codex"});
+    let again = backends(json!([left, new]));
+    assert!(!group::asks_nobody(&again, "@Backend API go on", None));
+}
+
+#[test]
+fn the_menu_leaves_out_what_would_ask_a_member() {
+    let titles = [
+        "Backend API",
+        "backend",
+        "Backend cleanup",
+        "Backends",
+        "The Backend",
+    ];
+    let titles = titles.map(str::to_owned);
+    let alone = backends(json!([]));
+    assert_eq!(group::read_as_members(&alone, &titles), [0, 1, 2]);
+    // One that left has its name read as its own: it asks nobody, so it may stand.
+    let left = json!({"no": 2, "name": "Backend API", "harness": "codex", "left": true});
+    assert_eq!(
+        group::read_as_members(&backends(json!([left])), &titles),
+        [1, 2]
+    );
+}
+
 fn topic(id: &str, title: &str, more: Value) -> Topic {
     let mut topic = Topic {
         id: id.into(),
