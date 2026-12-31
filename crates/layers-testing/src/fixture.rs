@@ -36,7 +36,7 @@ pub const ID: &str = "fixture";
 pub const SAVES_MESSAGES: &str = "FIXTURE_SAVES_MESSAGES";
 
 /// A folder, in the instance of a test: each look at a transcript's header adds a byte to `looks`
-/// in it, and waits while `holds` is there.
+/// in it, waits while `holds` is there, and ends without an answer while `ends` is.
 pub const LOOKS: &str = "FIXTURE_LOOKS";
 
 const LOGO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#94e2d5"/></svg>"##;
@@ -221,6 +221,7 @@ impl Plugin for Fixture {
             while looks.join("holds").exists() {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
+            assert!(!looks.join("ends").exists(), "it ends");
         }
         let mut header: Value = serde_json::from_str(&complete_line(&mut reader)?).ok()?;
         if header["type"] == "title" {

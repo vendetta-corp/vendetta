@@ -820,6 +820,29 @@ fn a_listing_waits_for_no_harness_and_has_it_read_each_transcript_once() {
     assert_eq!(behind.looks(), looks, "none is read again");
 }
 
+/// As while its plugin starts: the transcript changes no more after that.
+#[test]
+fn a_harness_that_could_not_be_asked_is_asked_again_and_one_that_answered_is_not() {
+    let behind = Behind::new("turn-unasked", &["one"]);
+    behind.says("one", "user", &prompt(&Behind::turn(1)), 10);
+    behind.says("one", "assistant", "its", 20);
+    let ends = behind.folder.join("ends");
+    fs::write(&ends, "").unwrap();
+    assert!(!behind.is_quiet("one", 20));
+    assert!(behind.looks() > 0, "it was not asked");
+    fs::remove_file(ends).unwrap();
+    assert!(behind.is_quiet("one", 20));
+
+    // That it can't be read is an answer.
+    let before = behind.looks();
+    fs::write(behind.file("one", "here"), "{}\n").unwrap();
+    assert!(!behind.is_quiet("one", 20));
+    let looks = behind.looks();
+    assert!(looks > before, "it was not asked");
+    assert!(!behind.is_quiet("one", 20));
+    assert_eq!(behind.looks(), looks);
+}
+
 /// The log knows only the transcript it had before, which says nothing new.
 #[test]
 fn a_turn_in_another_transcript_than_the_log_read_is_told_by_that() {

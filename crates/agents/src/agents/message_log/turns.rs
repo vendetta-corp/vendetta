@@ -424,7 +424,7 @@ impl From<LogRecord> for Said {
 }
 
 /// The last [`Unread`] of a conversation: read once for each state of its transcript, whoever asks
-/// and however often.
+/// and however often. Where nobody could be asked there is none, and the next one asks again.
 #[derive(Default)]
 struct Reading {
     under_way: bool,
@@ -515,26 +515,28 @@ impl Unread {
     /// Has the harness read it, and keeps that.
     fn read(key: Key, now: Option<PathBuf>) {
         let before = now.and_then(|now| super::stamp(&now).map(|stamp| (now, stamp)));
-        let (file, unread) = match Self::parts(&key, before.as_ref().map(|(path, _)| &**path)) {
-            Ok(Some((path, to, records))) => {
+        let read = Self::parts(&key, before.as_ref().map(|(path, _)| &**path));
+        let read = read.map(|parts| match parts {
+            Some((path, to, records)) => {
                 let file = before.or_else(|| super::stamp(&path).map(|stamp| (path, stamp)));
                 // A line still being written may be the owner's.
                 let is_whole = file.as_ref().is_some_and(|(_, (len, _))| to >= *len);
                 (file, is_whole.then(|| Arc::new(Self(records))))
             }
-            _ => (before, None),
-        };
-        let reading = Reading {
-            under_way: false,
-            file,
-            unread,
-        };
-        READINGS.0.lock().unwrap().insert(key, reading);
+            None => (before, None),
+        });
+        let mut readings = READINGS.0.lock().unwrap();
+        let reading = readings.entry(key).or_default();
+        reading.under_way = false;
+        if let Ok((file, unread)) = read {
+            (reading.file, reading.unread) = (file, unread);
+        }
+        drop(readings);
         READINGS.1.notify_all();
     }
 
     /// The transcript, how far it was read, and what it says from where the log is; none where that is
-    /// too much.
+    /// too much or can't be read. An error where nobody could be asked.
     fn parts(key: &Key, now: Option<&Path>) -> anyhow::Result<Option<(PathBuf, u64, Vec<Said>)>> {
         let mut files = lock(&*log()?).session_files(&key.0, &key.1)?;
         let is_now = |(path, _): &(String, ReadTo)| now == Some(Path::new(path));
@@ -554,8 +556,10 @@ impl Unread {
         let harness = harness_link::link(&key.0)?;
         let mut said = Vec::new();
         for nth in 0..PARTS {
-            let Some(part) = harness.get().log_part(&read)? else {
-                return Ok(None);
+            let part = match harness.get().log_part(&read) {
+                Ok(Some(part)) => part,
+                Err(error) if vendetta_harness::rpc::unavailable(&error) => return Err(error),
+                Ok(None) | Err(_) => return Ok(None),
             };
             // Written anew meanwhile.
             if nth > 0 && part.from != read.offset {
