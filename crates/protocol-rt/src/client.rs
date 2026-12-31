@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{
-    Event, Frame, Harnesses, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic,
+    Event, Frame, Harnesses, Hello, LOG_BUSY, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic,
     WORKER_STARTING, Welcome, deadline, read_frame_within,
     rpc::{
         self,
@@ -67,6 +67,7 @@ pub fn may_have_run(error: &anyhow::Error) -> bool {
 const UNANSWERED: &[&str] = &[
     "coordinator_busy",
     COORDINATOR_UNREACHABLE,
+    LOG_BUSY,
     "peer_unreachable",
     "sandbox_busy",
     "sandbox_stopped",

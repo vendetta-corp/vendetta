@@ -26,10 +26,7 @@ use vendetta_groups::{Data, NoMember, Was};
 use vendetta_media::photo_cache::document_extension;
 use vendetta_protocol::{
     Topic,
-    rpc::{
-        Request, group_chats as rpc,
-        people::{MAX_STAGED_PIECE, StageAgentFile},
-    },
+    rpc::{Request, group_chats as rpc, people::StageAgentFile},
 };
 use vendetta_protocol_rt::{Answered, Client, unanswered};
 
@@ -43,6 +40,9 @@ const REST: Duration = Duration::from_secs(1);
 const TROUBLE: [&str; 2] = ["group_unusable", "group_failed"];
 /// What there is no group chat behind: the switch is off, or this Vendetta has none.
 const NONE_HERE: [&str; 3] = ["group_off", "owner_only", "Unknown method"];
+
+/// How much of a file goes at once: well within [`CALL_TIMEOUT`] on a link of 256 kbit/s.
+const PIECE: u64 = 256 * 1024;
 
 const AWAY: &str = "The groups can't be reached";
 
@@ -428,25 +428,18 @@ fn said(
         }
     });
     let sent = sent.and_then(|(mut new, attached)| {
-        let known = shared.hub.lock().groups.attached.get(client_id).cloned();
-        new.files = match known {
-            Some(files) => files,
-            None => attach(shared, &attached)?,
-        };
-        if !new.files.is_empty() {
-            let (id, files) = (client_id.to_owned(), new.files.clone());
-            shared.hub.lock().groups.attached.insert(id, files);
-        }
+        new.files = attach(shared, client_id, &attached)?;
         call(shared, &new)
     });
     let Err(error) = sent else {
-        shared.hub.lock().groups.attached.remove(client_id);
+        shared.hub.lock().groups.detach(client_id);
         return Ok(());
     };
+    let mut state = shared.hub.lock();
     if error.is::<Refused>() {
+        state.groups.detach(client_id);
         return Err(error);
     }
-    let mut state = shared.hub.lock();
     if is_out_of_reach(&error) || error.is::<live_log::NotRead>() {
         // A list asked for before knows nothing of this.
         state.groups.changes += 1;
@@ -456,14 +449,14 @@ fn said(
     let text = error.to_string();
     let goes_again = match code(&text) {
         // What went ahead of it is there no more, as after a day: it goes anew.
-        "group_files" => state.groups.attached.remove(client_id).is_some(),
+        "group_files" => state.groups.detach(client_id),
         code => TROUBLE.contains(&code) && !state.group_is_lost(&group),
     };
     if goes_again {
         state.rest_group(group, vendetta_protocol::timer("GROUP_REST", REST));
         return Err(error);
     }
-    state.groups.attached.remove(client_id);
+    state.groups.detach(client_id);
     drop(state);
     Err(Refused(sentence(shared, &text).unwrap_or(text)).into())
 }
@@ -509,8 +502,9 @@ fn message(
     Ok((new, attached))
 }
 
-/// Gives what is attached to who keeps the groups: where each file is there.
-fn attach(shared: &Shared, attached: &[Attachment]) -> Result<Vec<String>> {
+/// Gives what is attached to the message `client_id` to who keeps the groups, but for what went
+/// already: where each file is there.
+fn attach(shared: &Shared, client_id: &str, attached: &[Attachment]) -> Result<Vec<String>> {
     let give = |it: &Attachment| {
         let video = it.kind == AttachmentKind::Video;
         let extension = match it.kind {
@@ -533,7 +527,13 @@ fn attach(shared: &Shared, attached: &[Attachment]) -> Result<Vec<String>> {
             ),
         }
     };
-    attached.iter().map(give).collect()
+    let mut files = shared.hub.lock().groups.attached(client_id);
+    for it in attached.iter().skip(files.len()) {
+        let file = give(it)?;
+        shared.hub.lock().groups.attach(client_id, file.clone());
+        files.push(file);
+    }
+    Ok(files)
 }
 
 fn unreadable() -> anyhow::Error {
@@ -550,7 +550,7 @@ fn give(
 ) -> Result<String> {
     let (mut upload, mut offset) = (None, 0);
     loop {
-        let mut piece = vec![0; (size - offset).min(MAX_STAGED_PIECE as u64) as usize];
+        let mut piece = vec![0; (size - offset).min(PIECE) as usize];
         file.read_exact(&mut piece).map_err(|_| unreadable())?;
         let given = call(
             shared,

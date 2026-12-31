@@ -32,8 +32,34 @@ pub(crate) struct Groups {
     replied: HashMap<String, u64>,
     /// Until when a group that could not take a message takes none, by its id.
     resting: HashMap<String, Instant>,
-    /// Where the files are that went ahead of a message the group has not taken yet, by its id.
-    pub(crate) attached: HashMap<String, Vec<String>>,
+    /// Where the files are that went ahead of a message the group has not taken yet, by its id, and
+    /// when the first did.
+    attached: HashMap<String, (Instant, Vec<String>)>,
+}
+
+/// Who keeps the groups has a file that went ahead for a day. A message its device cancelled is
+/// never heard of again.
+const ATTACHED: Duration = Duration::from_secs(24 * 60 * 60);
+
+impl Groups {
+    /// The files that went ahead of the message `id`, in its order.
+    pub(crate) fn attached(&self, id: &str) -> Vec<String> {
+        let files = self.attached.get(id).map(|(_, files)| files.clone());
+        files.unwrap_or_default()
+    }
+
+    pub(crate) fn attach(&mut self, id: &str, file: String) {
+        self.attached
+            .retain(|_, (since, _)| since.elapsed() < ATTACHED);
+        let new = || (Instant::now(), Vec::new());
+        let (_, files) = self.attached.entry(id.to_owned()).or_insert_with(new);
+        files.push(file);
+    }
+
+    /// Whether any had gone.
+    pub(crate) fn detach(&mut self, id: &str) -> bool {
+        self.attached.remove(id).is_some()
+    }
 }
 
 impl Default for Groups {

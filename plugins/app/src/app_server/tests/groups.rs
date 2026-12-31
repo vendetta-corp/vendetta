@@ -14,6 +14,8 @@ struct Kept {
     refuses: Option<String>,
     /// The same for the next call of this method alone.
     once: Option<(&'static str, String)>,
+    /// How many calls go well before `once`.
+    first: usize,
     /// Whose log has the groups, and whether it can't be read now.
     log: (&'static str, bool),
 }
@@ -61,7 +63,14 @@ fn from(no: u32, to: &[u32]) -> Value {
 }
 
 fn answer(kept: &mut Kept, method: &str, params: &Value) -> Reply {
-    let once = kept.once.take_if(|(of, _)| *of == method);
+    let is_next = kept.once.as_ref().is_some_and(|(of, _)| *of == method);
+    let once = match is_next && kept.first > 0 {
+        true => {
+            kept.first -= 1;
+            None
+        }
+        false => kept.once.take_if(|_| is_next),
+    };
     let refusal = once.map(|(_, refusal)| refusal);
     let all = kept
         .refuses
@@ -156,6 +165,7 @@ impl Desk {
             rows,
             refuses: None,
             once: None,
+            first: 0,
             log: ("", false),
         }));
         let lists = Arc::new(Mutex::new(()));
@@ -697,6 +707,71 @@ fn files_go_ahead_of_their_message_once() {
     let failed = next_of(&mut socket, "send_failed");
     assert_eq!(failed["reason"], Value::Null);
     assert_eq!(failed["message"], "A file is 1 byte to 256 MiB");
+}
+
+/// What went before the coordinator was gone doesn't go again, and each piece passes a slow link.
+#[test]
+fn a_message_goes_on_with_its_files_where_it_stopped() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let (topic, mut socket) = desk.opened();
+    desk.away(false);
+    const LONG: usize = 600 * 1024;
+    let file = |name: &str, bytes: &[u8]| {
+        json!({"kind": "document", "mime": "text/plain", "file_name": name,
+            "data": STANDARD.encode(bytes)})
+    };
+    let mut send = hi(&topic, "a");
+    send["attachments"] = json!([file("a.txt", b"plan"), file("b.csv", &vec![b'a'; LONG])]);
+    {
+        let mut kept = desk.keeper.lock().unwrap();
+        kept.once = Some(("group_attach", "group_away: Out of reach".into()));
+        kept.first = 1;
+    }
+    write(&mut socket, send.clone());
+    is_kept(&mut socket, "a");
+    goes(&mut socket, &send);
+    let files = json!(["/staged/txt", "/staged/csv"]);
+    assert_eq!(desk.last("group_send")["files"], files);
+
+    let went = desk.worker.called("group_attach").into_iter();
+    let of = |file: &Value| file["extension"].as_str().unwrap().to_owned();
+    let pieces: Vec<_> = went
+        .map(|it| (of(&it["file"]), it["file"].clone()))
+        .collect();
+    let txt = pieces.iter().filter(|(of, _)| of == "txt").count();
+    assert_eq!(txt, 1, "it went twice");
+    for (_, piece) in &pieces {
+        let bits = 8 * piece["data"].as_str().unwrap().len() as u64;
+        assert!(
+            bits / 256_000 < CALL_TIMEOUT.as_secs() / 2,
+            "too long for a slow link"
+        );
+    }
+    let last = &pieces.last().unwrap().1;
+    let end = last["offset"].as_u64().unwrap() as usize
+        + STANDARD
+            .decode(last["data"].as_str().unwrap())
+            .unwrap()
+            .len();
+    assert_eq!(end, LONG);
+}
+
+#[test]
+fn a_reply_waits_while_the_log_is_busy() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let (topic, mut socket) = desk.opened();
+    desk.away(false);
+    let mut reply = hi(&topic, "a");
+    reply["reply_to"] = json!("g.102");
+    let busy = "log_busy: The message log is busy; try again in a moment";
+    desk.keeper.lock().unwrap().once = Some(("chat_log_row", busy.into()));
+    write(&mut socket, reply.clone());
+    write(&mut socket, hi(&topic, "b"));
+    is_kept(&mut socket, "a");
+    is_kept(&mut socket, "b");
+    goes(&mut socket, &reply);
+    goes(&mut socket, &hi(&topic, "b"));
+    assert_eq!(desk.taken(), ["a", "b"]);
 }
 
 #[test]

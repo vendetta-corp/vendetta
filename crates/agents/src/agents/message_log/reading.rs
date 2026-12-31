@@ -402,7 +402,8 @@ pub fn wait(log: &Arc<Mutex<Log>>) -> Result<MutexGuard<'_, Log>> {
         }
         ensure!(
             Instant::now() < until,
-            "The message log is busy; try again in a moment"
+            "{}: The message log is busy; try again in a moment",
+            vendetta_protocol::LOG_BUSY
         );
         std::thread::sleep(Duration::from_millis(5));
     }

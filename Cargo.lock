@@ -4699,6 +4699,7 @@ dependencies = [
  "vendetta-harness-opencode",
  "vendetta-instance",
  "vendetta-layers-testing",
+ "vendetta-link",
  "vendetta-media",
  "vendetta-message-log",
  "vendetta-plugins",

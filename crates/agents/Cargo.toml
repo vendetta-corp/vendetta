@@ -40,6 +40,8 @@ rustix = { workspace = true, features = ["fs"] }
 [dev-dependencies]
 rusqlite.workspace = true
 tempfile.workspace = true
+vendetta-instance = { path = "../instance", features = ["test-hooks"] }
+vendetta-link = { path = "../link" }
 vendetta-protocol-rt = { path = "../protocol-rt", features = ["test-hooks"] }
 vendetta-layers-testing = { path = "../layers-testing" }
 vendetta-harness-agy = { path = "../../plugins/harness-agy" }

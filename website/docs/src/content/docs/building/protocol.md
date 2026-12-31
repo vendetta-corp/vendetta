@@ -926,7 +926,7 @@ Every chat kept, whatever its age, also one left by `/clear` or `/resume`, and t
 its own log; the coordinator answers its own app, on a connection whose hello names the plugin
 `message-log`, from the copies of every computer's, whether or not one is linked. For the owner
 and the app plugin alone: any other plugin, an agent, and a call over the coordinator's link are
-refused `owner_only`.
+refused `owner_only`. A log that stays busy for 5 seconds is `log_busy`: ask again.
 
 A chat another person shares is read from [the sharer's log](#a-shared-chats-log).
 
