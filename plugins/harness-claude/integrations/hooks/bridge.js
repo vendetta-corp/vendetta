@@ -2176,14 +2176,15 @@ export class NativeBridge {
     await this.settle(api, command, status, socket);
   }
   // Why Send now stops nothing, once a join already taking some has written:
-  // `taken` when its prompt (by command id) is held no more; else null. For one
-  // not named, also when `turnId` took any, which may have been it.
+  // `taken` when its prompt (by command id) is held no more; else null. Where
+  // that cannot be told, for one not named or an unreadable store, also when
+  // `turnId` took any, which may have been it.
   async sendNowRefused(api, turnId, prompt) {
     await this.joining;
     let value = null;
     try { ({ value = [] } = await api.held.get()); } catch {}
     const named = typeof prompt === 'string';
-    if (!named && this.joinedTurn === turnId) return 'taken';
+    if ((!named || !value) && this.joinedTurn === turnId) return 'taken';
     return value && !value.some(named ? held => held?.id === prompt : heldPrompt) ? 'taken' : null;
   }
   // The owner's answer to an open permission dialog from Vendetta: the call

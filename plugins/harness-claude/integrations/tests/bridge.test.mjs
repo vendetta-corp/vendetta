@@ -2440,6 +2440,21 @@ test('Send now interrupts only while a prompt is still held: one that joined the
     assert.deepEqual(held.value().map(({ text }) => text), ['B']);
   }
 
+  // The turn took one and the store cannot be read: that may be the one
+  // pressed, so the turn goes on.
+  {
+    const { bridge, $, calls } = fixture();
+    const held = storeOf([heldOf(7, 'A')]);
+    $.held = held.held;
+    $.turn = { abort: async () => { throw new Error('nothing is aborted'); } };
+    running(bridge, $);
+    await bridge.deliverHeld($, row, async e => e);
+    $.held = { ...held.held, get: async () => { throw new Error('unreadable'); } };
+    await bridge.dispatch($, { ...sendNow, prompt: heldOf(7).id }, bridge.socket);
+    assert.deepEqual(settled(calls), ['taken']);
+    assert.equal(bridge.refusesCall({ tool_use_id: 'next' }), null, 'the turn goes on');
+  }
+
   // Still held: the turn stops, and the prompt runs as the next one.
   {
     const { bridge, $, calls } = fixture();
