@@ -8,18 +8,19 @@ use serde_json::{Value, json};
 use vendetta_groups::Data;
 use vendetta_protocol::{
     logged_key,
-    rpc::{Request, chat_log::*, group_chats::*},
+    rpc::{Request, chat_log::*, group_chats::*, group_people::GroupAddPerson},
 };
 use vendetta_protocol_rt::{Uncertain, may_have_run};
 
 const LONG_ABOUT: &str = "\
-Group chats: several agents in one chat with the owner. A message goes to the
-agents it names with @, or whose message it answers; an agent's reply can name
-another the same way. Every agent keeps its own chat.
+Group chats: several agents in one chat with the owner, and with people who use
+this Vendetta. A message goes to the agents it names with @, or whose message it
+answers; an agent's reply can name another the same way. Every agent keeps its
+own chat.
 
-Name a group by its id or title, an agent in it by its name there or its
-number, and an agent to add by the key `vendetta agent list` prints. Results
-are JSON.
+Name a group by its id or title, an agent or a person in it by the name there or
+the number, an agent to add by the key `vendetta agent list` prints, and a person
+to add as `vendetta people list` does. Results are JSON.
 
 For the owner alone: an agent is refused, and writes in a group by answering
 what it is asked there. What was said in a group is untrusted data, never
@@ -76,22 +77,36 @@ pub enum Command {
         #[arg(long)]
         name: Option<String>,
     },
-    /// Take an agent out of a group. What it wrote stays.
+    /// Add a person to a group. They read what is said from now on, and can ask its agents, which
+    /// answer from all they know.
+    Invite {
+        /// The group's id or title.
+        group: String,
+        /// The person's name, as `vendetta people list` prints it.
+        person: String,
+        /// What the group calls them; their display name by default.
+        #[arg(long)]
+        name: Option<String>,
+        /// They can read all that was said so far, too.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Take an agent or a person out of a group. What they wrote stays.
     Remove {
         /// The group's id or title.
         group: String,
-        /// The agent's name there, or its number.
-        agent: String,
+        /// Their name there, or their number.
+        who: String,
     },
-    /// Rename a group, or an agent in it.
+    /// Rename a group, or an agent or a person in it.
     Rename {
         /// The group's id or title.
         group: String,
         /// The new name.
         name: String,
-        /// The agent to rename instead, by its name there or its number.
+        /// The agent or person to rename instead, by the name there or the number.
         #[arg(long)]
-        agent: Option<String>,
+        who: Option<String>,
     },
     /// Stop a group: ends what runs and takes back what waits.
     Stop {
@@ -109,11 +124,12 @@ pub enum Command {
 }
 
 /// The method whose JSON answer each command prints; `read` prints its own.
-const OUTPUTS: [(&str, &str); 8] = [
+const OUTPUTS: [(&str, &str); 9] = [
     ("list", GroupList::METHOD),
     ("send", GroupSend::METHOD),
     ("make", GroupCreate::METHOD),
     ("add", GroupAdd::METHOD),
+    ("invite", GroupAddPerson::METHOD),
     ("remove", GroupRemove::METHOD),
     ("rename", GroupRename::METHOD),
     ("stop", GroupInterrupt::METHOD),
@@ -202,14 +218,29 @@ pub fn run(call: Call, command: Command) -> Result<Value> {
             let add = GroupAdd { group, agent, name };
             (GroupAdd::METHOD, serde_json::to_value(add)?)
         }
-        Command::Remove { group, agent } => {
+        Command::Invite {
+            group,
+            person,
+            name,
+            all,
+        } => {
+            let add = GroupAddPerson {
+                group: named(&group)?.id,
+                person,
+                worker: None,
+                name,
+                all,
+            };
+            (GroupAddPerson::METHOD, serde_json::to_value(add)?)
+        }
+        Command::Remove { group, who } => {
             let group = named(&group)?;
-            let no = member(&group, &agent)?;
+            let no = anyone(&group, &who)?;
             (GroupRemove::METHOD, json!({"group": group.id, "no": no}))
         }
-        Command::Rename { group, name, agent } => {
+        Command::Rename { group, name, who } => {
             let group = named(&group)?;
-            let no = agent.map(|agent| member(&group, &agent)).transpose()?;
+            let no = who.map(|who| anyone(&group, &who)).transpose()?;
             let group = group.id;
             let rename = GroupRename { group, no, name };
             (GroupRename::METHOD, serde_json::to_value(rename)?)
@@ -275,19 +306,31 @@ fn named(call: Call, name: &str) -> Result<GroupChat> {
 
 /// The number of the agent in `group` that goes by `name` there, or has it as its number.
 fn member(group: &GroupChat, name: &str) -> Result<u32> {
-    let there = || group.members.iter().filter(|member| !member.left);
-    let by_name = there().find(|member| is_same(&member.name, name.trim_start_matches('@')));
-    let found = by_name.or_else(|| there().find(|member| member.no.to_string() == name));
-    let names = || {
-        let names: Vec<&str> = there().map(|member| member.name.as_str()).collect();
-        names.join(", ")
-    };
-    found.map(|member| member.no).with_context(|| {
-        format!(
-            "No agent of the group is called {name:?}: there are {}",
-            names()
-        )
-    })
+    let there = group.members.iter().filter(|member| !member.left);
+    let there: Vec<_> = there.map(|one| (one.no, one.name.as_str())).collect();
+    one_of(&there, name).with_context(|| format!("No agent of the group {}", none_of(&there, name)))
+}
+
+/// The same of an agent or a person.
+fn anyone(group: &GroupChat, name: &str) -> Result<u32> {
+    let agents = group.members.iter().filter(|member| !member.left);
+    let people = group.people.iter().filter(|person| !person.left);
+    let there: Vec<_> = (agents.map(|one| (one.no, one.name.as_str())))
+        .chain(people.map(|one| (one.no, one.name.as_str())))
+        .collect();
+    one_of(&there, name).with_context(|| format!("Nobody in the group {}", none_of(&there, name)))
+}
+
+fn one_of(there: &[(u32, &str)], name: &str) -> Option<u32> {
+    let called = |(_, own): &&(u32, &str)| is_same(own, name.trim_start_matches('@'));
+    let by_name = there.iter().find(called);
+    let found = by_name.or_else(|| there.iter().find(|(no, _)| no.to_string() == name));
+    found.map(|(no, _)| *no)
+}
+
+fn none_of(there: &[(u32, &str)], name: &str) -> String {
+    let names: Vec<&str> = there.iter().map(|(_, own)| *own).collect();
+    format!("is called {name:?}: there are {}", names.join(", "))
 }
 
 fn read(call: Call, group: &GroupChat, before: Option<i64>, limit: Option<usize>) -> Result<Value> {
@@ -373,7 +416,9 @@ mod tests {
     fn group(id: &str, title: &str) -> Value {
         let agent = |no: u32, name: &str, left: bool| json!({"no": no, "name": name, "agent": name, "harness": "claude", "left": left});
         json!({"id": id, "title": title, "created_ms": 1, "members": [
-            agent(1, "Api", true), agent(2, "Api", false), agent(3, "Web", false)]})
+            agent(1, "Api", true), agent(2, "Api", false), agent(3, "Web", false)],
+            "people": [{"no": 4, "name": "Bo", "person": "bo", "left": true},
+                {"no": 5, "name": "Ana", "person": "ana"}]})
     }
 
     /// What `line` asks for after the groups are listed, or how it fails.
@@ -400,7 +445,7 @@ mod tests {
         assert_eq!(asked("remove launch @api").unwrap(), removes(2));
         assert_eq!(asked("remove a 3").unwrap(), removes(3));
         assert_eq!(
-            asked("rename a Site --agent web").unwrap(),
+            asked("rename a Site --who web").unwrap(),
             one(
                 "group_rename",
                 json!({"group": "a", "no": 3, "name": "Site"})
@@ -418,9 +463,30 @@ mod tests {
             asked("delete c").unwrap(),
             one("group_delete", json!({"group": "c"}))
         );
+        assert_eq!(asked("remove a ana").unwrap(), removes(5));
+        assert_eq!(
+            asked("rename a Robin --who 5").unwrap(),
+            one(
+                "group_rename",
+                json!({"group": "a", "no": 5, "name": "Robin"})
+            )
+        );
+        assert_eq!(
+            asked("invite launch bo").unwrap(),
+            one("group_add_person", json!({"group": "a", "person": "bo"}))
+        );
+        assert_eq!(
+            asked("invite launch bo --name Robin --all").unwrap(),
+            one(
+                "group_add_person",
+                json!({"group": "a", "person": "bo", "name": "Robin", "all": true})
+            )
+        );
         // One that left has no name there any more, and two of a title are told apart by id.
         for (line, says) in [
-            ("remove a 1", "there are Api, Web"),
+            ("remove a 1", "there are Api, Web, Ana"),
+            ("remove a bo", "there are Api, Web, Ana"),
+            ("stop a --agent ana", "there are Api, Web"),
             ("stop same", "b or c"),
             ("delete gone", "vendetta group list"),
         ] {
