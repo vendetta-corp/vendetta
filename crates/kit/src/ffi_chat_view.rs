@@ -35,6 +35,7 @@ pub struct KitMenuChat {
     pub group: bool,
     pub group_away: bool,
     pub group_closed: bool,
+    pub group_guest: bool,
 }
 
 impl From<KitMenuChat> for chat_menu::Chat {
@@ -67,6 +68,7 @@ impl From<KitMenuChat> for chat_menu::Chat {
             group: chat.group,
             group_away: chat.group_away,
             group_closed: chat.group_closed,
+            group_guest: chat.group_guest,
         }
     }
 }
@@ -77,19 +79,25 @@ pub struct KitGroupWords {
     pub adding: String,
     pub asks_nobody: String,
     pub agents: String,
-    pub cut: String,
     pub deleting: String,
+    pub leaving: String,
+    pub no_people: String,
+    pub from_now: String,
+    pub all: String,
 }
 
 #[uniffi::export]
 pub fn group_words() -> KitGroupWords {
-    use crate::group::{ADDING, AGENTS, ASKS_NOBODY, CUT, DELETING};
+    use crate::group::{ADDING, AGENTS, ALL, ASKS_NOBODY, DELETING, FROM_NOW, LEAVING, NO_PEOPLE};
     KitGroupWords {
         adding: ADDING.into(),
         asks_nobody: ASKS_NOBODY.into(),
         agents: AGENTS.into(),
-        cut: CUT.into(),
         deleting: DELETING.into(),
+        leaving: LEAVING.into(),
+        no_people: NO_PEOPLE.into(),
+        from_now: FROM_NOW.into(),
+        all: ALL.into(),
     }
 }
 

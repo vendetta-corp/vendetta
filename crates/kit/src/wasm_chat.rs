@@ -949,6 +949,24 @@ impl WebChatEngine {
         })
     }
 
+    /// The picker's people as JSON (`group::invites`), of the answer `people` of `group_people`.
+    #[wasm_bindgen(js_name = groupInvites)]
+    pub fn group_invites(&self, topic: &str, people: &str) -> String {
+        let people: wire::GroupPeople = serde_json::from_str(people).unwrap_or_default();
+        let group = self.chat.group_of(Some(topic));
+        let rows = group.map(|group| crate::group::invites(group, &people.people));
+        serde_json::to_string(&rows.unwrap_or_default()).unwrap_or_default()
+    }
+
+    /// What adding the person called `name` means (`group::adding_person`).
+    #[wasm_bindgen(js_name = groupAddingPerson)]
+    pub fn group_adding_person(&self, topic: &str, name: &str, all: bool) -> String {
+        let group = self.chat.group_of(Some(topic));
+        group.map_or_else(String::new, |group| {
+            crate::group::adding_person(group, name, all)
+        })
+    }
+
     /// The picker's agents as JSON (`group::joins`), for `group`'s chat or a new group, with the
     /// chats picked so far and the snapshot's `harnesses` as JSON.
     #[wasm_bindgen(js_name = groupJoins)]

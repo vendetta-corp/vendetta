@@ -318,6 +318,16 @@ extension ChatState {
         engine.engine.groupJoins(group: group, picked: picked, harnesses: encoded(harnesses) ?? "[]")
     }
 
+    /// The people for the group `topic`, of the answer to `group_people`; each that can't be added says why.
+    public func groupInvites(_ topic: String, _ people: JSON) -> [Invites] {
+        engine.engine.groupInvites(topic: topic, people: encoded(people) ?? "{}")
+    }
+
+    /// What adding the person called `name` means; `all` when they get to read all that was said so far.
+    public func groupAddingPerson(_ topic: String, name: String, all: Bool) -> String {
+        engine.engine.groupAddingPerson(topic: topic, name: name, all: all)
+    }
+
     /// The prose a message the chat shows reads aloud: a running turn's
     /// response without its tool lines while the chat hides them.
     public func spokenText(_ message: Message, toolCalls: Bool = true) -> String {

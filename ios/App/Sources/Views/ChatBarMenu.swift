@@ -24,6 +24,7 @@ struct ChatBarMenu {
     @Binding var confirmForceStop: Bool
     @Binding var restartAsking: RestartAsk?
     @Binding var confirmDelete: Bool
+    @Binding var confirmLeave: Bool
 
     /// What it holds as it opens.
     func items() -> [UIMenuElement] {
@@ -149,6 +150,7 @@ struct ChatBarMenu {
         case .newInTeam: addingToTeam = true
         case .picture: picturing = true
         case .delete: confirmDelete = true
+        case .leaveGroup: confirmLeave = true
         default: break
         }
         guard let topic else { return }

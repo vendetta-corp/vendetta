@@ -58,8 +58,12 @@ pub struct MessageLook {
     pub quote: Option<String>,
     pub quote_from: Option<String>,
     /// In a group's chat, over the first of a member's messages: which member (`group::writer`).
+    /// On every card of a person, whom it names in place of its origin.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub writer: Option<crate::group::Writer>,
+    /// In a group's chat, under its words: what of it is not to be had here (`group::marks`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<String>,
     pub collapse: Option<Collapse>,
     /// Its text other than Markdown, or a voice message's or spoken reply's transcript, as it
     /// shows collapsed, when it is long enough to collapse.
@@ -160,9 +164,15 @@ pub fn looks(
             });
             let mut look = look(message, target, first, last);
             look.quote_from = target.map(|target| sender_name(target, group));
+            let is_card = look.kind == RowKind::Origin;
             look.writer = group
-                .filter(|_| first)
+                .filter(|_| first || is_card)
                 .and_then(|group| crate::group::writer(group, message));
+            look.marks = group.map_or_else(Vec::new, |group| crate::group::marks(group, message));
+            let said = message.in_group.as_ref();
+            if target.is_none() && said.is_some_and(|said| said.re_earlier) {
+                look.quote = Some(crate::group::EARLIER.to_owned());
+            }
             look
         })
         .collect();
@@ -253,6 +263,7 @@ pub fn look(message: &Message, target: Option<&Message>, first: bool, last: bool
         quote: target.map(quote),
         quote_from: target.map(|target| sender_name(target, None)),
         writer: None,
+        marks: Vec::new(),
         collapse: match message.format {
             Format::Markdown => Some(Collapse::Start),
             Format::Progress => Some(Collapse::End),

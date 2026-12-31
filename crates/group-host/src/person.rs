@@ -11,7 +11,7 @@ use crate::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::HashSet;
-use vendetta_groups::{Data, Group, Keeper, OWNER, PersonIs, TurnIs, Was};
+use vendetta_groups::{Data, Group, Keeper, OWNER, PersonIs, Source, TurnIs, Was};
 use vendetta_message_log::{File, Kind, Row};
 use vendetta_protocol::rpc::{
     group_chats::{AskEnd, AskIs, TurnWait},
@@ -342,7 +342,10 @@ fn shown(group: &Group, you: &vendetta_groups::Person, row: &Row) -> Option<Pers
         OWNER => "",
         from => group.name_of(from).unwrap_or_default(),
     };
+    let sent = row.source.as_ref().filter(|_| from == you.no);
+    let sent = sent.and_then(|source| Source::sent_as(&source.id, from));
     Some(PersonRow {
+        client_id: sent.map(str::to_owned),
         n,
         at_ms: row.at_ms,
         kind,

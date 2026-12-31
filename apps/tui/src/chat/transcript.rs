@@ -706,9 +706,7 @@ impl Drawing<'_> {
         } else {
             self.content(message, self.width);
         }
-        if message.in_group.as_ref().is_some_and(|it| it.cut) {
-            self.text(group::CUT, dim());
-        }
+        self.group_marks(message);
         if !message.buttons.is_empty() && !self.view.read_only {
             let (lines, hit) =
                 cards::choice_buttons(message, self.view.takes_keys(message), self.width);
@@ -746,6 +744,14 @@ impl Drawing<'_> {
                 )]
             })
             .unwrap_or_default()
+    }
+
+    /// In a group, what of a message is not to be had here.
+    fn group_marks(&mut self, message: &Message) {
+        let group = self.view.group.as_ref();
+        for mark in group.map_or_else(Vec::new, |group| group::marks(group, message)) {
+            self.text(&mark, dim());
+        }
     }
 
     /// Attachments and voice transcript, before text or parts.
@@ -890,6 +896,8 @@ impl Drawing<'_> {
                 .unwrap_or_else(|| "A message".to_owned())
         } else if let Some(item) = &message.progress_item {
             format!("Progress: {}", item.text)
+        } else if message.in_group.as_ref().is_some_and(|it| it.re_earlier) {
+            group::EARLIER.to_owned()
         } else {
             return;
         };
@@ -949,6 +957,9 @@ impl Drawing<'_> {
         }
         let bar = Style::default().fg(MAUVE);
         let models::KitOriginLabel { lead, name } = models::origin_label(origin);
+        // A group's people go by the names it has for them.
+        let writer = (self.view.group.as_ref()).and_then(|it| group::writer(it, message));
+        let name = writer.map(|writer| writer.name).or(name);
         let mut head = vec![Span::styled("┃ ", bar), Span::styled(lead, dim())];
         if let Some(name) = name {
             head.push(Span::styled(
@@ -965,7 +976,9 @@ impl Drawing<'_> {
         head.push(Span::styled(format!(" · {}", time(message.ts)), dim()));
         self.lines.push(Line::from(head));
         let start = self.lines.len();
+        self.reply_quote(message);
         self.content(message, self.width.saturating_sub(2));
+        self.group_marks(message);
         let body: Vec<Line<'static>> = self.lines.drain(start..).collect();
         for line in body {
             let mut spans = vec![Span::styled("┃ ", bar)];

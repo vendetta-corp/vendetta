@@ -48,6 +48,8 @@ public enum ChatAction: String, CaseIterable, Sendable {
     /// A declared agent's stop: it pauses, not restarted until started.
     case pause
     case stop, delete
+    /// Out of a group another keeps.
+    case leaveGroup
     /// Takes back a deletion that waits for the chat's computer.
     case takeBack
     // The open chat's bar.
@@ -65,7 +67,7 @@ extension KitMenuChat {
         master: false, manager: false, teamUpdates: false, managers: [], muted: false, kept: false, ephemeral: false, snoozed: false, settled: false, declared: false,
         startable: false, starting: false, retry: false, running: false, exited: false, over: false, shared: nil, stopping: false,
         update: false, deleteWaits: false, deleteSent: false, sandbox: false, inTurn: false, headless: false, group: false,
-        groupAway: false, groupClosed: false)
+        groupAway: false, groupClosed: false, groupGuest: false)
 }
 
 /// One item of a chat's menu, as the kit words it.

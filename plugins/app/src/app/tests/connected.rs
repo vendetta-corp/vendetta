@@ -235,7 +235,7 @@ fn a_group_is_no_chat_without_its_agent_or_conversation() {
         "members": [], "asks": []});
     let topic = {
         let mut state = hub.lock();
-        let none = groups::Listed::All(Vec::new());
+        let none = groups::Listed::owners(Vec::new());
         state.groups_listed(none).unwrap();
         let group = serde_json::from_value(group).unwrap();
         state.group_made(group).unwrap()

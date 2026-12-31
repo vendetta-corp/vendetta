@@ -13,7 +13,7 @@ import { questionCard, showsButtons } from "../kit/question";
 import { serverLink } from "../kit/serverLink";
 import { outOfReach } from "../kit/rowLook";
 import { formatTime } from "../kit/time";
-import { GROUP_WORDS } from "../kit/group";
+import type { Writer } from "../kit/group";
 import { REQUESTS, UNCONFIRMED, parseRoute, store, useApp } from "../model/store";
 import * as chat from "../kit/chatState";
 import type { MessageLook } from "../kit/chatState";
@@ -588,8 +588,9 @@ const ORIGIN_ICONS: Record<Origin["kind"], typeof Bot> = { worker: UsersRound, a
 /**
  * A prompt someone else sent in the owner's place: a card labeled with its sender,
  * whose name opens the sender's chat, its words a few lines tall until opened.
+ * In a group it is `writer`'s, whom the group names.
  */
-function OriginCard({ message, origin, onLink, gallery, highlighted, preview }: { message: Message; origin: Origin; onLink: LinkHandler; gallery: ViewerItem[]; highlighted?: boolean; preview?: boolean }) {
+function OriginCard({ message, origin, writer, onLink, gallery, highlighted, preview }: { message: Message; origin: Origin; writer?: Writer | null; onLink: LinkHandler; gallery: ViewerItem[]; highlighted?: boolean; preview?: boolean }) {
   // Origin cards start closed, so the collapsed list records those opened.
   const open = useApp((s) => s.collapsed.includes(message.id));
   const body = useRef<HTMLDivElement>(null);
@@ -603,9 +604,9 @@ function OriginCard({ message, origin, onLink, gallery, highlighted, preview }: 
     observer.observe(el);
     return () => observer.disconnect();
   }, [message.text, message.transcript, open]);
-  const { lead, name } = originLabel(origin);
+  const { lead, name } = originLabel(writer ? { ...origin, name: writer.name } : origin);
   const Icon = ORIGIN_ICONS[origin.kind];
-  const label = originTitle(origin);
+  const label = originTitle(writer ? { ...origin, name: writer.name } : origin);
   return (
     <div className={cx("bubble bubble--origin", highlighted && "is-found")} role="group" aria-label={label}>
       <span className="origin__label">
@@ -818,7 +819,7 @@ export const MessageRow = memo(function MessageRow({
       if (note) bubble = <NoteCard message={message} note={note} gallery={gallery} onLink={onLink} highlighted={highlighted} />;
       break;
     case "origin":
-      if (origin) bubble = <OriginCard message={message} origin={origin} onLink={onLink} gallery={gallery} highlighted={highlighted} preview={preview} />;
+      if (origin) bubble = <OriginCard message={message} origin={origin} writer={look.writer} onLink={onLink} gallery={gallery} highlighted={highlighted} preview={preview} />;
       break;
     case "thinking":
       bubble = <Thinking text={message.text} onLink={onLink} />;
@@ -873,7 +874,7 @@ export const MessageRow = memo(function MessageRow({
       }}
     >
       <div className="message__stack">
-        {look.writer && <WriterLine writer={look.writer} />}
+        {look.writer && look.kind !== "origin" && <WriterLine writer={look.writer} />}
         {look.quote !== null && <ReplyQuote text={look.quote} from={look.quoteFrom} onClick={onJump && message.replyTo ? () => onJump(message.replyTo!) : undefined} />}
         {look.quote === null && message.progressItem && <ProgressItemQuote item={message.progressItem} />}
         {owner && message.page && (
@@ -882,7 +883,11 @@ export const MessageRow = memo(function MessageRow({
           </span>
         )}
         {bubble}
-        {message.inGroup?.cut && <p className="row-mark">{GROUP_WORDS.cut}</p>}
+        {look.marks?.map((mark) => (
+          <p key={mark} className="row-mark">
+            {mark}
+          </p>
+        ))}
         {message.buttons.length > 0 && !approval && !message.secret && (card ? <QuestionCard card={card} message={message} buttons={buttons} onReply={onReply} latest={waiting} look={look} /> : !readOnly && <ChoiceButtons message={message} />)}
         {message.replyPrompt && onReply && (
           <button type="button" className="btn btn--secondary btn--sm reply-prompt" onClick={() => onReply(message)}>

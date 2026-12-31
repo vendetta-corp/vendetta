@@ -38,6 +38,11 @@ impl Source {
         }
     }
 
+    /// The app's id of a message, where `from` wrote it.
+    pub fn sent_as(source: &str, from: No) -> Option<&str> {
+        source.strip_prefix(&Self::send(from, "").id)
+    }
+
     /// A reply of a turn, by its name in the member's chat.
     pub fn reply(turn: &str, part: &str) -> Self {
         Self::of(format!("turn:{turn}"), part)

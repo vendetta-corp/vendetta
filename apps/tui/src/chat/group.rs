@@ -14,7 +14,7 @@ use ratatui::widgets::{Paragraph, Wrap};
 use serde_json::json;
 use std::collections::HashMap;
 use vendetta_app_wire::TopicGroup;
-use vendetta_kit::group::{self, AskLine, GroupView, Joins, MemberRow};
+use vendetta_kit::group::{self, AskLine, GroupView, Invites, Joins};
 use vendetta_kit::models::{Message, Topic};
 
 /// A dialog's width where the screen has it.
@@ -66,6 +66,12 @@ impl Model {
         if !self.asked_agent(topic, action, &args) {
             self.agent_action(topic, action, args, Default::default());
         }
+    }
+
+    /// Asks whom the owner can add to a group; `invites` is empty until the answer.
+    fn ask_invites(&mut self, topic: &str) {
+        self.invites = None;
+        self.read_invites(topic);
     }
 
     fn name_of(&self, topic: &str) -> String {
@@ -273,6 +279,46 @@ impl Picker {
     }
 }
 
+impl Picker {
+    /// The people for the group `topic`, narrowed; none until the answer is here, or why not.
+    fn people(&self, model: &Model, topic: &str) -> Result<Vec<Invites>, String> {
+        let people = match &model.invites {
+            Some(answer) => answer.as_deref().map_err(String::clone)?,
+            None => return Err("Reading who there is…".to_owned()),
+        };
+        let group = model.topic(topic).and_then(|it| it.group_chat.as_ref());
+        let mut rows = group.map_or_else(Vec::new, |group| group::invites(group, people));
+        let query = self.query.trim().to_lowercase();
+        rows.retain(|row| row.name.to_lowercase().contains(&query));
+        Ok(rows)
+    }
+
+    fn people_lines(
+        &self,
+        model: &Model,
+        topic: &str,
+        (width, height): (usize, usize),
+    ) -> Vec<Line<'static>> {
+        let muted = |words: String| vec![Line::styled(words, Style::default().fg(MUTED))];
+        let rows = match self.people(model, topic) {
+            Ok(rows) if rows.is_empty() && self.query.trim().is_empty() => {
+                return muted(group::NO_PEOPLE.to_owned());
+            }
+            Ok(rows) if rows.is_empty() => return muted("Nobody matches.".to_owned()),
+            Ok(rows) => rows,
+            Err(why) => return muted(why),
+        };
+        let at = crate::select::within(self.at, rows.len());
+        let first = (at + 1).saturating_sub(height.max(1));
+        let shown = rows.iter().enumerate().skip(first).take(height.max(1));
+        let line = |(index, row): (usize, &Invites)| {
+            let says = row.why.as_deref().unwrap_or_default();
+            named_line(&row.name, says, row.why.is_none(), index == at, width)
+        };
+        shown.map(line).collect()
+    }
+}
+
 /// The project a chat is in, by its title.
 fn project(model: &Model, topic: &str) -> String {
     let group = model.topic(topic).and_then(|chat| chat.group.as_ref());
@@ -345,7 +391,8 @@ fn list_room(frame: &Frame, others: usize) -> (usize, usize) {
     (width, height.clamp(1, 12))
 }
 
-/// Who is in a group: what each is at, and adding, naming, stopping and taking out.
+/// Who is in a group: what each agent is at, and stopping it; for the owner adding, naming and
+/// taking out agents and people.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Agents {
     topic: String,
@@ -357,8 +404,42 @@ pub(crate) struct Agents {
 enum Step {
     List,
     Add(Picker),
-    Rename { no: u32, was: String, name: String },
-    Remove { no: u32, name: String },
+    AddPerson(Picker),
+    /// What the picked person gets to read is chosen, and what adding them means is said.
+    Invite {
+        person: String,
+        name: String,
+        all: bool,
+    },
+    Rename {
+        no: u32,
+        was: String,
+        name: String,
+    },
+    Remove {
+        who: Who,
+    },
+}
+
+/// Someone of the list: its agents, then its people.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Who {
+    no: u32,
+    name: String,
+    is_person: bool,
+}
+
+/// The one at the place `at` of the list.
+fn who(view: &GroupView, at: usize) -> Option<Who> {
+    let agents = view.members.iter().map(|it| (it.no, &it.name, false));
+    let people = view.people.iter().map(|it| (it.no, &it.name, true));
+    let (no, name, is_person) = agents.chain(people).nth(at)?;
+    let name = name.clone();
+    Some(Who {
+        no,
+        name,
+        is_person,
+    })
 }
 
 /// What a key asks of the view.
@@ -379,9 +460,9 @@ impl Agents {
 
     pub(super) fn paste(&mut self, text: &str) {
         match &mut self.step {
-            Step::Add(picker) => picker.query.push_str(text),
+            Step::Add(picker) | Step::AddPerson(picker) => picker.query.push_str(text),
             Step::Rename { name, .. } => name.push_str(text),
-            Step::List | Step::Remove { .. } => {}
+            Step::List | Step::Invite { .. } | Step::Remove { .. } => {}
         }
     }
 
@@ -416,6 +497,29 @@ impl Agents {
                     _ => {}
                 }
             }
+            Step::AddPerson(picker) => {
+                let rows = picker.people(model, &topic).unwrap_or_default();
+                if key.code != KeyCode::Enter {
+                    picker.key(key, rows.len());
+                    return Asked::Stay;
+                }
+                let row = rows.get(crate::select::within(picker.at, rows.len()));
+                if let Some(Invites { person, name, .. }) =
+                    row.filter(|row| row.why.is_none()).cloned()
+                {
+                    let all = false;
+                    self.step = Step::Invite { person, name, all };
+                }
+            }
+            Step::Invite { person, all, .. } => match key.code {
+                KeyCode::Enter => {
+                    let args = json!({"person": person, "all": all});
+                    model.change_group(&topic, "group_add_person", args);
+                    self.step = Step::List;
+                }
+                KeyCode::Tab | KeyCode::Up | KeyCode::Down | KeyCode::Char(' ') => *all = !*all,
+                _ => {}
+            },
             Step::Rename { no, name, .. } => {
                 if key.code != KeyCode::Enter {
                     typed(name, key);
@@ -425,9 +529,9 @@ impl Agents {
                     self.step = Step::List;
                 }
             }
-            Step::Remove { no, .. } => {
+            Step::Remove { who } => {
                 if matches!(key.code, KeyCode::Enter | KeyCode::Char('y')) {
-                    model.change_group(&topic, "group_remove", json!({"no": no}));
+                    model.change_group(&topic, "group_remove", json!({"no": who.no}));
                     self.step = Step::List;
                 }
             }
@@ -436,12 +540,13 @@ impl Agents {
     }
 
     fn list_key(&mut self, key: KeyEvent, view: &GroupView, model: &mut Model) -> Asked {
-        self.at = crate::select::within(self.at, view.members.len());
+        let count = view.members.len() + view.people.len();
+        self.at = crate::select::within(self.at, count);
         let member = view.members.get(self.at);
-        let works = view.note.is_none();
+        let on = who(view, self.at).filter(|_| view.changes);
         match key.code {
             KeyCode::Down | KeyCode::Char('j') => {
-                self.at = crate::select::down(self.at, view.members.len());
+                self.at = crate::select::down(self.at, count);
             }
             KeyCode::Up | KeyCode::Char('k') => self.at = self.at.saturating_sub(1),
             KeyCode::Enter => {
@@ -455,23 +560,27 @@ impl Agents {
                     model.interrupt(&self.topic);
                 }
             }
-            KeyCode::Char('a') if works && view.full.is_none() => {
+            KeyCode::Char('a') if view.changes && view.full.is_none() => {
                 self.step = Step::Add(Picker::default());
+            }
+            KeyCode::Char('p') if view.changes && view.full_of_people.is_none() => {
+                model.ask_invites(&self.topic);
+                self.step = Step::AddPerson(Picker::default());
             }
             KeyCode::Char('s') => {
                 if let Some(member) = member.filter(|member| member.stops) {
                     model.change_group(&self.topic, "interrupt", json!({"no": member.no}));
                 }
             }
-            KeyCode::F(2) if works => {
-                if let Some(MemberRow { no, name, .. }) = member.cloned() {
+            KeyCode::F(2) => {
+                if let Some(Who { no, name, .. }) = on {
                     let was = name.clone();
                     self.step = Step::Rename { no, was, name };
                 }
             }
-            KeyCode::Delete if works => {
-                if let Some(MemberRow { no, name, .. }) = member.cloned() {
-                    self.step = Step::Remove { no, name };
+            KeyCode::Delete => {
+                if let Some(who) = on {
+                    self.step = Step::Remove { who };
                 }
             }
             _ => {}
@@ -501,6 +610,29 @@ impl Agents {
                 let keys = "↑↓ move · type to find · Enter add · Esc back";
                 draw_lines(frame, "Add agent", lines, keys, false);
             }
+            Step::AddPerson(picker) => {
+                let mut lines = vec![plain(format!("Find: {}▏", picker.query)), Line::default()];
+                lines.extend(picker.people_lines(model, &self.topic, list_room(frame, 2)));
+                let keys = "↑↓ move · type to find · Enter choose · Esc back";
+                draw_lines(frame, "Add person", lines, keys, false);
+            }
+            Step::Invite { name, all, .. } => {
+                let choice = |is_all: bool, words: &str| {
+                    let mark = if is_all == *all { "◉" } else { "○" };
+                    plain(format!("{mark} {words}"))
+                };
+                let mut lines = vec![
+                    choice(false, group::FROM_NOW),
+                    choice(true, group::ALL),
+                    Line::default(),
+                ];
+                let topic = model.topic(&self.topic);
+                if let Some(of) = topic.and_then(|it| it.group_chat.as_ref()) {
+                    lines.push(plain(group::adding_person(of, name, *all)));
+                }
+                let keys = "↑↓ what they read · Enter add · Esc back";
+                draw_lines(frame, &format!("Add {name}"), lines, keys, false);
+            }
             Step::Rename { was, name, .. } => {
                 let lines = vec![
                     plain(format!("{name}▏")),
@@ -515,9 +647,12 @@ impl Agents {
                     false,
                 );
             }
-            Step::Remove { name, .. } => {
-                let says = "What it wrote stays here, and it keeps its own chat.";
-                let title = format!("Remove {name}?");
+            Step::Remove { who } => {
+                let says = match who.is_person {
+                    true => "They can no longer read this group. What they wrote stays here.",
+                    false => "What it wrote stays here, and it keeps its own chat.",
+                };
+                let title = format!("Remove {}?", who.name);
                 let keys = "Enter or y remove · Esc back";
                 draw_lines(frame, &title, vec![plain(says.to_owned())], keys, true);
             }
@@ -525,8 +660,8 @@ impl Agents {
     }
 
     fn draw_list(&self, frame: &mut Frame, model: &Model, view: &GroupView) {
-        let (width, _) = list_room(frame, 0);
-        let at = crate::select::within(self.at, view.members.len());
+        let (width, height) = list_room(frame, 6);
+        let at = crate::select::within(self.at, view.members.len() + view.people.len());
         let mut lines: Vec<Line> = Vec::new();
         if let Some(note) = &view.note {
             lines.push(Line::styled(note.clone(), Style::default().fg(YELLOW)));
@@ -536,28 +671,39 @@ impl Agents {
             let none = "No agent is in this group.";
             lines.push(Line::styled(none, Style::default().fg(MUTED)));
         }
-        for (index, member) in view.members.iter().enumerate() {
-            let own = member
-                .topic
-                .as_deref()
-                .filter(|own| model.topic(own).is_some());
+        // Another's agents have no chat here to say anything of.
+        let is_guest = (model
+            .topic(&self.topic)
+            .and_then(|it| it.group_chat.as_ref()))
+        .is_some_and(|group| group.you != vendetta_app_wire::GROUP_OWNER);
+        let agents = view.members.iter().map(|member| {
+            let own = (member.topic.as_deref()).filter(|own| model.topic(own).is_some());
             // What it is at for the group, else which chat goes by another name here.
             let says = match own.map(|own| model.name_of(own)) {
                 _ if !member.words.is_empty() => member.words.clone(),
+                None if is_guest => String::new(),
                 None => "Its chat is gone".to_owned(),
                 Some(title) if title != member.name => title,
                 Some(_) => String::new(),
             };
-            lines.push(named_line(
-                &member.name,
-                &says,
-                own.is_some(),
-                index == at,
-                width,
-            ));
-        }
-        let works = view.note.is_none();
-        if let Some(full) = view.full.as_ref().filter(|_| works) {
+            (&member.name, says, own.is_some() || is_guest)
+        });
+        let people = view.people.iter().map(|person| {
+            let says = match person.words.as_str() {
+                "" => "Person",
+                words => words,
+            };
+            (&person.name, says.to_owned(), true)
+        });
+        let first = (at + 1).saturating_sub(height);
+        let rows = agents.chain(people).enumerate().skip(first).take(height);
+        lines.extend(
+            rows.map(|(index, (name, says, free))| {
+                named_line(name, &says, free, index == at, width)
+            }),
+        );
+        let full = [&view.full, &view.full_of_people];
+        for full in full.into_iter().flatten().filter(|_| view.changes) {
             lines.push(Line::default());
             lines.push(Line::styled(format!("{full}."), Style::default().fg(MUTED)));
         }
@@ -568,7 +714,7 @@ impl Agents {
         }
         let member = view.members.get(at);
         let mut keys = Vec::new();
-        if member.is_some() {
+        if member.is_some_and(|member| member.topic.is_some()) {
             keys.push("Enter open its chat");
         }
         if member.is_some_and(|member| member.stops) {
@@ -577,10 +723,13 @@ impl Agents {
         if view.stops {
             keys.push("Ctrl+X stop all");
         }
-        if works && view.full.is_none() {
-            keys.push("a add");
+        if view.changes && view.full.is_none() {
+            keys.push("a add agent");
         }
-        if works && member.is_some() {
+        if view.changes && view.full_of_people.is_none() {
+            keys.push("p add person");
+        }
+        if view.changes && who(view, at).is_some() {
             keys.extend(["F2 rename", "Del remove"]);
         }
         keys.push("Esc close");

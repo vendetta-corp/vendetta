@@ -1,5 +1,5 @@
 // What an agent's chat offers wherever it shows (row, chat, overview, canvas): its menu's actions and the confirmations they ask.
-import { AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, Cloud, Flame, Infinity as Lasting, Hand, ImageIcon, Gauge, MailOpen, MessageSquareText, Mic, MoreHorizontal, OctagonX, Pencil, Pin, PinOff, Play, RefreshCw, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Undo2, UserRoundMinus, UsersRound } from "lucide-react";
+import { AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, Cloud, Flame, Infinity as Lasting, Hand, LogOut, ImageIcon, Gauge, MailOpen, MessageSquareText, Mic, MoreHorizontal, OctagonX, Pencil, Pin, PinOff, Play, RefreshCw, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Undo2, UserRoundMinus, UsersRound } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, type ChatMenuItem, chatLeaving, chatMenu } from "../kit/chatMenu";
 import { useChatMenuItems, withPluginItems } from "./plugin/slots";
@@ -158,6 +158,15 @@ export const deleteConfirmation = (targets: DeleteTarget[]): Confirmation => {
 /** A chat as a deletion's target. */
 export const chatTarget = (topic: string): DeleteTarget => ({ topic, title: chat.displayName(store.state, topic) });
 
+/** Takes the reader out of a group another keeps. */
+export const leaveConfirmation = (topic: string): Confirmation => ({
+  title: `Leave ${chat.displayName(store.state, topic)}?`,
+  message: GROUP_WORDS.leaving,
+  confirm: "Leave",
+  danger: true,
+  onConfirm: () => void store.changeGroup("group_leave", { topic }),
+});
+
 export const renameConfirmation = (topic: string): Confirmation => {
   const group = !!store.state.topics[topic]?.groupChat;
   return {
@@ -222,6 +231,7 @@ const SWIPE_FITS = 4;
 const SWIPE_ICONS: Partial<Record<ChatAction, ReactNode>> = {
   read: <MailOpen size={18} />,
   delete: <Trash2 size={18} />,
+  leaveGroup: <LogOut size={18} />,
   takeBack: <Undo2 size={18} />,
   stop: <StopCircle size={18} />,
   pause: <StopCircle size={18} />,
@@ -308,6 +318,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     pause: <StopCircle size={15} />,
     stop: <StopCircle size={15} />,
     delete: <Trash2 size={15} />,
+    leaveGroup: <LogOut size={15} />,
     takeBack: <Undo2 size={15} />,
   };
   const run = (action: ChatAction) => {
@@ -375,6 +386,8 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         return onConfirm(stopConfirmation(topic));
       case "delete":
         return onConfirm(deleteConfirmation([chatTarget(topic.id)]));
+      case "leaveGroup":
+        return onConfirm(leaveConfirmation(topic.id));
       case "takeBack":
         return void store.takeBackDeletion(topic.id);
     }

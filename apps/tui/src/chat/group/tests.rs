@@ -393,7 +393,9 @@ fn agents(view: &mut ChatView) {
     chord(view, '.', KeyModifiers::ALT);
     let menu = screen(view);
     let entries = &view.chat_menu.as_ref().unwrap().entries;
-    let at = entries.iter().position(|entry| entry.label == "Agents");
+    let at = entries
+        .iter()
+        .position(|entry| entry.label == vendetta_kit::group::AGENTS);
     let at = at.unwrap_or_else(|| panic!("{menu}"));
     for _ in 0..at {
         press(view, KeyCode::Down);
@@ -412,7 +414,10 @@ fn the_agents_dialog_adds_names_stops_and_takes_out() {
     let mut view = opened(frame);
     agents(&mut view);
     let shown = screen(&mut view);
-    assert!(shown.contains("Copy") && shown.contains("a add"), "{shown}");
+    assert!(
+        shown.contains("Copy") && shown.contains("a add agent"),
+        "{shown}"
+    );
     assert!(!shown.contains("s stop it"), "{shown}");
     press(&mut view, KeyCode::Down);
     assert!(screen(&mut view).contains("s stop it"));
@@ -616,4 +621,148 @@ fn renaming_and_deleting_speak_of_the_group() {
         "{shown}"
     );
     assert!(!shown.contains("Its agent stops"), "{shown}");
+}
+
+/// Ana (3) and Bo (4) in it, as `you` reads it.
+fn with_people(you: u32) -> Value {
+    let person = |no: u32, name: &str| match you {
+        0 => json!({"no": no, "name": name, "person": name.to_lowercase()}),
+        _ => json!({"no": no, "name": name}),
+    };
+    let agents = match you {
+        0 => json!([member(1, "Copy", "t1")]),
+        _ => json!([{"no": 1, "name": "Copy"}]),
+    };
+    let group = json!({"you": you, "members": agents, "asks": [],
+        "people": [person(3, "Ana"), person(4, "Bo")]});
+    let from = |mut row: Value, name: &str| {
+        row["from"] = json!("owner");
+        row["origin"] = json!({"kind": "person", "name": name});
+        row
+    };
+    let mut last = from(said(3, 4, "Saturday is fine", &[]), "bo");
+    last["in_group"]["re_earlier"] = json!(true);
+    let mut reply = said(2, 1, "It is written", &[]);
+    reply["in_group"]["withheld"] = json!([{"mime": "image/png", "size": 48_000}]);
+    let mut first = said(1, 0, "@Copy write the text", &[1]);
+    if you != 0 {
+        first = from(first, "The owner");
+        first["in_group"]["to"] = json!([]);
+    }
+    let messages = vec![first, reply, last];
+    snapshot("idle", group, messages)
+}
+
+#[test]
+fn a_person_is_told_by_the_groups_name_and_what_is_withheld_is_said() {
+    let shown = screen(&mut opened(with_people(0)));
+    assert!(shown.contains("From Bo"), "{shown}");
+    assert!(shown.contains("An earlier message"), "{shown}");
+    let mut view = opened(with_people(3));
+    let shown = screen(&mut view);
+    for says in [
+        "From the owner",
+        "From Bo",
+        "A file (48 KB) only the owner can open.",
+    ] {
+        assert!(shown.contains(says), "{says}: {shown}");
+    }
+    assert!(!shown.contains("You ·"), "{shown}");
+}
+
+#[test]
+fn the_owner_adds_a_person_with_what_they_read_chosen_and_takes_them_out() {
+    let mut view = opened(with_people(0));
+    agents(&mut view);
+    let shown = screen(&mut view);
+    assert!(
+        shown.contains("Ana") && shown.contains("p add person"),
+        "{shown}"
+    );
+    press(&mut view, KeyCode::Char('p'));
+    assert!(screen(&mut view).contains("Reading who there is"));
+    let people =
+        json!({"people": [{"person": "ana", "name": "Ana"}, {"person": "chris", "name": "Chris"}]});
+    let asked = view.model.outbox.pop().unwrap();
+    assert_eq!(asked["action"], "group_people");
+    answered(&mut view, &asked["request"], Ok(people));
+    let shown = screen(&mut view);
+    assert!(shown.contains("In the group already"), "{shown}");
+    press(&mut view, KeyCode::Enter);
+    let shown = screen(&mut view);
+    assert!(
+        shown.contains("Chris can read what is said here from now on"),
+        "{shown}"
+    );
+    press(&mut view, KeyCode::Down);
+    let shown = screen(&mut view);
+    assert!(
+        shown.contains("Chris can read all that was said here"),
+        "{shown}"
+    );
+    press(&mut view, KeyCode::Enter);
+    let args = json!({"topic": GROUP, "person": "chris", "all": true});
+    assert_eq!(acted(&mut view), [("group_add_person".into(), args)]);
+    // Below the one agent comes Ana.
+    press(&mut view, KeyCode::Down);
+    press(&mut view, KeyCode::Delete);
+    let shown = screen(&mut view);
+    assert!(
+        shown.contains("Remove Ana?") && shown.contains("no longer read"),
+        "{shown}"
+    );
+    press(&mut view, KeyCode::Enter);
+    let args = json!({"topic": GROUP, "no": 3});
+    assert_eq!(acted(&mut view), [("group_remove".into(), args)]);
+}
+
+#[test]
+fn a_person_changes_nothing_of_anothers_group_and_may_leave_it() {
+    let mut view = opened(with_people(3));
+    agents(&mut view);
+    let shown = screen(&mut view);
+    assert!(
+        shown.contains("The owner") && shown.contains("You"),
+        "{shown}"
+    );
+    for says in [
+        "add agent",
+        "add person",
+        "rename",
+        "remove",
+        "Its chat is gone",
+        "open its chat",
+    ] {
+        assert!(!shown.contains(says), "{says}: {shown}");
+    }
+    for key in [
+        KeyCode::Char('a'),
+        KeyCode::Char('p'),
+        KeyCode::F(2),
+        KeyCode::Delete,
+    ] {
+        press(&mut view, key);
+    }
+    assert_eq!(acted(&mut view), []);
+    press(&mut view, KeyCode::Esc);
+    chord(&mut view, '.', KeyModifiers::ALT);
+    let entries = &view.chat_menu.as_ref().unwrap().entries;
+    let labels: Vec<_> = entries.iter().map(|entry| entry.label.clone()).collect();
+    assert!(
+        !labels
+            .iter()
+            .any(|it| it.starts_with("Delete") || it.starts_with("Rename")),
+        "{labels:?}"
+    );
+    let at = labels.iter().position(|it| it == "Leave group…");
+    for _ in 0..at.unwrap_or_else(|| panic!("{labels:?}")) {
+        press(&mut view, KeyCode::Down);
+    }
+    press(&mut view, KeyCode::Enter);
+    assert!(screen(&mut view).contains("Only the owner can add you again"));
+    press(&mut view, KeyCode::Char('y'));
+    assert_eq!(
+        acted(&mut view),
+        [("group_leave".into(), json!({"topic": GROUP}))]
+    );
 }

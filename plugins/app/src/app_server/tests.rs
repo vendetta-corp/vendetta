@@ -69,10 +69,18 @@ fn fixture_in(control: Option<&str>, with: impl FnOnce(Options) -> Options) -> F
 }
 
 /// The app's next process, over what `fixture` left.
-fn restarted(mut fixture: Fixture, control: Option<&str>) -> Fixture {
+fn restarted(fixture: Fixture, control: Option<&str>) -> Fixture {
+    restarted_in(fixture, control, |options| options)
+}
+
+fn restarted_in(
+    mut fixture: Fixture,
+    control: Option<&str>,
+    with: impl FnOnce(Options) -> Options,
+) -> Fixture {
     fixture.stop.store(true, Ordering::Release);
     let directory = std::mem::replace(&mut fixture._directory, tempfile::tempdir().unwrap());
-    fixture_at(directory, control, |options| options)
+    fixture_at(directory, control, with)
 }
 
 fn fixture_at(
@@ -102,6 +110,7 @@ fn fixture_at(
         settle_after_ms: None,
         watch_worker: false,
         coordinator: false,
+        person: false,
     };
     let options = with(options);
     let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
@@ -317,6 +326,7 @@ mod connections;
 mod groups;
 mod handle;
 mod histories;
+mod host_groups;
 mod live_activity;
 mod live_log;
 mod live_text;

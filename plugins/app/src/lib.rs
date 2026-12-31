@@ -284,6 +284,7 @@ pub fn start(
         idle: app_server::IDLE,
         watch_worker: true,
         coordinator: app_server::coordinator::own_app(),
+        person: std::env::var_os(vendetta_protocol::PERSON_ENV).is_some(),
     });
     // References that open nowhere else link to the web app.
     let web = settings.web_client();

@@ -5,10 +5,13 @@
 use super::identity::{Directory, Person};
 use crate::people::members::registry::{Instance, State, Store};
 use anyhow::{Context, Result, anyhow, ensure};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::time::Duration;
 use vendetta_agents::agents::group_calls;
-use vendetta_protocol::rpc::group_people::{self as wire, GroupPersonIs, WorkersPerson};
+use vendetta_protocol::rpc::{
+    Request,
+    group_people::{self as wire, GroupPersonIs, WorkersPerson},
+};
 
 /// A little more than the host's worker waits for a coordinator.
 const CALL: Duration = Duration::from_secs(70);
@@ -70,6 +73,20 @@ pub(super) fn serve(
         created_ms: is.created_ms,
     };
     group_calls::for_person(is, method, params)
+}
+
+/// Whether the groups of `person` stand otherwise than `stood`: news of any other group are none of
+/// theirs, and nothing tells them that there were some.
+pub(super) fn is_news(directory: &Directory, person: &Person, stood: &mut Option<u64>) -> bool {
+    if !directory.me.admin || person.admin {
+        return false;
+    }
+    let now = match serve(directory, person, wire::PersonGroups::METHOD, json!({})) {
+        Ok(groups) => groups,
+        Err(error) => format!("{error:#}").into(),
+    };
+    let now = super::link::fingerprint(&now);
+    stood.replace(now) != Some(now)
 }
 
 /// Asks the host's worker, as the person whose worker this is.

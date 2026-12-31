@@ -46,6 +46,7 @@ struct ChatView: View {
     /// A Restart the worker refused as busy, asking to force it.
     @State private var restartAsking: RestartAsk?
     @State private var confirmDelete = false
+    @State private var confirmLeave = false
     @State private var renaming = false
     @State private var picturing = false
     /// What of the agent's info sheet is open.
@@ -359,7 +360,7 @@ struct ChatView: View {
             topic: topic, title: title, info: info,
             picturing: $picturing, inspecting: $inspecting, viewingChanges: $viewingChanges, changedFile: $changedFile, facts: facts, running: running, choosingTeam: $choosingTeam,
             choosingManagers: $choosingManagers, addingToTeam: $addingToTeam,
-            confirmStop: $confirmStop, confirmForceStop: $confirmForceStop, confirmDelete: $confirmDelete))
+            confirmStop: $confirmStop, confirmForceStop: $confirmForceStop, confirmDelete: $confirmDelete, confirmLeave: $confirmLeave))
         .onAppear {
             #if DEBUG
             let environment = ProcessInfo.processInfo.environment
@@ -398,7 +399,7 @@ struct ChatView: View {
                         inspecting: $inspecting, mode: $modeSetting, changes: $viewingChanges, renaming: $renaming, choosingManagers: $choosingManagers,
                         choosingTeam: $choosingTeam, addingToTeam: $addingToTeam, picturing: $picturing,
                         confirmStop: $confirmStop, confirmForceStop: $confirmForceStop, restartAsking: $restartAsking,
-                        confirmDelete: $confirmDelete).items()
+                        confirmDelete: $confirmDelete, confirmLeave: $confirmLeave).items()
                 }
                 .id("\(title) \(Int(chatWidth))")
             }
@@ -743,8 +744,8 @@ struct ChatView: View {
     func native(_ item: ChatItem) -> ChatBubble.Row? {
         guard case .row(let look) = item.look, case .message(let message) = look.row, look.match != message.id,
             look.highlighted != message.id, look.routine == nil, !look.marked, !look.unlogged, look.speaking != message.id, look.thread == nil,
-            // Who wrote it in a group, and that it was cut, stand with it.
-            let drawn = look.looks[message.id], drawn.writer == nil, message.inGroup?.cut != true
+            // Who wrote it in a group, and what of it is not to be had, stand with it.
+            let drawn = look.looks[message.id], drawn.writer == nil, drawn.marks.isEmpty
         else { return nil }
         let sender = message.origin?.topic.flatMap { model.listing.topics[$0] != nil ? $0 : nil }
         return ChatBubble.Row(

@@ -11,6 +11,27 @@ pub(crate) fn is_shared(worker: &str) -> bool {
     wire::shared_by(worker).is_some()
 }
 
+/// Whose log a worker's name is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LogOf {
+    /// A computer's, or the coordinator's own.
+    Computer,
+    /// A person's who shares chats.
+    Person,
+    /// A group's that the host keeps and this person is in.
+    Host,
+}
+
+pub(crate) fn log_of(worker: &str) -> LogOf {
+    if is_shared(worker) {
+        LogOf::Person
+    } else if wire::group_of_host(worker).is_some() {
+        LogOf::Host
+    } else {
+        LogOf::Computer
+    }
+}
+
 /// Whether `row` says `name` in its data.
 fn says(row: &LogRow, name: &str) -> bool {
     row.data.as_ref().is_some_and(|data| data[name] == true)
@@ -142,8 +163,13 @@ impl Hub {
         }))
         .ok()?;
         let in_group = in_group(row);
-        if row.kind == "message" && in_group.is_none() {
-            crate::router::read_sender_line(&mut entry, state.me.as_deref());
+        match &in_group {
+            // Another's words stand as theirs, and never as those of who reads them.
+            Some(said) if owner => entry.origin = state.group_origin(topic.as_deref(), said),
+            None if row.kind == "message" => {
+                crate::router::read_sender_line(&mut entry, state.me.as_deref());
+            }
+            _ => {}
         }
         // With no chat here none is known: no topic would be the root chat.
         self.want_linked(state, topic.as_deref(), &entry);
@@ -173,8 +199,11 @@ impl Hub {
             let kind = wire::Kind::Text;
             wire::Message::new(String::new(), None, from, row.at_ms, kind, text)
         };
-        let some = !row.files.is_empty() || carried.is_some();
+        let withheld = (in_group.as_ref()).is_some_and(|said| !said.withheld.is_empty());
+        let some = !row.files.is_empty() || withheld || carried.is_some();
         let mut message = message.flatten().or_else(|| some.then(bare))?;
+        let origin = entry.origin.as_ref();
+        message.origin = origin.map(|origin| state.wire_origin(origin));
         if let Some(carried) = carried {
             carry(&mut message, carried, !row.files.is_empty());
         }
@@ -213,10 +242,33 @@ pub(crate) fn in_group(row: &LogRow) -> Option<wire::InGroup> {
         n: row.n.unwrap_or_default().cast_unsigned(),
         to: to.into_iter().flatten().filter_map(no).collect(),
         cut: says(row, "cut"),
+        name: data("name").and_then(|name| name.as_str().map(str::to_owned)),
+        re_earlier: says(row, "re_earlier"),
+        withheld: data("withheld")
+            .and_then(|files| serde::Deserialize::deserialize(files).ok())
+            .unwrap_or_default(),
+        linked: data("linked").and_then(no).unwrap_or_default(),
     })
 }
 
 impl State {
+    /// Who wrote what a group's message says, where that is another than who reads it here.
+    fn group_origin(
+        &self,
+        topic: Option<&str>,
+        said: &wire::InGroup,
+    ) -> Option<crate::PromptOrigin> {
+        let group = topic.and_then(|topic| Some(&self.group_chat_of(topic)?.group));
+        let you = group.map_or(wire::GROUP_OWNER, |group| group.you());
+        let name = || group?.name_of(said.by).map(str::to_owned);
+        (said.by != you).then(|| crate::PromptOrigin {
+            kind: wire::OriginKind::Person,
+            name: said.name.clone().or_else(name),
+            conversation_key: None,
+            via: None,
+        })
+    }
+
     /// The chat of a conversation of `worker`, as that worker names it.
     pub(crate) fn log_topic(&self, worker: &str, conversation: &str) -> Option<String> {
         let key = self.log_key(worker, conversation)?;
@@ -229,7 +281,7 @@ impl State {
         // One a person shares has theirs in it, and on the coordinator the worker they share with.
         // The coordinator's own log has the groups alone, which no worker's id is around.
         let is_own = worker.is_empty() || self.own_id() == Some(worker);
-        match is_own || is_shared(worker) || worker == COORDINATOR {
+        match is_own || log_of(worker) != LogOf::Computer || worker == COORDINATOR {
             true => Some(conversation.to_owned()),
             false => vendetta_protocol::worker_key(worker, conversation),
         }

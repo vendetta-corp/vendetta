@@ -13,7 +13,9 @@ extension AppModel {
         draft: Bool = false
     ) {
         // What it brings has a sheet of its own and is never a message.
-        if attachments.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines) == "/read" { return inspect(topic: topic) }
+        // A group has no terminal: there it is words.
+        let group = topic.flatMap { listing.topics[$0]?.groupChat } != nil
+        if !group, attachments.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines) == "/read" { return inspect(topic: topic) }
         post(
             text: text, topic: topic, replyTo: replyTo, progressItem: progressItem, attachments: attachments, mentions: mentions,
             clientId: clientId, held: held, draft: draft)

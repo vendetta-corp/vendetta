@@ -248,5 +248,8 @@ extension ChatView {
         hasher.combine(message.offersSendAgain)
         hasher.combine(message.isStatus)
         hasher.combine(message.inGroup?.cut)
+        hasher.combine(message.inGroup?.withheld?.count)
+        hasher.combine(message.inGroup?.linked)
+        hasher.combine(message.inGroup?.name)
     }
 }

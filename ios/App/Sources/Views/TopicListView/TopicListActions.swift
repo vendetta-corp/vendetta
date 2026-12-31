@@ -48,6 +48,7 @@ extension ChatAction {
         case .pause: "pause.circle"
         case .stop: "stop.circle"
         case .delete: "trash"
+        case .leaveGroup: "rectangle.portrait.and.arrow.right"
         case .takeBack: "arrow.uturn.backward"
         case .photos: "photo.on.rectangle"
         case .refresh: "arrow.clockwise"
@@ -88,6 +89,7 @@ final class ChatModalPresenter {
 
     enum Dialog: Equatable {
         case delete(topic: String, title: String)
+        case leave(topic: String, title: String)
         case dissolve(topic: String, title: String)
         case restart(RestartAsk)
     }
@@ -117,6 +119,7 @@ struct ChatModalHost: ViewModifier {
     private var confirmationTitle: String {
         switch presenter.dialog {
         case .delete(let topic, let title): AgentDeletion.question([.chat(topic, title: title)])
+        case .leave(_, let title): "Leave \(title)?"
         case .dissolve(_, let title): "Stop managing \(title)'s team?"
         case .restart(let ask):
             restartQuestion(name: model.listing.displayName(ask.topic), headless: ask.headless, login: ask.login?.label)
@@ -153,6 +156,8 @@ struct ChatModalHost: ViewModifier {
                 switch presenter.dialog {
                 case .delete(let topic, let title):
                     Button("Delete", role: .destructive) { Task { await model.delete([.chat(topic, title: title)]) } }
+                case .leave(let topic, _):
+                    Button("Leave", role: .destructive) { Task { await model.changeGroup(topic, .leave) } }
                 case .dissolve(let topic, _):
                     Button("Stop managing", role: .destructive) { Task { await model.release([topic]) } }
                 case .restart(let ask):
@@ -167,6 +172,7 @@ struct ChatModalHost: ViewModifier {
                 switch presenter.dialog {
                 case .delete(let topic, let title):
                     Text(model.deletionMessage([.chat(topic, title: title)]))
+                case .leave: Text(GroupWords.kit.leaving)
                 case .dissolve(_, let title):
                     Text("Its members keep running, each on its own. Vendetta tells \(title).")
                 case .restart(let ask):
@@ -295,6 +301,7 @@ struct ChatActions: ViewModifier {
             }
         case .stop, .pause: stop(topic)
         case .delete: modals?.dialog = .delete(topic: topic.id, title: title)
+        case .leaveGroup: modals?.dialog = .leave(topic: topic.id, title: title)
         case .takeBack: Task { await model.takeBackDeletion(topic: topic.id) }
         // Only in the open chat's bar.
         case .photos, .refresh, .search, .agents, .newInTeam, .plugins, .move: break
@@ -321,6 +328,8 @@ private struct ChatSwipes: View {
                 Button { perform(.read) } label: { Label(item.title, systemImage: "envelope.open") }.tint(Quiet.ready)
             case .delete:
                 Button { perform(.delete) } label: { Label(item.title, systemImage: "trash") }.tint(Quiet.alarm)
+            case .leaveGroup:
+                Button { perform(.leaveGroup) } label: { Label(item.title, systemImage: item.action.symbol) }.tint(Quiet.alarm)
             case .stop, .pause:
                 Button { stop() } label: {
                     if let stopShown, stopShown.phase != "stop" {

@@ -527,7 +527,11 @@ export class ConnectionSlice {
       this.settleHeld();
       const deleted = new Set(events.flatMap((event) => (event.type === "topic_deleted" ? [String(event.topic)] : [])));
       for (const id of deleted) this.clearMoving(id);
-      if (deleted.size || frame.type === "snapshot") this.forgetGone(stateBefore, deleted);
+      if (deleted.size || frame.type === "snapshot") {
+        this.forgetGone(stateBefore, deleted);
+        // A deleted group's id makes none again.
+        if (Object.values(stateBefore.topics).some((topic) => topic.groupChat && !this.state.topics[topic.id])) this.groupIds.clear();
+      }
       this.reconcileKept();
       this.marks.settle();
       if (frame.type === "snapshot") this.marks.prune();

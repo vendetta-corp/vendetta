@@ -613,6 +613,12 @@ export interface Note {
 	mentions: NotePerson[];
 }
 
+/** A file of a group's message that this person can't open. */
+export interface GroupFile {
+	mime: string;
+	size: number;
+}
+
 /** What a message of a group says beside its words. */
 export interface InGroup {
 	/** Its place in the group's chat, by which an ask names it. */
@@ -623,6 +629,14 @@ export interface InGroup {
 	to?: number[];
 	/** It was longer: the rest is in its writer's own chat. */
 	cut?: boolean;
+	/** What the group calls who wrote it, for a person: they are told only who is in it now. */
+	name?: string;
+	/** It answers a message from before this person came. */
+	re_earlier?: boolean;
+	/** Its files that stay with the owner. */
+	withheld?: GroupFile[];
+	/** How many files an agent linked in it, which stay with the owner. */
+	linked?: number;
 }
 
 export interface Message {
@@ -1313,17 +1327,30 @@ export interface GroupMember {
 	name: string;
 	/** Its own chat; absent while there is none. */
 	topic?: string;
-	harness: string;
+	/** Absent for a person. */
+	harness?: string;
 	left?: boolean;
 	/** Something asked of it waits or runs. */
 	busy?: boolean;
 	/**
 	 * What holds that up: `working` (on something else), `question` and `approval` (its own chat
-	 * has the card), `limit`, `exited`, `cleared` or `no_input`.
+	 * has the card), `limit`, `exited`, `cleared` or `no_input`. A person is told only `turn` (it
+	 * has not begun) and `owner` (it asks its owner something).
 	 */
 	waits_for?: string;
 	/** When the usage limit it waits for ends, where known. */
 	resets_ms?: number;
+}
+
+/** A person of the host in a group. */
+export interface GroupPerson {
+	/** Never another's or a member's in this group. */
+	no: number;
+	/** What the group calls them. */
+	name: string;
+	/** Their name in the list of people here; for the owner alone, absent for one of another computer. */
+	person?: string;
+	left?: boolean;
 }
 
 /** One member asked by one message. */
@@ -1339,8 +1366,9 @@ export interface GroupAsk {
 	 */
 	state: string;
 	/**
-	 * Why it ended without an answer: `owner`, `stopped`, `outdated`, `left`, `lost`,
-	 * `interrupted`, `error`, `exited`, `cleared`, `not_started`, `moved` or `deleted`.
+	 * Why it ended without an answer: `owner` or `author` (who took it back), `stopped`, `outdated`,
+	 * `left`, `lost`, `interrupted`, `error`, `exited`, `cleared`, `not_started`, `moved` or
+	 * `deleted`; for a person `failed` stands for the most of them.
 	 */
 	why?: string;
 	/** It can be asked again. */
@@ -1349,8 +1377,15 @@ export interface GroupAsk {
 
 /** A group as it is now. */
 export interface TopicGroup {
-	/** Also those that left, by which their messages are named. */
+	/**
+	 * The number of who reads it here: 0 for the owner, else a person of the host, who changes
+	 * nobody in it and is told of no other's asks.
+	 */
+	you?: number;
+	/** For the owner also those that left, by which their messages are named. */
 	members?: GroupMember[];
+	/** The people beside the owner, for the owner also those that left. */
+	people?: GroupPerson[];
 	/** Who was asked in its newest messages, and in any older one all that waits, runs or is held. */
 	asks?: GroupAsk[];
 	/** The sandbox its agents work in; absent for one of agents outside every sandbox. */
@@ -2778,6 +2813,17 @@ export interface LogChanges {
 export interface LogFilePart {
 	/** Base64, 512 KB at most; empty past its end, absent when it is not here (yet). */
 	data?: string;
+}
+
+export interface GroupInvite {
+	/** As `group_add_person` names them. */
+	person: string;
+	name: string;
+}
+
+/** `group_people`'s answer: whom the owner can add to a group. */
+export interface GroupPeople {
+	people?: GroupInvite[];
 }
 
 /**

@@ -24,9 +24,10 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::Receiver,
+        mpsc::{Receiver, RecvTimeoutError},
     },
     thread::JoinHandle,
+    time::Instant,
 };
 use vendetta_protocol::reach::SHARED;
 use vendetta_protocol::rpc::{conversation::SendMessage, group_people::PERSONS, people as wire};
@@ -36,8 +37,8 @@ fn answer(answer: impl serde::Serialize) -> Result<Value> {
     Ok(serde_json::to_value(answer)?)
 }
 
-/// What a peer may subscribe to, and `chat_log`, which only one that reads these logs asks for: an
-/// older one takes its event for any change.
+/// What a peer may subscribe to, and `chat_log` and `groups`, which only one that reads those asks
+/// for: an older one takes their events for any change.
 pub(super) const TOPICS: [Topic; 8] = [
     Topic::Agents,
     Topic::History,
@@ -48,6 +49,9 @@ pub(super) const TOPICS: [Topic; 8] = [
     Topic::People,
     Topic::Ui,
 ];
+
+/// How long the news of group chats are gathered before a person's link looks whether they are theirs.
+const GROUPS_REST: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// How long a write to, or a connect to, another person's worker may wait:
 /// one that never reads cannot hold a thread.
@@ -237,7 +241,7 @@ fn connect_within(path: &std::path::Path, wait: std::time::Duration) -> Result<U
     // A listener that never accepts, its queue full, would hold a connect forever.
     let stream = vendetta_protocol_rt::bounded::connect(
         path,
-        std::time::Instant::now() + vendetta_protocol_rt::deadline::within(wait),
+        Instant::now() + vendetta_protocol_rt::deadline::within(wait),
     )?;
     // Only this account's workers are peers.
     let (_, uid) = vendetta_protocol_rt::process::peer(&stream)?;
@@ -393,10 +397,7 @@ fn respond(writer: &Writer, id: u64, result: Result<Value>) -> Result<()> {
 fn write_within(writer: &Writer, frame: &Frame) -> Result<()> {
     let stream = writer.lock().unwrap();
     let written = vendetta_protocol::write_frame(
-        &mut vendetta_protocol_rt::bounded::Within::new(
-            &*stream,
-            std::time::Instant::now() + IO_TIMEOUT,
-        ),
+        &mut vendetta_protocol_rt::bounded::Within::new(&*stream, Instant::now() + IO_TIMEOUT),
         frame,
     );
     if written.is_err() {
@@ -660,19 +661,38 @@ impl Session {
     fn subscribe(&mut self, writer: &Writer, params: Value) -> Result<Value> {
         ensure!(self.subscription.is_none(), "Already subscribed");
         let Subscribe { topics } = serde_json::from_value(params)?;
-        let offered = |topic: &Topic| *topic == Topic::ChatLog || TOPICS.contains(topic);
+        let news = [Topic::ChatLog, Topic::Groups];
+        let offered = |topic: &Topic| news.contains(topic) || TOPICS.contains(topic);
         ensure!(
             topics.iter().all(offered),
-            "peer_unsupported: a link subscribes to agents, history, teams, transcripts, prompts, shares, people, providers, and chat_log only"
+            "peer_unsupported: a link subscribes to agents, history, teams, transcripts, prompts, shares, people, providers, chat_log, and groups only"
         );
+        let follows_groups = topics.contains(&Topic::Groups);
         let (events, overflowed) = (self.peers.context.subscribe)(topics);
+        let mut groups_stood = None;
+        if follows_groups {
+            // Before the answer: what they read after it is no older than this.
+            super::groups::is_news(&self.directory(), &self.person, &mut groups_stood);
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
             let (writer, stop, keys) = (writer.clone(), stop.clone(), self.process_keys.clone());
-            let person = self.person.name.clone();
+            let (person, peers) = (self.person.clone(), self.peers.clone());
             vendetta_instance::Builder::new()
                 .name("peer-events".into())
-                .spawn(move || write_events(&events, &overflowed, &writer, &stop, &keys, &person))?
+                .spawn(move || {
+                    let news =
+                        || super::groups::is_news(&peers.directory(), &person, &mut groups_stood);
+                    write_events(
+                        &events,
+                        &overflowed,
+                        &writer,
+                        &stop,
+                        &keys,
+                        &person.name,
+                        news,
+                    )
+                })?
         };
         self.subscription = Some((stop, thread));
         Ok(json!({}))
@@ -1306,13 +1326,35 @@ fn write_events(
     stop: &AtomicBool,
     process_keys: &Mutex<HashSet<String>>,
     person: &str,
+    mut group_news: impl FnMut() -> bool,
 ) {
     let mut seq = 0;
     let mut log_stood = None;
-    while let Ok(mut event) = events.recv() {
+    // When to look what the groups' last news are to this person: once for all that come together.
+    let mut groups_due: Option<Instant> = None;
+    loop {
+        let came = match groups_due {
+            Some(due) => events.recv_timeout(due.saturating_duration_since(Instant::now())),
+            None => events.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
         if stop.load(Ordering::Acquire) {
             break;
         }
+        let mut event = match came {
+            Ok(Event::Groups) => {
+                groups_due.get_or_insert_with(|| Instant::now() + GROUPS_REST);
+                continue;
+            }
+            Ok(event) => event,
+            Err(RecvTimeoutError::Timeout) => {
+                groups_due = None;
+                if !group_news() {
+                    continue;
+                }
+                Event::Groups
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
         if overflowed.swap(false, Ordering::AcqRel) {
             while events.try_recv().is_ok() {}
             event = Event::Resync;
@@ -1367,7 +1409,7 @@ mod tests {
             }
         });
         let wait = std::time::Duration::from_millis(300);
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let error = first_frame(near, wait).err().unwrap();
         assert!(
             format!("{error:#}").contains("hello took past"),
@@ -1385,7 +1427,7 @@ mod tests {
         let _listener = bind(&path).unwrap();
         assert!(bind(&path).is_err(), "a live socket is never taken over");
         let mut held = Vec::new();
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         // Its queue fills; the next connect gives up instead of waiting.
         let refused = loop {
             match connect_within(&path, std::time::Duration::from_millis(200)) {

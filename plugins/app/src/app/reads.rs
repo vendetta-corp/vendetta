@@ -379,10 +379,26 @@ fn secret_notice(card: &wire::SecretCard) -> String {
 /// Push a note that mentions this person to their devices, unless the chat
 /// is muted or a device shows it: the chat's title, the author, and the text.
 pub(super) fn notify_note(state: &mut State, message: &wire::Message, author: &str) {
+    let body = format!("{author}: {}", message.text);
+    let (topic, id) = (message.topic.clone(), message.id.clone());
+    notify_said(state, topic, id, body, Some(author.to_owned()));
+}
+
+/// Tells a person's devices that the row `id` of a group is to them: who wrote it, not what.
+pub(super) fn notify_group(state: &mut State, topic: &str, id: String, body: String) {
+    notify_said(state, Some(topic.to_owned()), id, body, None);
+}
+
+fn notify_said(
+    state: &mut State,
+    topic: Option<String>,
+    message: String,
+    body: String,
+    mention: Option<String>,
+) {
     if state.push.is_empty() {
         return;
     }
-    let topic = message.topic.clone();
     state.prune_foreground(std::time::Instant::now());
     if (topic.as_ref()).is_some_and(|id| state.muted.contains(id) || state.hidden(id))
         || state
@@ -403,7 +419,7 @@ pub(super) fn notify_note(state: &mut State, message: &wire::Message, author: &s
         .and_then(|topic| state.topic_fleet_key(topic));
     let notice = crate::apns::Notice {
         title,
-        body: format!("{author}: {}", message.text),
+        body,
         topic,
         fleet_key,
         worker: state.worker_id.clone(),
@@ -412,9 +428,9 @@ pub(super) fn notify_note(state: &mut State, message: &wire::Message, author: &s
         badge: state.unread(),
         sound: None,
         except,
-        mention: Some(author.to_owned()),
+        mention,
         subtitle,
-        message: Some(message.id.clone()),
+        message: Some(message),
         clear: Vec::new(),
         // Linked: the coordinator's app pushes, but to the browsers only this one can sign for.
         quiet: state.quiet,

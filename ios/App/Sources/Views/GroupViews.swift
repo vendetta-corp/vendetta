@@ -134,6 +134,8 @@ struct MemberAskCard: View {
             }
             .disabled(answered != nil && answered == feed.asking)
             .opacity(answered != nil && answered == feed.asking ? 0.5 : 1)
+            // A tap on an answer already given is none on the card, which would open the chat.
+            .overlay { if answered != nil, answered == feed.asking { Color.clear.contentShape(Rectangle()).onTapGesture {} } }
             if let error = model.answerErrors[key] {
                 Text(error).font(Quiet.Fonts.meta).foregroundStyle(Quiet.alarmInk)
             }
@@ -243,7 +245,24 @@ struct ChatInfoSheet: View {
     }
 }
 
-/// Who is in the group: what each is at, Stop for one or all, and adding, naming and taking out.
+/// Asks before the reader leaves a group another keeps.
+struct LeaveDialog: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let topic: String
+    let title: String
+    @Binding var isPresented: Bool
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Leave \(title)?", isPresented: $isPresented, titleVisibility: .visible) {
+            Button("Leave", role: .destructive) { Task { await model.changeGroup(topic, .leave) } }
+        } message: {
+            Text(GroupWords.kit.leaving)
+        }
+    }
+}
+
+/// Who is in the group: what each agent is at, Stop for one or all, and for the owner adding, naming and taking out;
+/// another may leave.
 struct GroupSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -252,13 +271,24 @@ struct GroupSheet: View {
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
     let topic: String
     @State private var adding = false
+    @State private var inviting = false
+    @State private var height = PresentationDetent.medium
+    @State private var leaving = false
     @State private var stopping: Set<UInt32> = []
-    @State private var renaming: MemberRow?
+    @State private var renaming: Who?
     @State private var name = ""
-    @State private var removing: MemberRow?
+    @State private var removing: Who?
+
+    /// Someone of the group, an agent or a person, as its changes name them.
+    private struct Who {
+        var no: UInt32
+        var name: String
+        var isPerson = false
+    }
 
     var body: some View {
-        let group = model.feed(topic).group ?? GroupView(members: [], asks: [], says: nil, stops: false, note: nil, closed: true, full: nil)
+        let group = model.feed(topic).group ?? GroupView(
+            members: [], people: [], changes: false, leaves: false, asks: [], says: nil, stops: false, note: nil, closed: true, full: nil, fullOfPeople: nil)
         let works = group.note == nil
         NavigationStack {
             List {
@@ -266,9 +296,12 @@ struct GroupSheet: View {
                 if group.members.isEmpty {
                     lead("No agent is in this group.")
                 } else {
-                    Section { ForEach(group.members, id: \.no) { row($0, works: works) } }.quietFormRows()
+                    Section { ForEach(group.members, id: \.no) { row($0, changes: group.changes) } }.quietFormRows()
                 }
-                if works, let full = group.full { lead("\(full).") }
+                if !group.people.isEmpty {
+                    Section(label: "People") { ForEach(group.people, id: \.no) { row($0, changes: group.changes) } }.quietFormRows()
+                }
+                if group.changes { ForEach([group.full, group.fullOfPeople].compactMap { $0 }, id: \.self) { lead("\($0).") } }
             }
             .contentMargins(.top, 8, for: .scrollContent)
             .quietForm()
@@ -276,13 +309,20 @@ struct GroupSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .navigationDestination(isPresented: $adding) { AddAgent(topic: topic) }
+            .navigationDestination(isPresented: $inviting) { AddPerson(topic: topic) }
             .safeAreaInset(edge: .bottom, spacing: 0) { if works { foot(group) } }
         }
         #if DEBUG
-        // `MUX_ADD_AGENT=1`: the sheet opens at the agents to add.
-        .onAppear { if ProcessInfo.processInfo.environment["MUX_ADD_AGENT"] != nil { adding = true } }
+        // `MUX_ADD_AGENT=1`: the sheet opens at the agents to add; `MUX_ADD_PERSON`, at the people.
+        .onAppear {
+            let environment = ProcessInfo.processInfo.environment
+            if environment["MUX_ADD_AGENT"] != nil { adding = true }
+            if environment["MUX_ADD_PERSON"] != nil { inviting = true }
+        }
         #endif
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large], selection: $height)
+        // Tall for a list with people below its agents, and for what adding one means.
+        .onChange(of: [model.feed(topic).group?.people.isEmpty == false, inviting], initial: true) { if $1.contains(true) { height = .large } }
         .modifier(AsksWords(
             title: "Rename \(renaming?.name ?? "")", form: "rename \(topic) \(renaming?.no ?? 0)", start: renaming?.name ?? "", text: $name,
             isPresented: Binding { renaming != nil } set: { if !$0 { renaming = nil } }
@@ -307,8 +347,12 @@ struct GroupSheet: View {
                 Button("Remove", role: .destructive) { Task { await model.changeGroup(topic, .remove(member.no)) } }
             }
         } message: {
-            Text("What it wrote stays here, and it keeps its own chat.")
+            Text(removing?.isPerson == true
+                ? "They can no longer read this group. What they wrote stays here." : "What it wrote stays here, and it keeps its own chat.")
         }
+        .modifier(LeaveDialog(topic: topic, title: model.listing.displayName(topic), isPresented: $leaving))
+        // Out of the group, there is nothing left to show.
+        .onChange(of: model.feed(topic).group == nil) { if $1 { dismiss() } }
     }
 
     private func lead(_ text: String) -> some View {
@@ -317,11 +361,45 @@ struct GroupSheet: View {
             .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
     }
 
-    private func row(_ member: MemberRow, works: Bool) -> some View {
+    /// Another keeps the group: their agents' chats are not told of here.
+    private var guest: Bool { (model.feed(topic).topic?.groupChat?.you ?? 0) != 0 }
+
+    private func more(_ who: Who) -> some View {
+        Menu {
+            Button { renaming = who } label: { Label("Rename…", systemImage: "pencil") }
+            Button(role: .destructive) { removing = who } label: { Label("Remove from group", systemImage: "person.badge.minus") }
+        } label: {
+            Image(systemName: "ellipsis").symbolSize(15, .semibold).foregroundStyle(Quiet.ink2)
+                .frame(minWidth: 36, minHeight: 44, alignment: typeSize.isAccessibilitySize ? .leading : .center).contentShape(Rectangle())
+        }
+        .accessibilityLabel("More for \(who.name)")
+        .accessibilityIdentifier("group-more-\(who.no)")
+    }
+
+    /// A person, the owner among them for the others.
+    private func row(_ person: PersonRow, changes: Bool) -> some View {
+        HStack(spacing: 10) {
+            HStack(alignment: .top, spacing: Quiet.Metrics.iconGap) {
+                Image(systemName: "person").symbolSize(14).foregroundStyle(Quiet.ink2).frame(width: Quiet.Metrics.icon * min(scale, 2)).padding(.top, 3)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                    Text(person.name).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                    if !person.words.isEmpty { Text(person.words).secondLine() }
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("group-person-\(person.no)")
+            if changes { more(Who(no: person.no, name: person.name, isPerson: true)).buttonStyle(.borderless) }
+        }
+    }
+
+    private func row(_ member: MemberRow, changes: Bool) -> some View {
         let own = member.topic.flatMap { model.feed($0).topic }
         let title = own.map { model.listing.displayName($0.id) }
         // What it is at for the group, else which chat goes by another name here.
-        let says: String? = !member.words.isEmpty ? member.words : own == nil ? "Its chat is gone" : title == member.name ? nil : title
+        let says: String? = !member.words.isEmpty ? member.words : own == nil ? (guest ? nil : "Its chat is gone") : title == member.name ? nil : title
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 10))
         return layout {
@@ -350,7 +428,7 @@ struct GroupSheet: View {
             .accessibilityElement(children: .combine)
             .accessibilityHint(own == nil ? "" : "Opens its own chat")
             .accessibilityIdentifier("group-member-\(member.no)")
-            if works {
+            if member.stops || changes {
                 HStack(spacing: 10) {
                     if member.stops {
                         Button("Stop") { stop(member) }
@@ -360,17 +438,7 @@ struct GroupSheet: View {
                             .accessibilityLabel("Stop \(member.name)")
                             .accessibilityIdentifier("group-stop-\(member.no)")
                     }
-                    Menu {
-                        Button { renaming = member } label: { Label("Rename…", systemImage: "pencil") }
-                        Button(role: .destructive) { removing = member } label: {
-                            Label("Remove from group", systemImage: "person.badge.minus")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis").symbolSize(15, .semibold).foregroundStyle(Quiet.ink2)
-                            .frame(minWidth: 36, minHeight: 44, alignment: typeSize.isAccessibilitySize ? .leading : .center).contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("More for \(member.name)")
-                    .accessibilityIdentifier("group-more-\(member.no)")
+                    if changes { more(Who(no: member.no, name: member.name)) }
                 }
                 .buttonStyle(.borderless)
                 .padding(.leading, typeSize.isAccessibilitySize ? Quiet.Metrics.icon * min(scale, 2) + Quiet.Metrics.iconGap : 0)
@@ -395,9 +463,17 @@ struct GroupSheet: View {
                     SheetButton(title: "Stop all", busy: model.interrupting.contains(topic)) { Task { await model.interrupt(topic: topic) } }
                         .accessibilityIdentifier("group-stop-all")
                 }
-                SheetButton(title: "Add agent") { adding = true }
-                    .disabled(group.full != nil)
-                    .accessibilityIdentifier("group-add")
+                if group.leaves {
+                    SheetButton(title: "Leave group") { leaving = true }.accessibilityIdentifier("group-leave")
+                }
+                if group.changes {
+                    SheetButton(title: "Add person") { inviting = true }
+                        .disabled(group.fullOfPeople != nil)
+                        .accessibilityIdentifier("group-add-person")
+                    SheetButton(title: "Add agent") { adding = true }
+                        .disabled(group.full != nil)
+                        .accessibilityIdentifier("group-add")
+                }
             }
             .padding(.horizontal, Quiet.Metrics.side)
             .padding(.vertical, 10)
@@ -434,6 +510,104 @@ private struct AddAgent: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find an agent")
         .navigationTitle("Add agent")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Adds one person, once what they get to read and to ask is said.
+private struct AddPerson: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let topic: String
+    @State private var people: JSON?
+    @State private var failure: String?
+    @State private var picked: String?
+    @State private var all = false
+    @State private var busy = false
+
+    var body: some View {
+        // Told anew as who is in it changes.
+        let _ = model.feed(topic).topic?.groupChat
+        let rows = people.map { model.state.groupInvites(topic, $0) }
+        let chosen = rows?.first { $0.person == picked && $0.why == nil }
+        List {
+            if let failure { Text(failure).secondLine() }
+            if let rows, rows.isEmpty {
+                Text(GroupWords.kit.noPeople).secondLine()
+            } else if let rows {
+                Section { ForEach(rows, id: \.person) { row($0) } }.quietFormRows()
+            } else if failure == nil {
+                ProgressView().accessibilityLabel("Reading who there is")
+            }
+            if let chosen {
+                Section {
+                    Picker("What \(chosen.name) can read", selection: $all) {
+                        Text(GroupWords.kit.fromNow).tag(false)
+                        Text(GroupWords.kit.all).tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("group-person-reads")
+                } footer: {
+                    Text(model.state.groupAddingPerson(topic, name: chosen.name, all: all)).accessibilityIdentifier("group-person-means")
+                }
+                .quietFormRows()
+            }
+        }
+        .quietForm()
+        .navigationTitle("Add person")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Add") { if let chosen { add(chosen.person) } }
+                    .disabled(chosen == nil || busy || !model.isOnline)
+                    .accessibilityIdentifier("group-person-add")
+            }
+        }
+        .task(id: model.isOnline) {
+            guard model.isOnline else { return }
+            switch await model.groupPeople(topic) {
+            case .success(let answer): (people, failure) = (answer, nil)
+            case .failure(let error): failure = error.says
+            }
+            #if DEBUG
+            picked = picked ?? ProcessInfo.processInfo.environment["MUX_ADD_PERSON"]
+            #endif
+        }
+    }
+
+    private func row(_ invite: Invites) -> some View {
+        let on = invite.person == picked
+        return Button {
+            Haptics.select()
+            picked = invite.person
+        } label: {
+            HStack(spacing: Quiet.Metrics.iconGap) {
+                VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                    Text(invite.name).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
+                    if let why = invite.why { Text(why).font(Quiet.Fonts.meta).foregroundStyle(Quiet.ink2) }
+                }
+                Spacer(minLength: 0)
+                if invite.why == nil {
+                    Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(on ? Quiet.ready : Quiet.faint)
+                }
+            }
+            .frame(minHeight: 44)
+            .opacity(invite.why == nil ? 1 : 0.5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(invite.why != nil || busy)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityIdentifier("group-invite-\(invite.person)")
+    }
+
+    private func add(_ person: String) {
+        busy = true
+        Task {
+            let added = await model.changeGroup(topic, .addPerson(person, all: all))
+            busy = false
+            if added { dismiss() }
+        }
     }
 }
 

@@ -236,6 +236,8 @@ export class AppStore {
   /** Chats currently moving to another computer, with their trouble and original computer. */
   movingChats: ReadonlyMap<string, { to: string; from?: string; state?: "waiting" | "moving"; waiting?: string; trouble?: string; busy?: boolean }> = new Map();
   movePollers: Map<string, ReturnType<typeof setTimeout>> = new Map();
+  /** The id each new group's content was asked for by: the same again is one group, however often the answer is lost, its form is closed or its agents' titles change, and another is another. */
+  groupIds: Map<string, string> = new Map();
   /** True once this connection's server refused `agents move` as unsupported. */
   moveUnsupported = false;
   pairingError?: string;

@@ -562,6 +562,7 @@ extension AppModel {
         // frame that changes nothing redraws no view.
         let (epoch, seq) = (chat.epoch, chat.seq)
         let closed = chat.topics.values.filter { $0.takesNothing }.map(\.id)
+        let groups = chat.topics.values.filter { $0.groupChat != nil }.map(\.id)
         // A snapshot, a resumed connection's welcome, and a harnesses event each
         // list the harnesses, whose efforts and live changes the launch choices
         // take, and whose names the frame's secret cards say: known before it applies.
@@ -594,6 +595,8 @@ extension AppModel {
             return applied.changes
         }
         moveDrafts(named)
+        // A deleted group's id makes none again.
+        if groups.contains(where: { chat.topics[$0] == nil }) { groupIds = GroupIds() }
         // Cards already held, read back or from before, name the new harnesses too.
         if reworded { change { $0.rewordSecrets() } }
         if events.contains(where: { $0["type"] == "snapshot" }) || !changes.topics.isEmpty { openPendingPush() }

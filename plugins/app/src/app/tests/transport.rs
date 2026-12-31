@@ -612,7 +612,7 @@ fn a_groups_alert_opens_its_chat_and_adds_no_message() {
         let mut state = hub.lock();
         state.push = vec![sender];
         state
-            .groups_listed(groups::Listed::All(Vec::new()))
+            .groups_listed(groups::Listed::owners(Vec::new()))
             .unwrap();
         let group = serde_json::from_value(group).unwrap();
         state.group_made(group).unwrap()

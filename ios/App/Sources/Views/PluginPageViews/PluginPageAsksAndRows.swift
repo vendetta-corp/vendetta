@@ -360,7 +360,7 @@ struct UiToggleRowView: View {
 
 /// A page's `forward`: the live agents, as the chat list has them, searchable;
 /// the one chosen opens with the page's draft in its composer, or with a message
-/// whose own chat is not listed (`AppModel.place`).
+/// whose own chat is not listed (`AppModel.place`), which may go to a group too.
 struct ForwardSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -372,7 +372,7 @@ struct ForwardSheet: View {
 
     var body: some View {
         let live = worked(ChatsAsked(chats: model.listing.shown, query: query)) { asked in
-            asked.agents(exited: false).filter { $0.state != .exited }
+            asked.agents(exited: false, groups: message != nil || lost != nil).filter { $0.state != .exited }
         }
         NavigationStack {
             List {

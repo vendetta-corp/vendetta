@@ -150,6 +150,16 @@ final class MockLog: @unchecked Sendable {
         }
     }
 
+    /// One another keeps, which has a log to itself.
+    func hostGroup(_ topic: String, _ chat: String, title: String) {
+        lock.withLock {
+            var host = Computer(worker: "group:\(chat)", name: title, epoch: "\(chat)-1")
+            Self.chat(&host, chat, ["title": .string(title)])
+            computers.append(host)
+            live[topic] = (LogName(worker: host.worker, chat: chat), [:])
+        }
+    }
+
     /// Writes a row of it, with what the message is there (`mark`), and returns its place.
     func groupRow(
         _ chat: String, _ kind: String, _ ts: Double, _ fields: [String: JSON], _ message: [String: JSON]? = nil,

@@ -707,10 +707,20 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func goesAnew(clientId: String)  -> Bool
     
     /**
+     * What adding the person called `name` means (`group::adding_person`).
+     */
+    func groupAddingPerson(topic: String, name: String, all: Bool)  -> String
+    
+    /**
      * Whether `text`, a reply to the message `reply` or to none, asks no one of the group
      * (`group::asks_nobody`); never of another chat.
      */
     func groupAsksNobody(topic: String, text: String, reply: String?)  -> Bool
+    
+    /**
+     * The picker's people (`group::invites`), of the answer `people` of `group_people`, as JSON.
+     */
+    func groupInvites(topic: String, people: String)  -> [Invites]
     
     /**
      * The picker's agents (`group::joins`), for `group`'s chat or a new group, with the chats
@@ -1277,6 +1287,19 @@ open func goesAnew(clientId: String) -> Bool  {
 }
     
     /**
+     * What adding the person called `name` means (`group::adding_person`).
+     */
+open func groupAddingPerson(topic: String, name: String, all: Bool) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_group_adding_person(self.uniffiClonePointer(),
+        FfiConverterString.lower(topic),
+        FfiConverterString.lower(name),
+        FfiConverterBool.lower(all),$0
+    )
+})
+}
+    
+    /**
      * Whether `text`, a reply to the message `reply` or to none, asks no one of the group
      * (`group::asks_nobody`); never of another chat.
      */
@@ -1286,6 +1309,18 @@ open func groupAsksNobody(topic: String, text: String, reply: String?) -> Bool  
         FfiConverterString.lower(topic),
         FfiConverterString.lower(text),
         FfiConverterOptionString.lower(reply),$0
+    )
+})
+}
+    
+    /**
+     * The picker's people (`group::invites`), of the answer `people` of `group_people`, as JSON.
+     */
+open func groupInvites(topic: String, people: String) -> [Invites]  {
+    return try!  FfiConverterSequenceTypeInvites.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_group_invites(self.uniffiClonePointer(),
+        FfiConverterString.lower(topic),
+        FfiConverterString.lower(people),$0
     )
 })
 }
@@ -7254,6 +7289,15 @@ public struct GroupView {
      * Those in it.
      */
     public var members: [MemberRow]
+    public var people: [PersonRow]
+    /**
+     * Who reads it here may add, rename and remove: the owner alone, while it can be reached.
+     */
+    public var changes: Bool
+    /**
+     * They may leave it, which the owner does not.
+     */
+    public var leaves: Bool
     public var asks: [AskLine]
     /**
      * What it is at, in one line over the composer; none while nothing waits or runs.
@@ -7275,13 +7319,23 @@ public struct GroupView {
      * Why no agent can be added; none where one can.
      */
     public var full: String?
+    /**
+     * The same of a person.
+     */
+    public var fullOfPeople: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
          * Those in it.
-         */members: [MemberRow], asks: [AskLine], 
+         */members: [MemberRow], people: [PersonRow], 
+        /**
+         * Who reads it here may add, rename and remove: the owner alone, while it can be reached.
+         */changes: Bool, 
+        /**
+         * They may leave it, which the owner does not.
+         */leaves: Bool, asks: [AskLine], 
         /**
          * What it is at, in one line over the composer; none while nothing waits or runs.
          */says: String?, 
@@ -7296,14 +7350,21 @@ public struct GroupView {
          */closed: Bool, 
         /**
          * Why no agent can be added; none where one can.
-         */full: String?) {
+         */full: String?, 
+        /**
+         * The same of a person.
+         */fullOfPeople: String?) {
         self.members = members
+        self.people = people
+        self.changes = changes
+        self.leaves = leaves
         self.asks = asks
         self.says = says
         self.stops = stops
         self.note = note
         self.closed = closed
         self.full = full
+        self.fullOfPeople = fullOfPeople
     }
 }
 
@@ -7315,6 +7376,15 @@ extension GroupView: Sendable {}
 extension GroupView: Equatable, Hashable {
     public static func ==(lhs: GroupView, rhs: GroupView) -> Bool {
         if lhs.members != rhs.members {
+            return false
+        }
+        if lhs.people != rhs.people {
+            return false
+        }
+        if lhs.changes != rhs.changes {
+            return false
+        }
+        if lhs.leaves != rhs.leaves {
             return false
         }
         if lhs.asks != rhs.asks {
@@ -7335,17 +7405,24 @@ extension GroupView: Equatable, Hashable {
         if lhs.full != rhs.full {
             return false
         }
+        if lhs.fullOfPeople != rhs.fullOfPeople {
+            return false
+        }
         return true
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(members)
+        hasher.combine(people)
+        hasher.combine(changes)
+        hasher.combine(leaves)
         hasher.combine(asks)
         hasher.combine(says)
         hasher.combine(stops)
         hasher.combine(note)
         hasher.combine(closed)
         hasher.combine(full)
+        hasher.combine(fullOfPeople)
     }
 }
 
@@ -7359,23 +7436,31 @@ public struct FfiConverterTypeGroupView: FfiConverterRustBuffer {
         return
             try GroupView(
                 members: FfiConverterSequenceTypeMemberRow.read(from: &buf), 
+                people: FfiConverterSequenceTypePersonRow.read(from: &buf), 
+                changes: FfiConverterBool.read(from: &buf), 
+                leaves: FfiConverterBool.read(from: &buf), 
                 asks: FfiConverterSequenceTypeAskLine.read(from: &buf), 
                 says: FfiConverterOptionString.read(from: &buf), 
                 stops: FfiConverterBool.read(from: &buf), 
                 note: FfiConverterOptionString.read(from: &buf), 
                 closed: FfiConverterBool.read(from: &buf), 
-                full: FfiConverterOptionString.read(from: &buf)
+                full: FfiConverterOptionString.read(from: &buf), 
+                fullOfPeople: FfiConverterOptionString.read(from: &buf)
         )
     }
 
     public static func write(_ value: GroupView, into buf: inout [UInt8]) {
         FfiConverterSequenceTypeMemberRow.write(value.members, into: &buf)
+        FfiConverterSequenceTypePersonRow.write(value.people, into: &buf)
+        FfiConverterBool.write(value.changes, into: &buf)
+        FfiConverterBool.write(value.leaves, into: &buf)
         FfiConverterSequenceTypeAskLine.write(value.asks, into: &buf)
         FfiConverterOptionString.write(value.says, into: &buf)
         FfiConverterBool.write(value.stops, into: &buf)
         FfiConverterOptionString.write(value.note, into: &buf)
         FfiConverterBool.write(value.closed, into: &buf)
         FfiConverterOptionString.write(value.full, into: &buf)
+        FfiConverterOptionString.write(value.fullOfPeople, into: &buf)
     }
 }
 
@@ -7808,6 +7893,99 @@ public func FfiConverterTypeHeldDeclared_lift(_ buf: RustBuffer) throws -> HeldD
 #endif
 public func FfiConverterTypeHeldDeclared_lower(_ value: HeldDeclared) -> RustBuffer {
     return FfiConverterTypeHeldDeclared.lower(value)
+}
+
+
+/**
+ * A person the picker lists.
+ */
+public struct Invites {
+    /**
+     * As `group_add_person` names them.
+     */
+    public var person: String
+    public var name: String
+    /**
+     * Why they can't be added, which their greyed row says.
+     */
+    public var why: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * As `group_add_person` names them.
+         */person: String, name: String, 
+        /**
+         * Why they can't be added, which their greyed row says.
+         */why: String?) {
+        self.person = person
+        self.name = name
+        self.why = why
+    }
+}
+
+#if compiler(>=6)
+extension Invites: Sendable {}
+#endif
+
+
+extension Invites: Equatable, Hashable {
+    public static func ==(lhs: Invites, rhs: Invites) -> Bool {
+        if lhs.person != rhs.person {
+            return false
+        }
+        if lhs.name != rhs.name {
+            return false
+        }
+        if lhs.why != rhs.why {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(person)
+        hasher.combine(name)
+        hasher.combine(why)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeInvites: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Invites {
+        return
+            try Invites(
+                person: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                why: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: Invites, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.person, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterOptionString.write(value.why, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeInvites_lift(_ buf: RustBuffer) throws -> Invites {
+    return try FfiConverterTypeInvites.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeInvites_lower(_ value: Invites) -> RustBuffer {
+    return FfiConverterTypeInvites.lower(value)
 }
 
 
@@ -10158,17 +10336,23 @@ public struct KitGroupWords {
     public var adding: String
     public var asksNobody: String
     public var agents: String
-    public var cut: String
     public var deleting: String
+    public var leaving: String
+    public var noPeople: String
+    public var fromNow: String
+    public var all: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(adding: String, asksNobody: String, agents: String, cut: String, deleting: String) {
+    public init(adding: String, asksNobody: String, agents: String, deleting: String, leaving: String, noPeople: String, fromNow: String, all: String) {
         self.adding = adding
         self.asksNobody = asksNobody
         self.agents = agents
-        self.cut = cut
         self.deleting = deleting
+        self.leaving = leaving
+        self.noPeople = noPeople
+        self.fromNow = fromNow
+        self.all = all
     }
 }
 
@@ -10188,10 +10372,19 @@ extension KitGroupWords: Equatable, Hashable {
         if lhs.agents != rhs.agents {
             return false
         }
-        if lhs.cut != rhs.cut {
+        if lhs.deleting != rhs.deleting {
             return false
         }
-        if lhs.deleting != rhs.deleting {
+        if lhs.leaving != rhs.leaving {
+            return false
+        }
+        if lhs.noPeople != rhs.noPeople {
+            return false
+        }
+        if lhs.fromNow != rhs.fromNow {
+            return false
+        }
+        if lhs.all != rhs.all {
             return false
         }
         return true
@@ -10201,8 +10394,11 @@ extension KitGroupWords: Equatable, Hashable {
         hasher.combine(adding)
         hasher.combine(asksNobody)
         hasher.combine(agents)
-        hasher.combine(cut)
         hasher.combine(deleting)
+        hasher.combine(leaving)
+        hasher.combine(noPeople)
+        hasher.combine(fromNow)
+        hasher.combine(all)
     }
 }
 
@@ -10218,8 +10414,11 @@ public struct FfiConverterTypeKitGroupWords: FfiConverterRustBuffer {
                 adding: FfiConverterString.read(from: &buf), 
                 asksNobody: FfiConverterString.read(from: &buf), 
                 agents: FfiConverterString.read(from: &buf), 
-                cut: FfiConverterString.read(from: &buf), 
-                deleting: FfiConverterString.read(from: &buf)
+                deleting: FfiConverterString.read(from: &buf), 
+                leaving: FfiConverterString.read(from: &buf), 
+                noPeople: FfiConverterString.read(from: &buf), 
+                fromNow: FfiConverterString.read(from: &buf), 
+                all: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -10227,8 +10426,11 @@ public struct FfiConverterTypeKitGroupWords: FfiConverterRustBuffer {
         FfiConverterString.write(value.adding, into: &buf)
         FfiConverterString.write(value.asksNobody, into: &buf)
         FfiConverterString.write(value.agents, into: &buf)
-        FfiConverterString.write(value.cut, into: &buf)
         FfiConverterString.write(value.deleting, into: &buf)
+        FfiConverterString.write(value.leaving, into: &buf)
+        FfiConverterString.write(value.noPeople, into: &buf)
+        FfiConverterString.write(value.fromNow, into: &buf)
+        FfiConverterString.write(value.all, into: &buf)
     }
 }
 
@@ -12804,10 +13006,11 @@ public struct KitMenuChat {
     public var group: Bool
     public var groupAway: Bool
     public var groupClosed: Bool
+    public var groupGuest: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(master: Bool, manager: Bool, teamUpdates: Bool, managers: [String], muted: Bool, kept: Bool, ephemeral: Bool, snoozed: Bool, settled: Bool, declared: Bool, startable: Bool, starting: Bool, retry: Bool, running: Bool, exited: Bool, over: Bool, shared: Bool?, stopping: Bool, update: Bool, deleteWaits: Bool, deleteSent: Bool, sandbox: Bool, inTurn: Bool, headless: Bool, group: Bool, groupAway: Bool, groupClosed: Bool) {
+    public init(master: Bool, manager: Bool, teamUpdates: Bool, managers: [String], muted: Bool, kept: Bool, ephemeral: Bool, snoozed: Bool, settled: Bool, declared: Bool, startable: Bool, starting: Bool, retry: Bool, running: Bool, exited: Bool, over: Bool, shared: Bool?, stopping: Bool, update: Bool, deleteWaits: Bool, deleteSent: Bool, sandbox: Bool, inTurn: Bool, headless: Bool, group: Bool, groupAway: Bool, groupClosed: Bool, groupGuest: Bool) {
         self.master = master
         self.manager = manager
         self.teamUpdates = teamUpdates
@@ -12835,6 +13038,7 @@ public struct KitMenuChat {
         self.group = group
         self.groupAway = groupAway
         self.groupClosed = groupClosed
+        self.groupGuest = groupGuest
     }
 }
 
@@ -12926,6 +13130,9 @@ extension KitMenuChat: Equatable, Hashable {
         if lhs.groupClosed != rhs.groupClosed {
             return false
         }
+        if lhs.groupGuest != rhs.groupGuest {
+            return false
+        }
         return true
     }
 
@@ -12957,6 +13164,7 @@ extension KitMenuChat: Equatable, Hashable {
         hasher.combine(group)
         hasher.combine(groupAway)
         hasher.combine(groupClosed)
+        hasher.combine(groupGuest)
     }
 }
 
@@ -12995,7 +13203,8 @@ public struct FfiConverterTypeKitMenuChat: FfiConverterRustBuffer {
                 headless: FfiConverterBool.read(from: &buf), 
                 group: FfiConverterBool.read(from: &buf), 
                 groupAway: FfiConverterBool.read(from: &buf), 
-                groupClosed: FfiConverterBool.read(from: &buf)
+                groupClosed: FfiConverterBool.read(from: &buf), 
+                groupGuest: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -13027,6 +13236,7 @@ public struct FfiConverterTypeKitMenuChat: FfiConverterRustBuffer {
         FfiConverterBool.write(value.group, into: &buf)
         FfiConverterBool.write(value.groupAway, into: &buf)
         FfiConverterBool.write(value.groupClosed, into: &buf)
+        FfiConverterBool.write(value.groupGuest, into: &buf)
     }
 }
 
@@ -22675,8 +22885,13 @@ public struct MessageLook {
     public var quoteFrom: String?
     /**
      * In a group's chat, over the first of a member's messages: which member (`group::writer`).
+     * On every card of a person, whom it names in place of its origin.
      */
     public var writer: Writer?
+    /**
+     * In a group's chat, under its words: what of it is not to be had here (`group::marks`).
+     */
+    public var marks: [String]
     public var collapse: Collapse?
     /**
      * Its text other than Markdown, or a voice message's or spoken reply's transcript, as it
@@ -22742,7 +22957,11 @@ public struct MessageLook {
          */quote: String?, quoteFrom: String?, 
         /**
          * In a group's chat, over the first of a member's messages: which member (`group::writer`).
-         */writer: Writer?, collapse: Collapse?, 
+         * On every card of a person, whom it names in place of its origin.
+         */writer: Writer?, 
+        /**
+         * In a group's chat, under its words: what of it is not to be had here (`group::marks`).
+         */marks: [String], collapse: Collapse?, 
         /**
          * Its text other than Markdown, or a voice message's or spoken reply's transcript, as it
          * shows collapsed, when it is long enough to collapse.
@@ -22789,6 +23008,7 @@ public struct MessageLook {
         self.quote = quote
         self.quoteFrom = quoteFrom
         self.writer = writer
+        self.marks = marks
         self.collapse = collapse
         self.short = short
         self.footer = footer
@@ -22827,6 +23047,9 @@ extension MessageLook: Equatable, Hashable {
             return false
         }
         if lhs.writer != rhs.writer {
+            return false
+        }
+        if lhs.marks != rhs.marks {
             return false
         }
         if lhs.collapse != rhs.collapse {
@@ -22875,6 +23098,7 @@ extension MessageLook: Equatable, Hashable {
         hasher.combine(quote)
         hasher.combine(quoteFrom)
         hasher.combine(writer)
+        hasher.combine(marks)
         hasher.combine(collapse)
         hasher.combine(short)
         hasher.combine(footer)
@@ -22905,6 +23129,7 @@ public struct FfiConverterTypeMessageLook: FfiConverterRustBuffer {
                 quote: FfiConverterOptionString.read(from: &buf), 
                 quoteFrom: FfiConverterOptionString.read(from: &buf), 
                 writer: FfiConverterOptionTypeWriter.read(from: &buf), 
+                marks: FfiConverterSequenceString.read(from: &buf), 
                 collapse: FfiConverterOptionTypeCollapse.read(from: &buf), 
                 short: FfiConverterOptionString.read(from: &buf), 
                 footer: FfiConverterBool.read(from: &buf), 
@@ -22927,6 +23152,7 @@ public struct FfiConverterTypeMessageLook: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.quote, into: &buf)
         FfiConverterOptionString.write(value.quoteFrom, into: &buf)
         FfiConverterOptionTypeWriter.write(value.writer, into: &buf)
+        FfiConverterSequenceString.write(value.marks, into: &buf)
         FfiConverterOptionTypeCollapse.write(value.collapse, into: &buf)
         FfiConverterOptionString.write(value.short, into: &buf)
         FfiConverterBool.write(value.footer, into: &buf)
@@ -23344,6 +23570,93 @@ public func FfiConverterTypePendingAnswer_lift(_ buf: RustBuffer) throws -> Pend
 #endif
 public func FfiConverterTypePendingAnswer_lower(_ value: PendingAnswer) -> RustBuffer {
     return FfiConverterTypePendingAnswer.lower(value)
+}
+
+
+/**
+ * A person's row: the owner is there for the others.
+ */
+public struct PersonRow {
+    public var no: UInt32
+    public var name: String
+    /**
+     * What stands under the name; empty while that is nothing.
+     */
+    public var words: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(no: UInt32, name: String, 
+        /**
+         * What stands under the name; empty while that is nothing.
+         */words: String) {
+        self.no = no
+        self.name = name
+        self.words = words
+    }
+}
+
+#if compiler(>=6)
+extension PersonRow: Sendable {}
+#endif
+
+
+extension PersonRow: Equatable, Hashable {
+    public static func ==(lhs: PersonRow, rhs: PersonRow) -> Bool {
+        if lhs.no != rhs.no {
+            return false
+        }
+        if lhs.name != rhs.name {
+            return false
+        }
+        if lhs.words != rhs.words {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(no)
+        hasher.combine(name)
+        hasher.combine(words)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePersonRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PersonRow {
+        return
+            try PersonRow(
+                no: FfiConverterUInt32.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                words: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PersonRow, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.no, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.words, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePersonRow_lift(_ buf: RustBuffer) throws -> PersonRow {
+    return try FfiConverterTypePersonRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePersonRow_lower(_ value: PersonRow) -> RustBuffer {
+    return FfiConverterTypePersonRow.lower(value)
 }
 
 
@@ -31764,6 +32077,31 @@ fileprivate struct FfiConverterSequenceTypeGroupMessage: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeInvites: FfiConverterRustBuffer {
+    typealias SwiftType = [Invites]
+
+    public static func write(_ value: [Invites], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeInvites.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Invites] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Invites]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeInvites.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeJoins: FfiConverterRustBuffer {
     typealias SwiftType = [Joins]
 
@@ -33606,6 +33944,31 @@ fileprivate struct FfiConverterSequenceTypeNumberedOption: FfiConverterRustBuffe
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeNumberedOption.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePersonRow: FfiConverterRustBuffer {
+    typealias SwiftType = [PersonRow]
+
+    public static func write(_ value: [PersonRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePersonRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PersonRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PersonRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePersonRow.read(from: &buf))
         }
         return seq
     }
@@ -38389,7 +38752,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_goes_anew() != 10530) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_group_adding_person() != 31784) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_method_chatengine_group_asks_nobody() != 37599) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_group_invites() != 4585) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_group_joins() != 31426) {
