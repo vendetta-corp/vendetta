@@ -758,7 +758,7 @@ fn a_turn_goes_with_its_files_or_not_at_all() {
     let waits = read(&mut keeper, "group_turn", named.clone());
     assert_eq!(waits.state, TurnState::Waiting);
     let row = inbox::find(TURN).unwrap().unwrap();
-    assert_eq!(row.kept.files, [path.clone()]);
+    assert_eq!(row.kept.files, std::slice::from_ref(&path));
     // Asked for again it is the same turn, its file there or not.
     stop(&mut keeper, &agent, "g", 1, TURN);
     assert!(!std::path::Path::new(&path).exists());
@@ -906,7 +906,7 @@ fn a_turn_is_unknown_only_once_the_whole_transcript_was_read() {
     // It can't be read yet.
     let transcript = desk.directory.path().join("listed.jsonl");
     std::fs::write(&transcript, "{}\n").unwrap();
-    std::fs::set_permissions(&transcript, std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(&transcript, std::fs::Permissions::from_mode(0o000)).unwrap();
     record(&[(SESSION, "1")], transcript.to_str().unwrap());
     for (method, turn) in [
         ("group_turn", TURN),

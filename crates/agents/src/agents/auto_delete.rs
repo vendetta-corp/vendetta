@@ -1216,6 +1216,12 @@ mod tests {
             Err(Reason::Unreadable(_))
         ));
         let mut unreadable = judge(Settings::default().policy().unwrap());
+        unreadable.groups = Err("Group members: damaged".into());
+        assert!(matches!(
+            unreadable.verdict(&candidate("plain", "work", "s1")),
+            Err(Reason::Unreadable(_))
+        ));
+        let mut unreadable = judge(Settings::default().policy().unwrap());
         unreadable.teams = Err("Teams: damaged".into());
         assert!(matches!(
             unreadable.verdict(&candidate("plain", "work", "s1")),

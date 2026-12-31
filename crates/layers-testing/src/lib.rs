@@ -223,6 +223,12 @@ impl Plugin for Carried {
     fn keeps_log(&self) -> bool {
         true
     }
+    fn is_user_input(&self, value: &serde_json::Value) -> bool {
+        fixture::Fixture.is_user_input(value)
+    }
+    fn reminder_content<'v>(&self, value: &'v serde_json::Value) -> Option<&'v serde_json::Value> {
+        fixture::Fixture.reminder_content(value)
+    }
     fn session_roots(&self, _: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
         let home = vendetta_instance::var_os("FIXTURE_AGENT_DIR");
         let home = home.map(std::path::PathBuf::from);
