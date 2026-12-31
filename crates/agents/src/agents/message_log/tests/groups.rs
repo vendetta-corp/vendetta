@@ -1,0 +1,99 @@
+//! A group's chat is in the log like any other, and is no agent's: nothing takes it for a
+//! conversation without a transcript, and it is listed only where groups are kept.
+
+use super::*;
+use crate::agents::{
+    group_keeper::{self, Here},
+    message_log::{constant, findings::Kind as Found, reading},
+};
+use std::sync::mpsc;
+use vendetta_protocol::services::{AppChat, AppHistory};
+
+const ID: &str = "7c1f09ab52e6d344";
+
+/// Its log has one group, in which something was said.
+fn with_group(desk: &Desk) -> Keeper {
+    let keeper = desk.keeper();
+    let mut log = keeper.log();
+    let chat = Chat {
+        id: "c-1".into(),
+        home: "here".into(),
+        term: 1,
+        harness: GROUP.into(),
+        conversation: Some(ID.into()),
+        project: None,
+        title: Some("Launch".into()),
+        created_ms: 1,
+        read_n: 0,
+        muted: false,
+        moved_from: None,
+    };
+    log.put_chat(&chat).unwrap();
+    let said = Entry {
+        source: Source {
+            id: "send:one".into(),
+            part: 0,
+        },
+        kind: Kind::Message,
+        request: None,
+        content: Content {
+            at_ms: 1,
+            text: MARK.into(),
+            ..Content::default()
+        },
+    };
+    log.append(&chat.id, &[said], None).unwrap();
+    drop(log);
+    keeper
+}
+
+fn listed(keeper: &Keeper) -> usize {
+    let log = keeper.log();
+    let source = reading::Source::Own(&log);
+    let listed = reading::answer(&source, "chat_log_chats", json!({})).unwrap();
+    listed["chats"].as_array().unwrap().len()
+}
+
+#[test]
+fn a_group_is_listed_only_where_groups_are_kept() {
+    let desk = Desk::new("log-group-listed");
+    let _entered = desk.instance.enter();
+    let keeper = with_group(&desk);
+    assert_eq!(listed(&keeper), 0);
+    let here = Here::new(
+        desk.folder.path().join("no-tmux"),
+        Default::default(),
+        Box::new(|_| ()),
+        Box::new(|_| ()),
+    );
+    group_keeper::start(here, mpsc::channel().1).unwrap();
+    assert_eq!(listed(&keeper), 1);
+}
+
+#[test]
+fn a_group_is_no_conversation_that_is_missing() {
+    let desk = Desk::new("log-group-checks");
+    let _entered = desk.instance.enter();
+    drop(with_group(&desk));
+    // Opened again, as after a restart.
+    let mut keeper = desk.keeper();
+    keeper.targets.clear();
+    assert!(keeper.chats.is_empty());
+    Desk::until_idle(&mut keeper);
+    assert_eq!(keeper.log().chats().unwrap().len(), 1);
+
+    let shown = AppChat {
+        conversation_key: vendetta_protocol::logged_key(GROUP, ID),
+        topic: "group".into(),
+        history: AppHistory::Lacks,
+    };
+    // Found wrong twice in a row is what is told.
+    let later = Instant::now() + Duration::from_secs(24 * 60 * 60);
+    for now in [Instant::now(), later] {
+        constant::compare(std::slice::from_ref(&shown), &[], now);
+    }
+    for kind in [Found::NoChat, Found::Loading, Found::NoConversation] {
+        assert!(constant::found(|found| found.of(kind)).is_empty());
+        assert!(constant::found(|found| found.missed_of(kind)).is_empty());
+    }
+}

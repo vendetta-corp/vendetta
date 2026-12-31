@@ -23,6 +23,7 @@ vt100.workspace = true
 vendetta-base = { path = "../base" }
 vendetta-harness = { path = "../harness" }
 vendetta-media = { path = "../media" }
+vendetta-group-host = { path = "../group-host" }
 vendetta-message-log = { path = "../message-log" }
 vendetta-plugins = { path = "../plugins" }
 vendetta-protocol = { path = "../protocol" }

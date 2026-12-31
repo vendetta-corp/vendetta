@@ -483,7 +483,7 @@ fn open() -> std::result::Result<Arc<Mutex<Log>>, Stop> {
     opened_log().context("the log is not open").map_err(failed)
 }
 
-pub(super) fn opened_log() -> Option<Arc<Mutex<Log>>> {
+pub(in crate::agents) fn opened_log() -> Option<Arc<Mutex<Log>>> {
     let open = OPEN.0.lock().unwrap_or_else(|poison| poison.into_inner());
     open.upgrade()
 }

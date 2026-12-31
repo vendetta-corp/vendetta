@@ -83,9 +83,9 @@ pub(super) fn refuse_linked(control: &Control, method: &str) -> Result<()> {
     Ok(())
 }
 
-/// Refuses the message log to every plugin but this worker's own app. The coordinator's reads the
-/// copies there, not this log through its relay; only what others share with this person it reads
-/// here, as no copy has that.
+/// Refuses the message log and the owner's calls to their groups to every plugin but this worker's
+/// own app. The coordinator's reads the copies there, not this log through its relay; only what
+/// others share with this person it reads here, as no copy has that.
 pub(super) fn refuse_log(peer: &Peer, method: &str, params: &serde_json::Value) -> Result<()> {
     use vendetta_protocol::rpc::chat_log::log_person;
     let of_people = || match method {
@@ -95,10 +95,14 @@ pub(super) fn refuse_log(peer: &Peer, method: &str, params: &serde_json::Value) 
     let app = |plugin: String| {
         plugin == "app" || plugin == crate::worker::relay::name("app") && of_people()
     };
-    ensure!(
-        !method.starts_with("chat_log") || peer.plugin().is_none_or(app),
-        "owner_only: {method} is for the owner and their app"
-    );
+    let may = match method {
+        _ if method.starts_with("chat_log") => peer.plugin().is_none_or(app),
+        _ if vendetta_protocol::rpc::group_chats::OWNERS.contains(&method) => {
+            peer.plugin().is_none_or(|plugin| plugin == "app")
+        }
+        _ => true,
+    };
+    ensure!(may, "owner_only: {method} is for the owner and their app");
     Ok(())
 }
 
@@ -395,6 +399,18 @@ mod tests {
             relayed: Some((name.into(), manifest.unwrap())),
             supervision: Supervision::default(),
             reporter: false,
+        }
+    }
+
+    #[test]
+    fn of_plugins_only_this_workers_app_has_its_groups() {
+        for method in vendetta_protocol::rpc::group_chats::OWNERS {
+            assert!(refuse_log(&relayed("app"), method, &json!({})).is_ok());
+            for other in ["coordinator-app", "telegram", "discord", "ntfy"] {
+                let refused = refuse_log(&relayed(other), method, &json!({}));
+                let refused = refused.expect_err(other).to_string();
+                assert!(refused.starts_with("owner_only:"), "{method}: {refused}");
+            }
         }
     }
 

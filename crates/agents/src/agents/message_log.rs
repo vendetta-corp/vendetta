@@ -44,9 +44,12 @@ use vendetta_harness::{
     wire::{HistoryRead, LogRead, LogRecord, LogSaid, SessionRef},
 };
 use vendetta_message_log::{
-    Chat, Content, Entry, Error, Fill, Kind, Log, ReadTo, Room, Source, State, Watch,
+    Chat, Content, Entry, Error, Fill, Kind, Log, Position, ReadTo, Room, Source, State, Watch,
 };
-use vendetta_protocol::{conversation_identity, logged_identity, sandbox_identity};
+use vendetta_protocol::{
+    conversation_identity, logged_identity, logged_key, rpc::group_chats::HARNESS as GROUP,
+    sandbox_identity,
+};
 
 /// After the worker started, whose own start comes first: until then only what a client just read
 /// from is read.
@@ -85,6 +88,7 @@ fn is_sandboxes(key: &Key) -> bool {
     sandbox_identity(&key.1).is_some()
 }
 
+pub(super) use copier::opened_log;
 pub use copier::{changed, linked};
 pub use listed::{listed, mark};
 pub use used::told_since;
@@ -113,6 +117,9 @@ struct Noted {
 /// Deletes the rows of deleted conversations, soon. One that cannot be noted is said so here; the
 /// history knows it as deleted for a week still.
 pub fn forget(gone: &[String]) -> std::io::Result<()> {
+    if let Some(groups) = super::group_keeper::kept() {
+        groups.gone(gone);
+    }
     let mut done = Ok(());
     // Also where no log is kept: their plugin writes them all the same.
     for (harness, session) in gone.iter().filter_map(|one| logged_identity(one)) {
@@ -145,7 +152,7 @@ fn noted() -> MutexGuard<'static, Noted> {
 }
 
 /// Ends the thread's rest.
-fn wake() {
+pub(super) fn wake() {
     noted().given = true;
     NOTED.1.notify_all();
 }
@@ -242,6 +249,9 @@ pub fn start() -> std::io::Result<()> {
                 };
                 given::open(true);
                 inbox::opened(&keeper.log);
+                if let Some(groups) = super::group_keeper::kept() {
+                    groups.log_opened();
+                }
                 let error = loop {
                     if vendetta_instance::ended() {
                         return;
@@ -452,8 +462,8 @@ struct Keeper {
     deletions: bool,
     /// Its copier reads it too, a batch at a time, and the [`inbox`] writes to it.
     log: Arc<Mutex<Log>>,
-    /// The newest change the copier was told of.
-    told: i64,
+    /// The newest change that was told of.
+    told: Option<Position>,
     chats: HashMap<Key, Chat>,
     targets: BTreeMap<Key, Target>,
     /// Transcripts as they were when last read to their end.
@@ -499,7 +509,9 @@ impl Keeper {
     fn new(log: Log) -> Result<Self, Error> {
         let now = Instant::now();
         let chats = log.chats()?;
-        let named = chats.into_iter().filter_map(|chat| {
+        // A group has no transcript to read or compare.
+        let agents = chats.into_iter().filter(|chat| chat.harness != GROUP);
+        let named = agents.filter_map(|chat| {
             let conversation = chat.conversation.clone()?;
             Some(((chat.harness.clone(), conversation), chat))
         });
@@ -510,7 +522,7 @@ impl Keeper {
             deletions: true,
             chats: named.collect(),
             log,
-            told: 0,
+            told: None,
             targets: BTreeMap::new(),
             read: Ends::default(),
             queue: VecDeque::new(),
@@ -550,14 +562,34 @@ impl Keeper {
     /// Does the next piece of work, and says how long to rest after it. An error is the log's own.
     fn step(&mut self) -> Result<Duration, Error> {
         let rest = self.work()?;
-        let newest = self.log().position()?.rev;
-        if newest != std::mem::replace(&mut self.told, newest) {
+        let newest = self.log().position()?;
+        let told = self.told.replace(newest);
+        if self.told.as_ref().map(|at| at.rev) != told.as_ref().map(|at| at.rev) {
+            self.tell_groups(told.as_ref())?;
             copier::changed(!self.reading || self.early.is_some());
             publish(&vendetta_protocol::Event::ChatLog {
                 worker: vendetta_base::enrollment::worker_id().unwrap_or_default(),
             });
         }
         Ok(rest)
+    }
+
+    /// Says which conversations have new rows, while a group waits for any.
+    fn tell_groups(&self, since: Option<&Position>) -> Result<(), Error> {
+        let Some(groups) = super::group_keeper::kept().filter(|groups| groups.waits()) else {
+            return Ok(());
+        };
+        let log = self.log();
+        let mut grew = Vec::new();
+        for chat in log.changed_after(since)? {
+            let chat = log.chat(&chat)?;
+            if let Some(session) = chat.conversation {
+                grew.push(logged_key(&chat.harness, &session));
+            }
+        }
+        drop(log);
+        groups.grew(&grew);
+        Ok(())
     }
 
     fn work(&mut self) -> Result<Duration, Error> {

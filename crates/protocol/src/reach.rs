@@ -840,6 +840,7 @@ mod tests {
             "focus_agent",
             "focus_sandbox_agent",
             "group_add",
+            "group_create",
             "group_file",
             "group_member",
             "group_read",

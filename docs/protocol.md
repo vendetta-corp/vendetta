@@ -88,7 +88,8 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   argument, the method runs once, as the owner, only when they allow it, and its answer
   goes back to the agent. Only methods the control dispatches that take no
   `list_agents`/`list_history` handle can be asked for; approvals (`answer_agent_*`,
-  `owner_agents_confirm`), the message log (`chat_log*`), secrets (`secret_*`), credentials (`credential_*`) and
+  `owner_agents_confirm`), the message log (`chat_log*`), group chats
+  (`group_*`), secrets (`secret_*`), credentials (`credential_*`) and
   sharing (`sharing_*`: logins, passwords, MCP, Git, Voice) never are.
 
 Same-user processes are never a security boundary: an agent can still type into the
@@ -164,6 +165,7 @@ afresh.
 | `history` | The lifecycle history changed. |
 | `deletions` | A local deletion request changed, or a deletion that waits for its worker; reread `waiting_deletions`. |
 | `chat_log {worker}` | The [message log](#message-log) of computer `worker` has something new, or its chats changed; read on with `chat_log_changes`. |
+| `groups` | A [group chat](#group-chats) came, went, or changed: its members, or how they stand; reread `group_list`. |
 | `tasks` | The owner's tasks changed; the plugin serving [`tasks`](#tasks) raises it. |
 | `dictation` | A dictation started, changed, or ended. |
 | `notifications` | An alert arrived, or one came due for plugins that push it. |
@@ -2494,6 +2496,45 @@ through (a reveal's: what covers that item), their word, for the admin's audit. 
 to its audit with `person`, their agent's key wrapped as theirs
 ([`peer_key`](#keys-and-entries)), and passes the provider `Shared with NAME: REASON`.
 `secret_status` on the person's worker lists the admin's provider as plugin `admin`.
+
+## Group chats
+
+One chat of the owner with several of their agents. The worker keeps it with `[features] groups = true`, while it is joined
+to no coordinator. These calls are the owner's alone, at their terminal or in their app: anyone else is refused
+`owner_only`. Then `group_off` says that groups are switched off, and `group_elsewhere` that the worker is joined to a
+coordinator.
+
+What was said is read as any chat's of the [message log](#message-log), under harness `group`: its
+`conversation` is the conversation key of the group's id. A row's
+`data` names who said it and whom it asks.
+
+| Method | Notes |
+|---|---|
+| `group_list {}` | `{groups: [GROUP]}`, every group kept here. |
+| `group_create {group, title, agents: [{agent, name?}]}` | Makes a group of 1 to 8 agents, by their conversation or process keys, in the place of the first: all outside sandboxes, or all in one. `group` is its new id, 16 random lowercase hex digits; asked again it is the same group. Nothing is made when one of them can't be a member. A `name` left out is the agent's title. |
+| `group_delete {group}` | Deletes the group and all that was said in it. Its members keep their own chats. |
+| `group_add {group, agent, name?}`, `group_remove {group, no}` | Adds an agent, or takes member `no` out. What it said stays. |
+| `group_rename {group, no?, name}` | Renames a member, or without `no` the group. |
+| `group_send {group, client_id, text, re?, files?}` | Writes the owner's message: `{n}`, its number in the group's chat, once it is saved. It asks the members it names as `@NAME` and whose message it answers (`re`, that message's number); with neither it asks nobody. `client_id` is 1 to 64 letters, digits, `-`, or `_`; sent again it is the same message. `files` are up to 20 paths `stage_agent_file` answered, 256 MB together. |
+| `group_interrupt {group, no?}` | Stop: cancels what waits and ends what runs, of all or of one member. |
+| `group_ask_again {group, row, no}` | Lets member `no` answer message `row` that is held for the owner, or asks it again what it left without an answer. |
+| `group_cancel_ask {group, row, no}` | Takes back what waits or is held. |
+
+All but `group_list`, `group_delete`, and `group_send` answer the group as it is now, a `GROUP`: `{id, title, created_ms,
+place?, out_of_use?, members, asks}`. `out_of_use` is `damaged` or `newer` (its file), or `log` (the message log can't be
+read, or lacks what was said): it can only be deleted. A member is `{no, name, agent, harness, left?, busy?, waits_for?,
+resets_ms?}`; the owner is number 0. An ask is `{row, from, member, state, why?, again?}`, one member asked by one message:
+`waiting`, `held` (an agent's, until the owner lets it be answered), `given`, `answered`, `own_chat` (in its own chat
+alone), `unanswered`, `cancelled`, or `may_have_arrived`; with `again` it can be asked again.
+
+The owner is alerted, with the target `{kind: "group", name: ID}`, when a member replies to them or names them, when an ask
+is held, and by the last reply once nothing else runs. A member's own question or approval alerts as it does without a
+group.
+
+Refusals: `group_none`, `group_invalid`, `group_unusable`, `group_deleted`, `group_failed` (nothing was saved),
+`group_no_room` (the disk is almost full), `group_too_long`, `group_files`, `group_full`, `group_already_in`,
+`group_other_place`, `group_not_in`, `group_not_now`, `group_no_member` (with `group_member`'s reason), and
+`group_unreachable`.
 
 ## Group members
 

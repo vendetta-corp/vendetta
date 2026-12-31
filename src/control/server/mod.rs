@@ -536,6 +536,21 @@ impl Server {
         })
     }
 
+    /// Tells the owner something of a group chat, which opens from it.
+    pub(crate) fn owner_group_alert(
+        &self,
+    ) -> Box<dyn Fn(vendetta_group_host::Alert) + Send + Sync> {
+        let told = self.owner_told(false, None);
+        Box::new(move |alert: vendetta_group_host::Alert| {
+            let target = vendetta_protocol::rpc::alerts::Target {
+                kind: "group".into(),
+                name: Some(alert.group),
+            };
+            let text = format!("{}: {}", alert.title, alert.text);
+            told(&alert.title, &text, Some(target));
+        })
+    }
+
     /// [`Self::owner_alert`], posted in every chat platform's root chat too.
     pub(crate) fn owner_notice(&self) -> vendetta_secrets::Tell {
         let told = self.owner_told(true, None);

@@ -1,0 +1,161 @@
+//! Tests for the owner's calls to their groups: who makes them, and what they are refused with.
+//! `world::group_chats` runs a group on agents.
+
+use super::*;
+use vendetta_agents::agents::{
+    message_log,
+    owner::Owner,
+    prompts::{Origin, OriginKind},
+};
+
+const GROUP: &str = "7c1f09ab52e6d344";
+const WORDS: &str = "SECRET_WORDS";
+
+/// A worker's state, with groups on once [`Self::keeps`].
+struct Desk {
+    directory: tempfile::TempDir,
+    instance: Arc<vendetta_instance::Instance>,
+}
+
+impl Desk {
+    fn new(name: &str) -> Self {
+        vendetta_layers_testing::serve();
+        let directory = vendetta_layers_testing::tempdir().unwrap();
+        let instance = vendetta_instance::Instance::new(name);
+        for (variable, folder) in [("XDG_STATE_HOME", "state"), ("XDG_CACHE_HOME", "cache")] {
+            instance.set_var(variable, directory.path().join(folder));
+        }
+        instance.set_var("VENDETTA_TEST_LOG_ROOM", "none");
+        Self {
+            directory,
+            instance,
+        }
+    }
+
+    fn keeps(&self) {
+        message_log::begin();
+        message_log::start().unwrap();
+        let here = Here::new(
+            self.directory.path().join("no-tmux"),
+            Default::default(),
+            Box::new(|_| ()),
+            Box::new(|_| ()),
+        );
+        let (_, listings) = std::sync::mpsc::channel();
+        group_keeper::start(here, listings).unwrap();
+    }
+
+    fn owner(&self) -> Control {
+        let socket = self.directory.path().join("no-tmux");
+        Control::new(vendetta_agents::terminals::terminal::open(Some(socket)).unwrap())
+            .owner(Owner::Always)
+    }
+}
+
+/// Every call of the owner's, each with good parameters.
+fn calls() -> Vec<(&'static str, Value)> {
+    let member = json!({"group": GROUP, "row": 1, "no": 1});
+    let calls = [
+        json!({}),
+        json!({"group": GROUP, "title": "Launch", "agents": [{"agent": "a"}]}),
+        json!({"group": GROUP}),
+        json!({"group": GROUP, "agent": "a"}),
+        json!({"group": GROUP, "no": 1}),
+        json!({"group": GROUP, "name": "Launch"}),
+        json!({"group": GROUP, "client_id": "one", "text": WORDS}),
+        json!({"group": GROUP}),
+        member.clone(),
+        member,
+    ];
+    assert_eq!(calls.len(), OWNERS.len());
+    OWNERS.into_iter().zip(calls).collect()
+}
+
+fn refused(control: &mut Control, method: &str, params: &Value) -> String {
+    let error = control.call(method, params.clone()).expect_err(method);
+    format!("{error:#}")
+}
+
+fn all_refused(who: &str, mut control: Control, code: &str) {
+    for (method, params) in calls() {
+        let error = refused(&mut control, method, &params);
+        assert!(error.starts_with(code), "{who}, {method}: {error}");
+        assert!(!error.contains(WORDS), "{who}, {method}: {error}");
+    }
+}
+
+#[test]
+fn only_the_owner_and_their_app_call_their_groups() {
+    let desk = Desk::new("group-owner");
+    let _entered = desk.instance.enter();
+    desk.keeps();
+    let mut agent = desk.owner();
+    agent.set_for_agent(true);
+    all_refused("an agent", agent, "owner_only");
+    let mut person = desk.owner();
+    person.speak_for(Some(Origin::of(
+        OriginKind::Unconfirmed,
+        Some("ana".into()),
+    )));
+    all_refused("another person", person, "owner_only");
+    all_refused("a sandbox", desk.owner().sandbox_link(true), "owner_only");
+    let coordinator = desk.owner().coordinator_link(true).linked_owner(true);
+    all_refused("the coordinator", coordinator, "owner_only");
+    all_refused("a share", desk.owner().sandboxes_only(), "owner_only");
+    let listed = desk.owner().call("group_list", json!({})).unwrap();
+    assert_eq!(listed, json!({"groups": []}));
+}
+
+#[test]
+fn a_worker_that_keeps_no_groups_says_why() {
+    let desk = Desk::new("group-off");
+    let _entered = desk.instance.enter();
+    all_refused("switched off", desk.owner(), "group_off");
+    desk.keeps();
+    let folder = vendetta_base::enrollment::directory();
+    std::fs::create_dir_all(&folder).unwrap();
+    let enrolled = json!({"worker_id": "one", "token": "t"}).to_string();
+    std::fs::write(folder.join("enrollment.json"), enrolled).unwrap();
+    all_refused("joined", desk.owner(), "group_elsewhere");
+}
+
+#[test]
+fn what_a_call_is_refused_with_has_none_of_its_words() {
+    let desk = Desk::new("group-words");
+    let _entered = desk.instance.enter();
+    desk.keeps();
+    let mut owner = desk.owner();
+    let gone = desk.directory.path().join(WORDS);
+    for (params, code) in [
+        (
+            json!({"group": GROUP, "client_id": "one", "text": [WORDS]}),
+            "group_invalid",
+        ),
+        (
+            json!({"group": GROUP, "client_id": "one", "text": "", WORDS: 1}),
+            "group_invalid",
+        ),
+        (
+            json!({"group": GROUP, "client_id": "one", "text": WORDS}),
+            "group_none",
+        ),
+        (
+            json!({"group": GROUP, "client_id": "one", "text": WORDS, "files": [gone]}),
+            "group_files",
+        ),
+        (
+            json!({"group": GROUP, "client_id": "one", "text": WORDS, "files": vec!["/a"; 21]}),
+            "group_invalid",
+        ),
+    ] {
+        let error = refused(&mut owner, "group_send", &params);
+        assert!(error.starts_with(code), "{code}: {error}");
+        assert!(!error.contains(WORDS), "{error}");
+    }
+    // A file that nobody staged is not read, though it is there.
+    let own = desk.directory.path().join("own.txt");
+    std::fs::write(&own, WORDS).unwrap();
+    let params = json!({"group": GROUP, "client_id": "one", "text": "", "files": [own]});
+    let error = refused(&mut owner, "group_send", &params);
+    assert!(error.starts_with("group_files"), "{error}");
+}

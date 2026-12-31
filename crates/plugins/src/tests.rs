@@ -291,6 +291,8 @@ fn an_uninstalled_plugin_waits_and_the_tmux_socket_must_be_absolute() {
             .is_err()
     );
     assert!(load("[plugins.Bad_Name]\nenabled = false\n").is_err());
+    // What group chats are kept under in the message log.
+    assert!(load("[plugins.group]\nenabled = false\n").is_err());
     load("[plugins.unknown]\nenabled = false\n").unwrap();
     load("[plugins.terminal-tmux]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\ncommand = ['x']\n")
         .unwrap();
