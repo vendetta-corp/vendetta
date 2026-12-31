@@ -252,7 +252,6 @@ fn a_turn_is_given_once_and_its_reply_goes_to_the_group_alone_over_a_restart() {
     let key = team.key["api"].clone();
     let joined = ask(&team.worker, &joins(&key, "g", 1));
     assert_eq!((joined.ok, &*joined.name), (true, "api"), "{joined:?}");
-    assert!(ask(&team.worker, &joins(&key, "h", 1)).ok);
 
     // Asked for twice at once, and again after.
     let first = turn(&key, ("g", 1), 1, "How far is the API?");
@@ -262,12 +261,6 @@ fn a_turn_is_given_once_and_its_reply_goes_to_the_group_alone_over_a_restart() {
         }
     });
     works(&team, "api", &first);
-    // Another group's waits for its end.
-    let second = turn(&key, ("h", 1), 2, "And the docs?");
-    ask(&team.worker, &second);
-    let waits = read(&team.worker, &second);
-    assert_eq!(waits.state, TurnState::Waiting, "{waits:?}");
-    assert_eq!(waits.waits_for, Some(TurnWait::Working), "{waits:?}");
 
     let team = team.restarted();
     team.worker.seen_running(team.agent("api"));
@@ -279,7 +272,33 @@ fn a_turn_is_given_once_and_its_reply_goes_to_the_group_alone_over_a_restart() {
         read.state == TurnState::Over
     });
     assert_eq!((texts(&over), over.why), (vec!["GROUP_REPLY"], None));
+    team.worker.seen_ended(team.agent("api"));
 
+    // Another agent's turn that ended later alerts the owner, as this one did not.
+    own_alerts(&team, "web", "WEB_REPLY");
+    assert_eq!(team.alerted("api"), Vec::<Value>::new());
+}
+
+#[test]
+fn a_turn_of_another_group_waits_for_the_end_of_the_first_over_a_restart() {
+    let team = team(&["api"]);
+    let key = team.key["api"].clone();
+    for group in ["g", "h"] {
+        assert!(ask(&team.worker, &joins(&key, group, 1)).ok);
+    }
+    let first = turn(&key, ("g", 1), 1, "How far is the API?");
+    ask(&team.worker, &first);
+    works(&team, "api", &first);
+    let second = turn(&key, ("h", 1), 2, "And the docs?");
+    ask(&team.worker, &second);
+    let waits = read(&team.worker, &second);
+    assert_eq!(waits.state, TurnState::Waiting, "{waits:?}");
+    assert_eq!(waits.waits_for, Some(TurnWait::Working), "{waits:?}");
+
+    let team = team.restarted();
+    team.worker.seen_running(team.agent("api"));
+    assert_eq!(taken(team.agent("api")), [&*first.text]);
+    answers(&team, "api", "GROUP_REPLY");
     works(&team, "api", &second);
     answers(&team, "api", "OTHER_REPLY");
     let over = reads(&team.worker, &second, "it is over", |read| {
@@ -291,11 +310,6 @@ fn a_turn_is_given_once_and_its_reply_goes_to_the_group_alone_over_a_restart() {
     assert!(first.closed, "{first:?}");
     assert_eq!(texts(&first), ["GROUP_REPLY"]);
     assert_eq!(taken(team.agent("api")).len(), 2);
-    team.worker.seen_ended(team.agent("api"));
-
-    // Another agent's turn that ended later alerts the owner, as neither of these did.
-    own_alerts(&team, "web", "WEB_REPLY");
-    assert_eq!(team.alerted("api"), Vec::<Value>::new());
 }
 
 /// The owner asks `name`, and its reply `text` alerts them.
