@@ -180,8 +180,8 @@ impl Chat {
                     return pass;
                 }
                 let starting = frame["reason"] == "starting";
-                if starting && self.hold_for_start(&client_id) {
-                    return pass;
+                if starting && let Some(effects) = self.hold_for_start(&client_id) {
+                    return pass.into_iter().chain(effects).collect();
                 }
                 self.update_local(&client_id, |m| {
                     m.stop_waiting();

@@ -3,7 +3,7 @@
 //! in its chat, in the order written.
 use super::{
     Chat,
-    state::{UNKNOWN, sort_key},
+    state::{Effect, UNKNOWN, sort_key},
 };
 use crate::models::{Delivery, Message, Sender, Topic};
 use serde_json::{Value, json};
@@ -13,6 +13,8 @@ use vendetta_app_wire as wire;
 pub const AWAY: &str = "Its chat can't be reached. It goes by itself once it can.";
 /// What a message in a group waits for while who keeps the group can't be reached.
 pub const AWAY_GROUP: &str = "The group can't be reached. Messages go by themselves once it can.";
+/// How long one refused by a group that doesn't look away rests before it goes again.
+const REST_MS: u32 = 2_000;
 /// What one waits for in a chat whose agent has not started yet.
 pub const STARTING: &str = "Its agent is still starting. It goes by itself once that is ready.";
 /// What one waits for whose earlier ones go first.
@@ -281,18 +283,24 @@ impl Chat {
         self.state.topics.get(topic?)?.waits_for()
     }
 
-    /// The server refused it as its chat takes none yet: it waits, as if never written.
-    pub(super) fn hold_for_start(&mut self, client_id: &str) -> bool {
+    /// The server refused it as its chat takes none yet: it waits, as if never written. `None` for
+    /// one that doesn't. No frame may follow that says its group is back, as that was heard before
+    /// the refusal or nothing ever was: it goes again by itself after a rest.
+    pub(super) fn hold_for_start(&mut self, client_id: &str) -> Option<Vec<Effect>> {
         let sent = self.find_send(client_id).filter(|m| m.keeps());
         let topic = sent.and_then(|m| self.state.topics.get(m.topic.as_deref()?));
         // That a group is away may be heard only after this.
         let group = topic.and_then(|topic| topic.group_chat.as_ref().map(|_| AWAY_GROUP));
-        let Some(why) = topic.and_then(Topic::waits_for).or(group) else {
-            return false;
-        };
+        let waits = topic.and_then(Topic::waits_for);
+        let why = waits.or(group)?;
+        let again = topic.filter(|_| waits.is_none());
+        let again = again.map(|topic| Effect::SendAgain {
+            topic: topic.id.clone(),
+            after_ms: REST_MS,
+        });
         self.lost(&[json!({"client_id": client_id})]);
         self.update_local(client_id, |m| m.wait(why));
-        true
+        Some(again.into_iter().collect())
     }
 
     /// Whether a message waits for its chat to take one, or its turn behind an earlier one of

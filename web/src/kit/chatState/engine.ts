@@ -117,6 +117,7 @@ export type KitEffect =
   | { kind: "connected" | "resynced" }
   | { kind: "sent"; clientId: string; id: string }
   | { kind: "send_failed"; clientId: string; message: string; reason?: string }
+  | { kind: "send_again"; topic: string; afterMs: number }
   | { kind: "incoming" | "alerted" | "get_message"; topic: string | null; id: string }
   | { kind: "older"; topic: string | null; id: string }
   | { kind: "unshared"; topic: string; project: string; by: string }

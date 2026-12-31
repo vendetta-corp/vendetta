@@ -1155,3 +1155,44 @@ fn a_picture_someone_shares_is_shown_and_never_opened_from_a_file() {
     );
     assert!(!model.open_folder.exists());
 }
+
+/// Whether its group was never heard to be away, or was away and back before the refusal came.
+#[test]
+fn a_message_its_group_refused_goes_again_after_a_rest() {
+    for looks in [&[][..], &[true, false][..]] {
+        let mut model = online(&[judging()]);
+        let mut seq = 1_000;
+        let mut group = |model: &mut Model, away: bool| {
+            let topics = judging()["topics"].clone();
+            let mut topics = topics.as_array().unwrap().iter();
+            let mut topic = topics.find(|topic| topic["id"] == "t1").unwrap().clone();
+            topic["group_chat"] = json!({"away": away});
+            seq += 1;
+            let frame = json!({"type": "topic", "seq": seq, "topic": topic});
+            model.apply(Incoming::Frame(frame));
+            let group = model.topic("t1").unwrap().group_chat.as_ref();
+            assert_eq!(group.map(|group| group.away), Some(away));
+        };
+        group(&mut model, false);
+        let one = model.send("t1", "one", None, &[], &[]).unwrap();
+        let two = model.send("t1", "two", None, &[], &[]).unwrap();
+        assert_eq!(texts(&mut model), ["one", "two"]);
+        for away in looks {
+            group(&mut model, *away);
+        }
+        for id in [&one, &two] {
+            let refused = json!({"type": "send_failed", "client_id": id, "reason": "starting",
+                "message": "The group can't be reached"});
+            model.apply(Incoming::Frame(refused));
+            assert!(model.chat.find_local(id).unwrap().is_held());
+        }
+        group(&mut model, false);
+        model.send_rested();
+        assert!(texts(&mut model).is_empty(), "it rests");
+        *model.resting.get_mut("t1").expect("a rest") = Instant::now();
+        assert!(model.send_rested().any());
+        assert_eq!(texts(&mut model), ["one", "two"]);
+        model.send_rested();
+        assert!(texts(&mut model).is_empty(), "once");
+    }
+}

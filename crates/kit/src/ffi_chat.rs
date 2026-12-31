@@ -553,7 +553,7 @@ pub struct KitChatChange {
 
 /// What a frame asks of the app: `pass` (the event at `index` of an `events`
 /// batch, else the frame, carries no chat state: read it), `paired`,
-/// `connected`, `resynced`, `sent`, `send_failed`, `incoming`, `alerted`,
+/// `connected`, `resynced`, `sent`, `send_failed`, `send_again`, `incoming`, `alerted`,
 /// `get_message`, `unshared`, or `project_files` (read as `pass`).
 #[derive(uniffi::Record)]
 pub struct KitEffect {
@@ -588,6 +588,8 @@ pub struct KitEffect {
     /// A `narration_part`'s place, and the whole reading's estimated seconds.
     pub part: Option<u32>,
     pub length: Option<f64>,
+    /// How long a `send_again`'s chat rests before what waits in it goes.
+    pub after_ms: Option<u32>,
 }
 
 fn effect(effect: Effect) -> KitEffect {
@@ -616,6 +618,7 @@ fn effect(effect: Effect) -> KitEffect {
         value: None,
         part: None,
         length: None,
+        after_ms: None,
     };
     e.kind = match effect {
         Effect::Pass(index) => {
@@ -639,6 +642,10 @@ fn effect(effect: Effect) -> KitEffect {
         Effect::SendFailed { client_id, message } => {
             (e.client_id, e.message) = (Some(client_id), Some(message));
             "send_failed"
+        }
+        Effect::SendAgain { topic, after_ms } => {
+            (e.topic, e.after_ms) = (Some(topic), Some(after_ms));
+            "send_again"
         }
         Effect::Incoming { topic, id } => {
             (e.topic, e.id) = (topic, Some(id));

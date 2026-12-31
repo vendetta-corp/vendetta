@@ -468,6 +468,8 @@ export class AppStore {
   faultSaid = 0;
   /** When the server was last asked for everything again because of one, and the next time it is due. @internal */
   askedAgain = 0;
+  /** The chats whose waiting messages were just refused, until they go again. @internal */
+  restingChats = new Map<string, ReturnType<typeof setTimeout>>();
   /** @internal */ askAgainTimer?: ReturnType<typeof setTimeout>;
 
   constructor() {

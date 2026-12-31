@@ -178,6 +178,8 @@ export class ConnectionSlice {
     this.session = undefined;
     clearTimeout(this.askAgainTimer);
     this.askAgainTimer = undefined;
+    for (const timer of this.restingChats.values()) clearTimeout(timer);
+    this.restingChats.clear();
     // Nothing more is saved here, whatever still ends meanwhile.
     this.over = true;
     credentials.clear();
@@ -540,6 +542,9 @@ export class ConnectionSlice {
         case "connected":
           // Each connection names this browser's subscription again, as the iPhone app sends its token.
           void this.syncPush();
+          break;
+        case "sendAgain":
+          this.sendAgain(effect.topic, effect.afterMs);
           break;
         case "resynced":
           for (const done of this.refreshing.splice(0)) done(true);
