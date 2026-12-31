@@ -198,7 +198,11 @@ impl Hub {
 
 /// What an app sent the owner's row as. A group's keeper names that as the row's source.
 pub(crate) fn request_of(row: &LogRow) -> Option<String> {
-    let sent = || row.source.as_deref()?.strip_prefix("send:");
+    // As the source names the first part of its row.
+    let sent = || {
+        let source = row.source.as_deref()?.strip_prefix("send:")?;
+        source.strip_suffix("/0")
+    };
     row.request.clone().or_else(|| sent().map(str::to_owned))
 }
 
