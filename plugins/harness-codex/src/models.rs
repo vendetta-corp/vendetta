@@ -1,10 +1,12 @@
 //! What Codex's `/model` picker offers, from its models cache, which Codex
 //! itself renews when asked for its models: it does so by itself only while it
 //! runs, so on a host where no one starts it the cache would stay as it was.
+//! On an API key, or signed out, Codex keeps no cache: there the list it
+//! prints is kept here.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -36,14 +38,20 @@ pub(crate) fn offered(request: &ModelsRequest) -> Vec<String> {
     };
     let cache = Cache {
         home,
+        printed: printed(),
         request: request.clone(),
     };
     // Only the owner's own worker runs their Codex unasked.
     if request.renewed && vendetta_harness::real_home::owners_own() {
         KEEPER.renew(&cache);
     }
-    let listed = listed(&cache.home).into_iter();
-    listed.map(|model| model.slug).collect()
+    let (listed, _) = listed(&cache.home, &cache.printed);
+    listed.into_iter().map(|model| model.slug).collect()
+}
+
+/// Where the list Codex printed is kept.
+pub(crate) fn printed() -> PathBuf {
+    vendetta_protocol_rt::state_directory().join("codex-models.json")
 }
 
 /// Whether a Codex started as `request` says has a login: a token it is given, or
@@ -84,6 +92,7 @@ pub(crate) fn sign_in(request: &ModelsRequest) -> SignIn {
 #[derive(Clone, Debug, PartialEq)]
 struct Cache {
     home: PathBuf,
+    printed: PathBuf,
     request: ModelsRequest,
 }
 
@@ -115,14 +124,19 @@ impl Cache {
 
 impl Listing for Cache {
     fn stale_ms(&self) -> Option<i64> {
-        if !self.asks() {
-            return None;
-        }
-        let fetched = read_json(&self.home.join("models_cache.json"), CACHE_BYTES)
-            .and_then(|cache| {
-                chrono::DateTime::parse_from_rfc3339(cache["fetched_at"].as_str()?).ok()
+        let cached = self.home.join("models_cache.json");
+        let fetched = if self.asks() {
+            read_json(&cached, CACHE_BYTES).and_then(|cache| {
+                let fetched = cache["fetched_at"].as_str()?;
+                let fetched = chrono::DateTime::parse_from_rfc3339(fetched).ok()?;
+                Some(fetched.timestamp_millis())
             })
-            .map(|fetched| fetched.timestamp_millis())
+        } else if cached.exists() {
+            return None;
+        } else {
+            read_printed(&self.home, &self.printed).and_then(|list| list["fetched_ms"].as_i64())
+        };
+        let fetched = fetched
             // One from the future was written under a wrong clock.
             .filter(|fetched| *fetched <= now_ms());
         Some(fetched.map_or(0, |fetched| {
@@ -133,12 +147,36 @@ impl Listing for Cache {
     /// `codex debug models` fetches the login's models into the cache, as a
     /// start does, and runs none. Should it refresh the login after all, its
     /// token goes nowhere: it is spent once, and another Codex may be at it.
+    /// What it prints is kept where it leaves no cache.
     fn renew(&self) -> Result<()> {
         let mut command = self.request.command("codex", &["debug", "models"], &UNSET);
         command.env("CODEX_REFRESH_TOKEN_URL_OVERRIDE", "vendetta:never");
-        probe::output(command, "codex-models", RUN).context("`codex debug models` failed")?;
-        Ok(())
+        let printed =
+            probe::output(command, "codex-models", RUN).context("`codex debug models` failed")?;
+        if self.home.join("models_cache.json").exists() {
+            return Ok(());
+        }
+        let mut list: Value = serde_json::from_str(&printed).context("Its list is no JSON")?;
+        // Each model's instructions are most of a megabyte.
+        for model in list["models"].as_array_mut().into_iter().flatten() {
+            *model = KEPT
+                .iter()
+                .map(|key| ((*key).to_owned(), model[*key].take()))
+                .collect();
+        }
+        ensure!(!shown_of(&list).is_empty(), "Codex lists no model");
+        let list = json!({"home": self.home, "fetched_ms": now_ms(), "models": list["models"]});
+        vendetta_protocol_rt::write_private(&self.printed, &serde_json::to_vec(&list)?)
     }
+}
+
+/// What is kept of each model Codex prints.
+const KEPT: [&str; 4] = ["slug", "visibility", "priority", "default_reasoning_level"];
+
+/// The list Codex last printed for its home `home`, kept in `printed`.
+fn read_printed(home: &Path, printed: &Path) -> Option<Value> {
+    let list = read_json(printed, CACHE_BYTES)?;
+    (list["home"].as_str() == home.to_str()).then_some(list)
 }
 
 /// When access token `token` expires, as it says itself.
@@ -156,12 +194,22 @@ pub(crate) struct Listed {
     pub(crate) effort: Option<String>,
 }
 
-/// What Codex's `/model` picker lists for its home `home`: the cached models
-/// it shows, by priority, the first being its default.
-pub(crate) fn listed(home: &Path) -> Vec<Listed> {
-    let Some(cache) = read_json(&home.join("models_cache.json"), CACHE_BYTES) else {
-        return Vec::new();
-    };
+/// What Codex's `/model` picker lists for its home `home`, the first being its
+/// default, and whether Codex starts on that by itself: with no cache of its
+/// own, the list is the one it last `printed`, and a start names its model.
+pub(crate) fn listed(home: &Path, printed: &Path) -> (Vec<Listed>, bool) {
+    let cached = read_json(&home.join("models_cache.json"), CACHE_BYTES);
+    match cached.map(|cache| shown_of(&cache)) {
+        Some(cached) if !cached.is_empty() => (cached, true),
+        _ => {
+            let printed = read_printed(home, printed);
+            (printed.map_or_else(Vec::new, |list| shown_of(&list)), false)
+        }
+    }
+}
+
+/// The models of `cache` a picker shows, by priority.
+fn shown_of(cache: &Value) -> Vec<Listed> {
     let mut listed: Vec<_> = cache["models"]
         .as_array()
         .into_iter()
@@ -196,11 +244,11 @@ mod tests {
     fn codex_offers_its_listed_models_by_priority() {
         let home = tempfile::tempdir().unwrap();
         let home = home.path();
-        assert!(listed(home).is_empty());
+        assert!(slugs(home).is_empty());
         fs::write(home.join("models_cache.json"), "[").unwrap();
-        assert!(listed(home).is_empty());
+        assert!(slugs(home).is_empty());
         write(&home.join("models_cache.json"), &json!({"models": []}));
-        assert!(listed(home).is_empty());
+        assert!(slugs(home).is_empty());
         write(
             &home.join("models_cache.json"),
             &json!({"models": [
@@ -214,7 +262,8 @@ mod tests {
     }
 
     fn slugs(home: &Path) -> Vec<String> {
-        listed(home).into_iter().map(|model| model.slug).collect()
+        let (listed, _) = listed(home, &home.join("printed.json"));
+        listed.into_iter().map(|model| model.slug).collect()
     }
 
     /// A ChatGPT login whose access token has `minutes` left, none of it real.
@@ -249,6 +298,7 @@ mod tests {
         let home = home.path();
         let cache = Cache {
             home: home.to_owned(),
+            printed: home.join("printed.json"),
             request: ModelsRequest {
                 environment: vec![
                     format!("CODEX_HOME={}", home.display()),
@@ -308,14 +358,19 @@ mod tests {
     fn only_a_login_codex_asks_for_without_a_refresh_is_renewed() {
         let home = tempfile::tempdir().unwrap();
         let home = home.path();
+        write(&home.join("models_cache.json"), &json!({}));
         let renews = |auth: &Value, set: &[&str]| {
             write(&home.join("auth.json"), auth);
             let request = ModelsRequest {
                 environment: set.iter().map(|&set| set.to_owned()).collect(),
                 ..ModelsRequest::default()
             };
-            let home = home.to_owned();
-            Cache { home, request }.stale_ms().is_some()
+            let cache = Cache {
+                home: home.to_owned(),
+                printed: home.join("printed.json"),
+                request,
+            };
+            cache.stale_ms().is_some()
         };
         let with = |change: &[(&str, Value)]| {
             let mut auth = login(61);
@@ -362,6 +417,7 @@ mod tests {
         };
         let cached = Cache {
             home: home.clone(),
+            printed: directory.join("printed.json"),
             request: ModelsRequest {
                 environment: vec![
                     format!("CODEX_HOME={}", home.display()),
@@ -388,5 +444,52 @@ mod tests {
             fs::read_to_string(directory.join("args")).unwrap(),
             "debug models -c openai_base_url=\"x\" vendetta:never\n"
         );
+    }
+
+    #[test]
+    fn a_codex_that_keeps_no_cache_is_listed_by_what_it_prints() {
+        let directory = tempfile::tempdir().unwrap();
+        let directory = directory.path();
+        let home = directory.join("home");
+        fs::create_dir(&home).unwrap();
+        let program = directory.join("codex");
+        // As much as the real one prints.
+        let model = |slug: &str, visibility: &str, priority: i64| {
+            json!({"slug": slug, "visibility": visibility, "priority": priority,
+                "default_reasoning_level": "low", "base_instructions": "x".repeat(600_000)})
+        };
+        let models = [
+            model("gpt-luna", "list", 9),
+            model("gpt-reserve", "hide", 1),
+            model("gpt-astra", "list", 2),
+        ];
+        write(&directory.join("prints"), &json!({"models": models}));
+        fs::write(
+            &program,
+            format!("#!/bin/sh\ncat '{}/prints'\n", directory.display()),
+        )
+        .unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        fs::set_permissions(&program, mode).unwrap();
+        let cache = Cache {
+            home: home.clone(),
+            printed: directory.join("printed.json"),
+            request: ModelsRequest {
+                environment: vec![format!("CODEX_HOME={}", home.display())],
+                program: vec![program.to_str().unwrap().into()],
+                ..ModelsRequest::default()
+            },
+        };
+        assert_eq!(cache.stale_ms(), Some(0));
+        Keeper::new().renew(&cache);
+        let (models, by_itself) = listed(&home, &cache.printed);
+        let slugs: Vec<_> = models.iter().map(|model| model.slug.as_str()).collect();
+        assert_eq!(slugs, ["gpt-astra", "gpt-luna"]);
+        assert_eq!(models[0].effort.as_deref(), Some("low"));
+        assert!(!by_itself);
+        assert!(cache.stale_ms().unwrap() > now_ms());
+        assert!(fs::metadata(&cache.printed).unwrap().len() < 1000);
+        // Another home's Codex may list others.
+        assert!(listed(directory, &cache.printed).0.is_empty());
     }
 }
