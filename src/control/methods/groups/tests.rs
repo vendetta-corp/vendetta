@@ -174,6 +174,37 @@ fn read(control: &mut Control, method: &str, params: Value) -> TurnRead {
     serde_json::from_value(control.call(method, params).unwrap()).unwrap()
 }
 
+/// The owner paused a declared agent: what only a person asks waits, what they ask starts it.
+#[test]
+fn a_paused_agent_is_started_by_no_turn_of_a_person_alone() {
+    use vendetta_agents::agents::bindings;
+    let desk = Desk::new("group-paused");
+    let _entered = desk.instance.enter();
+    desk.begin(&[SESSION]);
+    let agent = key(SESSION);
+    let declared = json!([{"folder": "/", "id": "writer", "provider": fixture::ID, "cwd": "/",
+        "conversation_key": agent, "paused": true, "spec": {}}]);
+    let declared = serde_json::from_value(declared).unwrap();
+    bindings::update(|store| {
+        store.agents = declared;
+        Ok(())
+    })
+    .unwrap();
+    assert!(bindings::is_paused(&agent).unwrap());
+    let mut keeper = desk.keeper();
+    keeper.call("group_member", join(&agent, "g", 1)).unwrap();
+    let mut starts = |turn: &str, unless_paused: bool| {
+        let mut params = turn_of(&agent, "g", 1, turn);
+        params["starts"] = true.into();
+        params["unless_paused"] = unless_paused.into();
+        keeper.call("group_turn", params).unwrap();
+        let kept = inbox::find(turn).unwrap().unwrap().kept;
+        kept.starts.is_some()
+    };
+    assert!(!starts(TURN, true));
+    assert!(starts("0c1f09ab52e6d344", false));
+}
+
 #[test]
 fn every_call_is_only_for_the_keeper_of_the_group() {
     let desk = Desk::new("group-callers");

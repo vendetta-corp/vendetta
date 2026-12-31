@@ -1,7 +1,9 @@
 //! A group as the owner's apps are told it.
 
 use vendetta_groups::{Ask, AskState, Cancelled, Group, Keeper, MemberIs, Turn, TurnIs};
-use vendetta_protocol::rpc::group_chats::{AskEnd, AskIs, GroupAsk, GroupChat, GroupMemberIs};
+use vendetta_protocol::rpc::group_chats::{
+    AskEnd, AskIs, GroupAsk, GroupChat, GroupMemberIs, GroupPersonIn,
+};
 
 /// Of how many of the newest messages it is told whom they asked, though that is over.
 const NEWEST: i64 = 100;
@@ -22,11 +24,12 @@ pub(crate) fn view(keeper: &Keeper) -> GroupChat {
             resets_ms: held_up.and_then(|(_, resets_ms)| resets_ms),
         }
     });
-    let asks = group.asks.iter().map(|ask| (ask, turn_of(group, ask)));
-    let asks = asks.filter(|(ask, turn)| {
-        ask.row > group.taken - NEWEST
-            || ask.is_waiting()
-            || turn.is_some_and(|turn| turn.is.is_open())
+    let people = group.people.iter().map(|person| GroupPersonIn {
+        no: person.no,
+        name: person.name.clone(),
+        person: person.is.name.clone(),
+        worker: person.is.worker.clone(),
+        left: person.left,
     });
     GroupChat {
         id: group.id.clone(),
@@ -35,8 +38,20 @@ pub(crate) fn view(keeper: &Keeper) -> GroupChat {
         place: Some(crate::calls::wire_place(&group.place)),
         out_of_use: None,
         members: members.collect(),
-        asks: asks.map(|(ask, turn)| shown(group, ask, turn)).collect(),
+        people: people.collect(),
+        asks: asks(group).collect(),
     }
+}
+
+/// Who was asked in the newest messages, and in any older one what is not over.
+pub(crate) fn asks(group: &Group) -> impl Iterator<Item = GroupAsk> {
+    let asks = group.asks.iter().map(|ask| (ask, turn_of(group, ask)));
+    let asks = asks.filter(|(ask, turn)| {
+        ask.row > group.taken - NEWEST
+            || ask.is_waiting()
+            || turn.is_some_and(|turn| turn.is.is_open())
+    });
+    asks.map(|(ask, turn)| shown(group, ask, turn))
 }
 
 fn turn_of<'a>(group: &'a Group, ask: &Ask) -> Option<&'a Turn> {
@@ -82,6 +97,7 @@ fn came_of(turn: &Turn) -> (AskIs, Option<AskEnd>) {
 fn cancelled(why: Cancelled) -> AskEnd {
     match why {
         Cancelled::Owner => AskEnd::Owner,
+        Cancelled::Author => AskEnd::Author,
         Cancelled::Stopped => AskEnd::Stopped,
         Cancelled::Outdated => AskEnd::Outdated,
         Cancelled::MemberLeft => AskEnd::Left,

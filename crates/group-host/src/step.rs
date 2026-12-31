@@ -6,7 +6,9 @@ use std::{
     path::Path,
     sync::{Arc, Mutex, MutexGuard},
 };
-use vendetta_groups::{Call, Data, Draft, Failed, Group, Host, Kind, Row, Source, Words};
+use vendetta_groups::{
+    Call, Data, Draft, Failed, Group, Host, Kind, No, OWNER, Row, Source, Was, Words,
+};
 use vendetta_message_log as log;
 use vendetta_message_log::{Content, Entry, Log, NewFile};
 
@@ -27,8 +29,8 @@ pub(crate) struct Step<'a> {
     /// What comes with the message that this step sends.
     pub files: Vec<NewFile>,
     pub calls: Vec<Call>,
-    /// The replies written now.
-    pub replies: Vec<Data>,
+    /// The replies written now, and what a person wrote.
+    pub said: Vec<Data>,
     pub wrote: bool,
     pub saved: bool,
     /// Something of the keeper's own failed: the group is to be looked at again.
@@ -43,7 +45,7 @@ impl<'a> Step<'a> {
             file,
             files: Vec::new(),
             calls: Vec::new(),
-            replies: Vec::new(),
+            said: Vec::new(),
             wrote: false,
             saved: false,
             failed: false,
@@ -61,9 +63,9 @@ impl<'a> Step<'a> {
 }
 
 impl Step<'_> {
-    /// Whether the log takes another message of the owner's, or has this one already.
-    pub fn has_room_for(&mut self, id: &str) -> Result<bool, Failed> {
-        let source = source_of(&Source::send(id));
+    /// Whether the log takes another message, or has this one of `from` already.
+    pub fn has_room_for(&mut self, from: No, id: &str) -> Result<bool, Failed> {
+        let source = source_of(&Source::send(from, id));
         self.with(|log, chat| Ok(log.has_room()? || log.find(chat, &source)?.is_some()))
     }
 }
@@ -136,8 +138,10 @@ impl Host for Step<'_> {
             Ok((log.find(chat, &source)?.and_then(|row| row.n), true))
         })?;
         self.wrote |= new;
-        if new && row.kind == Kind::Reply {
-            self.replies.push(row.data.clone());
+        let by_person = row.kind == Kind::Message && row.data.from != Some(OWNER);
+        let stopped = row.data.what == Some(Was::Stopped);
+        if new && (row.kind == Kind::Reply || by_person || stopped) {
+            self.said.push(row.data.clone());
         }
         n.ok_or_else(|| {
             self.failed = true;

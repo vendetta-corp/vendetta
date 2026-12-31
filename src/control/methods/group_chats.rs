@@ -12,6 +12,7 @@ pub(super) const METHODS: &[Method] = &[
     ("group_create", asked),
     ("group_delete", asked),
     ("group_add", asked),
+    ("group_add_person", asked),
     ("group_remove", asked),
     ("group_rename", asked),
     ("group_attach", asked),

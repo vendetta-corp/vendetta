@@ -5,6 +5,7 @@
 //! beside its own (`route`); `log` reads shared chats from the sharer's message log. `shares` is what this person shares; `identity`
 //! is who is who.
 
+pub mod groups;
 pub mod identity;
 pub mod link;
 pub mod log;
@@ -89,6 +90,7 @@ impl Peers {
                 *self.directory.lock().unwrap() = directory;
                 if changed {
                     (self.context.publish)(&Event::People);
+                    vendetta_agents::agents::group_keeper::people_changed();
                     serve::resync(self);
                     self.links.sync(self);
                 }

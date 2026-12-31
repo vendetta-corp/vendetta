@@ -446,7 +446,7 @@ fn a_library_change_is_the_owners_decision() {
 /// before they are routed: a plugin that does not speak for them is refused.
 const ASK_THEMSELVES: &str = "
     chat_log chat_log_changes chat_log_chats chat_log_file chat_log_page chat_log_row
-    group_add group_ask_again group_attach group_cancel_ask group_create group_delete group_interrupt
+    group_add group_add_person group_ask_again group_attach group_cancel_ask group_create group_delete group_interrupt
     group_list group_remove group_rename group_send
     mcp_add mcp_login_begin mcp_login_finish mcp_remove owner_agents_confirm skill_install
     skill_remove skill_update skip_set workflow_install workflow_remove workflow_set
@@ -472,14 +472,15 @@ const ANY_PLUGIN: &str = "
     deliver_notifications dictation_state disable_schedule edit_prompt enable_schedule
     expose_public expose_report expose_sync expose_targets fleet_resources focus_agent
     focus_sandbox_agent focus_window git_login git_report git_targets
-    group_file group_kept group_leave group_member group_read group_stop group_turn harness_call
+    group_file group_kept group_leave group_member group_person group_read group_stop group_turn harness_call
     harness_limits harness_logo harnesses hear_prompt hello hold_alerts host_calls host_list host_options host_reply
     host_take idle_agent_status interrupt_agent jobs kill_agent launch_options lease_fence
     leave_share list_agents list_history list_order list_projects list_releases
     list_sandboxes list_schedules list_tmux_sessions list_workers live live_end live_set
     master_feed master_location mcp_list mute_agents notification_delivered notifications
     notify_reply open_project overview owner_agents page_state people people_overview
-    people_remove_plan person_notes picture_read picture_report picture_targets pictures pins
+    people_remove_plan person_group_file person_group_leave person_group_read person_group_send
+    person_group_stop person_groups person_notes picture_read picture_report picture_targets pictures pins
     plan_history_deletion plan_selection plugin_call plugin_install_confirm
     plugin_install_retry plugin_installs plugin_offers plugin_prompt plugin_secret_read
     plugin_secret_references plugin_secret_save plugin_secret_update prepare_agent_messages

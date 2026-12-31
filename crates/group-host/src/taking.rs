@@ -164,6 +164,13 @@ impl<H: Home> Groups<H> {
         for member in &mut group.members {
             member.agent = worker_key(from, &member.agent).ok_or(Error::Unusable)?;
         }
+        // They are that worker's, whose word it takes for who they are.
+        for person in &mut group.people {
+            if !person.is.worker.is_empty() {
+                return Err(Error::Unusable);
+            }
+            person.is.worker.clone_from(from);
+        }
         match &mut group.place {
             Place::Own {} => {}
             Place::Sandbox { worker, .. } => worker.clone_from(from),
@@ -238,11 +245,14 @@ pub(crate) fn kind_name(kind: log::Kind) -> &'static str {
     }
 }
 
-/// A row's data with the agents of `worker` by their keys here.
+/// A row's data with the agents and people of `worker` as they are known here.
 fn data_from(worker: &str, data: &str, read: Option<Data>) -> String {
     let named = read.and_then(|mut data| {
         let who = data.who.as_mut()?;
-        who.agent = worker_key(worker, &who.agent)?;
+        match &mut who.person {
+            Some(person) => worker.clone_into(&mut person.worker),
+            None => who.agent = worker_key(worker, &who.agent)?,
+        }
         serde_json::to_string(&data).ok()
     });
     named.unwrap_or_else(|| data.to_owned())

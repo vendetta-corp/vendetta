@@ -47,7 +47,7 @@ impl Seen {
 
 /// A pause that doubles for as long as nothing goes well.
 #[derive(Debug, Default)]
-pub(crate) struct Retry(Option<Duration>);
+pub struct Retry(Option<Duration>);
 
 impl Retry {
     pub fn after(&mut self, now: Instant) -> Instant {

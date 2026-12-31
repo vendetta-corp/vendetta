@@ -3,5 +3,6 @@
 mod damage;
 mod joining;
 mod owner;
+mod people;
 mod turns;
 mod world;

@@ -84,6 +84,7 @@ fn served() -> BTreeSet<&'static str> {
     )));
     // Arms the server matches by constant or by prefix.
     served.insert(vendetta_people::people::remote_services::METHOD);
+    served.extend(vendetta_protocol::rpc::group_people::PERSONS);
     served.extend(
         schema::methods()
             .into_iter()

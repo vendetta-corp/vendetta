@@ -2,18 +2,20 @@
 //! No words of anybody's are in it, only the numbers of their rows.
 
 use crate::{
-    call::{TurnEnd, TurnRead, TurnState},
-    keeper::AGENT_ASKS,
+    call::{Starts, TurnEnd, TurnRead, TurnState},
+    keeper::{AGENT_ASKS, PERSON_ASKS, PERSON_MINUTE},
     row::{Data, Row, Was, Who, is_default},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-/// A member's number in its group, never given again.
+/// A member's or a person's number in its group, never given again.
 pub type No = u32;
 pub const OWNER: No = 0;
 
 const VERSION: u32 = 1;
+/// That of a group that has, or had, people: a build that knows none leaves it alone.
+const WITH_PEOPLE: u32 = 2;
 /// How many asks and turns are kept beside those that are open.
 const KEPT: usize = 500;
 
@@ -31,6 +33,9 @@ pub struct Group {
     pub agent_asks: u32,
     /// Also those who left: what they said stays.
     pub members: Vec<Member>,
+    /// Also those who left.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<Person>,
     pub asks: Vec<Ask>,
     pub turns: Vec<Turn>,
 }
@@ -68,6 +73,36 @@ pub struct Member {
     pub cleared_n: i64,
 }
 
+/// Who a person is, by the word of the worker whose link they come over. One removed there and made
+/// again under the same name is another.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PersonIs {
+    /// The worker whose person it is, as the keeper names it.
+    pub worker: String,
+    /// Their name there, which no two have.
+    pub name: String,
+    pub created_ms: i64,
+}
+
+/// A person who reads and writes in the group.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Person {
+    pub no: No,
+    pub is: PersonIs,
+    /// What the group calls them.
+    pub name: String,
+    /// They read the rows behind this one, and know of no other.
+    pub from_n: i64,
+    /// How often they asked a member since the owner last wrote.
+    pub asks: u32,
+    /// When they wrote their newest messages, as many as a minute takes.
+    pub sent_ms: Vec<i64>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub left: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MemberIs {
@@ -94,16 +129,19 @@ pub struct Ask {
     /// The owner let it go or asked again: it is their word now.
     #[serde(default, skip_serializing_if = "is_default")]
     pub released: bool,
-    /// The owner takes it back out of a turn that waits.
+    /// It is taken back out of a turn that waits: by the owner, or with `by_author` by the person
+    /// who wrote it.
     #[serde(default, skip_serializing_if = "is_default")]
     pub dropped: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub by_author: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AskState {
     Waiting,
-    /// An agent's, until the owner lets it go.
+    /// An agent's or a person's, until the owner lets it go.
     Held,
     InTurn,
     Cancelled(Cancelled),
@@ -113,6 +151,8 @@ pub enum AskState {
 #[serde(rename_all = "snake_case")]
 pub enum Cancelled {
     Owner,
+    /// The person who wrote it took it back, or left.
+    Author,
     Stopped,
     /// The owner wrote while it was held.
     Outdated,
@@ -129,7 +169,7 @@ pub struct Turn {
     pub is: TurnIs,
     /// The last row its prompt may tell of.
     pub upto: i64,
-    /// The agents in the group as it was made, as its prompt calls them.
+    /// The agents and people in the group as it was made, as its prompt calls them.
     pub names: Vec<(No, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<TurnEnd>,
@@ -192,6 +232,7 @@ impl Group {
             taken: 0,
             agent_asks: 0,
             members: Vec::new(),
+            people: Vec::new(),
             asks: Vec::new(),
             turns: Vec::new(),
         }
@@ -207,7 +248,7 @@ impl Group {
             column: error.column(),
         };
         let Version { version } = serde_json::from_slice(file).map_err(damaged)?;
-        if version > VERSION {
+        if version > WITH_PEOPLE {
             return Err(Unreadable::Newer(version));
         }
         serde_json::from_slice(file).map_err(damaged)
@@ -236,6 +277,50 @@ impl Group {
         if let Some(member) = self.member_mut(no).filter(|member| member.is_in()) {
             member.is = MemberIs::Joining;
         }
+    }
+
+    /// The people in the group.
+    pub fn people(&self) -> impl Iterator<Item = &Person> {
+        self.people.iter().filter(|person| !person.left)
+    }
+
+    pub fn person(&self, no: No) -> Option<&Person> {
+        self.people.iter().find(|person| person.no == no)
+    }
+
+    /// The person `is` in the group.
+    pub fn person_who(&self, is: &PersonIs) -> Option<&Person> {
+        self.people().find(|person| person.is == *is)
+    }
+
+    /// Whether they are in the group.
+    pub fn is_person(&self, no: No) -> bool {
+        self.people().any(|person| person.no == no)
+    }
+
+    /// What the group calls an agent or a person, also one that left; none for the owner.
+    pub fn name_of(&self, no: No) -> Option<&str> {
+        let member = self.member(no).map(|member| member.name.as_str());
+        member.or_else(|| self.person(no).map(|person| person.name.as_str()))
+    }
+
+    /// How many messages of `from` still wait to be given to somebody. What is held is not among
+    /// them: it waits for the owner.
+    pub fn waiting_of(&self, from: No) -> usize {
+        let is_made = |ask: &Ask| {
+            let turn = ask.turn.as_deref().and_then(|turn| self.turn(turn));
+            ask.state == AskState::InTurn && turn.is_some_and(|turn| turn.is == TurnIs::Made)
+        };
+        let asks = self.asks.iter().filter(|ask| ask.from == from);
+        let waiting = asks.filter(|ask| ask.state == AskState::Waiting || is_made(ask));
+        waiting.map(|ask| ask.row).collect::<HashSet<_>>().len()
+    }
+
+    /// How many messages of `from` are held for the owner.
+    pub fn held_of(&self, from: No) -> usize {
+        let asks = self.asks.iter().filter(|ask| ask.from == from);
+        let held = asks.filter(|ask| ask.state == AskState::Held);
+        held.map(|ask| ask.row).collect::<HashSet<_>>().len()
     }
 
     pub fn is_agent(&self, no: No) -> bool {
@@ -296,9 +381,29 @@ impl Group {
             .filter(move |ask| ask.state == AskState::InTurn && ask.turn.as_deref() == Some(turn))
     }
 
-    /// Whether the turn may start an agent that has exited: by the owner's word alone.
-    pub(crate) fn starts(&self, turn: &str) -> bool {
-        self.asks_in(turn).any(Ask::is_owners)
+    /// Whether the turn may start an agent that has exited: by the owner's word, or a person's.
+    pub(crate) fn starts(&self, turn: &str) -> Starts {
+        if self.asks_in(turn).any(Ask::is_owners) {
+            Starts::Always
+        } else if (self.asks_in(turn)).any(|ask| self.person(ask.from).is_some()) {
+            Starts::UnlessPaused
+        } else {
+            Starts::No
+        }
+    }
+
+    /// Counts one more ask of an agent's or a person's, and says whether it goes on by itself.
+    pub(crate) fn counted(&mut self, from: No) -> AskState {
+        let person = self.people.iter_mut().find(|person| person.no == from);
+        let (asks, most) = match person {
+            Some(person) => (&mut person.asks, PERSON_ASKS),
+            None => (&mut self.agent_asks, AGENT_ASKS),
+        };
+        if *asks >= most {
+            return AskState::Held;
+        }
+        *asks += 1;
+        AskState::Waiting
     }
 
     /// Takes in what the next row says: whom it asks, or what changed.
@@ -307,17 +412,27 @@ impl Group {
         let data = &row.data;
         match (data.what, data.from) {
             (Some(what), _) => self.take_notice(what, data.who.as_ref(), row.n),
-            (None, Some(from)) => self.take_asks(from, data, row.n),
+            (None, Some(from)) => self.take_asks(from, data, row),
             (None, None) => {}
         }
     }
 
-    fn take_asks(&mut self, from: No, data: &Data, n: i64) {
+    fn take_asks(&mut self, from: No, data: &Data, row: &Row) {
+        let n = row.n;
         if from == OWNER {
+            let agents: HashSet<No> = self.members.iter().map(|member| member.no).collect();
             self.cancel(Cancelled::Outdated, |ask| {
-                ask.state == AskState::Held && ask.from != OWNER
+                ask.state == AskState::Held && agents.contains(&ask.from)
             });
             self.agent_asks = 0;
+            for person in &mut self.people {
+                person.asks = 0;
+            }
+        }
+        if let Some(person) = self.people.iter_mut().find(|person| person.no == from) {
+            person.sent_ms.push(row.at_ms);
+            let old = person.sent_ms.len().saturating_sub(PERSON_MINUTE);
+            person.sent_ms.drain(..old);
         }
         let turn = data.turn.as_deref().and_then(|turn| self.turn(turn));
         if turn.is_some_and(|turn| turn.stopped) {
@@ -329,11 +444,8 @@ impl Group {
             }
             let state = if from == OWNER {
                 AskState::Waiting
-            } else if self.agent_asks < AGENT_ASKS {
-                self.agent_asks += 1;
-                AskState::Waiting
             } else {
-                AskState::Held
+                self.counted(from)
             };
             self.asks.push(Ask {
                 row: n,
@@ -343,6 +455,7 @@ impl Group {
                 turn: None,
                 released: false,
                 dropped: false,
+                by_author: false,
             });
         }
     }
@@ -353,6 +466,9 @@ impl Group {
             return;
         }
         let Some(who) = who else { return };
+        if who.person.is_some() || self.person(who.no).is_some() {
+            return self.take_person(what, who, n);
+        }
         if what == Was::Joined && self.member(who.no).is_none() {
             self.members.push(Member {
                 no: who.no,
@@ -388,6 +504,43 @@ impl Group {
         }
     }
 
+    fn take_person(&mut self, what: Was, who: &Who, n: i64) {
+        let Some(at) = self.people.iter().position(|person| person.no == who.no) else {
+            if let (Was::Joined, Some(is)) = (what, &who.person) {
+                self.version = WITH_PEOPLE;
+                self.people.push(Person {
+                    no: who.no,
+                    is: is.clone(),
+                    name: who.name.clone(),
+                    from_n: if who.all { 0 } else { n - 1 },
+                    asks: 0,
+                    sent_ms: Vec::new(),
+                    left: false,
+                });
+            }
+            return;
+        };
+        match what {
+            Was::Renamed => self.people[at].name.clone_from(&who.name),
+            Was::Left => {
+                self.people[at].left = true;
+                self.cancel(Cancelled::Author, |ask| ask.from == who.no);
+                let Self { asks, turns, .. } = self;
+                for ask in asks.iter_mut().filter(|ask| ask.from == who.no) {
+                    // What its member has goes on.
+                    let its = |turn: &&Turn| ask.turn.as_ref() == Some(&turn.id);
+                    let waits = turns.iter().find(its);
+                    if ask.state == AskState::InTurn
+                        && waits.is_some_and(|turn| turn.is == TurnIs::Made)
+                    {
+                        (ask.dropped, ask.by_author) = (true, true);
+                    }
+                }
+            }
+            Was::Joined | Was::Cleared | Was::Stopped | Was::OwnChat => {}
+        }
+    }
+
     /// Cancels of the asks that no turn has those that `which` names.
     fn cancel(&mut self, why: Cancelled, which: impl Fn(&Ask) -> bool) {
         for ask in &mut self.asks {
@@ -413,6 +566,17 @@ impl Group {
         let mut turns = self.turns.iter();
         asks.any(|ask| ask.is_waiting() && its(ask.member))
             || turns.any(|turn| !turn.closed && !turn.stopped && its(turn.member))
+    }
+
+    /// Whether a Stop ends something that the owner asked, or let be answered.
+    pub(crate) fn stops_owners(&self, no: Option<No>) -> bool {
+        self.asks.iter().any(|ask| {
+            let turn = ask.turn.as_deref().and_then(|turn| self.turn(turn));
+            let runs = turn.is_some_and(|turn| turn.is.is_open() && !turn.stopped);
+            ask.is_owners()
+                && no.is_none_or(|no| no == ask.member)
+                && (ask.state == AskState::Waiting || ask.state == AskState::InTurn && runs)
+        })
     }
 
     /// Takes in how a turn stands. `exited`: while it waited, its agent did not run.
@@ -443,7 +607,7 @@ impl Group {
         let (no, upto) = (turn.member, turn.upto);
         for ask in &mut self.asks {
             if ask.turn.as_deref() == Some(id) {
-                ask.dropped = false;
+                (ask.dropped, ask.by_author) = (false, false);
             }
         }
         if is != TurnIs::Refused
@@ -458,7 +622,7 @@ impl Group {
     /// A turn was cancelled before it was given: what it asks waits again, unless that was what the
     /// owner or the member's worker cancelled.
     pub(crate) fn take_back(&mut self, id: &str, why: Option<TurnEnd>, exited: bool) {
-        let starts = self.starts(id);
+        let starts = self.starts(id) != Starts::No;
         let Some(turn) = self.turn_mut(id) else {
             return;
         };
@@ -472,6 +636,8 @@ impl Group {
             }
             ask.state = if stopped {
                 AskState::Cancelled(Cancelled::Stopped)
+            } else if ask.dropped && ask.by_author {
+                AskState::Cancelled(Cancelled::Author)
             } else if ask.dropped {
                 AskState::Cancelled(Cancelled::Owner)
             } else if !recalled {
@@ -481,7 +647,7 @@ impl Group {
             } else {
                 AskState::Waiting
             };
-            ask.dropped = false;
+            (ask.dropped, ask.by_author) = (false, false);
             ask.turn = None;
         }
     }

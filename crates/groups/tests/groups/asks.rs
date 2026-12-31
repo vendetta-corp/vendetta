@@ -233,16 +233,18 @@ fn one_that_ended_without_an_answer_is_asked_again_by_the_owner_alone() {
     desk.at(0, |ann| ann.ends(Some(TurnEnd::Error)));
     assert_eq!(desk.turn(n, ANN).why, Some(TurnEnd::Error));
     assert_eq!(desk.agents[0].given.len(), 1);
-    desk.keeper.ask_again(&mut desk.disk, n, ANN).unwrap();
+    desk.keeper
+        .ask_again(&mut desk.disk, OWNER, n, ANN)
+        .unwrap();
     assert_eq!(
-        desk.keeper.ask_again(&mut desk.disk, n, ANN),
+        desk.keeper.ask_again(&mut desk.disk, OWNER, n, ANN),
         Err(Refused::NotNow)
     );
     desk.settle();
     assert_eq!(desk.agents[0].given.len(), 2);
     desk.reply(0, "Now.");
     assert_eq!(
-        desk.keeper.ask_again(&mut desk.disk, n, ANN),
+        desk.keeper.ask_again(&mut desk.disk, OWNER, n, ANN),
         Err(Refused::NotNow)
     );
 }
@@ -258,7 +260,9 @@ fn an_exited_agent_starts_for_the_owner_and_not_for_an_agent() {
     desk.restart();
     assert_eq!(desk.agents[1].given.len(), 0);
     // Let go, it is the owner's word.
-    desk.keeper.ask_again(&mut desk.disk, n, BOB).unwrap();
+    desk.keeper
+        .ask_again(&mut desk.disk, OWNER, n, BOB)
+        .unwrap();
     desk.settle();
     assert_eq!(desk.agents[1].given.len(), 1);
     desk.at(1, Agent::exits);
@@ -302,7 +306,9 @@ fn agents_that_ask_each_other_are_held_after_six_until_the_owner_writes() {
     let held = desk.disk.rows.len() as i64;
     assert_eq!(desk.ask(held, BOB), AskState::Held);
     // Let go it is one more, and what it asks is held again.
-    desk.keeper.ask_again(&mut desk.disk, held, BOB).unwrap();
+    desk.keeper
+        .ask_again(&mut desk.disk, OWNER, held, BOB)
+        .unwrap();
     desk.settle();
     talk(&mut desk);
     assert_eq!(desk.agents[1].given.len(), 4);
@@ -345,7 +351,7 @@ fn a_stop_drops_what_waits_and_ends_what_runs() {
     let two = desk.send("@Ann two");
     desk.agents[1].off = true;
     let three = desk.send("@Bob three");
-    desk.keeper.stop(&mut desk.disk, None).unwrap();
+    desk.keeper.stop(&mut desk.disk, OWNER, None).unwrap();
     desk.settle();
     assert_eq!(desk.turn(one, ANN).why, Some(TurnEnd::Interrupted));
     assert_eq!(desk.ask(two, ANN), AskState::Cancelled(Cancelled::Stopped));
@@ -364,7 +370,7 @@ fn a_stop_drops_what_waits_and_ends_what_runs() {
     assert_eq!(desk.agents[1].given.len(), 0);
     // With nothing to end, nothing is told.
     let rows = desk.disk.rows.len();
-    desk.keeper.stop(&mut desk.disk, None).unwrap();
+    desk.keeper.stop(&mut desk.disk, OWNER, None).unwrap();
     assert_eq!(desk.disk.rows.len(), rows);
 }
 
@@ -373,7 +379,7 @@ fn a_stop_behind_a_turn_that_is_over_keeps_its_late_word_from_asking() {
     let mut desk = Desk::of(&["Ann", "Bob"]);
     desk.send("@Ann one");
     desk.reply(0, "It runs in the background. @Bob, wait for it.");
-    desk.keeper.stop(&mut desk.disk, None).unwrap();
+    desk.keeper.stop(&mut desk.disk, OWNER, None).unwrap();
     desk.settle();
     desk.at(0, |ann| ann.says(1, "Finished. @Bob, look at it."));
     assert_eq!(desk.agents[1].given.len(), 1);
@@ -387,7 +393,7 @@ fn a_stop_with_nothing_open_keeps_a_late_word_from_asking() {
         let n = desk.send("@Ann one");
         desk.at(0, |ann| ann.turns[0].state = state);
         assert!(!desk.turn(n, ANN).is.is_open());
-        desk.keeper.stop(&mut desk.disk, None).unwrap();
+        desk.keeper.stop(&mut desk.disk, OWNER, None).unwrap();
         desk.settle();
         desk.at(0, |ann| {
             ann.turns[0].state = TurnState::Over;
@@ -403,7 +409,7 @@ fn a_stop_goes_out_until_the_members_worker_has_it() {
     let mut desk = Desk::of(&["Ann"]);
     let n = desk.send("@Ann go");
     desk.agents[0].off = true;
-    desk.keeper.stop(&mut desk.disk, None).unwrap();
+    desk.keeper.stop(&mut desk.disk, OWNER, None).unwrap();
     desk.settle();
     assert_eq!(desk.turn(n, ANN).is, TurnIs::Given);
     desk.restart();
@@ -431,7 +437,7 @@ fn a_stop_that_was_heard_is_made_again_only_after_a_read() {
         }
         asked
     };
-    desk.keeper.stop(&mut desk.disk, None).unwrap();
+    desk.keeper.stop(&mut desk.disk, OWNER, None).unwrap();
     assert_eq!(asked(&mut desk, TurnState::Running), ["stop", "read"]);
     desk.keeper.look(&mut desk.disk, None).unwrap();
     let again = asked(&mut desk, TurnState::Running);
@@ -447,7 +453,7 @@ fn one_member_is_stopped_alone() {
     let mut desk = Desk::of(&["Ann", "Bob"]);
     let one = desk.send("@Ann @Bob one");
     let two = desk.send("@Ann @Bob two");
-    desk.keeper.stop(&mut desk.disk, Some(ANN)).unwrap();
+    desk.keeper.stop(&mut desk.disk, OWNER, Some(ANN)).unwrap();
     desk.settle();
     assert_eq!(desk.turn(one, ANN).why, Some(TurnEnd::Interrupted));
     assert_eq!(desk.ask(two, ANN), AskState::Cancelled(Cancelled::Stopped));
@@ -455,7 +461,7 @@ fn one_member_is_stopped_alone() {
     desk.reply(1, "One.");
     assert_eq!(desk.agents[1].given.len(), 2);
     assert_eq!(
-        desk.keeper.stop(&mut desk.disk, Some(9)),
+        desk.keeper.stop(&mut desk.disk, OWNER, Some(9)),
         Err(Refused::NotIn)
     );
 }
@@ -467,7 +473,7 @@ fn one_ask_is_cancelled_while_it_waits_and_is_in_nobodys_context() {
     let one = desk.send("@Ann one");
     let two = desk.send("@Ann two");
     // It waits at the worker already, beside the other.
-    desk.keeper.cancel(&mut desk.disk, one, ANN).unwrap();
+    desk.keeper.cancel(&mut desk.disk, OWNER, one, ANN).unwrap();
     desk.settle();
     assert_eq!(desk.ask(one, ANN), AskState::Cancelled(Cancelled::Owner));
     desk.is(0, Is::Resting);
@@ -476,7 +482,7 @@ fn one_ask_is_cancelled_while_it_waits_and_is_in_nobodys_context() {
     };
     assert!(prompt.contains("@Ann two") && !prompt.contains("From the owner, to you, 14:01"));
     assert_eq!(
-        desk.keeper.cancel(&mut desk.disk, two, ANN),
+        desk.keeper.cancel(&mut desk.disk, OWNER, two, ANN),
         Err(Refused::NotNow)
     );
 }

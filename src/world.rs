@@ -22,6 +22,7 @@ pub(crate) mod create_photos;
 mod ephemeral;
 mod group_chats;
 mod group_members;
+mod group_people;
 mod held_restart;
 mod late_session;
 mod owner_agents;
@@ -1383,6 +1384,10 @@ fn plugin_main(dir: &Path, name: &str) -> ! {
         });
     }
     let mut client = connect();
+    // Beside another one in the same folder.
+    let named = dir.join(name);
+    let dir = if name == "scripted" { dir } else { &named };
+    std::fs::create_dir_all(dir).unwrap();
     std::fs::write(dir.join("plugin-ready"), "").unwrap();
     let (request, answer) = (dir.join("plugin-call"), dir.join("plugin-called"));
     loop {

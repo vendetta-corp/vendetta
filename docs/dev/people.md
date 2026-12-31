@@ -28,6 +28,11 @@ People under the admin's account (`people::person`, `people::members`), shares (
 - A shared chat's log is read at the sharer's worker (`peers/log.rs`), which checks every call, and is kept nowhere else. `message_log/shared.rs` lists what crosses: what is new there stays with the sharer until listed. Withheld rows keep their place.
 - "Not shared" and "no such chat" are said in the same words. Notices stay with their owner; a person sees no team updates.
 
+### Group chats
+
+- The host's worker answers a person's `person_group_*` (`peers/groups.rs`) as whoever the link's socket names, read from the registry at each call; what a call says of its author counts for nothing. On the person's side only the plugin `app` may ask (`refuse_log`). Any failure is said in one of `group_people::said`'s fixed sentences.
+- What a person sees of a group is `protocol::rpc::group_people`, put together field by field in `group-host`'s `person.rs`, never from the owner's `GroupChat`. "Not in it" and "no such group" are said in the same words.
+
 ### Sharing
 
 - One store, `sharing.json`, and one resolver, which alone decides per target. Everyone, a person, or a sandbox project gets Claude, Codex, Antigravity, Git, Voice, a skill, an MCP server or one tool, a vault, or an item; a container gets Everyone's, its owner person's, and its own.

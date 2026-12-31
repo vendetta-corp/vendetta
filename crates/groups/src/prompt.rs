@@ -23,12 +23,16 @@ const SPARE: usize = 4 * 1024;
 
 /// Who is in the group, for a prompt to `no`.
 fn head(group: &Group, member: &Member, names: &[(No, String)]) -> Prompt {
+    let is_person = |no: No| group.person(no).is_some();
+    let named = |people: bool| names.iter().filter(move |(no, _)| is_person(*no) == people);
+    let name = |(_, name): &(No, String)| name.clone();
     Prompt {
         harness: member.harness.clone(),
         title: group.title.clone(),
         turn: "0".repeat(16),
-        members: names.iter().map(|(_, name)| name.clone()).collect(),
-        you: (names.iter().position(|(no, _)| *no == member.no)).unwrap_or_default(),
+        members: named(false).map(name).collect(),
+        you: (named(false).position(|(no, _)| *no == member.no)).unwrap_or_default(),
+        people: named(true).map(name).collect(),
         ..Prompt::default()
     }
 }
@@ -56,9 +60,13 @@ fn entry(
             From::Owner
         } else {
             let then = names.iter().find(|(no, _)| *no == from);
-            let then = then.map(|(_, name)| name);
-            let now = || group.member(from).map(|member| &member.name);
-            From::Agent(then.or_else(now).cloned().unwrap_or_default())
+            let then = then.map(|(_, name)| name.as_str());
+            let name = then.or_else(|| group.name_of(from));
+            let name = name.unwrap_or_default().to_owned();
+            match group.person(from) {
+                Some(_) => From::Person(name),
+                None => From::Agent(name),
+            }
         },
         to_you,
         at: host.time(row.at_ms),

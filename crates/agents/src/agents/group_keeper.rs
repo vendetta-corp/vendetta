@@ -17,11 +17,17 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
-use vendetta_group_host::{Alert, Bringer, Groups, Home, Joined};
+use vendetta_group_host::{Alert, Bringer, Groups, Home, Joined, Retry};
 use vendetta_message_log::Log;
-use vendetta_protocol::Event;
+use vendetta_protocol::{
+    Event,
+    rpc::{
+        coordinator::PEOPLE_PROTOCOL,
+        group_people::{WorkersPeople, WorkersPerson},
+    },
+};
 
 /// All members' calls go to one worker, this one.
 pub(super) const LINE: &str = "";
@@ -61,6 +67,8 @@ pub struct Here {
     pub scans: SharedScan,
     pub publish: Box<dyn Fn(&Event) + Send + Sync>,
     pub tell: Box<dyn Fn(Alert) + Send + Sync>,
+    /// All people of this worker, from its registry as it is now.
+    pub people: Box<dyn Fn() -> anyhow::Result<Vec<WorkersPerson>> + Send + Sync>,
 }
 
 impl Home for Here {
@@ -87,6 +95,10 @@ impl Home for Here {
 
     fn is_made(&self, _line: &str) -> bool {
         false
+    }
+
+    fn has_people(&self, line: &str) -> bool {
+        line == LINE
     }
 
     fn has_left(&self, _line: &str) -> bool {
@@ -151,6 +163,7 @@ pub fn follow_keeper() {
             && let Some(groups) = kept()
         {
             groups.connected(LINE);
+            people_changed();
         }
         *followed = Some(now);
     }
@@ -166,6 +179,43 @@ pub fn bring() {
     if let Some(bring) = BRING.get() {
         let _ = bring.send(());
     }
+}
+
+/// Someone was added to this worker's people, or removed: whoever keeps the groups is told.
+pub fn people_changed() {
+    bring();
+}
+
+/// Tells the keeper which people this worker has, so that nobody else of it is in a group. False
+/// when that is to be told again; without a link it is told once that is up.
+fn tell_people(groups: &Groups<Here>) -> bool {
+    let as_of_ms = vendetta_protocol::now_ms_i64();
+    let people = match (groups.home().people)() {
+        Ok(people) => people,
+        Err(error) => {
+            eprintln!("The groups are not told of this computer's people: {error:#}");
+            return false;
+        }
+    };
+    if groups.home().keeps() {
+        return groups.people_are(LINE, &people, as_of_ms);
+    }
+    vendetta_base::link::link().is_none()
+        || match group_link::people(&WorkersPeople { people, as_of_ms }) {
+            Ok(()) => true,
+            // It keeps no groups, or none with people, until it starts anew and the link with it.
+            Err(error) => error.to_string().starts_with("group_off:"),
+        }
+}
+
+/// The pause until it is told again, longer each time; none once it was `told`.
+fn tell_again(told: bool, retry: &mut Retry) -> Option<Duration> {
+    if told {
+        retry.went_well();
+        return None;
+    }
+    let now = Instant::now();
+    Some(retry.after(now) - now)
 }
 
 /// Which groups here are not over yet while this worker is joined as `worker`, and whether each is
@@ -185,6 +235,10 @@ impl Joined for Coordinator {
 
     fn ask(&self, method: &'static str, params: Value) -> Result<Value, String> {
         group_link::bring(method, params).map_err(|error| format!("{error:#}"))
+    }
+
+    fn takes_people(&self) -> bool {
+        vendetta_base::link::link().is_some_and(|link| link.protocol() >= PEOPLE_PROTOCOL)
     }
 
     fn hand_members(&self, group: &str, worker: &str) -> Result<(), String> {
@@ -209,8 +263,12 @@ fn start_bringing(groups: Arc<Groups<Here>>) -> std::io::Result<()> {
         .name("group-joining".into())
         .spawn(move || {
             let mut bringer = Bringer::new(Coordinator);
+            let mut retry = Retry::default();
             while !vendetta_instance::ended() {
-                let went = match bringer.pass(&groups) {
+                let rests = bringer.pass(&groups);
+                // Behind the groups that went over, which have people too.
+                let again = tell_again(tell_people(&groups), &mut retry);
+                let went = match rests.into_iter().chain(again).min() {
                     Some(rest) => woken.recv_timeout(rest),
                     None => woken.recv().map_err(|_| RecvTimeoutError::Disconnected),
                 };
@@ -251,4 +309,18 @@ pub fn start(
             }
         })
         .map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn people_are_told_again_after_longer_pauses_until_it_is_done() {
+        let mut retry = Retry::default();
+        let first = tell_again(false, &mut retry).unwrap();
+        assert!(tell_again(false, &mut retry).unwrap() > first);
+        assert_eq!(tell_again(true, &mut retry), None);
+        assert_eq!(tell_again(false, &mut retry), Some(first));
+    }
 }

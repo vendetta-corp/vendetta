@@ -4,6 +4,7 @@
 mod asks;
 mod desk;
 mod members;
+mod people;
 mod prompts;
 mod random;
 mod rest;
