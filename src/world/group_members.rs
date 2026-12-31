@@ -183,6 +183,23 @@ fn works(team: &Team, name: &str, of: &GroupTurn) {
     });
 }
 
+/// As [`works`], of a harness that names its messages: the id it has the prompt under.
+fn works_as_saved(team: &Team, name: &str, of: &GroupTurn) -> String {
+    let agent = team.agent(name);
+    wait("the turn arrives", || taken(agent).contains(&of.text));
+    let file = |name: &str| agent.dir.join(format!("{name}-{}", agent.pid));
+    let id = std::fs::read_to_string(file("last-id")).unwrap();
+    // Its record comes after the session's first line.
+    let rows = json!([{"id": id, "row": "u1", "part": 0}]);
+    std::fs::write(file("rows"), rows.to_string()).unwrap();
+    team.worker.prompt_record(agent, &of.text);
+    team.run(name);
+    reads(&team.worker, of, "it runs", |read| {
+        read.state == TurnState::Running
+    });
+    id
+}
+
 /// `name` ends its turn with `text`.
 fn answers(team: &Team, name: &str, text: &str) {
     team.worker.answer_record(team.agent(name), text);
@@ -545,6 +562,28 @@ fn a_stop_ends_its_own_turn_for_good_and_no_other() {
     assert_eq!(team.agent("api").interrupts(), 1, "the owner's goes on");
 }
 
+/// Behind its group's own turn it is only next; "working" is for what is none of the group's.
+#[test]
+fn a_turn_waits_for_other_work_only_behind_what_is_not_its_groups() {
+    // SAFETY: before this test's process has any other thread.
+    unsafe { std::env::set_var(vendetta_layers_testing::fixture::SAVES_MESSAGES, "1") };
+    let team = team(&["api"]);
+    let key = team.key["api"].clone();
+    ask(&team.worker, &joins(&key, "g", 1));
+    let first = turn(&key, ("g", 1), 1, "How far is the API?");
+    ask(&team.worker, &first);
+    works_as_saved(&team, "api", &first);
+    let second = turn(&key, ("g", 1), 2, "And the docs?");
+    ask(&team.worker, &second);
+    let waits = read(&team.worker, &second);
+    assert_eq!(waits.state, TurnState::Waiting, "{waits:?}");
+    assert_eq!(waits.waits_for, None);
+    works_for_the_owner(&team, "api");
+    reads(&team.worker, &second, "it waits for the owner's", |read| {
+        read.waits_for == Some(TurnWait::Working)
+    });
+}
+
 /// A stop names its turn to a harness that knows its messages: what was typed there since goes on.
 #[test]
 fn a_stop_names_its_turn_to_the_harness() {
@@ -556,17 +595,7 @@ fn a_stop_names_its_turn_to_the_harness() {
     ask(&team.worker, &joins(&key, "g", 1));
     let runs = turn(&key, ("g", 1), 1, "Go");
     ask(&team.worker, &runs);
-    wait("the turn arrives", || taken(api).contains(&runs.text));
-    let file = |name: &str| api.dir.join(format!("{name}-{}", api.pid));
-    let id = std::fs::read_to_string(file("last-id")).unwrap();
-    // Its record comes after the session's first line.
-    let rows = json!([{"id": id, "row": "u1", "part": 0}]);
-    std::fs::write(file("rows"), rows.to_string()).unwrap();
-    team.worker.prompt_record(api, &runs.text);
-    team.run("api");
-    reads(&team.worker, &runs, "it runs", |read| {
-        read.state == TurnState::Running
-    });
+    let id = works_as_saved(&team, "api", &runs);
     std::fs::write(api.dir.join("typed-over"), "").unwrap();
     let stop = GroupStop {
         agent: key.clone(),

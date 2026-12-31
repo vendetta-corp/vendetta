@@ -151,10 +151,15 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
     if !result.messages.is_empty() {
         vendetta_agents::agents::message_log::said(&provider, &session_id);
     }
+    let records = result.messages.iter();
+    let records: Vec<_> = records.map(|message| message.record.clone()).collect();
+    let quiet =
+        vendetta_agents::agents::message_log::turns::are_replies_quiet(&conversation, &records);
     let mut messages: Vec<AgentMessage> = result
         .messages
         .iter()
-        .map(|message| AgentMessage {
+        .zip(quiet)
+        .map(|(message, quiet)| AgentMessage {
             id: message.id.clone(),
             text: message.text.clone(),
             schedule_run: message.schedule_run.clone(),
@@ -163,12 +168,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
             final_reference: message.final_reference.clone(),
             images_error: None,
             error: message.error,
-            quiet: message.record.as_ref().and_then(|record| {
-                vendetta_agents::agents::message_log::turns::is_reply_quiet(
-                    &conversation,
-                    record.ts_ms,
-                )
-            }),
+            quiet,
             record: message.record.clone(),
         })
         .collect();

@@ -23,8 +23,7 @@ const WIDTH: u16 = 76;
 impl Model {
     /// The group the chat `topic` is, as it stands now; none for any other chat.
     pub(crate) fn group_view(&self, topic: &str) -> Option<GroupView> {
-        let group = self.topic(topic)?.group_chat.as_ref()?;
-        Some(group::view(group, now_ms()))
+        self.chat.group_view(topic, now_ms())
     }
 
     /// What each member that asks the owner something asks, by its own chat, oldest first: what
@@ -681,10 +680,8 @@ impl Agents {
             // What it is at for the group, else which chat goes by another name here.
             let says = match own.map(|own| model.name_of(own)) {
                 _ if !member.words.is_empty() => member.words.clone(),
-                None if is_guest => String::new(),
-                None => "Its chat is gone".to_owned(),
                 Some(title) if title != member.name => title,
-                Some(_) => String::new(),
+                _ => String::new(),
             };
             (&member.name, says, own.is_some() || is_guest)
         });

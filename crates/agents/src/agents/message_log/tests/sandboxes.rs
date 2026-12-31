@@ -533,3 +533,67 @@ fn in_the_sandbox_a_part_is_read_at_any_place_and_none_of_what_is_not_there() {
     let past = read(u64::MAX);
     assert_eq!((past.before.as_str(), past.data.as_str()), ("", ""));
 }
+
+/// Else the owner's own turn, not copied yet, passes for the group's before it and alerts nobody.
+#[test]
+fn a_member_in_a_sandbox_is_quiet_only_once_the_copy_has_the_turn_that_ended() {
+    use crate::agents::group_members::{self, Membership};
+    use crate::agents::message_log::turns::was_quiet;
+    use vendetta_protocol::{group_prompt, rpc::groups::Place};
+    let desk = Desk::new("sandbox-quiet");
+    let _entered = desk.instance.enter();
+    (desk.instance).set_var("VENDETTA_TEST_GROUP_QUIET_READS_MS", "0");
+    let mut keeper = desk.keeper();
+    inbox::opened(&keeper.log);
+    let at = |second: i64| format!("2026-12-31T10:00:{second:02}.000Z");
+    let ms = |second: i64| {
+        let at = chrono::DateTime::parse_from_rfc3339(&at(second)).unwrap();
+        at.timestamp_millis()
+    };
+    let record = |id: &str, role: &str, text: &str, second: i64| {
+        let said = json!([{"type": "text", "text": text}]);
+        let mut record = desk.record(id, role, "end_turn", said);
+        record["timestamp"] = at(second).into();
+        record
+    };
+    let prompt = group_prompt::write(&group_prompt::Prompt {
+        harness: "claude".into(),
+        turn: "7c1f09ab52e6d344".into(),
+        members: vec!["Api".into()],
+        ..group_prompt::Prompt::default()
+    });
+    let mut records = vec![
+        record("u1", "user", &prompt, 1),
+        record("a1", "assistant", "To the group", 2),
+    ];
+    let mut inside = Inside::new(lines(&records));
+    inside.updated_ms = ms(3);
+    inside.copied(1 << 20);
+    read(&desk, &mut keeper);
+    let (harness, session) = boxed();
+    let key = vendetta_protocol::logged_key(&harness, &session);
+    group_members::update(|groups| {
+        groups.join(Membership {
+            group: "g".into(),
+            no: 1,
+            keeper: None,
+            place: Place::Own {},
+            conversation: key.clone(),
+            process: "p".into(),
+            stopped: None,
+        })
+    })
+    .unwrap();
+    assert!(was_quiet(&key, ms(3)));
+
+    // The owner's own turn ended, and its copy comes behind.
+    records.push(record("u2", "user", "Mine", 11));
+    records.push(record("a2", "assistant", "To the owner", 12));
+    assert!(!was_quiet(&key, ms(13)));
+    assert!(was_quiet(&key, ms(3)), "the turn before stays quiet");
+    inside.bytes = lines(&records);
+    inside.updated_ms = ms(13);
+    inside.copied(1 << 20);
+    read(&desk, &mut keeper);
+    assert!(!was_quiet(&key, ms(13)));
+}

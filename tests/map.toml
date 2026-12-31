@@ -1425,11 +1425,11 @@ note = "A real Claude Code conversation goes on at another worker from the coord
 [[test]]
 run = "python3 tests/group_chats.py"
 tier = "nightly"
-paths = ["crates/groups/**", "crates/group-host/**", "crates/coordinator/src/coordinator/groups.rs", "crates/agents/src/agents/group_*.rs", "crates/agents/src/agents/message_log/turns.rs", "crates/protocol/src/group_prompt.rs", "src/control/methods/groups.rs", "src/control/methods/group_chats.rs", "src/control/methods/conversation/queue.rs", "plugins/app/src/app/groups.rs", "plugins/app/src/app_server/groups.rs", "tests/group_chats.py", "tests/claude_move.py", "tests/web_push.py", "tests/fixtures/anthropic_model.py", "tests/coordinator.py"]
+paths = ["crates/groups/**", "crates/group-host/**", "crates/coordinator/src/coordinator/{groups,message_logs}.rs", "crates/agents/src/agents/group_*.rs", "crates/agents/src/agents/message_log/turns.rs", "crates/protocol/src/group_prompt.rs", "crates/chat-router/src/running.rs", "src/control/methods/{groups,group_chats}.rs", "src/control/server/{auth,session}.rs", "src/control/methods/conversation/queue.rs", "plugins/app/src/app/{groups,log}.rs", "plugins/app/src/app_server/{groups,host_groups}.rs", "tests/group_chats.py", "tests/claude_move.py", "tests/web_push.py", "tests/fixtures/anthropic_model.py", "tests/coordinator.py"]
 before = ["itest"]
 exclusive = true
 needs = "claude"
-note = "Group chats as the owner has them, from a paired device: real Claude Code headless and in a terminal, against a synthetic model, on two owned workers and a coordinator with their app plugins. Whom a message asks and what each reads, agents that ask each other up to 6 times, Stop, an approval, questions, a picture, a killed worker, joining with a turn running, the coordinator away, a member that is cleared, ends, moves and is deleted, one alert a reply, the switch, and that no file but the message log has a word."
+note = "Group chats as the owner has them, from a paired device: real Claude Code headless and in a terminal, against a synthetic model, on two owned workers and a coordinator with their app plugins. Whom a message asks and what each reads, agents that ask each other up to 6 times, Stop, an approval, questions, a picture, a killed worker, joining with a turn running, the coordinator away, a member that is cleared, ends, moves and is deleted, one alert a reply, the switch with a turn running and one waiting, and that no file but the message log has a word."
 
 [[test]]
 run = "python3 tests/claude_plan.py"

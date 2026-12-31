@@ -59,6 +59,16 @@ impl Chat {
         self.state.topics.get(topic?)?.group_chat.as_ref()
     }
 
+    /// The group that the chat `topic` is, as it stands now; none for any other chat.
+    pub fn group_view(&self, topic: &str, now_ms: i64) -> Option<crate::group::GroupView> {
+        let is_here = |own: &str| self.state.topics.contains_key(own);
+        Some(crate::group::view(
+            self.group_of(Some(topic))?,
+            is_here,
+            now_ms,
+        ))
+    }
+
     /// Draws a chat of the log anew, from what `book` has of it and what came live: the app calls it
     /// when either changed, and again after `Composed::again_ms`. Nothing for any other chat, nor for
     /// one that still draws its messages (`draws_messages`) before its rows are read.

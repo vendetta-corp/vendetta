@@ -18,6 +18,9 @@ pub fn group_of_host(worker: &str) -> Option<&str> {
     worker.strip_prefix(OF_HOST)
 }
 
+/// The `worker` of the log that has the groups the coordinator keeps, and nothing else.
+pub const LOG_OF_GROUPS: &str = "coordinator";
+
 /// The `worker` of the group `id`.
 pub fn log_of_group(id: &str) -> String {
     format!("{OF_HOST}{id}")

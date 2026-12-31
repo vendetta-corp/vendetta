@@ -361,9 +361,6 @@ struct GroupSheet: View {
             .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
     }
 
-    /// Another keeps the group: their agents' chats are not told of here.
-    private var guest: Bool { (model.feed(topic).topic?.groupChat?.you ?? 0) != 0 }
-
     private func more(_ who: Who) -> some View {
         Menu {
             Button { renaming = who } label: { Label("Rename…", systemImage: "pencil") }
@@ -399,7 +396,7 @@ struct GroupSheet: View {
         let own = member.topic.flatMap { model.feed($0).topic }
         let title = own.map { model.listing.displayName($0.id) }
         // What it is at for the group, else which chat goes by another name here.
-        let says: String? = !member.words.isEmpty ? member.words : own == nil ? (guest ? nil : "Its chat is gone") : title == member.name ? nil : title
+        let says: String? = !member.words.isEmpty ? member.words : title == member.name ? nil : title
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 10))
         return layout {

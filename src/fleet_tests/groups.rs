@@ -219,11 +219,15 @@ impl Place {
 
     /// An app there, which hears of groups and of what is written in chats.
     fn app(&self) -> Client {
+        self.hears(&[Topic::Groups, Topic::ChatLog])
+    }
+
+    fn hears(&self, topics: &[Topic]) -> Client {
         let app = self.worker.0.run(|| {
             let socket = vendetta_protocol_rt::socket_path().unwrap();
             Client::connect(&socket, "world").unwrap()
         });
-        app.subscribe(&[Topic::Groups, Topic::ChatLog]).unwrap();
+        app.subscribe(topics).unwrap();
         app
     }
 
@@ -347,6 +351,8 @@ fn a_group_over_two_computers_is_one_at_every_app_and_goes_on_over_a_cut_link() 
     let (keeper, a, b) = world();
     let made = create(&a, &b);
     let app = a.app();
+    // What ntfy and the desktop read; the coordinator tells of its groups there.
+    let _notices = a.hears(&[Topic::Notifications]);
     // Each app names an agent as the lists there do.
     assert_eq!(agents(&made), [&*a.own, &*b.key()]);
     assert_eq!(agents(&b.group()), [&*a.key(), &*b.own]);
@@ -368,6 +374,9 @@ fn a_group_over_two_computers_is_one_at_every_app_and_goes_on_over_a_cut_link() 
     a.answers("Nearly. @web, is the page done?");
     a.asked((first, 1), AskIs::Answered);
     only_the_owner_is_told(&keeper, &b, "Launch: api replied to you.");
+    let noticed = |listed: Value| listed.to_string().matches("Launch: api replied").count();
+    assert_eq!(noticed(a.does("notifications", json!({}))), 1);
+    assert_eq!(noticed(a.worker.call("notifications", json!({}))), 0);
     b.works(1, "is the page done?");
 
     // Its links go while a turn runs.

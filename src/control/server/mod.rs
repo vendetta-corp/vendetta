@@ -594,18 +594,16 @@ impl Server {
                     locked.alerts.fire(now);
                     locked.publish(&Event::Alerts);
                 }
-                let notice = locked.notify(rpc_plugins::Notification {
+                if of_group {
+                    locked.notify_of_group(title, &text);
+                    return;
+                }
+                locked.notify(rpc_plugins::Notification {
                     agent: title.to_owned(),
                     event: "error".into(),
                     text,
                     ..rpc_plugins::Notification::default()
                 });
-                if let Some(id) = notice.filter(|_| of_group) {
-                    let hub = &mut *locked;
-                    hub.of_groups.insert(id);
-                    let kept = &hub.notifications;
-                    (hub.of_groups).retain(|id| kept.iter().any(|notice| notice.id == *id));
-                }
             }
         }
     }

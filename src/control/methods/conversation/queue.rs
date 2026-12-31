@@ -10,11 +10,12 @@ use std::sync::Mutex;
 use vendetta_agents::agents::message_log::{
     Sending, Went, attached,
     inbox::{self, Kept, Message, State},
+    turns,
 };
 use vendetta_people::people::sandboxes::route::saved as sandboxes;
 use vendetta_protocol::rpc::conversation::{Edited, QueueAction, QueuePrompt};
 
-/// How long an agent stays idle before the next goes: one its owner just sent starts first.
+/// How long an agent is idle before the next goes: one its owner just sent starts first.
 /// `VENDETTA_TEST_QUEUE_SETTLE_MS` in a test.
 const SETTLE: Duration = Duration::from_secs(3);
 /// How long after one went the next goes when its turn was too short to be seen.
@@ -99,8 +100,21 @@ fn is_over(conversation: &str, agent: &Value) -> bool {
     }
     let since = turns.idle.get_or_insert_with(Instant::now).elapsed();
     let unseen = vendetta_protocol::timer("QUEUE_UNSEEN", UNSEEN);
-    since >= vendetta_protocol::timer("QUEUE_SETTLE", SETTLE)
-        && (turns.ran || turns.went.elapsed() >= unseen)
+    let settle = vendetta_protocol::timer("QUEUE_SETTLE", SETTLE);
+    (turns.ran || turns.went.elapsed() >= unseen)
+        && (since >= settle || has_rested(conversation, agent, settle))
+}
+
+/// Whether an agent that is idle was so for `settle` before anybody looked, and nothing was sent to
+/// it that it has not begun. A sandbox's clock may be another.
+fn has_rested(conversation: &str, agent: &Value, settle: Duration) -> bool {
+    let rested = |updated_ms: i64| {
+        let rested = chrono::Utc::now().timestamp_millis() - updated_ms;
+        u64::try_from(rested).is_ok_and(|rested| Duration::from_millis(rested) >= settle)
+    };
+    vendetta_protocol::sandbox_identity(conversation).is_none()
+        && (agent["updated_ms"].as_i64()).is_some_and(|at| at > 0 && rested(at))
+        && turns::is_on_its_way(conversation).is_ok_and(|is| !is)
 }
 
 /// Refuses what no queue takes.
@@ -349,5 +363,30 @@ mod tests {
         goes("chat", "three");
         desk.instance.set_var("VENDETTA_TEST_QUEUE_UNSEEN_MS", "0");
         assert!(next("idle"), "too short to be seen");
+    }
+
+    #[test]
+    fn an_agent_at_rest_is_given_the_next_at_once_and_one_that_just_ended_is_not() {
+        let desk = Desk::new("queue-rested");
+        let _entered = desk.instance.enter();
+        let _owner = desk.begin();
+        let of = (BRIDGED.to_owned(), "session".to_owned());
+        let key = vendetta_protocol::logged_key(&of.0, &of.1);
+        let next = |rested_ms: i64| {
+            let updated_ms = chrono::Utc::now().timestamp_millis() - rested_ms;
+            is_over(&key, &json!({"state": "idle", "updated_ms": updated_ms}))
+        };
+        begins(&key);
+        assert!(!next(1_000));
+        assert!(next(60_000));
+        // One that its harness was just given may not show yet.
+        let group = inbox::GroupTurn {
+            group: "g".into(),
+            no: 1,
+        };
+        inbox::accept(&of, "one", "words", &Kept::of_group(group)).unwrap();
+        assert!(next(60_000), "it only waits");
+        assert!(inbox::find("one").unwrap().unwrap().hands_on().unwrap());
+        assert!(!next(60_000));
     }
 }

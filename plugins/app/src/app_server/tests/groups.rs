@@ -722,6 +722,7 @@ fn what_is_written_while_a_group_goes_to_the_coordinator_waits_and_goes_once() {
 #[test]
 fn a_list_without_the_coordinators_groups_drops_none_of_them() {
     let coordinator = vendetta_protocol::rpc::chat_log::COORDINATOR;
+    assert_eq!(coordinator, vendetta_app_wire::LOG_OF_GROUPS);
     let desk = Desk::new(vec![group("Shop")], rows());
     desk.change(|kept| kept.log = (coordinator, false));
     let log = json!({"worker": coordinator, "chat": "g"});
