@@ -75,12 +75,13 @@ pub fn list_reusing(
     {
         return Some(files.clone());
     }
-    let files = list(dir, keep)?;
+    // Before it is listed: a file added in the same tick as `metadata` may come after a slow listing.
     let quiet = metadata
         .modified()
         .ok()
         .and_then(|modified| SystemTime::now().duration_since(modified).ok())
         .is_some_and(|age| age >= QUIET);
+    let files = list(dir, keep)?;
     let mut reused = REUSED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

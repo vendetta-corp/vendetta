@@ -274,11 +274,13 @@ impl Worker {
         id
     }
 
-    /// Ends it as a killed process ends: its loop stops, and its threads
-    /// that outlive the loop (its coordinator link, its scans) find empty
+    /// Ends it as a killed process ends: its loop and its coordinator link
+    /// stop, and its threads that outlive them (its scans) find empty
     /// folders from then on, no enrollment or agents of its own.
     pub(crate) fn kill(&self) -> Result<()> {
         self.stop_now()?;
+        // Else it would tell the coordinator of the empty folders.
+        self.run(crate::worker::coordinator::suspend_for_handover);
         let gone = self.dir.join("gone").join(self.instance.name());
         for (variable, folder) in FOLDERS {
             let path = gone.join(folder);
