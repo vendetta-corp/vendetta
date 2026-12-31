@@ -351,7 +351,7 @@ fn a_paste_that_stalls_after_a_ctrl_c_of_its_own_answers_nothing() {
     terminal.until_shown("Ctrl+C goes on");
     terminal.send(b"b\x03");
     terminal.until_read();
-    // The stall itself, well over what a single key waits.
+    // sleep-ok: the stall itself, longer than a single key waits for what follows it.
     std::thread::sleep(Duration::from_millis(200));
     terminal.send(b"c\r\x1b[201~");
     terminal.until_read();
