@@ -226,3 +226,35 @@ fn the_worker_is_told_every_chat_with_a_conversation_and_how_its_history_stands(
     ];
     assert_eq!(told, expected);
 }
+
+/// Row 41: a group has no agent of its own and no conversation to be missing.
+#[test]
+fn a_group_is_no_chat_without_its_agent_or_conversation() {
+    let (directory, hub, _app) = hub();
+    let group = json!({"id": "00000000000000a1", "title": "Shop", "created_ms": 1,
+        "members": [], "asks": []});
+    let topic = {
+        let mut state = hub.lock();
+        let none = groups::Listed::All(Vec::new());
+        state.groups_listed(none).unwrap();
+        let group = serde_json::from_value(group).unwrap();
+        state.group_made(group).unwrap()
+    };
+    let again = Hub::open(directory.path().to_path_buf()).unwrap();
+    for hub in [&*hub, &again] {
+        let mut state = hub.lock();
+        state.set_chats(Vec::new());
+        let start = Instant::now();
+        for at in [start, start + GRACE] {
+            state.agents_listed(&[], at);
+        }
+        let day = Duration::from_secs(24 * 60 * 60);
+        for at in [start, start + day, start + day * 2] {
+            assert_eq!(state.daily_check(&[], at), None);
+        }
+        assert!(state.app_chats().unwrap().is_empty());
+        assert!(state.unlogged().is_empty());
+        drop(state);
+        assert_eq!(shown(hub, &topic), (None, TopicState::Idle));
+    }
+}

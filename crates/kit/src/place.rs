@@ -5,6 +5,7 @@
 //! chat's title and a card carry: host, sandbox, project, branch, manager.
 
 use serde::{Deserialize, Serialize};
+use vendetta_app_wire::GroupMember;
 
 /// The place a chat row shows before its folder: `arch`, `arch/home` for a
 /// sandbox on a worker, `home` for one off a coordinator; none for a host's
@@ -48,6 +49,8 @@ pub struct Facts {
     pub branch: Option<String>,
     /// Its manager's name, where the line has room to say it.
     pub manager: Option<String>,
+    /// A group chat's: it runs nowhere, and its line names who is in it.
+    pub members: Option<Vec<GroupMember>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -58,6 +61,8 @@ pub enum PartOf {
     Project,
     Branch,
     Manager,
+    /// A group's agents.
+    Agents,
 }
 
 /// One piece of the line, in the order it reads; a line short of width gives
@@ -79,6 +84,17 @@ const DEFAULT_BRANCHES: [&str; 4] = ["main", "master", "trunk", "HEAD"];
 /// project named as its sandbox is said once, and one of someone else's says
 /// whose it is where the host doesn't: "groceries · Ana".
 pub fn line(facts: &Facts) -> Vec<Part> {
+    if let Some(members) = &facts.members {
+        let names: Vec<&str> = (members.iter().filter(|member| !member.left))
+            .map(|member| member.name.as_str())
+            .collect();
+        let text = named(Some(crate::group::title_of(&names)));
+        return vec![Part {
+            kind: PartOf::Agents,
+            text: text.unwrap_or_else(|| "No agents".into()),
+            down: false,
+        }];
+    }
     let mut parts = Vec::new();
     let mut add = |kind, text: Option<String>, down| {
         if let Some(text) = text {
@@ -189,6 +205,27 @@ mod tests {
         };
         assert_eq!(read(own), "arch · shop");
         assert_eq!(read(Facts::default()), "");
+    }
+
+    #[test]
+    fn a_groups_line_names_who_is_in_it() {
+        let member = |name: &str, left| GroupMember {
+            name: name.into(),
+            left,
+            ..GroupMember::default()
+        };
+        let group = |members| Facts {
+            host: s("arch"),
+            members: Some(members),
+            ..Facts::default()
+        };
+        let members = vec![
+            member("Ana", false),
+            member("Cy", true),
+            member("Bo", false),
+        ];
+        assert_eq!(read(group(members)), "Ana, Bo");
+        assert_eq!(read(group(vec![member("Cy", true)])), "No agents");
     }
 
     #[test]

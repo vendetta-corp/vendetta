@@ -13,6 +13,7 @@ import { questionCard, showsButtons } from "../kit/question";
 import { serverLink } from "../kit/serverLink";
 import { outOfReach } from "../kit/rowLook";
 import { formatTime } from "../kit/time";
+import { GROUP_WORDS } from "../kit/group";
 import { REQUESTS, UNCONFIRMED, parseRoute, store, useApp } from "../model/store";
 import * as chat from "../kit/chatState";
 import type { MessageLook } from "../kit/chatState";
@@ -30,6 +31,7 @@ import { ToolCallPart } from "./ToolCallPart";
 import { TimerCard } from "./Timer";
 import { AnsweredCard, ChoiceButtons, QuestionCard, ResolvedQuestion } from "./QuestionCard";
 import { ApprovalCard } from "./ApprovalCard";
+import { WriterLine } from "./Group";
 import { SecretCard } from "./SecretCard";
 import { ProgressCard, ProgressItemQuote, ProgressUpdateLine } from "./Progress";
 import { cardOf } from "../kit/approval";
@@ -871,6 +873,7 @@ export const MessageRow = memo(function MessageRow({
       }}
     >
       <div className="message__stack">
+        {look.writer && <WriterLine writer={look.writer} />}
         {look.quote !== null && <ReplyQuote text={look.quote} from={look.quoteFrom} onClick={onJump && message.replyTo ? () => onJump(message.replyTo!) : undefined} />}
         {look.quote === null && message.progressItem && <ProgressItemQuote item={message.progressItem} />}
         {owner && message.page && (
@@ -879,6 +882,7 @@ export const MessageRow = memo(function MessageRow({
           </span>
         )}
         {bubble}
+        {message.inGroup?.cut && <p className="row-mark">{GROUP_WORDS.cut}</p>}
         {message.buttons.length > 0 && !approval && !message.secret && (card ? <QuestionCard card={card} message={message} buttons={buttons} onReply={onReply} latest={waiting} look={look} /> : !readOnly && <ChoiceButtons message={message} />)}
         {message.replyPrompt && onReply && (
           <button type="button" className="btn btn--secondary btn--sm reply-prompt" onClick={() => onReply(message)}>

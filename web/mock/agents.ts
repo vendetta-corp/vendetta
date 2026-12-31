@@ -11,6 +11,7 @@ import { timing } from "./schedules";
 import { custom } from "./custom";
 import { colorList, setColor } from "./colors";
 import { drainQueue, turns } from "./chat";
+import { groupAction } from "./groups";
 import { forgetPin, renamePinned } from "./pins";
 import { keptUpload, uploadRefusal } from "./uploads";
 import { endStart, firstMessage, playStart, retryStart } from "./start";
@@ -36,7 +37,7 @@ const sharedEntry = (t: J): J => {
 /** History as the server lists it: live first, running leading, then by activity; one entry per conversation. */
 export const historyEntries = (): J[] => {
   const live = Object.values(topics)
-    .filter((t) => !t.master || masterInHistory)
+    .filter((t) => !t.group_chat && (!t.master || masterInHistory))
     .map((t, i) => ({ id: `history-live-${t.id}`, provider: providers[t.id] ?? ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: shownState(t), updated_ms: stoppedMs[t.id] ?? activeMs[t.id] ?? now - i * 7 * minute, conversation_key: resumed[t.id] ?? `k-${t.id}`, topic: t.id, ...sharedEntry(t), ...(t.avatar ? { avatar: t.avatar } : {}) }))
     // A state change since the mock started, such as a turn's end, is the newest activity.
     .sort((a, b) => Number(b.state === "running") - Number(a.state === "running") || (activeMs[b.topic] ?? 0) - (activeMs[a.topic] ?? 0));
@@ -475,6 +476,8 @@ export function handleAgents(ws: any, frame: J) {
   // A received chat takes only what its share's role allows.
   const shareRefused = sharing.agentsRefusal(frame);
   if (shareRefused) return void setTimeout(() => out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, uncertain: false, ...shareRefused })), 400);
+  const inGroup = groupAction(frame.action, frame.args ?? {});
+  if (inGroup) return void ("error" in inGroup ? fail(inGroup.error) : ok(inGroup.value));
   switch (frame.action) {
     case "delete": {
       // The worker's delete_agent: by chat, or a history entry's conversation key; refused, changing nothing.

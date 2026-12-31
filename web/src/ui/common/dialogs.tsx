@@ -82,7 +82,7 @@ export interface Confirmation {
   confirm: string;
   danger?: boolean;
   /** A text field whose value the confirmation passes on, such as a new name. */
-  field?: { label: string; value: string };
+  field?: { label: string; value: string; /** An empty one is not passed on. */ needed?: boolean };
   /** The request it answers, for which it takes no press at once (`useAnswerGuard`). */
   request?: string;
   onConfirm: (value: string) => void;
@@ -91,7 +91,9 @@ export interface Confirmation {
 export function ConfirmDialog({ confirmation, onClose }: { confirmation: Confirmation; onClose: () => void }) {
   const [value, setValue] = useState(confirmation.field?.value ?? "");
   const [held, answer] = useAnswerGuard(confirmation.request);
+  const lacking = !!confirmation.field?.needed && !value.trim();
   const confirm = () => {
+    if (lacking) return;
     onClose();
     confirmation.onConfirm(value);
   };
@@ -103,7 +105,7 @@ export function ConfirmDialog({ confirmation, onClose }: { confirmation: Confirm
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button ref={answer} variant={confirmation.danger ? "danger" : "primary"} held={held} onClick={confirm}>
+          <Button ref={answer} variant={confirmation.danger ? "danger" : "primary"} held={held} disabled={lacking} onClick={confirm}>
             {confirmation.confirm}
           </Button>
         </>

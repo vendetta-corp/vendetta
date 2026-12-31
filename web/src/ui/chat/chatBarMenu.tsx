@@ -3,6 +3,7 @@ import { AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, 
 import { type ReactNode, useCallback, useMemo, useRef } from "react";
 import { type ChatAction, type ChatMenuItem, chatMenu } from "../../kit/chatMenu";
 import { type ChatState } from "../../kit/chatState";
+import { GROUP_WORDS } from "../../kit/group";
 import { canHeadlessOn } from "../../kit/launch";
 import { useOwnName } from "../newAgentForm";
 import { type Topic, unreachableWorker } from "../../kit/models";
@@ -242,7 +243,7 @@ export function useChatBarMenu({
         ]
       : [];
   const barItems = barSections.flatMap((section, i) => [...(i ? [separator] : []), ...section.flatMap(barItem)]);
-  const details: MenuItem[] = info ? [{ label: "Details", icon: <Info size={15} />, onSelect: onDetails }, separator] : [];
+  const details: MenuItem[] = info ? [{ ...(info.groupChat ? { label: GROUP_WORDS.agents, icon: <UsersRound size={15} /> } : { label: "Details", icon: <Info size={15} /> }), onSelect: onDetails }, separator] : [];
   const menuItems = [...details, ...viewItems, ...(viewItems.length && barItems.length ? [separator] : []), ...barItems];
 
   return { menu, block, toggle, menuItems, barBadge, updateLabel };

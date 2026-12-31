@@ -47,6 +47,7 @@ export function usePlace(topic: Topic | undefined, without?: readonly PlacePart[
       sharedBy: group?.sharedBy,
       branch: topic.checkout?.branch,
       manager,
+      members: topic.groupChat?.members,
     };
     const parts = placeLine(facts).filter((part) => !without?.includes(part.kind));
     return run ? parts.map((part) => (part.kind === "host" ? { ...part, run } : part)) : parts;

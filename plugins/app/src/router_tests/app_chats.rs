@@ -844,3 +844,48 @@ fn what_was_sent_as_its_chat_changes_group_arrives_once() {
     assert_eq!(shown(&sent)["outcome"], "accepted");
     assert_eq!(shown(&waiting)["receipt"], "cancelled");
 }
+
+/// Row 43: what a group's member asks is told in the member's own chat, once.
+#[test]
+fn a_groups_member_that_asks_alerts_in_its_own_chat_once() {
+    use crate::app::groups::Listed;
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let own = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = vec![sender];
+    let list = |waits_for: Value| {
+        let group = json!({"id": "00000000000000a1", "title": "Shop", "created_ms": 1,
+            "members": [{"no": 1, "name": "Ada", "agent": "conversation-a", "harness": "claude",
+                "left": false, "busy": true, "waits_for": waits_for}],
+            "asks": [{"row": 1, "from": 0, "member": 1, "state": "given"}]});
+        let group = serde_json::from_value(group).unwrap();
+        (hub.lock().groups_listed(Listed::All(vec![group]))).unwrap();
+    };
+    list(Value::Null);
+    harness.lock().agents[0]["state"] = json!("input");
+    pending_question(&harness);
+    list(json!("question"));
+    router.tick().unwrap();
+    list(json!("question"));
+    router.tick().unwrap();
+
+    let push = receiver.try_recv().expect("the question pushes");
+    assert!(push.question, "{push:?}");
+    assert_eq!(push.topic.as_deref(), Some(&*own));
+    assert!(receiver.try_recv().is_err(), "once");
+    let snapshot = hub.lock().snapshot_json();
+    let topics = snapshot["topics"].as_array().unwrap();
+    let group = topics.iter().find(|topic| topic["group_chat"].is_object());
+    let group = group.unwrap();
+    assert_eq!(group["state"], "question");
+    assert_eq!(group["group_chat"]["members"][0]["topic"], own);
+    let id = group["id"].as_str().unwrap();
+    let state = hub.lock();
+    assert!(
+        state
+            .messages
+            .get(&Some(id.to_owned()))
+            .is_none_or(|said| said.is_empty())
+    );
+}

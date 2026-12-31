@@ -16,7 +16,9 @@ it, and people of the host: [Group chats: people](groups-people.md).
   lets through is outside the 6. Their next message drops what is held of agents and starts the count again.
 - **Stop** cancels what waits and ends the group's turns that run. What a stopped turn said asks nobody. One waiting ask can be cancelled
   alone, one member stopped alone.
-- **Questions and approvals** are the member's own cards, shown in the group too. Only the owner answers them.
+- **Questions and approvals** are the member's own cards, shown in the group too. Only the owner answers them. Each needs the owner once, in the
+  member's own chat: the group stands under Working meanwhile. While a member that waits has no chat in an app, the group itself
+  counts there, once.
 - **Its own chat** shows the group's prompt and the work, quiet: the group's copy is unread and alerts, and a manager hears nothing of
   its member's group turns.
 - **Alerts:** a reply to one's own message, one's own name, a held ask, a question or approval, and for the owner the last reply when nothing else runs.
@@ -28,6 +30,7 @@ it, and people of the host: [Group chats: people](groups-people.md).
 A member's name is its title when it joined, shown and editable where it is added. It does not follow the agent's title. `@` takes the name, also in
 quotes, ignoring case, longest first; not in code, a web address or a word, and never the writer's own. Equal names get a number;
 `owner` and `Vendetta` are taken. Names are resolved once, as the message is written down: a later rename changes no ask.
+The name of one that left asks nobody until another member has it, and a group's `@` menu leaves out every chat and task whose name reads as a member's.
 
 ### One place
 

@@ -1,6 +1,6 @@
 // Per-project agent state counts, home order, and vendetta.toml status.
 import { type ChatState, type Tree, type TreeSection, tree as chatTree } from "./chatState";
-import type { AgentState } from "./models";
+import { type AgentState, countedState } from "./models";
 import { COUNTED_ORDER } from "./rowLook";
 import * as kit from "./rust";
 import { type ProjectFile, fileView } from "./projectFiles";
@@ -53,7 +53,7 @@ export function projectSummaries(state: Pick<ChatState, "topics">, tree: Tree, h
   const kits = JSON.parse(
     kit.projectSummaries(
       JSON.stringify({
-        sections: sections.map((s) => [s.title, s.topics.map((t) => t.state)]),
+        sections: sections.map((s) => [s.title, s.topics.map(countedState)]),
         ended: history.filter((e) => e.exited).map((e) => ({ project: entryProject(e), topic: e.topic })),
         held: [...new Set([...sections.flatMap((s) => s.topics.map((t) => t.id)), ...Object.keys(state.topics)])],
       }),

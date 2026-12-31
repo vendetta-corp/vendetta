@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import * as chat from "../kit/chatState";
 import { subtrees, withRows } from "../kit/chatState";
-import { type Topic, waitsOnOwner } from "../kit/models";
+import { type Topic, countedState, waitsOnOwner } from "../kit/models";
 import type { Section, SectionKind, Sections } from "../kit/lists";
 import { sectionsNow } from "../model/sections";
 import { useApp } from "../model/store";
@@ -49,7 +49,7 @@ export function arrangeProjects(state: Pick<chat.ChatState, "topics">, tree: cha
         if (!kit.has(section.id)) return section;
         const listed = new Set(kit.get(section.id)!.rows.map((r) => r.topic));
         // As the kit orders a project: blocks that need the owner first, the rest as they were.
-        const asks = (block: chat.TreeRow[]) => block.some((row) => waitsOnOwner(row.topic.state) && !parked(row.topic, now));
+        const asks = (block: chat.TreeRow[]) => block.some((row) => waitsOnOwner(countedState(row.topic)) && !parked(row.topic, now));
         const kept = subtrees(section.rows).filter((block) => listed.has(block[0].topic.id) || block.some((row) => !parked(row.topic, now)));
         const blocks = [...kept.filter(asks), ...kept.filter((block) => !asks(block))];
         return withRows(section, blocks.flat());

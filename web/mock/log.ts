@@ -126,6 +126,23 @@ export function handleLog(ws: unknown, frame: J) {
   }
 }
 
+/** A group's chat (mock/groups.ts): its messages come from the first computer's log. */
+export function logGroup(topic: string, id: string) {
+  if (!computers[0].chats.has(id)) chat(computers[0], id, { title: topics[topic].title });
+  topics[topic].log = { worker: computers[0].worker, chat: id };
+}
+
+/** Writes a row of a group's chat; it is told as any change is, and the list's line follows. */
+export function logGroupRow(topic: string, kind: string, ts: number, fields: J): J {
+  const id = topics[topic].log.chat;
+  const made = row(computers[0], id, kind, ts, fields);
+  const { unread } = lines.get(topic) ?? { unread: 0 };
+  const said = kind === "reply" ? { preview: fields.text, unread: unread + 1 } : {};
+  emit({ type: "chat_line", ...line(topic, said) });
+  tell(computers[0].worker);
+  return made;
+}
+
 /** Every chat's line, for a snapshot. */
 export const chatLines = () => [...lines.values()];
 

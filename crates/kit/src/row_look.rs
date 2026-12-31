@@ -57,6 +57,9 @@ pub struct MessageLook {
     /// it ("Message" when that has none), and who wrote that.
     pub quote: Option<String>,
     pub quote_from: Option<String>,
+    /// In a group's chat, over the first of a member's messages: which member (`group::writer`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub writer: Option<crate::group::Writer>,
     pub collapse: Option<Collapse>,
     /// Its text other than Markdown, or a voice message's or spoken reply's transcript, as it
     /// shows collapsed, when it is long enough to collapse.
@@ -157,6 +160,9 @@ pub fn looks(
             });
             let mut look = look(message, target, first, last);
             look.quote_from = target.map(|target| sender_name(target, group));
+            look.writer = group
+                .filter(|_| first)
+                .and_then(|group| crate::group::writer(group, message));
             look
         })
         .collect();
@@ -246,6 +252,7 @@ pub fn look(message: &Message, target: Option<&Message>, first: bool, last: bool
         last,
         quote: target.map(quote),
         quote_from: target.map(|target| sender_name(target, None)),
+        writer: None,
         collapse: match message.format {
             Format::Markdown => Some(Collapse::Start),
             Format::Progress => Some(Collapse::End),
