@@ -183,7 +183,8 @@ A harness's config can set its own: `[harnesses.omp] logins = { claude = "own", 
 "coordinator" }` (omp's Codex models then use the coordinator's Codex login). One agent can
 start on another: `vendetta agent create --login codex=coordinator` (one login; `--login
 codex` takes its configured source, or its other where a placement rule denies that; `agent options` lists the logins each harness can
-start on). `vendetta agent info
+start on). `vendetta agent restart AGENT --login claude=coordinator` moves a running one, the
+Master too (the owner's to ask), and its conversation goes on. `vendetta agent info
 AGENT` shows where a running agent takes them.
 
 ## People and sharing

@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-30
+lastUpdated: 2026-12-31
 lead: false
 ---
 
@@ -321,6 +321,13 @@ else the first the harness runs on; the harness's other logins stay routed as co
 The coordinator's is offered only while joined to a coordinator that serves it and has that
 login, or where your config names it. A resume keeps the
 agent's logins.
+
+To change a running agent's login, pick another under **Login** in its details in the apps, press
+`l` in **Usage & context** in the chooser, or run `vendetta agent restart KEY --login
+claude=coordinator`. The agent restarts and its conversation goes on; later restarts, resumes and
+moves keep the login. The Master's changes the same way. An agent in a sandbox or of a project file
+keeps the login it was given.
+
 The agent's details show them (`vendetta agent info`). Sandbox projects' agents take what
 Sharing grants their sandbox.
 

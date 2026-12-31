@@ -540,7 +540,7 @@ process alone and replies `{id, killed: true}` once it exited. It is refused, `{
 false, rejected: true, reason}`, for a process no Stop reached, a new run of the same
 conversation included; an exit it cannot confirm is an error, never retried.
 
-`restart_agent {id, force?, headless?}` stops the agent's exact process
+`restart_agent {id, force?, headless?, login?}` stops the agent's exact process
 and resumes its conversation in its project, as a resume does, on the harness build a launch
 starts now: chats, teams, mutes, its name, and a declared binding stay with the conversation.
 A declared agent is paused while it stops, so its project file starts none beside the resume.
@@ -550,14 +550,23 @@ bridge still held are withdrawn first and sent again, once, as their senders sen
 the new run takes input. It replies `{id, restarted: true, target, conversation_key,
 resending, continues?}`, `continues` as `close_agent`'s, or `{id, restarted: false,
 rejected: true, reason}` with nothing stopped; the reason starts with `busy:`, `gone:`,
-`unsupported:`, `already:`, or `master:`. The worker's own restarts after a refused login or a lost state
+`unsupported:`, `already:`, or `master:`, or is one of `create_agent`'s for a login. The Master
+restarts for its owner alone, by `[master.start]` and in a terminal; anyone else is refused
+`master:`. The worker's own restarts after a refused login or a lost state
 take only agents Vendetta launched. A SIGTERM the agent outlives for 5 s is followed by SIGKILL.
-`vendetta agent restart KEY [--force] [--headless|--regular]` calls it.
+`vendetta agent restart KEY [--force] [--headless|--regular] [--login PROVIDER[=SOURCE]]` calls it.
 `headless` says how it runs next, without a terminal (`true`) or in one (`false`); left out,
 as it did. Passing the kind it already runs as does nothing and refuses `already:`, also with
 `force`. A change of kind is refused with nothing stopped for a harness that can't, an agent
 of a project file or in a sandbox, or, without `force`, text not sent yet in its terminal. If
 the new kind doesn't start, the conversation resumes as it was, and a note in its chat says why.
+`login` (`{provider, source?}`, as `create_agent`'s) is the login it goes on with; its harness's
+other logins stay as they run. Kept with its launch, so later restarts, resumes and moves take
+it, a move the default where it goes when that login is not served there. The login it runs on is
+refused `already:`. Refused with nothing stopped for a login the harness doesn't use, an agent of a
+project file, a Master that `[master.start] command` starts, and as `create_agent`'s:
+`login_unavailable`, `login_sandbox`, `login_denied`, `harness_denied`. If the agent doesn't start
+on it, the conversation resumes on the login it had, and a note in its chat says why.
 
 A `list_agents` entry carries `stale_build {running?, installed?}` while its agent runs an
 older build of its harness than a launch starts now (the program it runs is a sibling

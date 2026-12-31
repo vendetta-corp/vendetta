@@ -211,6 +211,9 @@ declared agent), **Go on headless** or **Go on in a terminal** beside Restart in
 menu — or **H** in the chooser — switches a running agent between headless and a terminal
 while keeping its conversation.
 
+**Login** in an agent's details, `l` in **Usage & context** in the chooser, or `--login
+claude=coordinator` from a shell restarts it on [another login](coordinator.md).
+
 ```toml
 [harnesses]
 restart_stale_when_idle = true   # restart one on an older build once idle for 10 minutes

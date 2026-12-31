@@ -1,7 +1,7 @@
 ---
 title: "The chooser"
 description: "The chooser is Vendetta's screen in your terminal."
-lastUpdated: 2026-12-30
+lastUpdated: 2026-12-31
 lead: false
 ---
 
@@ -244,7 +244,7 @@ draft stays with its chat across restarts. The box's top line ends with the agen
 its effort and how much of its context is used ("Opus 5.6 · high · 42%"), amber from 80%
 and red from 95%; in a narrow terminal the effort goes first, then the model. **Usage & context** shows the model, context,
 tokens, and plan limits; `m` and `e` there switch a running Claude or omp agent's model
-and effort.
+and effort, and `l` restarts an agent on another login.
 
 Reading: ↑/↓ select a message, PgUp/PgDn and the wheel scroll, End jumps to the newest.
 `.` on a message lists what to do with it: copy its text, a code block, or a link, open a
