@@ -62,7 +62,8 @@ impl ChatView {
     pub(super) fn held_message(&self, id: &str) -> Option<Message> {
         match (self.model.log.shown, &self.model.open) {
             (true, _) => named(id, |id| self.model.log.messages.iter().find(|m| m.id == id)),
-            (false, topic) => self.model.chat.shown(Some(topic.as_deref()?), id),
+            (false, topic) => (self.model.chat.shown(Some(topic.as_deref()?), id))
+                .or_else(|| self.member_card(id)),
         }
     }
 

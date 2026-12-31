@@ -21,6 +21,8 @@ impl ChatView {
                 Dialog::Picture { input, .. } => {
                     input.push_str(&crate::dialog::one_line(text));
                 }
+                Dialog::Agents(agents) => agents.paste(&crate::dialog::one_line(text)),
+                Dialog::NewGroup(group) => group.paste(&crate::dialog::one_line(text)),
                 _ => {}
             }
             return;
@@ -488,12 +490,16 @@ impl ChatView {
                     .and_then(|topic| self.model.unreachable(topic));
                 if let Some(note) = read_only {
                     self.model.toast = Some((note, true));
+                } else if self.open_group().is_some() {
+                    self.model.toast = Some((vendetta_kit::group::NO_QUEUE.into(), false));
                 } else if let Some(topic) = open {
                     self.dialog = Some(Dialog::Queue(queue::QueueDialog::new(&topic)));
                 }
             }
             ChatAction::Jobs => {
-                if let Some(topic) = open {
+                if self.open_group().is_some() {
+                    self.model.toast = Some((vendetta_kit::group::NO_TERMINAL.into(), false));
+                } else if let Some(topic) = open {
                     self.dialog = Some(Dialog::Jobs(jobs::JobsDialog::new(&topic)));
                 }
             }
@@ -663,7 +669,7 @@ impl ChatView {
             .filter_map(|id| self.model.topic(id))
             .map(|topic| waiting::Waiting {
                 id: topic.id.clone(),
-                state: self.model.state_of(topic).unwrap_or(AgentState::Unknown),
+                state: self.model.counted(topic).unwrap_or(AgentState::Unknown),
                 unread: self.model.unread(&topic.id),
                 muted: topic.muted,
             })
@@ -793,6 +799,23 @@ impl ChatView {
             }
             return;
         }
+        if let Dialog::Agents(agents) = dialog {
+            match agents.key(key, &mut self.model) {
+                super::group::Asked::Stay => {}
+                super::group::Asked::Close => self.dialog = None,
+                super::group::Asked::Open(topic) => {
+                    self.dialog = None;
+                    self.open_chat(&topic);
+                }
+            }
+            return;
+        }
+        if let Dialog::NewGroup(group) = dialog {
+            if !group.key(key, &mut self.model) {
+                self.dialog = None;
+            }
+            return;
+        }
         if let Dialog::Jobs(view) = dialog {
             if !view.key(key) {
                 self.dialog = None;
@@ -855,6 +878,13 @@ impl ChatView {
                 _ => {}
             },
             Dialog::Rename { topic, name } => match key.code {
+                // A group has no name of its own to fall back to.
+                KeyCode::Enter
+                    if name.trim().is_empty()
+                        && self
+                            .model
+                            .topic(topic)
+                            .is_some_and(|t| t.group_chat.is_some()) => {}
                 KeyCode::Enter => {
                     let (topic, name) = (topic.clone(), name.clone());
                     self.dialog = None;

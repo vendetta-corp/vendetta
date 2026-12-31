@@ -31,24 +31,45 @@ impl ChatView {
     }
 
     pub(super) fn open_menu(&mut self) {
-        let Some(message) = self.target() else {
+        // A member's place in a group, with no card to show, is no message.
+        let selected =
+            (self.reading()).and_then(|topic| self.model.chats.get(&topic)?.view.selected.clone());
+        let asking = match selected {
+            Some(_) => None,
+            None => self.asking_message(),
+        };
+        let message = asking.or_else(|| self.target());
+        let id = message.as_ref().map(|message| message.id.clone());
+        let Some((id, entries)) = (id.or(selected))
+            .map(|id| (id.clone(), self.entries_of(&id, message.as_ref())))
+            .filter(|(_, entries)| !entries.is_empty())
+        else {
             self.model.toast = Some(("Nothing to act on yet.".into(), false));
             return;
         };
         // Where the menu draws, over the open chat.
         self.focus = Focus::Chat;
         self.menu = Some(Menu {
-            entries: self.menu_entries(&message),
-            message: message.id,
+            entries,
+            message: id,
             at: 0,
         });
+    }
+
+    /// The menu of what `id` names on screen: a group's own entries first.
+    fn entries_of(&self, id: &str, message: Option<&Message>) -> Vec<actions::Entry> {
+        let mut entries = self.group_entries(id, message);
+        let own = message.map(|message| self.menu_entries(message));
+        entries.extend(own.into_iter().flatten());
+        entries
     }
 
     /// What a message's menu offers now: its own entries follow its
     /// delivery, receipt, and the agent's turn.
     fn menu_entries(&self, message: &Message) -> Vec<actions::Entry> {
         let mut entries = actions::entries(message, actions::opens_here());
-        if self.model.log.shown {
+        // A member's card in a group is no message of the group's to reply to.
+        if self.model.log.shown || self.member_card(&message.id).is_some() {
             entries.retain(|entry| entry.act != Act::Reply);
             return entries;
         }
@@ -76,11 +97,11 @@ impl ChatView {
         let Some(menu) = &self.menu else {
             return;
         };
-        let Some(message) = self.held_message(&menu.message) else {
+        let entries = self.entries_of(&menu.message, self.held_message(&menu.message).as_ref());
+        if entries.is_empty() {
             self.menu = None;
             return;
-        };
-        let entries = self.menu_entries(&message);
+        }
         let menu = self.menu.as_mut().expect("open");
         if entries != menu.entries {
             let highlighted = menu.entries.get(menu.at).map(|e| e.label.clone());
@@ -136,8 +157,11 @@ impl ChatView {
                 let Some(found) = self.held_message(message) else {
                     return;
                 };
-                let who = match found.from {
-                    Sender::Owner => "You".to_owned(),
+                let writer = (self.open_group())
+                    .and_then(|(_, group)| vendetta_kit::group::writer(group, &found));
+                let who = match (found.from, writer) {
+                    (Sender::Owner, _) => "You".to_owned(),
+                    (_, Some(writer)) => writer.name,
                     _ => self.held_title().unwrap_or_else(|| "Agent".to_owned()),
                 };
                 self.reader = Some(match &found.approval {
@@ -174,6 +198,9 @@ impl ChatView {
                 }
                 self.generation += 1;
             }
+            Act::AskAgain { row, no } => self.change_ask("group_ask_again", row, no),
+            Act::CancelAsk { row, no } => self.change_ask("group_cancel_ask", row, no),
+            Act::OpenChat(topic) => self.open_chat(&topic),
             Act::Reply => {
                 if let Some(topic) = self.model.open.clone() {
                     self.model.ui(&topic).view.selected = Some(message.to_owned());

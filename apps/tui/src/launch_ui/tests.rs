@@ -290,6 +290,40 @@ fn the_type_choice_starts_a_manager_with_an_optional_request() {
 }
 
 #[test]
+fn a_group_is_offered_where_chats_makes_one_and_asks_nothing_else_here() {
+    let types = |window: bool, offers: bool| {
+        let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
+        dialog.seed_provider("claude");
+        (dialog.window, dialog.offers_group) = (window, offers);
+        dialog.field = at(&dialog, Input::Type);
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            press(&mut dialog, KeyCode::Right);
+            seen.push(match (dialog.manager(), dialog.group) {
+                (true, false) => "manager",
+                (false, true) => "group",
+                _ => "agent",
+            });
+        }
+        seen
+    };
+    assert_eq!(types(false, false), ["manager", "agent", "manager"]);
+    assert_eq!(types(false, true), ["manager", "group", "agent"]);
+    assert_eq!(types(true, true), ["group", "agent", "group"]);
+
+    let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
+    dialog.seed_provider("claude");
+    dialog.offers_group = true;
+    dialog.field = at(&dialog, Input::Type);
+    press(&mut dialog, KeyCode::Left);
+    assert!(dialog.group);
+    assert_eq!(dialog.inputs(), [Input::Type]);
+    // Back to an agent, on the same field.
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.inputs()[dialog.field], Input::Type);
+}
+
+#[test]
 fn a_new_manager_takes_its_teams_model_and_effort() {
     let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
     dialog.seed_provider("claude");

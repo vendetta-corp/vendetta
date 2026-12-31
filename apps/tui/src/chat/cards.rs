@@ -95,6 +95,8 @@ fn role_name(role: Option<ButtonRole>) -> Option<String> {
 struct Card {
     bar: Style,
     width: usize,
+    /// Its buttons show the key each takes; without, a key presses none of them now.
+    keys: bool,
     lines: Vec<Line<'static>>,
 }
 
@@ -103,8 +105,18 @@ impl Card {
         Card {
             bar: Style::default().fg(color),
             width,
+            keys: true,
             lines: Vec::new(),
         }
+    }
+
+    fn with_keys(self, keys: bool) -> Card {
+        Card { keys, ..self }
+    }
+
+    /// What stands before a button that `key` presses.
+    fn key(&self, key: impl std::fmt::Display) -> Option<Span<'static>> {
+        self.keys.then(|| Span::styled(format!("{key} "), dim()))
     }
 
     fn inner(&self) -> usize {
@@ -152,7 +164,7 @@ impl Card {
             if index > 0 {
                 spans.push(Span::raw("   "));
             }
-            spans.push(Span::styled(format!("{number} "), dim()));
+            spans.extend(self.key(number));
             let mut style = Style::default().add_modifier(Modifier::BOLD);
             if *primary {
                 style = style.fg(GREEN);
@@ -167,7 +179,7 @@ impl Card {
             if !spans.is_empty() {
                 spans.push(Span::raw("   "));
             }
-            spans.push(Span::styled(format!("{key} "), dim()));
+            spans.extend(self.key(key));
             spans.push(Span::styled(format!("[{label}]"), dim()));
         }
         let lines = wrap(&spans, self.inner(), Vec::new(), Vec::new());
@@ -178,15 +190,16 @@ impl Card {
 /// A live question menu: its header and step, prompt, options, extras, and
 /// actions; the buttons only when `buttons` (`question::shows_buttons`).
 /// `toggled` holds the multi-select options pressed here since the card
-/// last changed: each flips its tick, as the apps keep it.
+/// last changed: each flips its tick, as the apps keep it. `keys`: a digit answers it now.
 pub(crate) fn question_card(
     message: &Message,
     page: &Question,
     toggled: &HashSet<String>,
     buttons: bool,
+    keys: bool,
     width: usize,
 ) -> (Vec<Line<'static>>, Option<CardHit>) {
-    let mut card = Card::new(YELLOW, width);
+    let mut card = Card::new(YELLOW, width).with_keys(keys);
     let (label, step) = question::heading(page);
     let mut head = vec![Span::styled(
         format!("● {label}"),
@@ -223,6 +236,11 @@ pub(crate) fn question_card(
             (true, false) => "[ ]",
             (false, true) => "(•)",
             (false, false) => "( )",
+        };
+        let number = if keys {
+            number.to_string()
+        } else {
+            String::new()
         };
         let lead = format!("{number:>2} {mark} ");
         let hang = " ".repeat(lead.chars().count());
@@ -291,10 +309,12 @@ pub(crate) fn question_card(
 /// other arguments folded unless `opened`, why it asks, and its buttons when `buttons`
 /// (`question::shows_buttons`); settled, one line saying how it ended, its body too once `opened`.
 /// One that doesn't show all of its call is allowed only after it was read: its Allow ends in `…`.
+/// `keys`: a digit and `always_key` answer it now.
 pub(crate) fn approval_card(
     message: &Message,
     opened: bool,
     buttons: bool,
+    keys: bool,
     always_key: Option<&str>,
     width: usize,
 ) -> (Vec<Line<'static>>, Option<CardHit>) {
@@ -302,7 +322,7 @@ pub(crate) fn approval_card(
         return (Vec::new(), None);
     };
     let shown = approval::card(dialog, message.always.as_ref(), message.deny_words);
-    let mut card = Card::new(PEACH, width);
+    let mut card = Card::new(PEACH, width).with_keys(keys);
     if shown.open {
         card.push(Line::from(vec![
             Span::styled(
@@ -558,9 +578,13 @@ pub(crate) fn answered_card(
     card.lines
 }
 
-/// A plain row of buttons, as a confirmation's.
-pub(crate) fn choice_buttons(message: &Message, width: usize) -> (Vec<Line<'static>>, CardHit) {
-    let mut card = Card::new(crate::dialog::BLUE, width);
+/// A plain row of buttons, as a confirmation's. `keys`: a digit answers it now.
+pub(crate) fn choice_buttons(
+    message: &Message,
+    keys: bool,
+    width: usize,
+) -> (Vec<Line<'static>>, CardHit) {
+    let mut card = Card::new(crate::dialog::BLUE, width).with_keys(keys);
     let mut choices = Vec::new();
     for row in &message.buttons {
         let numbered: Vec<_> = row
@@ -622,7 +646,7 @@ mod tests {
     fn a_question_card_numbers_its_options_then_actions() {
         let message = menu("now");
         let page = message.question.clone().unwrap();
-        let (lines, hit) = question_card(&message, &page, &HashSet::new(), true, 60);
+        let (lines, hit) = question_card(&message, &page, &HashSet::new(), true, true, 60);
         assert_eq!(
             text(&lines),
             [
@@ -650,7 +674,7 @@ mod tests {
     fn a_card_that_takes_no_answer_says_why_without_buttons() {
         let message = menu("message");
         let page = message.question.clone().unwrap();
-        let (lines, hit) = question_card(&message, &page, &HashSet::new(), false, 80);
+        let (lines, hit) = question_card(&message, &page, &HashSet::new(), false, true, 80);
         assert!(hit.is_none());
         let shown = text(&lines);
         assert!(!shown.iter().any(|line| line.contains("[Submit]")));
@@ -678,7 +702,7 @@ mod tests {
 
     #[test]
     fn an_open_approval_folds_a_long_edit() {
-        let (lines, hit) = approval_card(&approval(None), false, true, Some("Alt+A"), 40);
+        let (lines, hit) = approval_card(&approval(None), false, true, true, Some("Alt+A"), 40);
         let shown = text(&lines);
         assert_eq!(
             shown[..5],
@@ -709,7 +733,7 @@ mod tests {
         // All of it, whatever the card shows: 22 lines of the edit, its file by name and path, and why.
         assert_eq!(approvals::rows(&asked.call, true, 40).len(), 25);
         assert_eq!(folded[1], None);
-        let (opened, hit) = approval_card(&approval(None), true, true, Some("Alt+A"), 40);
+        let (opened, hit) = approval_card(&approval(None), true, true, true, Some("Alt+A"), 40);
         let shown = text(&opened);
         assert!(shown.contains(&"┃ + K".to_owned()));
         assert_eq!(shown.last().unwrap(), "┃ 1 [Allow]   2 [Deny]");
@@ -724,7 +748,7 @@ mod tests {
             "args": "cwd: /etc", "partial": true
         }))
         .unwrap();
-        let (lines, hit) = approval_card(&message, false, true, Some("Alt+A"), 46);
+        let (lines, hit) = approval_card(&message, false, true, true, Some("Alt+A"), 46);
         assert_eq!(
             text(&lines),
             [
@@ -752,12 +776,19 @@ mod tests {
 
     #[test]
     fn a_settled_approval_is_one_line() {
-        let (lines, hit) = approval_card(&approval(Some("denied")), false, true, Some("Alt+A"), 60);
+        let (lines, hit) = approval_card(
+            &approval(Some("denied")),
+            false,
+            true,
+            true,
+            Some("Alt+A"),
+            60,
+        );
         assert_eq!(text(&lines), ["┃ ✗ Denied · Edit · main.rs ▸"]);
         assert!(hit.is_none());
         let mut subagents = approval(Some("denied"));
         subagents.approval.as_mut().unwrap().agent = Some("Review".into());
-        let (lines, _) = approval_card(&subagents, false, true, Some("Alt+A"), 60);
+        let (lines, _) = approval_card(&subagents, false, true, true, Some("Alt+A"), 60);
         assert_eq!(text(&lines), ["┃ ✗ Denied · Edit · main.rs · Review ▸"]);
     }
 
@@ -770,7 +801,7 @@ mod tests {
             "always": {"says": "Bash(cargo test) in this project, saved in .claude/settings.local.json", "data": "a:always"},
             "deny_words": true,
         }));
-        let (lines, hit) = approval_card(&msg, false, true, Some("Alt+a"), 60);
+        let (lines, hit) = approval_card(&msg, false, true, true, Some("Alt+a"), 60);
         let shown = text(&lines);
         assert_eq!(
             shown.last().unwrap(),

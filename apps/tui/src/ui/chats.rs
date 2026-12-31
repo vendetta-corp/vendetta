@@ -519,6 +519,10 @@ impl App {
                 self.chat_place = None;
                 started?;
                 self.launch_opens_chat();
+                let groups = self.chats.as_ref().is_some_and(ChatView::has_groups);
+                if let Some(dialog) = &mut self.launch_dialog {
+                    dialog.offers_group = groups;
+                }
             }
             Outcome::Hide { chat } => {
                 self.chats_shown = false;

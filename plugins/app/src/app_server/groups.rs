@@ -22,7 +22,6 @@ use std::{
     thread,
     time::Duration,
 };
-use vendetta_groups::{Data, NoMember, Was};
 use vendetta_media::photo_cache::document_extension;
 use vendetta_protocol::{
     Topic,
@@ -584,33 +583,4 @@ pub(super) fn delete(shared: &Shared, conversation: &str) -> Result<Value> {
     let topic = topic.context("That group is not there any more")?;
     let args = json!({"topic": topic});
     action(shared, "delete", &args)?.context("That group is not there any more")?(shared)
-}
-
-/// What a notice in a group tells, in a sentence.
-pub(super) fn notice(data: Option<&Value>) -> Option<String> {
-    let data = Data::deserialize(data?).ok()?;
-    let who = data.who.unwrap_or_default();
-    let name = &who.name;
-    Some(match data.what? {
-        Was::Joined => format!("{name} joined"),
-        Was::Left => match who.why {
-            None => format!("{name} left"),
-            Some(why) => {
-                let why = match why {
-                    NoMember::Shared => "another person shares it",
-                    NoMember::Gone => "its chat is gone",
-                    NoMember::NoTranscripts => "its messages are not kept",
-                    NoMember::Place => "it works in another place now",
-                    NoMember::Computer => "its computer left",
-                    NoMember::AlreadyIn => "it is in the group already",
-                };
-                format!("{name} left: {why}")
-            }
-        },
-        Was::Renamed => format!("{} is now {name}", who.was),
-        Was::Cleared => format!("{name} began a new conversation and reads the group anew"),
-        Was::Stopped if name.is_empty() => "You stopped the group".to_owned(),
-        Was::Stopped => format!("You stopped {name}"),
-        Was::OwnChat => format!("{name} answered in its own chat"),
-    })
 }

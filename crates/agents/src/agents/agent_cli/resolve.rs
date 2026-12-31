@@ -20,7 +20,7 @@ pub(super) enum Scope {
 }
 
 /// [`named`], as this process's worker or sandbox lists its agents.
-pub(super) fn listed_key(reference: &str) -> Result<&str> {
+pub(crate) fn listed_key(reference: &str) -> Result<&str> {
     ensure!(
         !reference.trim().is_empty(),
         "Name an agent by its process_key or conversation_key"

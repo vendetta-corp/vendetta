@@ -11,6 +11,10 @@ use vendetta_app_wire::{GROUP_MOST, GROUP_OWNER, GroupAsk, GroupMember, Harness,
 pub const ADDING: &str = "Each agent keeps its own chat and answers from all it knows.";
 /// What the composer says, before it is sent, of a message that asks nobody.
 pub const ASKS_NOBODY: &str = "This asks nobody. Name an agent with @, or reply to one.";
+/// What a key for an agent's queue says in a group.
+pub const NO_QUEUE: &str = "A group has no queue: a message goes at once.";
+/// What a key for an agent's terminal, or its jobs, says in a group.
+pub const NO_TERMINAL: &str = "Each agent of the group has its own chat and terminal.";
 /// Why an agent more can't be added.
 const FULL: &str = "A group has 8 agents at most";
 /// What a message's `@` reads as the owner, beside the members' names.

@@ -255,7 +255,7 @@ pub(super) fn json_argument(argument: Option<&str>, default: &str) -> Result<Val
 }
 
 /// All of stdin, without the trailing newlines a heredoc or pipe adds.
-pub(super) fn stdin() -> Result<String> {
+pub(crate) fn stdin() -> Result<String> {
     let mut text = String::new();
     std::io::stdin()
         .read_to_string(&mut text)

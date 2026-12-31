@@ -74,18 +74,44 @@ impl ChatView {
                 details: Vec::new(),
             })
             .collect();
+        let group = self.open_group().map(|(topic, group)| (&topic.id, group));
+        let members = group.and_then(|(id, _)| self.model.group_view(id));
+        let members = members.map(|view| view.members).unwrap_or_default();
+        first.extend(members.iter().map(|member| composer::Mention {
+            kind: "member",
+            id: member.no.to_string(),
+            name: member.name.clone(),
+            details: vec!["In this group".to_owned()],
+        }));
         first.extend(self.composer.photo_mentions());
         let state = &self.model.chat.state;
+        let is_member = |id: &str| members.iter().any(|it| it.topic.as_deref() == Some(id));
         let chats = state.topics.values().filter(|chat| match chat.master {
+            _ if chat.group_chat.is_some() || is_member(&chat.id) => false,
             // One Master, as the list has it.
             true => state.list.master.as_ref() == Some(&chat.id),
             false => !chat.title.trim().is_empty(),
         });
+        let mut chats: Vec<MentionChat> = chats.map(|chat| self.mention_chat(chat)).collect();
+        let mut tasks: Vec<&(String, String, String)> = self.model.tasks.iter().collect();
+        // Written after an @, each of these would ask an agent of the group.
+        if let Some((_, group)) = group {
+            let is_free = |titles: Vec<String>| {
+                let read = vendetta_kit::group::read_as_members(group, &titles);
+                move |at: u32| !read.contains(&at)
+            };
+            let free = is_free(chats.iter().map(|chat| chat.title.clone()).collect());
+            let mut at = 0..;
+            chats.retain(|_| at.next().is_some_and(&free));
+            let free = is_free(tasks.iter().map(|(_, title, _)| title.clone()).collect());
+            let mut at = 0..;
+            tasks.retain(|_| at.next().is_some_and(&free));
+        }
         let choice = self.composer.mention_choice();
         let input = MentionMenuInput {
             sections: state.list.sections.iter().map(|s| s.id.clone()).collect(),
-            chats: chats.map(|chat| self.mention_chat(chat)).collect(),
-            tasks: (self.model.tasks.iter())
+            chats,
+            tasks: (tasks.iter())
                 .map(|(_, title, project)| MentionTask {
                     title: title.clone(),
                     project: project.clone(),
@@ -115,7 +141,7 @@ impl ChatView {
                 now_ms,
             ),
             MentionRow::Task { index } => {
-                let (id, title, project) = &self.model.tasks[index as usize];
+                let (id, title, project) = tasks[index as usize];
                 named(composer::Mention {
                     kind: "task",
                     id: id.clone(),
@@ -268,6 +294,10 @@ impl ChatView {
             self.model.toast = Some((note, true));
             return;
         }
+        if queue && self.open_group().is_some() {
+            self.model.toast = Some((vendetta_kit::group::NO_QUEUE.into(), false));
+            return;
+        }
         // Naming a person of a shared chat makes it a note for its people,
         // never the agent: text alone, no reply, never queued.
         let (people, held) = self.note_people();
@@ -345,6 +375,11 @@ impl ChatView {
             .as_ref()
             .map(|m| m.text.lines().next().unwrap_or_default().to_owned())
             .unwrap_or_default();
+        if message.is_none() && self.open_group().is_some() {
+            let own = "It is answered on its card, or in its own chat.";
+            self.model.toast = Some((own.into(), false));
+            return;
+        }
         // Drawn from the message log, it is named by its row.
         let id = message.and_then(|m| m.row).unwrap_or(id);
         self.composer.reply_to = Some((id, quote));
@@ -358,6 +393,14 @@ impl ChatView {
         let Some(chat) = self.model.topic(topic) else {
             return;
         };
+        if chat.group_chat.is_some() {
+            // It has no agent of its own to stop.
+            let stops = self.model.group_view(topic).is_some_and(|view| view.stops);
+            if stops && !self.model.interrupting(topic) {
+                self.model.interrupt(topic);
+            }
+            return;
+        }
         if chat.shared.is_some() {
             self.model.toast = Some(("Stopping it stays with its sharer.".into(), true));
             return;
@@ -379,7 +422,8 @@ impl ChatView {
     }
 
     /// The open chat's card a digit answers, as last drawn: the selected
-    /// message's, else the newest.
+    /// message's, else the newest. Several in a group stand where each was asked, the newest
+    /// anywhere: then the selected alone.
     fn asking_card(&self) -> Option<&CardHit> {
         let open = self.model.open.as_deref()?;
         let drawn = self.drawn.as_ref().filter(|drawn| drawn.topic == open)?;
@@ -387,7 +431,21 @@ impl ChatView {
         let cards = &drawn.transcript.cards;
         selected
             .and_then(|id| cards.iter().find(|card| card.message == id))
-            .or_else(|| cards.iter().rev().find(|card| !card.choices.is_empty()))
+            .or_else(|| {
+                let mut newest = cards.iter().rev().filter(|_| !drawn.transcript.several);
+                newest.find(|card| !card.choices.is_empty())
+            })
+    }
+
+    /// No card is the one a key answers: true when that is as several ask, which it says.
+    fn asks_which(&mut self) -> bool {
+        let several = (self.drawn.as_ref())
+            .is_some_and(|drawn| drawn.transcript.several && !drawn.transcript.cards.is_empty());
+        if several {
+            let says = "Several cards wait: select one, then answer.";
+            self.model.toast = Some((says.into(), true));
+        }
+        several
     }
 
     /// Notes when the card a digit answers came to stand there, once drawn,
@@ -439,7 +497,7 @@ impl ChatView {
     }
 
     /// Picks a choice of the open chat's card by its number: the selected
-    /// message's card, else the newest. It answers only what is read: a card
+    /// message's card, else the newest ([`Self::asking_card`]). It answers only what is read: a card
     /// out of sight is shown first, one that just came waits a moment, and
     /// what allows a request not all on screen asks over all of it.
     pub(super) fn pick_card(&mut self, digit: char) -> bool {
@@ -455,7 +513,7 @@ impl ChatView {
             return true;
         }
         let Some(card) = self.asking_card().cloned() else {
-            return false;
+            return self.asks_which();
         };
         let Some(choice) = card.choices.get(index as usize - 1) else {
             return false;
@@ -483,6 +541,7 @@ impl ChatView {
                 words: String::new(),
             });
         } else if choice.role.as_deref() == Some("reply") {
+            self.answers_elsewhere(&card, choice);
             // Other / custom and the note: the reply to the card is the answer.
             self.model
                 .press(card.topic.as_deref(), &card.message, &choice.data);
@@ -551,7 +610,7 @@ impl ChatView {
             return true;
         }
         let Some(card) = self.asking_card().cloned() else {
-            return false;
+            return self.asks_which();
         };
         let Some(always) = card.always.clone() else {
             return false;
@@ -658,6 +717,7 @@ impl ChatView {
                 if next >= ids.len() as isize {
                     view.selected = None;
                     view.scroll = 0;
+                    self.generation += 1;
                     return;
                 }
                 next.max(0) as usize

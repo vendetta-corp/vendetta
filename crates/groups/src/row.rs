@@ -102,6 +102,37 @@ pub struct Data {
     pub who: Option<Who>,
 }
 
+impl Data {
+    /// What a notice says to the owner; none where the row is something else.
+    pub fn notice(&self) -> Option<String> {
+        use crate::call::NoMember;
+        let who = self.who.clone().unwrap_or_default();
+        let name = &who.name;
+        Some(match self.what? {
+            Was::Joined => format!("{name} joined"),
+            Was::Left => match who.why {
+                None => format!("{name} left"),
+                Some(why) => {
+                    let why = match why {
+                        NoMember::Shared => "another person shares it",
+                        NoMember::Gone => "its chat is gone",
+                        NoMember::NoTranscripts => "its messages are not kept",
+                        NoMember::Place => "it works in another place now",
+                        NoMember::Computer => "its computer left",
+                        NoMember::AlreadyIn => "it is in the group already",
+                    };
+                    format!("{name} left: {why}")
+                }
+            },
+            Was::Renamed => format!("{} is now {name}", who.was),
+            Was::Cleared => format!("{name} began a new conversation and reads the group anew"),
+            Was::Stopped if name.is_empty() => "You stopped the group".to_owned(),
+            Was::Stopped => format!("You stopped {name}"),
+            Was::OwnChat => format!("{name} answered in its own chat"),
+        })
+    }
+}
+
 /// What a notice tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
