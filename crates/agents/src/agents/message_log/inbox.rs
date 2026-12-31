@@ -238,6 +238,17 @@ pub struct Kept {
     /// one handed on past the inbox is until that took it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_turn: Option<AfterTurn>,
+    /// It is a turn of a group its agent is a member of: it waits behind all else, and holds up
+    /// nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<GroupTurn>,
+}
+
+/// Whose turn a message is: member `no` of `group` (`crate::agents::group_members`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct GroupTurn {
+    pub group: String,
+    pub no: u32,
 }
 
 /// A message of the inbox, as its row was when it was read.
@@ -675,6 +686,19 @@ impl Message {
         self.kept.after_turn.is_some()
     }
 
+    /// Whether it is a group's.
+    pub fn is_groups(&self) -> bool {
+        self.kept.group.is_some()
+    }
+
+    /// Whether its agent is still the member it is for: that may have gone on to another
+    /// conversation since. So it is for any that is no group's.
+    pub fn is_its_members(&self) -> bool {
+        (self.kept.group.as_ref()).is_none_or(|turn| {
+            crate::agents::group_members::is_in(&turn.group, turn.no, &self.conversation_key())
+        })
+    }
+
     fn key(&self) -> super::Key {
         (self.harness.clone(), self.session.clone())
     }
@@ -948,6 +972,7 @@ pub fn join(key: &super::Key, text: &str, kept: &Kept) -> Result<Option<Message>
     for row in log.unsettled()? {
         if let Some(message) = read(&log, row)?
             && !message.is_queued()
+            && !message.is_groups()
             && (&message.harness, &message.session) == (&key.0, &key.1)
         {
             last = Some(message);

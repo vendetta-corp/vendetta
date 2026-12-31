@@ -524,9 +524,11 @@ impl Keeper {
                 // no inbox, only marked this one, or gave it in a row of its own.
                 if kept.as_ref().is_some_and(|kept| kept.to.is_none()) {
                     let own = self.log().sent(&given_source(&request))?;
-                    // One of the queue may have been handed on, and is not again by itself.
-                    let queued = kept.is_some_and(|kept| kept.after_turn.is_some());
+                    // One of the queue, or a group's, may have been handed on, and is not again by
+                    // itself.
+                    let queued = kept.as_ref().is_some_and(|kept| kept.after_turn.is_some());
                     let went = queued
+                        || kept.is_some_and(|kept| kept.group.is_some())
                         || own.is_some_and(|own| {
                             !matches!(own.state, Some(State::Waiting | State::Refused))
                         });

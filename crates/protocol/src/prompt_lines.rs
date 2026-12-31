@@ -42,10 +42,12 @@ pub enum Own {
     UsageLimit,
     /// The chat goes on at another computer from here on.
     Moved,
+    /// A turn of a group chat the agent is a member of ([`crate::group_prompt`]).
+    Group,
 }
 
 impl Own {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::TeamUpdate,
         Self::TeamChange,
         Self::ManagerBrief,
@@ -54,6 +56,7 @@ impl Own {
         Self::CommandFeed,
         Self::UsageLimit,
         Self::Moved,
+        Self::Group,
     ];
 
     /// How its first line begins.
@@ -67,6 +70,7 @@ impl Own {
             Self::CommandFeed => COMMAND_FEED,
             Self::UsageLimit => LIMIT_RESET,
             Self::Moved => "Vendetta moved this chat:",
+            Self::Group => "Vendetta group:",
         }
     }
 
@@ -81,6 +85,7 @@ impl Own {
             Self::CommandFeed => "Command feed",
             Self::UsageLimit => "Usage limit reset",
             Self::Moved => "Moved chat",
+            Self::Group => "Group",
         }
     }
 
