@@ -734,7 +734,9 @@ fn as_there(key: &str, about: &HomeAbout) -> Result<&'static str> {
         );
     };
     let run = crate::control::methods::last_run(key).context("The chat is not listed here")?;
-    launch::came_with(&run, options)?;
+    launch::came_with(&run, options, |provider, taken| {
+        vendetta_projects::rules::check(HOST, provider, taken).is_ok()
+    })?;
     Ok(match options.others {
         true => {
             "It keeps its model and effort. The other options it was started with there stayed."

@@ -940,6 +940,35 @@ fn a_restart_moves_a_running_agent_to_another_login() {
         }
         worker.owner("restart_agent", ask)
     };
+    // Only the owner restarts the Master, and only where it would start again.
+    let kept = |why: &str, answer: Value| {
+        assert_eq!(answer["restarted"], false, "{answer}");
+        assert!(
+            answer["reason"].as_str().unwrap().starts_with(why),
+            "{answer}"
+        );
+    };
+    let caller = worker.0.start_agent(&worker.0.dir, "caller");
+    let (_master, running, _) = idle_on(&worker, &master);
+    let forced = json!({"id": master, "force": true, "login": own});
+    let agents = worker.0.as_agent(&caller, "restart_agent", forced);
+    kept("master: Only its owner", agents.unwrap());
+    let tmux = |args: &[&str]| {
+        let done = worker.2.as_ref().unwrap().command(args);
+        assert!(done.status.success(), "{args:?}: {done:?}");
+        String::from_utf8(done.stdout).unwrap().trim().to_owned()
+    };
+    let pane = running["pane"].as_str().unwrap();
+    let folder = running["cwd"].as_str().unwrap();
+    let split = ["split-window", "-d", "-t", pane, "-c", folder, "-P", "-F"];
+    let beside = tmux(&[&split[..], &["#{pane_id}", "sleep 600"]].concat());
+    kept(
+        "master: It would not start again",
+        restart(&running, own.clone()),
+    );
+    tmux(&["kill-pane", "-t", &beside]);
+    let (_same, still, _) = idle_on(&worker, &master);
+    assert_eq!(still["pid"], running["pid"]);
     let coordinators = json!({"provider": "codex", "source": "coordinator"});
     for (conversation, first) in [(&member, "codex/own"), (&master, "codex/coordinator")] {
         let (_first, agent, login) = idle_on(&worker, conversation);

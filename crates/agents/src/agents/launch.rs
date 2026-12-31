@@ -541,8 +541,12 @@ pub fn switch(entry: &crate::agents::history::Entry, to: &Switch) -> Result<Swit
         saved.login = taken.pick();
         saved.picked = true;
     }
-    save_started_with(entry, &saved)?;
-    Ok(Switched(before))
+    let switched = Switched(before);
+    if let Err(error) = save_started_with(entry, &saved) {
+        let _ = switched.undo(entry);
+        return Err(error);
+    }
+    Ok(switched)
 }
 
 impl Switched {
@@ -554,9 +558,13 @@ impl Switched {
 
 /// Has the conversation of `entry`, which moves here, go on with the model and effort of `launch`,
 /// in its kind, with a terminal or without, and on the login picked for it where that is served
-/// here, and nothing else of it: whatever the other computer said, no other argument is taken. What
+/// here and `allowed`, and nothing else of it: whatever the other computer said, no other argument is taken. What
 /// it was started with here before stays, beside those.
-pub fn came_with(entry: &crate::agents::history::Entry, launch: &ChatLaunch) -> Result<()> {
+pub fn came_with(
+    entry: &crate::agents::history::Entry,
+    launch: &ChatLaunch,
+    allowed: impl Fn(&str, &crate::agents::logins::Taken) -> bool,
+) -> Result<()> {
     let provider = vendetta_base::harnesses::id_of(&entry.provider)
         .with_context(|| format!("Unknown provider: {}", entry.provider))?;
     let flags = ChoiceFlags::of(provider)?;
@@ -566,7 +574,8 @@ pub fn came_with(entry: &crate::agents::history::Entry, launch: &ChatLaunch) -> 
     if let Some(login) = launch.login {
         let taken = crate::agents::logins::overlay(provider, &[], Some(login));
         let served = taken.pick() == Some(login)
-            && crate::agents::logins::check_served(provider, &taken).is_ok();
+            && crate::agents::logins::check_served(provider, &taken).is_ok()
+            && allowed(provider, &taken);
         saved.logins = Vec::new();
         saved.login = served.then_some(login);
         saved.picked = served;
@@ -1760,6 +1769,36 @@ pub(super) fn ensure_master_absent<H: Terminal + ?Sized>(host: &H, project: &str
         "Master process discovery unavailable; refusing launch"
     );
     ensure_master_panes_absent(project, panes.iter(), &processes)
+}
+
+/// Refuses, before the Master's agent `pid` is stopped, a start that what else runs in its
+/// folder would refuse once it is gone.
+pub fn check_master_alone<H: Terminal + ?Sized>(host: &H, project: &str, pid: u32) -> Result<()> {
+    let mut panes = host.panes()?;
+    crate::agents::discovery::Monitor::default().refresh(&mut panes);
+    let mut processes = crate::agents::discovery::processes();
+    without_agent(&mut panes, &mut processes, pid);
+    ensure_master_panes_absent(project, panes.iter(), &processes)
+}
+
+/// `panes` and `processes` as they are once agent `pid` ended: its pane goes with it where
+/// Vendetta launched it or it is the pane's root, else its shell stays.
+fn without_agent(
+    panes: &mut Vec<Pane>,
+    processes: &mut std::collections::HashMap<u32, (u32, String)>,
+    pid: u32,
+) {
+    panes.retain_mut(|pane| {
+        let agents = pane.agents.len();
+        pane.agents.retain(|agent| agent.pid != pid);
+        pane.agents.len() == agents || pane.managed_project.is_none() && pane.pid != pid
+    });
+    let mut next = pid;
+    while !panes.iter().any(|pane| pane.pid == next)
+        && let Some((parent, _)) = processes.remove(&next)
+    {
+        next = parent;
+    }
 }
 
 /// Observation may settle only the exact recorded launch after its provider

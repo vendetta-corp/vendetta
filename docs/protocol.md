@@ -552,7 +552,7 @@ resending, continues?}`, `continues` as `close_agent`'s, or `{id, restarted: fal
 rejected: true, reason}` with nothing stopped; the reason starts with `busy:`, `gone:`,
 `unsupported:`, `already:`, or `master:`, or is one of `create_agent`'s for a login. The Master
 restarts for its owner alone, by `[master.start]` and in a terminal; anyone else is refused
-`master:`. The worker's own restarts after a refused login or a lost state
+`master:`, as is a restart while something else runs in the Master's folder in Chats. The worker's own restarts after a refused login or a lost state
 take only agents Vendetta launched. A SIGTERM the agent outlives for 5 s is followed by SIGKILL.
 `vendetta agent restart KEY [--force] [--headless|--regular] [--login PROVIDER[=SOURCE]]` calls it.
 `headless` says how it runs next, without a terminal (`true`) or in one (`false`); left out,
@@ -562,7 +562,7 @@ of a project file or in a sandbox, or, without `force`, text not sent yet in its
 the new kind doesn't start, the conversation resumes as it was, and a note in its chat says why.
 `login` (`{provider, source?}`, as `create_agent`'s) is the login it goes on with; its harness's
 other logins stay as they run. Kept with its launch, so later restarts, resumes and moves take
-it, a move the default where it goes when that login is not served there. The login it runs on is
+it, a move the default where it goes when that login is not served or allowed there. The login it runs on is
 refused `already:`. Refused with nothing stopped for a login the harness doesn't use, an agent of a
 project file, a Master that `[master.start] command` starts, and as `create_agent`'s:
 `login_unavailable`, `login_sandbox`, `login_denied`, `harness_denied`. If the agent doesn't start

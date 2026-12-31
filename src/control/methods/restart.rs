@@ -349,6 +349,9 @@ impl Control {
         if !owners {
             return Ok(Some("The Master is not restarted this way".into()));
         }
+        if self.require_owner_decision("restart_agent").is_err() {
+            return Ok(Some("Only its owner restarts the Master".into()));
+        }
         if change.headless.is_some() {
             return Ok(Some("The Master runs in a terminal".into()));
         }
@@ -369,10 +372,21 @@ impl Control {
             vendetta_protocol::CHATS,
             master_start::START_WAIT,
         )?;
-        Ok(guard.unknown()?.then(|| {
-            "What an earlier start of the Master ran is not known, so it would not start again"
-                .into()
-        }))
+        if guard.unknown()? {
+            return Ok(Some(
+                "What an earlier start of the Master ran is not known, so it would not start again"
+                    .into(),
+            ));
+        }
+        // As its start checks once it is gone.
+        let alone = vendetta_agents::agents::launch::check_master_alone(
+            &*self.terminals,
+            vendetta_protocol::CHATS,
+            agent.pid,
+        );
+        Ok(alone
+            .err()
+            .map(|why| format!("It would not start again: {why:#}")))
     }
 
     /// The logins agent `id` goes on with once `pick` is made: the rest as they are.

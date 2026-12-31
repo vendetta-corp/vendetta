@@ -212,7 +212,7 @@ menu — or **H** in the chooser — switches a running agent between headless a
 while keeping its conversation.
 
 **Login** in an agent's details, `l` in **Usage & context** in the chooser, or `--login
-claude=coordinator` from a shell restarts it on [another login](coordinator.md).
+claude=coordinator` from a shell restarts it on [another login](coordinator.md). Only you can restart the Master, not another agent.
 
 ```toml
 [harnesses]

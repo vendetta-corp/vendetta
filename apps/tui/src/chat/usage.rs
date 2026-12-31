@@ -554,20 +554,9 @@ impl UsageDialog {
         Asked::Stay
     }
 
-    /// The view: `read` is the last reply and when it came, `error` why the
-    /// last read failed, `asking` a read is out.
-    pub(crate) fn draw(
-        &self,
-        frame: &mut Frame,
-        title: &str,
-        read: Option<&(Info, i64)>,
-        error: Option<&str>,
-        choices: Option<&Choices>,
-        logins: &[KitLoginEntry],
-        now_ms: i64,
-    ) {
-        let paragraph = Paragraph::new(self.lines(read, error, choices, logins, now_ms))
-            .wrap(Wrap { trim: false });
+    /// The view with its [`Self::lines`].
+    pub(crate) fn draw(frame: &mut Frame, title: &str, lines: Vec<Line<'static>>) {
+        let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
         // Rows as wrapped in the modal's text width (border and padding off), so a
         // long line never pushes the keys out of the box.
         let width = 76u16.min(frame.area().width).saturating_sub(4);
@@ -576,6 +565,8 @@ impl UsageDialog {
         frame.render_widget(paragraph, inner);
     }
 
+    /// What it shows: `read` is the last reply and when it came, `error` why the
+    /// last read failed.
     pub(crate) fn lines(
         &self,
         read: Option<&(Info, i64)>,
@@ -891,7 +882,8 @@ mod tests {
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
         terminal
             .draw(|frame| {
-                UsageDialog::new("t1", false).draw(frame, "P", Some(&read), None, None, &[], 0)
+                let lines = UsageDialog::new("t1", false).lines(Some(&read), None, None, &[], 0);
+                UsageDialog::draw(frame, "P", lines)
             })
             .unwrap();
         let screen: String = terminal

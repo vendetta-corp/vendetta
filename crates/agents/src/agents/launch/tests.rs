@@ -566,10 +566,9 @@ fn real_session_controls_grouping_and_master_guard() {
     );
 }
 
-#[test]
-fn master_launch_and_old_restore_reject_live_nested_replacement() {
-    let mut pane = master_pane();
-    pane.agents.push(Agent {
+/// The Master's agent, process 102, in `pane`.
+fn live_agent(pane: &Pane) -> Agent {
+    Agent {
         provider: "fixture".parse().unwrap(),
         title: "Master".into(),
         pid: 102,
@@ -590,7 +589,13 @@ fn master_launch_and_old_restore_reject_live_nested_replacement() {
         choice_ms: None,
         compacting_ms: None,
         headless: false,
-    });
+    }
+}
+
+#[test]
+fn master_launch_and_old_restore_reject_live_nested_replacement() {
+    let mut pane = master_pane();
+    pane.agents.push(live_agent(&pane));
     let processes = [
         (100, (1, "fish".into())),
         (101, (100, "fish".into())),
@@ -609,6 +614,39 @@ fn master_launch_and_old_restore_reject_live_nested_replacement() {
         )
         .is_err()
     );
+}
+
+/// The Master's own processes keep no start of it from coming, any other's do.
+#[test]
+fn a_master_restarts_only_where_nothing_else_runs_in_its_folder() {
+    let mut own = master_pane();
+    own.agents.push(live_agent(&own));
+    let mut beside = master_pane();
+    beside.id = "%2".into();
+    beside.pid = 200;
+    let running = [
+        (100, (1, "fish".into())),
+        (101, (100, "env".into())),
+        (102, (101, "fixture".into())),
+        (103, (102, "server".into())),
+        (200, (1, "fish".into())),
+    ];
+    let alone = |panes: &[&Pane], more: &[(u32, (u32, String))]| {
+        let mut panes: Vec<Pane> = panes.iter().map(|pane| (*pane).clone()).collect();
+        let mut processes = running.iter().chain(more).cloned().collect();
+        without_agent(&mut panes, &mut processes, 102);
+        ensure_master_panes_absent("configured-master", panes.iter(), &processes).is_ok()
+    };
+    let editor = [(201, (200, "vim".into()))];
+    let job = [(104, (100, "make".into()))];
+    assert!(alone(&[&own, &beside], &[]));
+    assert!(!alone(&[&own, &beside], &editor));
+    assert!(
+        !alone(&[&own], &job),
+        "its shell stays, and what runs in it"
+    );
+    own.managed_project = Some("configured-master".into());
+    assert!(alone(&[&own], &job), "its pane goes with it");
 }
 
 #[test]
@@ -1045,7 +1083,12 @@ fn a_moved_chat_keeps_its_model_and_takes_no_other_argument() {
         headless: false,
         login: None,
     };
-    came_with(&entry, &said(&["--model", "large", "--unsafe"], true)).unwrap();
+    came_with(
+        &entry,
+        &said(&["--model", "large", "--unsafe"], true),
+        |_, _| true,
+    )
+    .unwrap();
     let there = of_ended(&entry).unwrap();
     assert_eq!(there, said(&["--model", "large"], false));
 
@@ -1053,7 +1096,7 @@ fn a_moved_chat_keeps_its_model_and_takes_no_other_argument() {
     let mut saved = read_private_json::<SavedLaunch>(&path).unwrap().unwrap();
     saved.own = Some(strings(&["--verbose", "--model", "large"]));
     save_launch_value(&path, &saved).unwrap();
-    came_with(&entry, &said(&["--model", "small"], false)).unwrap();
+    came_with(&entry, &said(&["--model", "small"], false), |_, _| true).unwrap();
     let saved = read_private_json::<SavedLaunch>(&path).unwrap().unwrap();
     assert_eq!(saved.own, Some(strings(&["--verbose", "--model", "small"])));
     assert!(of_ended(&entry).unwrap().others);
@@ -1063,7 +1106,7 @@ fn a_moved_chat_keeps_its_model_and_takes_no_other_argument() {
         headless: true,
         ..said(&[], false)
     };
-    came_with(&entry, &without).unwrap();
+    came_with(&entry, &without, |_, _| true).unwrap();
     assert!(is_headless(&entry) && of_ended(&entry).unwrap().headless);
     assert!(ran_headless("fixture", "one"));
     switch(&entry, &kind(false)).unwrap();
