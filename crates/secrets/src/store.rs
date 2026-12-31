@@ -64,6 +64,10 @@ pub(crate) struct PendingState {
     pub denied: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub told: Option<Told>,
+    /// Whether the question went only as nobody told it again: it is the same
+    /// one once they do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub untold: bool,
 }
 
 /// What others told the worker last, which they tell late after a restart:

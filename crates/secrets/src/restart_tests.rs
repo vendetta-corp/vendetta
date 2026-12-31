@@ -309,3 +309,41 @@ fn a_provider_starting_again_leaves_its_question() {
     setup.secrets.check_pending();
     assert!(cards(&setup).is_empty());
 }
+
+/// Asked by who then stays silent past the time to tell, as the coordinator to
+/// a worker that stood in for another: told again, it is the same question.
+#[test]
+fn a_question_nobody_told_for_a_while_comes_back_as_it_was() {
+    for (open, no) in LATE.into_iter().flat_map(|o| [(o, false), (o, true)]) {
+        let mut setup = told(open);
+        let id = cards(&setup).remove(0).id;
+        if no {
+            let args = serde_json::json!({"request": id, "allow": false});
+            let args = serde_json::from_value(args).unwrap();
+            setup.secrets.decide(&APP(), &args).unwrap();
+        }
+        setup.served.lock().unwrap().clear();
+        setup.restart();
+        let owner = Arc::new(FakeOwnerAgents::default());
+        owner.coordinator_told.store(true, Ordering::Relaxed);
+        setup.secrets.install_owner_agents(owner);
+        setup.secrets.late = Duration::ZERO;
+        for _ in 0..2 {
+            setup.secrets.check_pending();
+            assert!(cards(&setup).is_empty(), "{open}");
+        }
+        update(&mut setup, |_, _| {});
+        let ids: Vec<_> = cards(&setup).into_iter().map(|card| card.id).collect();
+        assert_eq!(ids, if no { vec![] } else { vec![id] }, "{open}");
+        assert_eq!(alerts(&setup), 1, "{open}, {no}");
+
+        // Taken away by who asked it, and asked again: a new question.
+        if open == "coordinator" {
+            setup.secrets.set_coordinator_references(Vec::new());
+            setup.secrets.check_pending();
+            tell(&setup, open);
+            setup.secrets.check_pending();
+            assert_eq!((cards(&setup).len(), alerts(&setup)), (1, 2));
+        }
+    }
+}

@@ -238,6 +238,13 @@ impl Secrets {
             if store.pending.told.as_ref() == Some(&told) {
                 return Ok(());
             }
+            // Who tells again replaces what they told: only silence drops it.
+            store.pending.untold |= (store.pending.told.as_ref()).is_some_and(|before| {
+                (before.coordinator.is_some() && told.coordinator.is_none())
+                    || (before.declared.keys()).any(|plugin| !told.declared.contains_key(plugin))
+                    || (before.providers.iter())
+                        .any(|claim| waits(claim) && !told.providers.contains(claim))
+            });
             store.pending.told = Some(told);
             store.save_pending()
         })
@@ -288,6 +295,14 @@ impl Secrets {
             .with_store(|store| {
                 let mut dirty = false;
                 let was_denied = same(&store.pending.denied);
+                let was_alerted = same(&store.pending.alerted);
+                if hash.is_none() && store.pending.untold {
+                    return Ok((false, false));
+                }
+                if store.pending.untold {
+                    store.pending.untold = false;
+                    dirty = true;
+                }
                 if store.pending.denied.is_some() && !was_denied {
                     store.pending.denied = None;
                     dirty = true;
@@ -296,7 +311,6 @@ impl Secrets {
                     store.pending.alerted = None;
                     dirty = true;
                 }
-                let was_alerted = same(&store.pending.alerted);
                 if dirty {
                     let _ = store.save_pending();
                 }
