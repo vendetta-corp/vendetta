@@ -70,6 +70,11 @@ pub fn answer<H: Home>(
             groups.rename(&group, no, &name)?;
             group
         }
+        GroupMute::METHOD => {
+            let GroupMute { group, muted } = asked(method, params)?;
+            groups.mute(&group, muted)?;
+            group
+        }
         GroupInterrupt::METHOD => {
             let GroupInterrupt { group, no } = asked(method, params)?;
             groups.stop(&group, no)?;

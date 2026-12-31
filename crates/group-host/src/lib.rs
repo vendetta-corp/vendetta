@@ -81,6 +81,7 @@ pub trait Home: Send + Sync + 'static {
     fn ask(&self, line: &str, method: &'static str, params: Value) -> Result<Value, String>;
     /// A group changed, came or went.
     fn changed(&self);
+    /// Never of a group that the owner muted.
     fn alert(&self, alert: Alert);
 }
 
@@ -460,7 +461,8 @@ impl<H: Home> Groups<H> {
             noted.due = keeps.then(|| state.next_due(now)).flatten();
         });
         let wrote = std::mem::take(&mut state.wrote);
-        let alerts = std::mem::take(&mut state.alerts);
+        let mut alerts = std::mem::take(&mut state.alerts);
+        alerts.retain(|alert| !state.is_muted(&alert.group));
         drop(state);
         if wrote {
             self.home.wrote();
@@ -710,6 +712,11 @@ impl<H: Home> Groups<H> {
 }
 
 impl State {
+    fn is_muted(&self, id: &str) -> bool {
+        let keeper = self.groups.get(id).and_then(|slot| slot.keeper.as_ref());
+        keeper.is_some_and(|keeper| keeper.group().muted)
+    }
+
     /// When the next thing is due by itself.
     fn next_due(&self, now: Instant) -> Option<Instant> {
         let again = self.groups.values().filter_map(|slot| slot.again);

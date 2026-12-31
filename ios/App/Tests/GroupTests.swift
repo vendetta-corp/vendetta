@@ -136,6 +136,17 @@ final class GroupTests: XCTestCase {
         XCTAssertEqual(model.toast?.isError, true)
     }
 
+    /// The line over the message box, while the project of its agents is shared.
+    func testAGroupSaysWhoElseReadsWhatItAsks() async throws {
+        let model = await start("plain")
+        let feed = await open("group-plain", model)
+        XCTAssertNil(feed.group?.readBy)
+        groups.change("group-plain") { $0.readBy = ["Ana"] }
+        await wait("said") { feed.group?.readBy == "Ana can read these agents' own chats, and what is asked of them here." }
+        groups.change("group-plain") { $0.readBy = [] }
+        await wait("no more") { feed.group?.readBy == nil }
+    }
+
     /// What is written for a group that can't be reached waits here, and goes as it can be again, on the same connection.
     func testWhatWaitsForAGroupGoesAsItIsBack() async throws {
         let model = await start("away")

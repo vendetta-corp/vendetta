@@ -121,6 +121,17 @@ test("while its keeper is away what is written waits here, and goes by itself af
   expect(main().getByText(/^Done: Copy are you there/)).toBeInTheDocument();
 });
 
+test("who else reads what it asks stands over the box while its agents' project is shared", async () => {
+  await openGroup("plain");
+  await waitFor(() => expect(writers()).toHaveLength(2));
+  expect(note()).toBe("");
+  const change = (readBy: string[]) => mock(`/groups?topic=group-plain&change=${encodeURIComponent(JSON.stringify({ read_by: readBy }))}`);
+  await change(["Ana"]);
+  await waitFor(() => expect(note()).toBe("Ana can read these agents' own chats, and what is asked of them here."));
+  await change([]);
+  await waitFor(() => expect(note()).toBe(""));
+});
+
 test("its agents: stop one or all, rename, take out, add", async () => {
   const { user } = await openGroup("plain");
   const sheet = await agents(user, "Checkout launch");

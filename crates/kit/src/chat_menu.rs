@@ -313,6 +313,12 @@ fn group_stop(topic: &Chat) -> Option<&'static str> {
     (!topic.group_away && !topic.group_closed).then_some("interrupt")
 }
 
+/// Mute or Unmute: a group's is its keeper's for the owner, for who is only in it their own app's.
+fn group_mute(topic: &Chat) -> Option<&'static str> {
+    let is_taken = topic.group_guest || !(topic.group_away || topic.group_closed);
+    is_taken.then_some(if topic.muted { "unmute" } else { "mute" })
+}
+
 /// Rename and Delete of a group, or for who is only in it Leave, where they are taken now.
 fn group_changes(topic: &Chat) -> Vec<&'static str> {
     match topic {
@@ -332,7 +338,7 @@ fn group_changes(topic: &Chat) -> Vec<&'static str> {
 /// [`actions`] of a group: what a chat has, and nothing an agent has.
 fn group_actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
     let mut rest = if c.unread { vec!["read"] } else { vec![] };
-    rest.push(if topic.muted { "unmute" } else { "mute" });
+    rest.extend(group_mute(topic));
     rest.extend(lifecycle(topic));
     rest.extend(group_changes(topic));
     let first = if c.window { vec!["open"] } else { vec![] };
@@ -347,7 +353,7 @@ fn group_bar(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
     let mut reads: Vec<&'static str> = group_stop(topic).into_iter().collect();
     reads.extend(["photos", "refresh", "search"]);
     let mut own = lifecycle(topic);
-    own.push(if topic.muted { "unmute" } else { "mute" });
+    own.extend(group_mute(topic));
     if c.unread {
         own.push("read");
     }

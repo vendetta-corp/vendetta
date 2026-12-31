@@ -232,6 +232,7 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
         ("group_people", json!({"people": [], "as_of_ms": 1})),
         ("group_remove", json!({"group": "x", "no": 1})),
         ("group_rename", json!({"group": "x", "name": "y"})),
+        ("group_mute", json!({"group": "x", "muted": true})),
         ("group_attach", json!({"group": "x"})),
         ("group_send", json!({"group": "x", "text": "x"})),
         ("group_interrupt", json!({"group": "x"})),

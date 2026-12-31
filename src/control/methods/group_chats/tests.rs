@@ -71,6 +71,7 @@ fn calls() -> Vec<(&'static str, Value)> {
         json!({"group": GROUP, "person": "ana"}),
         json!({"group": GROUP, "no": 1}),
         json!({"group": GROUP, "name": "Launch"}),
+        json!({"group": GROUP, "muted": true}),
         json!({"file": {"id": "", "offset": 0, "size": 1, "data": "YQ==", "extension": "txt"}}),
         json!({"group": GROUP, "client_id": "one", "text": WORDS}),
         json!({"group": GROUP}),
