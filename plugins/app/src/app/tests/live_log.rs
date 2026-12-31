@@ -530,3 +530,24 @@ fn a_queue_is_shown_as_the_log_has_it() {
     assert_eq!(list(Vec::new()), 1);
     assert!(!desk.hub.lock().owner_not_done(&chat));
 }
+
+/// The log has the group before it is listed, and a reply lands before anyone looked at its rows.
+#[test]
+fn a_reply_that_lands_as_a_group_is_first_listed_is_looked_at() {
+    let desk = Desk::new();
+    let group = serde_json::from_value(json!({"id": "00000000000000a1", "title": "Shop",
+        "created_ms": 1, "members": [], "asks": []}));
+    let key = vendetta_protocol::logged_key("group", "00000000000000a1");
+    let mut state = desk.hub.lock();
+    let list = |state: &mut State, n| {
+        let chat = kept("log", n, 1_000, "words");
+        state.logs_listed("", vec![(key.clone(), chat)], false);
+    };
+    list(&mut state, 2);
+    let listed = crate::app::groups::Listed::All(vec![group.unwrap()]);
+    state.groups_listed(listed).unwrap();
+    list(&mut state, 3);
+    let uncounted = state.uncounted_groups();
+    assert_eq!(uncounted.len(), 1, "it was taken as read");
+    assert_eq!(uncounted[0].counted, 2);
+}

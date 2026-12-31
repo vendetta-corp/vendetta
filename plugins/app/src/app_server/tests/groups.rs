@@ -323,6 +323,18 @@ fn a_group_is_a_chat_with_who_is_in_it_and_how_each_ask_stands() {
     });
 }
 
+/// The log's list comes before the groups', and nothing of the log after them.
+#[test]
+fn a_group_listed_after_its_log_says_who_wrote_its_newest_message() {
+    let desk = Desk::new(Vec::new(), rows());
+    let known = || desk.fixture.hub.lock().logged_workers(false).contains("");
+    wait_for("no log", || known().then_some(()));
+    desk.keeper.lock().unwrap().groups = vec![group("Shop")];
+    desk.worker.emit("groups");
+    let (topic, _socket) = desk.opened();
+    assert_eq!(desk.line(&topic, |_| true)["preview"], "Ada: Looked");
+}
+
 #[test]
 fn switched_off_no_device_sees_a_group_or_makes_one() {
     let desk = Desk::new(vec![group("Shop")], rows());

@@ -354,6 +354,12 @@ impl State {
         self.save()?;
         self.emit_topic(&topic);
         self.sync_log(&id);
+        // The log may have had it first: what lands from now on is new.
+        if counted.is_none()
+            && let Some(n) = self.kept_of(&id).map(|kept| kept.n)
+        {
+            self.counted_to(&id, n);
+        }
         self.list_moved();
         Ok(id)
     }
