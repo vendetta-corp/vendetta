@@ -40,7 +40,7 @@ test("desktop Usage lays out one card per subscription in a grid, refreshes, and
   await expect(main.getByRole("region", { name: "Claude · Max 20x" })).toContainText("Weekly · Opus");
   await expect(main.getByRole("region", { name: "Claude · Max 5x" }).locator(".ui-meter.is-ask")).toHaveCount(1);
   await expect(main.getByRole("region", { name: "Claude · Max 5x" })).not.toHaveClass(/\bis-ask\b/);
-  await expect(main.getByRole("region", { name: "Antigravity" }).locator(".ui-text.is-caption")).toHaveCount(0);
+  await expect(main.getByRole("region", { name: "Antigravity" }).locator(".ui-text.is-caption")).toHaveText("me@example.com");
   await expect(main.getByRole("region", { name: "Antigravity" })).toContainText("Gemini Models · 5-hour");
   await expect(main.getByRole("region", { name: "Codex · Pro" }).locator(".ui-text.is-caption")).toHaveCount(0);
   await expect(main.getByRole("region", { name: "Codex · Pro" })).toContainText("38%");
