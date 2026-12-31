@@ -1,4 +1,5 @@
 //! Private, at-most-once Master startup. This journal never contains user prompts.
+use crate::agents::logins::Taken;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -134,17 +135,40 @@ pub fn settings() -> Result<(String, PathBuf, Settings)> {
     Ok((vendetta_protocol::CHATS.to_owned(), cwd, start))
 }
 
-/// What a host launches to start the Master in `cwd`, resuming `resume`
-/// when set: `NAME=value` assignments, then the argv. The owner's `command`,
-/// else the launcher of `settings.harness`, or the default harness, which
-/// declares `master`.
-pub fn command(settings: &Settings, cwd: &Path, resume: Option<&Path>) -> Result<Vec<String>> {
+/// The harness whose launcher starts the Master: `settings.harness`, or the
+/// default one. None where the owner's `command` does.
+pub fn harness(settings: &Settings) -> Result<Option<String>> {
     if !settings.command.is_empty() {
-        return from(settings, cwd, resume, None);
+        return Ok(None);
     }
-    let harness = match settings.harness.clone() {
+    Ok(Some(match settings.harness.clone() {
         Some(harness) => harness,
         None => crate::agents::harnesses::default_provider()?.to_string(),
+    }))
+}
+
+/// Whether `[master.start]` goes on with a conversation of `provider`: its
+/// launcher is that harness's, or the owner's command, given the transcript.
+pub fn resumes(settings: &Settings, provider: &str) -> Result<bool> {
+    Ok(
+        crate::agents::harness::capabilities(provider).resumes_from_file
+            && harness(settings)?.is_none_or(|harness| harness == provider),
+    )
+}
+
+/// What a host launches to start the Master in `cwd`, resuming `resume`
+/// when set: `NAME=value` assignments, then the argv. The owner's `command`,
+/// else the launcher of its [`harness`], which declares `master`, on the
+/// logins of `taken`; `own` are this conversation's arguments, as its model.
+pub(super) fn command(
+    settings: &Settings,
+    cwd: &Path,
+    resume: Option<&Path>,
+    taken: &Taken,
+    own: &[String],
+) -> Result<Vec<String>> {
+    let Some(harness) = harness(settings)? else {
+        return from(settings, cwd, resume, None);
     };
     let link = crate::agents::harness_link::held(&harness)?;
     ensure!(
@@ -152,31 +176,54 @@ pub fn command(settings: &Settings, cwd: &Path, resume: Option<&Path>) -> Result
         "{harness} runs no Master: set master.start.harness to one that does, or master.start.command"
     );
     let policy = crate::agents::harnesses::policy(&harness)?;
-    from(settings, cwd, resume, Some((&harness, link.get(), &policy)))
+    from(
+        settings,
+        cwd,
+        resume,
+        Some(Launcher {
+            id: &harness,
+            harness: link.get(),
+            policy: &policy,
+            taken,
+            own,
+        }),
+    )
+}
+
+/// What starts the Master where no command of the owner's does.
+struct Launcher<'a> {
+    id: &'a str,
+    harness: &'a dyn vendetta_harness::Harness,
+    policy: &'a crate::agents::harnesses::LaunchPolicy,
+    taken: &'a Taken,
+    own: &'a [String],
 }
 
 /// [`command`] with its harness, when it has one, already found, and what
 /// `[harnesses.ID]` gives each of its launches: `[master.start] arguments`
-/// come after those, so they win where both name a flag.
+/// come after those, and the conversation's own last, so they win where both
+/// name a flag.
 fn from(
     settings: &Settings,
     cwd: &Path,
     resume: Option<&Path>,
-    harness: Option<(
-        &str,
-        &dyn vendetta_harness::Harness,
-        &crate::agents::harnesses::LaunchPolicy,
-    )>,
+    launcher: Option<Launcher<'_>>,
 ) -> Result<Vec<String>> {
-    let directory = cwd.to_str().context("Invalid Master cwd")?;
-    let mut command = harness.map_or_else(Vec::new, |(_, _, policy)| policy.environment.clone());
-    command.push(format!("VENDETTA_MASTER_CWD={directory}"));
-    // Whatever its terminal carries: its own logins, as it reaches no proxy, or
-    // in a sandbox those its image's proxy serves.
-    command.extend(crate::agents::logins::own_markers(
-        harness.map(|(id, _, _)| id),
-    ));
-    let Some((id, harness, policy)) = harness else {
+    let directory = format!(
+        "VENDETTA_MASTER_CWD={}",
+        cwd.to_str().context("Invalid Master cwd")?
+    );
+    let Some(Launcher {
+        id,
+        harness,
+        policy,
+        taken,
+        own,
+    }) = launcher
+    else {
+        // The owner's command says itself what it signs in with.
+        let mut command = vec![directory];
+        command.extend(crate::agents::logins::markers(&Taken::default()));
         command.extend(settings.command.iter().cloned());
         if let Some(resume) = resume {
             let resume = resume.to_str().context("Non-UTF8 master session path")?;
@@ -184,6 +231,16 @@ fn from(
         }
         return Ok(command);
     };
+    let above = crate::agents::above::above();
+    let mut command = above.launch_environment(id, &taken.logins);
+    // Whatever its terminal carries is replaced.
+    for marker in crate::agents::logins::markers(taken) {
+        if !command.contains(&marker) {
+            command.push(marker);
+        }
+    }
+    command.extend(policy.environment.iter().cloned());
+    command.push(directory);
     // The program `[harnesses.ID] command` names, when it names one.
     let program = if crate::agents::harnesses::configured(id) {
         crate::agents::harnesses::program(id, cwd)?
@@ -192,7 +249,13 @@ fn from(
     };
     let given = harness.master_command(&vendetta_harness::wire::MasterRequest {
         cwd: cwd.to_owned(),
-        arguments: [&policy.arguments[..], &settings.arguments[..]].concat(),
+        arguments: [
+            &policy.arguments[..],
+            &settings.arguments[..],
+            own,
+            &above.launch_arguments(id, &taken.logins)[..],
+        ]
+        .concat(),
         resume: resume.map(Path::to_path_buf),
         program,
     })?;
@@ -346,6 +409,19 @@ impl Guard {
 
     pub(super) fn pending(&self) -> Result<bool> {
         Ok(self.dir.join("intent.json").try_exists()?)
+    }
+
+    /// An earlier start may have run something no receipt names: no other is
+    /// made until the owner looked.
+    pub fn unknown(&self) -> Result<bool> {
+        Ok(self.pending()? && self.settled()?)
+    }
+
+    /// The start [`Self::claim`]ed surely ran nothing.
+    pub(super) fn unclaim(&self) -> Result<()> {
+        fs::remove_file(self.dir.join("intent.json"))?;
+        File::open(&self.dir)?.sync_all()?;
+        Ok(())
     }
 
     /// Must run under the lock, after final live-agent/session discovery and

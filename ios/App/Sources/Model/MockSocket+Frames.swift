@@ -627,7 +627,10 @@ extension MockSocket {
                     ],
                     "plan": .string(codex ? "pro" : "max 20x"),
                 ]
-                if let logins = Self.createdLogins[topic] { info["logins"] = logins }
+                if let logins = Self.createdLogins[topic] {
+                    info["logins"] = logins
+                    info["login"] = logins.array?.first ?? .null
+                }
                 value = .object(info)
             case "avatar":
                 // As the server: the chat's picture follows the answer as its topic event.
@@ -712,6 +715,7 @@ extension MockSocket {
                 }
                 Self.restarted[topic] = force
                 if let headless = frame["args"]["headless"].bool { Self.restartedHeadless[topic] = headless }
+                if frame["args"]["login"].object != nil { Self.createdLogins[topic] = [frame["args"]["login"]] }
                 value = ["resending": 0]
                 renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
             case "interrupt":

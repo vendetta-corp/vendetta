@@ -410,6 +410,23 @@ fn the_login_row_and_placement_read_as_every_app_shows_them() {
             assert!(!entry.label.is_empty());
         }
     }
+    for case in cases["running"].as_array().unwrap() {
+        let agent = serde_json::from_value(case["agent"].clone()).unwrap();
+        let shown = logins::running(&options, &agent);
+        let labels: Vec<_> = shown.iter().map(|entry| entry.label.as_str()).collect();
+        let expected: Vec<_> = case["labels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(str_of)
+            .collect();
+        assert_eq!(labels, expected, "{case}");
+        let selected: Vec<_> = (shown.iter().filter(|entry| entry.selected))
+            .map(|entry| format!("{}/{}", entry.provider, entry.source))
+            .collect();
+        let expected: Vec<_> = case["selected"].as_str().into_iter().collect();
+        assert_eq!(selected, expected, "{case}");
+    }
     for case in cases["models"].as_array().unwrap() {
         let shown = logins::models(
             &options,

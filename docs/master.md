@@ -92,6 +92,9 @@ The harness starts it with its own launcher, given the flags and variables of
   `agent/config.yml` `auth.broker.url` at `http://127.0.0.1:18765`, and link
   `auth-broker.token` from `~/.omp`.
 
+It starts on the [login](coordinator.md) your agents start on; change it as [any agent's](agents.md#restart).
+A launcher of your own (`command`) picks its login itself.
+
 To start the Master whenever the tmux server in `[plugins.terminal-tmux] socket` starts
 or a client attaches (`install.sh` installs `vendetta-master-autostart`):
 

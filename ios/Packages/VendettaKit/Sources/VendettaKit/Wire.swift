@@ -2632,8 +2632,10 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	public let live_text: Bool?
 	/// `agents` `restart` takes `headless` (`true` without a terminal, `false` in one).
 	public let restart_headless: Bool?
+	/// `agents` `restart` takes `login`.
+	public let restart_login: Bool?
 
-	public init(personal_hub: Bool, narration: Bool, narration_away: String?, narration_rewrite: Bool, transcription: Bool?, transcription_away: String?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?, send_age: Bool?, live_text: Bool?, restart_headless: Bool?) {
+	public init(personal_hub: Bool, narration: Bool, narration_away: String?, narration_rewrite: Bool, transcription: Bool?, transcription_away: String?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?, send_age: Bool?, live_text: Bool?, restart_headless: Bool?, restart_login: Bool?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_away = narration_away
@@ -2650,6 +2652,7 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 		self.send_age = send_age
 		self.live_text = live_text
 		self.restart_headless = restart_headless
+		self.restart_login = restart_login
 	}
 }
 

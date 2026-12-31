@@ -512,6 +512,9 @@ pub struct RestartAgent {
     /// was. For a harness that can run without.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headless: Option<bool>,
+    /// Bring it back on this login, and keep it there: absent, on the one it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<super::launch::LoginPick>,
 }
 
 request!(RestartAgent = "restart_agent" => Restarted);
@@ -524,7 +527,7 @@ pub struct Restarted {
     #[serde(default, skip_serializing_if = "off")]
     pub rejected: bool,
     /// Why nothing was restarted: a code (`gone`, `busy`, `unsupported`,
-    /// `master`), a colon, and words for the owner.
+    /// `master`, `login_denied`, …), a colon, and words for the owner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// Where its conversation resumed.

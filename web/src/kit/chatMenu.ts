@@ -118,3 +118,8 @@ export function chatLeaving(topic: Topic, under: string | undefined): string | u
 export function restartOffered(topic: Topic, unreachable: boolean): boolean {
   return kit.chatRestartOffered(JSON.stringify(topic), unreachable);
 }
+
+/** Whether an agent's details offer another login, on a server whose restart takes one (`restartLogin`). */
+export function loginOffered(topic: Topic, unreachable: boolean, restartLogin: boolean): boolean {
+  return kit.chatLoginOffered(JSON.stringify(topic), unreachable, restartLogin);
+}

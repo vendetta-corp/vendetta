@@ -2,7 +2,7 @@
 //! builds the row, its grayed entries, its preselection, and the models it
 //! shows from `agents options` here.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use vendetta_app_wire::{
     AgentLogin, LaunchOptions, LaunchProvider, LoginProvider, LoginSource, PlacementVerdict,
 };
@@ -134,6 +134,50 @@ pub fn row(
     }
     entries
 }
+
+/// A running agent, as its Login choice reads it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Running {
+    /// Its harness.
+    pub provider: String,
+    /// The computer it runs on, by name; none for the one the options are of.
+    pub worker: Option<String>,
+    /// The computer the options are of.
+    pub own: Option<String>,
+    /// The login it runs on, and every one it uses, as `agents info` gives them.
+    pub login: Option<AgentLogin>,
+    pub logins: Vec<AgentLogin>,
+    /// Its computer's name as shown.
+    pub host: Option<String>,
+}
+
+/// The logins a running agent can go on with ([`row`]), the one it runs on
+/// selected. Empty when that is not known, or there is no other.
+pub fn running(options: &LaunchOptions, agent: &Running) -> Vec<KitLoginEntry> {
+    let Some(login) = agent.login.or(match agent.logins[..] {
+        [only] => Some(only),
+        _ => None,
+    }) else {
+        return Vec::new();
+    };
+    let place = agent
+        .worker
+        .as_deref()
+        .filter(|worker| agent.own.as_deref() != Some(worker))
+        .unwrap_or(HOST);
+    let mut entries = row(options, place, &agent.provider, agent.host.as_deref());
+    for entry in &mut entries {
+        entry.selected = entry.is(&login);
+    }
+    if entries.len() < 2 || !entries.iter().any(|entry| entry.selected) {
+        return Vec::new();
+    }
+    entries
+}
+
+/// What the Login choice of a running agent says under it.
+pub const RESTARTS: &str = "Another login restarts the agent. The conversation goes on.";
 
 /// The indexes of `provider`'s models offered on the picked login: those
 /// on its provider (or on every login), and of its source where a model

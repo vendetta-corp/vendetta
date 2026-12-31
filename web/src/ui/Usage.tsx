@@ -202,6 +202,14 @@ export function useAgentInfo(topic: string) {
     void Promise.resolve(reading.current).then(read);
   }, [choice, read]);
 
+  // It restarted, maybe with another login.
+  const restarting = useApp((s) => s.restarting.has(topic));
+  const restarted = useRef(restarting);
+  useEffect(() => {
+    if (restarted.current && !restarting) void Promise.resolve(reading.current).then(read);
+    restarted.current = restarting;
+  }, [restarting, read]);
+
   const refresh = useCallback(async () => {
     const started = Date.now();
     setAsked(true);

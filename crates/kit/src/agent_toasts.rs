@@ -40,6 +40,9 @@ pub struct ToastSubject {
     /// For a restart that switched where the agent runs: headless, or in a terminal.
     #[serde(default)]
     pub headless: Option<bool>,
+    /// For a restart on another login: that login, as shown.
+    #[serde(default)]
+    pub login: Option<String>,
 }
 
 /// A toast's words and tone: `done`, `warning`, or `error`.
@@ -168,10 +171,11 @@ fn done(action: &str, s: &ToastSubject) -> Option<AgentToast> {
     let name = &s.name;
     match action {
         "restart" => {
-            let went = match s.headless {
-                Some(true) => format!("{name} goes on headless"),
-                Some(false) => format!("{name} goes on in a terminal"),
-                None => format!("Restarted {name}"),
+            let went = match (&s.login, s.headless) {
+                (Some(login), _) => format!("{name} goes on with {login}"),
+                (None, Some(true)) => format!("{name} goes on headless"),
+                (None, Some(false)) => format!("{name} goes on in a terminal"),
+                (None, None) => format!("Restarted {name}"),
             };
             if s.detail.is_empty() {
                 toast(went, "done")

@@ -8,7 +8,7 @@ import { canHeadlessOn, deletionWords, resumeNote } from "../kit/launch";
 import { useOwnName } from "./newAgentForm";
 import { fileKey } from "../kit/projectFiles";
 import { type StopControl, stopControl } from "../kit/stop";
-import { forceRestartPrompt, forceSwitchPrompt, restartOffersForce, restartQuestion, updateLabel } from "../kit/restart";
+import { forceRestartPrompt, forceSwitchPrompt, restartOffersForce, restartQuestion, type RestartChange, updateLabel } from "../kit/restart";
 import { providerName } from "../kit/usage";
 import { type Topic, unreachableWorker } from "../kit/models";
 import { outOfReach } from "../kit/rowLook";
@@ -97,22 +97,22 @@ export const forceStopConfirmation = (topic: string): Confirmation => ({
 });
 
 /** Asks before restarting an agent that works or waits on a question: its current turn stops. */
-export const forceRestartConfirmation = (topic: string, headless?: boolean): Confirmation => ({
-  title: restartQuestion(chat.displayName(store.state, topic), headless),
-  message: headless === undefined ? forceRestartPrompt() : forceSwitchPrompt(headless),
-  confirm: headless === undefined ? "Restart" : headless ? "Go on headless" : "Go on in a terminal",
+export const forceRestartConfirmation = (topic: string, change: RestartChange = {}): Confirmation => ({
+  title: restartQuestion(chat.displayName(store.state, topic), change),
+  message: change.headless === undefined ? forceRestartPrompt() : forceSwitchPrompt(change.headless),
+  confirm: change.headless === undefined ? "Restart" : change.headless ? "Go on headless" : "Go on in a terminal",
   danger: true,
-  onConfirm: () => void store.restartAgent(topic, true, headless),
+  onConfirm: () => void store.restartAgent(topic, true, change),
 });
 
 /**
- * Restarts a chat's agent on the harness build a launch starts now (or switches
- * between headless and a terminal when `headless` is set); refused as busy,
+ * Restarts a chat's agent on the harness build a launch starts now, with what
+ * `change` names: headless or a terminal, another login; refused as busy,
  * it asks through `onConfirm` and, confirmed, restarts it anyway.
  */
-export async function restartAgent(topic: string, onConfirm: (c: Confirmation) => void, headless?: boolean): Promise<void> {
-  const outcome = await store.restartAgent(topic, false, headless);
-  if (outcome.kind === "failed" && restartOffersForce(outcome.message)) onConfirm(forceRestartConfirmation(topic, headless));
+export async function restartAgent(topic: string, onConfirm: (c: Confirmation) => void, change?: RestartChange): Promise<void> {
+  const outcome = await store.restartAgent(topic, false, change);
+  if (outcome.kind === "failed" && restartOffersForce(outcome.message)) onConfirm(forceRestartConfirmation(topic, change));
 }
 
 /** "Claude 2.1.330 · update available" while a chat's agent runs an older build of its harness. */
@@ -361,9 +361,9 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       case "restart":
         return void restartAgent(topic.id, onConfirm);
       case "goHeadless":
-        return void restartAgent(topic.id, onConfirm, true);
+        return void restartAgent(topic.id, onConfirm, { headless: true });
       case "goTerminal":
-        return void restartAgent(topic.id, onConfirm, false);
+        return void restartAgent(topic.id, onConfirm, { headless: false });
       case "stop":
       case "pause":
         return onConfirm(stopConfirmation(topic));

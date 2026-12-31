@@ -184,9 +184,9 @@ export function useChatBarMenu({
       case "restart":
         return void restartAgent(topic, onConfirm);
       case "goHeadless":
-        return void restartAgent(topic, onConfirm, true);
+        return void restartAgent(topic, onConfirm, { headless: true });
       case "goTerminal":
-        return void restartAgent(topic, onConfirm, false);
+        return void restartAgent(topic, onConfirm, { headless: false });
       case "pause":
         return info && onConfirm(stopConfirmation(info));
       case "stop":

@@ -173,6 +173,13 @@ extension ChatAction {
     }
 }
 
+extension Topic {
+    /// Whether its details offer another login, on a server whose restart takes one (`restartLogin`).
+    public func offersLogin(unreachable: Bool, restartLogin: Bool) -> Bool {
+        loginOffered(chat: menu, unreachable: unreachable, restartLogin: restartLogin)
+    }
+}
+
 extension ChatState {
     /// Rows' menus, swipes, and Stop while stopping, for every asked chat the
     /// engine holds, in one crossing (`ChatEngine.row_menus`).

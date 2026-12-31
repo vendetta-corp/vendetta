@@ -1754,6 +1754,8 @@ export interface Features {
 	live_text?: boolean;
 	/** `agents` `restart` takes `headless` (`true` without a terminal, `false` in one). */
 	restart_headless?: boolean;
+	/** `agents` `restart` takes `login`. */
+	restart_login?: boolean;
 }
 
 /** `voice_start`: opens a voice call; one at a time per owner. */

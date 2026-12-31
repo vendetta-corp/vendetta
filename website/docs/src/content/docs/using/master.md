@@ -1,7 +1,7 @@
 ---
 title: "Master, managers, and teams"
 description: "vendetta agent lets an agent, or you, control the others: list and read them, send prompts, answer their questions, and launch, resume, interrupt, or stop them."
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-31
 lead: false
 ---
 
@@ -98,6 +98,9 @@ The harness starts it with its own launcher, given the flags and variables of
   `dev.vendetta.auth-broker`, which the launcher enables. Point the profile's
   `agent/config.yml` `auth.broker.url` at `http://127.0.0.1:18765`, and link
   `auth-broker.token` from `~/.omp`.
+
+It starts on the [login](/running/coordinator/) your agents start on; change it as [any agent's](/using/agents/#restart).
+A launcher of your own (`command`) picks its login itself.
 
 To start the Master whenever the tmux server in `[plugins.terminal-tmux] socket` starts
 or a client attaches (`install.sh` installs `vendetta-master-autostart`):

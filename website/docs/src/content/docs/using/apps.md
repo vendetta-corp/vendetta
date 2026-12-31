@@ -126,7 +126,7 @@ this device: agents, team members, and project headers. Chats keep their size.
   app, which has no Details sheet, **Move to another computer…** stays in this menu.)
 - **Details**, first in that menu, shows what there is to know about the agent: its state and since
   when; its **Host**, sandbox, project, branch, changes and folder; its harness, and its model and
-  effort, changed right there; how much of its context and of each plan limit is used, and when that
+  effort, changed right there; its **Login**, where another serves it, which restarts it; how much of its context and of each plan limit is used, and when that
   resets; its subagents, managers and team, each a tap from its chat; and whether it is muted, kept,
   shared, or declared in a file. **Usage details**, **Restart** and **Stop agent** are at its foot.
 - **Details → Host** moves a chat to another of your computers on the web and the iPhone. It lists

@@ -235,6 +235,9 @@ pub struct ChatLaunch {
     /// It runs without a terminal.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub headless: bool,
+    /// The login its owner picked for it as it ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<super::ui::AgentLogin>,
 }
 
 /// `home_trouble {conversation, term, why}`: the asking worker can't go on with the move for now, and

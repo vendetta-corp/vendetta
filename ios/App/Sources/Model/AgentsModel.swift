@@ -557,22 +557,23 @@ extension AppModel {
 
     /// Restarts a chat's agent: it stops, and its conversation resumes in the
     /// same chat on the harness build a launch starts now; `headless` switches
-    /// it to headless (`true`) or a terminal (`false`). True when the worker
+    /// it to headless (`true`) or a terminal (`false`), `login` to another login. True when the worker
     /// refused it as busy (working, or a question or approval open): the caller
     /// asks with `forceRestartPrompt()` or `forceSwitchPrompt`, then sends it
     /// with `force`.
     @discardableResult
-    func restart(topic: String, force: Bool = false, headless: Bool? = nil) async -> Bool {
+    func restart(topic: String, force: Bool = false, headless: Bool? = nil, login: KitLoginEntry? = nil) async -> Bool {
         guard restarting.insert(topic).inserted else { return false }
         defer { restarting.remove(topic) }
         var args: [String: JSON] = ["topic": .string(topic)]
         if force { args["force"] = .bool(true) }
         if let headless { args["headless"] = .bool(headless) }
+        if let login { args["login"] = ["provider": .string(login.provider), "source": .string(login.source)] }
         switch await request("agents", "restart", .object(args), timeout: Self.runTimeout) {
         case .done(let value):
             Haptics.success()
             let why = value["continues"].string ?? ""
-            say("restart", "done", subject: .about(state.displayName(topic), detail: why, headless: headless))
+            say("restart", "done", subject: .about(state.displayName(topic), detail: why, headless: headless, login: login?.label))
             return false
         case .failed(let message):
             if !force && restartOffersForce(message: message) { return true }
@@ -1314,9 +1315,9 @@ extension ToastSubject {
     /// What a toast is about; a part not named is empty.
     static func about(
         _ name: String = "", count: UInt32 = 0, on: Bool = false, detail: String = "", unnotified: String? = nil,
-        headless: Bool? = nil
+        headless: Bool? = nil, login: String? = nil
     ) -> ToastSubject {
-        ToastSubject(name: name, count: count, on: on, detail: detail, unnotified: unnotified, headless: headless)
+        ToastSubject(name: name, count: count, on: on, detail: detail, unnotified: unnotified, headless: headless, login: login)
     }
 }
 

@@ -231,6 +231,17 @@ fn a_worker_that_does_not_know_who_asks_needs_the_update() {
         "worker_unsupported: that computer needs the update"
     );
     a.owner("trust_project", trust);
+    // A restart says it too, as the Master's is the owner's alone.
+    let restart = json!({"id": wrapped});
+    let refused =
+        a.0.as_agent(&caller, "restart_agent", restart.clone())
+            .unwrap_err();
+    assert_eq!(
+        format!("{refused:#}"),
+        "worker_unsupported: that computer needs the update"
+    );
+    let owners = a.try_owner("restart_agent", restart);
+    assert!(!format!("{owners:?}").contains("needs the update"));
 }
 
 /// Of another worker's jobs an agent reads those a launch starts there, which

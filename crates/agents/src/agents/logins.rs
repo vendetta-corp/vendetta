@@ -231,20 +231,48 @@ pub fn resolve(
         "{}: a sandbox's agents take the logins its Sharing grants",
         vendetta_protocol::rpc::projects::refusals::LOGIN_SANDBOX
     );
-    ensure!(
-        source == Login::Own || crate::agents::above::above().coordinator_login(),
-        "{}: the coordinator does not serve its {} login now",
-        vendetta_protocol::rpc::projects::refusals::LOGIN_UNAVAILABLE,
-        asked.provider.name()
-    );
-    ensure!(
-        source == Login::Own || !crate::agents::above::above().coordinator_lacks(asked.provider),
-        "{}: the coordinator has no {} login",
-        vendetta_protocol::rpc::projects::refusals::LOGIN_UNAVAILABLE,
-        asked.provider.label()
-    );
+    if source == Login::Coordinator {
+        coordinator_serves(asked.provider)?;
+    }
     taken.logins.insert(asked.provider, source);
     Ok(taken)
+}
+
+/// Refuses while the coordinator can't serve its `login`.
+fn coordinator_serves(login: LoginProvider) -> Result<()> {
+    let above = crate::agents::above::above();
+    ensure!(
+        above.coordinator_login(),
+        "{}: the coordinator does not serve its {} login now",
+        vendetta_protocol::rpc::projects::refusals::LOGIN_UNAVAILABLE,
+        login.name()
+    );
+    ensure!(
+        !above.coordinator_lacks(login),
+        "{}: the coordinator has no {} login",
+        vendetta_protocol::rpc::projects::refusals::LOGIN_UNAVAILABLE,
+        login.label()
+    );
+    Ok(())
+}
+
+/// Refuses where the login `provider` would start on, as `taken` says, is
+/// known not to be there: the coordinator does not serve it, or this
+/// computer is not signed in to it.
+pub fn check_served(provider: &str, taken: &Taken) -> Result<()> {
+    let Some(pick) = taken.pick() else {
+        return Ok(());
+    };
+    if from_wire(pick.source) == Login::Coordinator {
+        return coordinator_serves(pick.provider);
+    }
+    ensure!(
+        crate::agents::harnesses::signed_in(provider, &taken.logins) != Some(false),
+        "{}: this computer is not signed in to {}",
+        vendetta_protocol::rpc::projects::refusals::LOGIN_UNAVAILABLE,
+        pick.provider.label()
+    );
+    Ok(())
 }
 
 /// `provider`'s defaults with what a launch kept, as a resume takes them
@@ -332,22 +360,9 @@ pub fn marker(logins: &Logins) -> Option<String> {
     })
 }
 
-/// The marker assignments for a start that reaches no proxy, as the Master
-/// starts: each login `harness` uses from its own source, its default the
-/// pick; both empty where it names none, so a marker the terminal or worker
-/// carries is never read as its.
-pub fn own_markers(harness: Option<&str>) -> Vec<String> {
-    let mut taken = harness.map(default_taken).unwrap_or_default();
-    // In a sandbox the image's proxy serves what sharing grants, its defaults.
-    if !vendetta_base::settings::sandboxes::inside() {
-        for source in taken.logins.values_mut() {
-            *source = Login::Own;
-        }
-    }
-    own_or_cleared(&taken)
-}
-
-fn own_or_cleared(taken: &Taken) -> Vec<String> {
+/// The marker assignments of a start on `taken`: both empty where it names no
+/// login, so a marker the terminal or worker carries is never read as its.
+pub fn markers(taken: &Taken) -> Vec<String> {
     match (marker(&taken.logins), pick_marker(taken)) {
         (Some(logins), Some(pick)) => vec![logins, pick],
         (Some(logins), None) => vec![logins, format!("{PICK}=")],
@@ -498,17 +513,17 @@ mod tests {
             ]),
             login: Some(LoginProvider::Claude),
         };
-        let markers = own_or_cleared(&own);
+        let named = markers(&own);
         assert_eq!(
-            markers,
+            named,
             [
                 "VENDETTA_LOGINS=claude=own,codex=own",
                 "VENDETTA_LOGIN=claude=own"
             ]
         );
-        assert_eq!(of_environ(&uses, &launched(&inherited, &markers)), own);
+        assert_eq!(of_environ(&uses, &launched(&inherited, &named)), own);
         // The owner's command, no harness: both cleared, so its own.
-        let cleared = own_markers(None);
+        let cleared = markers(&Taken::default());
         assert_eq!(cleared, ["VENDETTA_LOGINS=", "VENDETTA_LOGIN="]);
         let claude = [LoginProvider::Claude];
         assert_eq!(
@@ -518,45 +533,6 @@ mod tests {
                 login: Some(LoginProvider::Claude),
             }
         );
-    }
-
-    #[test]
-    fn a_sandboxed_masters_start_names_the_logins_its_proxy_serves() {
-        struct Signed;
-        impl vendetta_harness::Plugin for Signed {
-            fn id(&self) -> &'static str {
-                "signed"
-            }
-            fn declaration(&self) -> vendetta_protocol::Declaration {
-                serde_json::from_value(serde_json::json!({
-                    "id": "signed", "name": "Signed", "logins": ["claude"],
-                    "icon": {"glyph": "S", "fallback": "Signed", "color": "#123456"},
-                    "capabilities": [], "detect": {"names": ["signed-agent"]},
-                }))
-                .unwrap()
-            }
-        }
-        vendetta_base::harnesses::serve_in_process(vec![&Signed]);
-        crate::agents::above::stand_in();
-        let start = |variables: &[(&str, &str)]| {
-            let instance = vendetta_instance::Instance::new("master-logins");
-            for (name, value) in variables {
-                instance.set_var(name, value);
-            }
-            let _entered = instance.enter();
-            own_markers(Some("signed"))
-        };
-        let own = ["VENDETTA_LOGINS=claude=own", "VENDETTA_LOGIN=claude=own"];
-        let inside = (vendetta_protocol::SANDBOX_ENV, "chats");
-        assert_eq!(start(&[]), own);
-        assert_eq!(
-            start(&[inside]),
-            [
-                "VENDETTA_LOGINS=claude=coordinator",
-                "VENDETTA_LOGIN=claude=coordinator"
-            ]
-        );
-        assert_eq!(start(&[inside, ("VENDETTA_CLAUDE_PROXY", "own")]), own);
     }
 
     #[test]

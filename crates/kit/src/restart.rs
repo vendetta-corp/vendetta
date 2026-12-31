@@ -13,8 +13,12 @@ pub fn update_label(provider: &str, running: Option<&str>) -> String {
 pub const FORCE_RESTART_PROMPT: &str =
     "It is working or waiting on a question. Restart it anyway? Its current turn stops.";
 
-/// The title of that confirmation, by where a switch takes the agent.
-pub fn question(name: &str, headless: Option<bool>) -> String {
+/// The title of that confirmation, by where a switch takes the agent, or the
+/// login it goes on with.
+pub fn question(name: &str, headless: Option<bool>, login: Option<&str>) -> String {
+    if let Some(login) = login {
+        return format!("Restart {name} with {login}?");
+    }
     match headless {
         Some(true) => format!("Let {name} go on headless?"),
         Some(false) => format!("Let {name} go on in a terminal?"),

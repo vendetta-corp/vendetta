@@ -78,6 +78,17 @@ pub fn new_agent_form(ask: &str, options: &str, harnesses: &str) -> String {
     .unwrap_or_default()
 }
 
+/// The logins a running agent can go on with (`logins::running`), as JSON;
+/// `agent`, a `Running`, and `options` are JSON.
+#[wasm_bindgen(js_name = runningLogins)]
+pub fn running_logins(options: &str, agent: &str) -> String {
+    let agent = serde_json::from_str(agent).unwrap_or_default();
+    let entries = crate::logins::parse(options)
+        .map(|options| crate::logins::running(&options, &agent))
+        .unwrap_or_default();
+    serde_json::to_string(&entries).unwrap_or_default()
+}
+
 /// The rows of `projects` in that form, as JSON.
 #[wasm_bindgen(js_name = newAgentRows)]
 pub fn new_agent_rows(projects: &str, ask: &str, options: &str, harnesses: &str) -> String {

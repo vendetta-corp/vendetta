@@ -1,7 +1,7 @@
 // The window an agent's title opens, and what a chat still offers while its host is out of reach.
 // What it says of subagents, teams, hosts and restarts: subagents, teams, workers, agent-actions.
 import { expect, test } from "vitest";
-import { all, inFlight, mock, openAbout, openApp, screen, sentFrames, strip, waitFor, within } from "../test/app";
+import { agentsSent, all, inFlight, mock, openAbout, openApp, screen, sentFrames, strip, waitFor, within } from "../test/app";
 
 const about = (name: string) => screen.queryByRole("dialog", { name: `About ${name}` });
 
@@ -244,4 +244,19 @@ test("Go on headless is hidden for a computer omitted from launch_options.headle
   await user.click(chat.querySelector<HTMLElement>(".chat__about")!);
   await screen.findByRole("menuitem", { name: "Restart" });
   expect(screen.queryByRole("menuitem", { name: "Go on headless" })).toBeNull();
+});
+
+test("its login is picked where it is shown, and a working agent is asked about before it restarts", async () => {
+  const sent = agentsSent("restart");
+  const { user } = await openApp("#/topic/t14", { before: () => mock("/login?topic=t14&source=own") });
+  const window = within(await openAbout(user, "Endpoint examples"));
+  const row = async (name: RegExp) => window.findByRole("button", { name });
+  await user.click(await row(/^Login.*Claude/));
+  expect(window.getByText("Another login restarts the agent. The conversation goes on.")).toBeInTheDocument();
+  await user.click(await screen.findByRole("menuitemradio", { name: /coordinator/ }));
+  const ask = within(await screen.findByRole("dialog", { name: /^Restart Endpoint examples with Claude on the coordinator\?$/ }));
+  await user.click(ask.getByRole("button", { name: "Restart" }));
+  await row(/^Login.*on the coordinator/);
+  const login = { provider: "claude", source: "coordinator" };
+  expect([...sent]).toEqual([{ topic: "t14", login }, { topic: "t14", force: true, login }]);
 });

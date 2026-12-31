@@ -2057,28 +2057,38 @@ describe("restarting an agent", () => {
 
   it("sends headless: true or false when switching kind, and omits it on a plain restart", async () => {
     const { store, sent, receive } = connected();
-    const toHeadless = store.restartAgent("t1", false, true);
+    const toHeadless = store.restartAgent("t1", false, { headless: true });
     expect(sent[0]).toMatchObject({ type: "agents", action: "restart", args: { topic: "t1", headless: true } });
     expect(sent[0].args).not.toHaveProperty("force");
     receive({ type: "agents_result", request: sent[0].request, action: "restart", ok: true, value: { resending: 0 } });
     await toHeadless;
     expect(store.toast?.text).toBe("Vendetta goes on headless");
-    const toTerminal = store.restartAgent("t1", true, false);
+    const toTerminal = store.restartAgent("t1", true, { headless: false });
     expect(sent[1]).toMatchObject({ type: "agents", action: "restart", args: { topic: "t1", force: true, headless: false } });
     receive({ type: "agents_result", request: sent[1].request, action: "restart", ok: true, value: { resending: 0 } });
     await toTerminal;
   });
 
+  it("sends the login an agent goes on with, and names it in the toast", async () => {
+    const { store, sent, receive } = connected();
+    const login = { provider: "claude", source: "coordinator", label: "Claude on the coordinator" } as const;
+    const done = store.restartAgent("t1", false, { login });
+    expect(sent[0].args).toEqual({ topic: "t1", login: { provider: "claude", source: "coordinator" } });
+    receive({ type: "agents_result", request: sent[0].request, action: "restart", ok: true, value: { resending: 0 } });
+    await done;
+    expect(store.toast?.text).toBe("Vendetta goes on with Claude on the coordinator");
+  });
+
   it("ignores a second restart while one is in flight, shows a forced busy refusal, and closes Terminal inspection when headless", async () => {
     const { store, sent, receive } = connected();
-    const first = store.restartAgent("t1", false, true);
-    const second = await store.restartAgent("t1", false, true);
+    const first = store.restartAgent("t1", false, { headless: true });
+    const second = await store.restartAgent("t1", false, { headless: true });
     expect(second).toEqual({ kind: "failed", message: "Already restarting." });
     expect(sent).toHaveLength(1);
     receive({ type: "agents_result", request: sent[0].request, action: "restart", ok: true, value: { resending: 0 } });
     await first;
     // A forced restart that still gets busy: shows the refusal toast instead of hiding it.
-    const forced = store.restartAgent("t1", true, true);
+    const forced = store.restartAgent("t1", true, { headless: true });
     receive({ type: "agents_result", request: sent[1].request, action: "restart", ok: false, uncertain: false, message: "busy: Still working." });
     await forced;
     expect(store.toast).toMatchObject({ text: "Still working.", error: true });

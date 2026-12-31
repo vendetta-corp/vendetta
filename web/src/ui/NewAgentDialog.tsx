@@ -283,7 +283,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
           </PickField>
           {form.logins.length > 1 && (
             <PickField label="Login">
-              <LoginMenu field form={form} onPick={pickLogin} />
+              <LoginMenu field logins={form.logins} onPick={pickLogin} />
             </PickField>
           )}
         </div>

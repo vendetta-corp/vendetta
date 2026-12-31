@@ -1,6 +1,6 @@
 // A new agent's form through the kit (`crates/kit/src/new_agent.rs`): what it shows, refuses and sends for what
 // was picked, and each project's row. Every decision is the kit's; here is only its reading.
-import type { LaunchOptions, LaunchProject, Login } from "./launch";
+import type { LaunchOptions, LaunchProject, Login, RowLogin } from "./launch";
 import { type PlaceView, placesOf, runWords } from "./places";
 import * as kit from "./rust";
 import type * as Wire from "./wire";
@@ -29,14 +29,6 @@ export interface Ask {
   headless?: boolean;
   /** The app's own computer by name. */
   own?: string;
-}
-
-/** One login of the row: why the place refuses it, and whether a start takes it. */
-export interface RowLogin extends Login {
-  label: string;
-  allowed: boolean;
-  reason: string | null;
-  selected: boolean;
 }
 
 /** The computer an agent starts on, in words, its sandbox there, and both as a screen reader says them. */

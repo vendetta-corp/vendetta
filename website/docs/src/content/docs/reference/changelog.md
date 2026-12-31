@@ -9,6 +9,13 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- A running agent, or the Master, can change its login and go on in the same conversation: **Login** in its details, `l` in the terminal app's Usage & context, or `vendetta agent restart KEY --login PROVIDER=SOURCE`.
+- The Master starts on the login your other agents use.
+- The @ menu, on web, iPhone and in the chooser's chat, has a project bar: it starts on the chat's project, reaches every other one, and shows working chats first and older and ended ones behind one row.
+- A tool call's collapsed row shows its description, where it has one, instead of the command.
+- An Antigravity chat in a terminal can be moved to another computer.
+- A chat's move is refused before its agent is stopped when the other computer is off or can't take the chat, and a move that gets stuck later alerts you.
+- A computer's changed `[secrets]` can be confirmed from your other computers and the coordinator's app.
 - A link to an agent's page opens in the app again, on iPhone and web, and the message shows the page's card, in older messages too.
 - Confirm cards of your other computers no longer go missing after a restart or when a computer has just joined.
 - Antigravity chats move to another of your computers and go on there, also from the coordinator's copy when their computer is away.

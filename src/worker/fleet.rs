@@ -2150,8 +2150,10 @@ fn by_id(
         ..on_agent(&target.key, name, args.clone())
     };
     let claimed = args.get("origin").cloned();
-    // Some questions are the owner's alone, which the worker of the agent knows.
-    let others = name == "answer_agent_question" && control.require_owner_decision(name).is_err();
+    // Some questions, and the Master's restart, are the owner's alone, which the worker of the
+    // agent knows.
+    let others = matches!(name, "answer_agent_question" | "restart_agent")
+        && control.require_owner_decision(name).is_err();
     let call = signed(control, claimed, call)?;
     let mut result = match others {
         true => one_call::send_for_agent(link, call)?,
