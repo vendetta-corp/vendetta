@@ -272,6 +272,7 @@ struct GroupSheet: View {
     let topic: String
     @State private var adding = false
     @State private var inviting = false
+    @State private var height = PresentationDetent.medium
     @State private var leaving = false
     @State private var stopping: Set<UInt32> = []
     @State private var renaming: Who?
@@ -319,7 +320,9 @@ struct GroupSheet: View {
             if environment["MUX_ADD_PERSON"] != nil { inviting = true }
         }
         #endif
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large], selection: $height)
+        // Tall for a list with people below its agents, and for what adding one means.
+        .onChange(of: [model.feed(topic).group?.people.isEmpty == false, inviting], initial: true) { if $1.contains(true) { height = .large } }
         .modifier(AsksWords(
             title: "Rename \(renaming?.name ?? "")", form: "rename \(topic) \(renaming?.no ?? 0)", start: renaming?.name ?? "", text: $name,
             isPresented: Binding { renaming != nil } set: { if !$0 { renaming = nil } }
@@ -377,7 +380,7 @@ struct GroupSheet: View {
     private func row(_ person: PersonRow, changes: Bool) -> some View {
         HStack(spacing: 10) {
             HStack(alignment: .top, spacing: Quiet.Metrics.iconGap) {
-                Image(systemName: "person").symbolSize(14).foregroundStyle(Quiet.ink2).frame(width: Quiet.Metrics.icon).padding(.top, 3)
+                Image(systemName: "person").symbolSize(14).foregroundStyle(Quiet.ink2).frame(width: Quiet.Metrics.icon * min(scale, 2)).padding(.top, 3)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                     Text(person.name).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
