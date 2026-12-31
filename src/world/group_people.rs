@@ -300,11 +300,23 @@ fn a_persons_app_asks_through_their_worker_and_nothing_else_there_does() {
     wait("her app is answered again", || {
         app(&ana, "person_group_send", new.clone()).is_ok_and(|sent| sent["n"] == n)
     });
-    app(&ana, "person_group_leave", in_group(json!({}))).unwrap();
-    app(&ana, "person_group_leave", in_group(json!({}))).unwrap();
-    assert_eq!(
-        app(&ana, "person_groups", json!({})).unwrap(),
-        json!({"groups": []})
-    );
+    // Just back, its link may still go once more: what is `group_away` is asked again.
+    let again = |method: &str, params: Value| {
+        let mut last = Value::Null;
+        wait(&format!("{method} is answered"), || {
+            match app(&ana, method, params.clone()) {
+                Ok(answer) => last = answer,
+                Err(error) => {
+                    assert!(error.starts_with("group_away:"), "{method}: {error}");
+                    return false;
+                }
+            }
+            true
+        });
+        last
+    };
+    again("person_group_leave", in_group(json!({})));
+    again("person_group_leave", in_group(json!({})));
+    assert_eq!(again("person_groups", json!({})), json!({"groups": []}));
     assert!(group(&team).people[0].left);
 }
