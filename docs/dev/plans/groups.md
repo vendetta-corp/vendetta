@@ -65,9 +65,11 @@ and reads on over its link, and the coordinator checks them. `fleet_key` is of t
 
 **The rest** is `groups/ID.json` (0600, atomic, synced), with no words in it:
 
-- `id`, `place`, `title`, `created_ms`, `agent_asks` (since the owner last wrote), `taken` (the last row whose asks were made);
-- `members` `{no, agent, harness, name, read_n, left?}`, `people` (their plan); numbers are never used again, the owner is 0;
-- `asks` `{row, member, state, turn?, why?}`; `turns` `{id, member, state, upto, why?}`, `upto` the last row its prompt carried. The newest 500, and all that are open.
+- `id`, `place`, `title`, `created_ms`, `agent_asks` (since the owner last wrote), `taken` (the last row whose asks and changes were taken in);
+- `members` `{no, is, agent, harness, name, read_n, cleared_n}`, `cleared_n` the last row before its conversation began; `people` (their plan); numbers are never used again, the owner is 0;
+- `asks` `{row, from, member, state, turn?, released?, dropped?}`: the owner let it go, or takes it back; what came of one is what came of its turn;
+- `turns` `{id, member, is, upto, names, why?}`, `upto` the last row its prompt may carry, `names` the members' as it was made; and whether it `answered`,
+  did so in its own chat, was `stopped`, is `recalled` to be written anew, or is `closed`. The newest 500, and all that are open.
 
 A file that is damaged or of a newer build stays as it is and puts only its own group out of use. A log that cannot be opened puts all of the keeper's out of use, and they say so.
 
@@ -109,8 +111,8 @@ turn: made ─▶ waits ─▶ given ─▶ running ─▶ over (why)
 |---|---|
 | 1. Its row is appended, with whom it asks | nothing |
 | 2. The sender hears that it is saved | the row, never lost from here on; the same send is the same row |
-| 3. Its asks are made, or held by the count | group file, one write: `asks`, `agent_asks`, `taken`. After a crash the rows behind `taken` are gone through again |
-| 4. A turn is made of all that waits for one member | group file: the turn's id, its asks, `upto` |
+| 3. Its asks are made, or held by the count | group file: `asks`, `agent_asks`, `taken`. After a crash the rows behind `taken` are gone through again |
+| 4. A turn is made of all that waits for one member | the same write: the turn's id, its asks, `upto` |
 | 5. `group_turn` hands it to the member's worker | that worker's inbox has the row, with the turn's id as its request, before it answers |
 | 6. The agent is given it, at rest | that row says `given` |
 | 7. `group_read` tells what became of it | the member's log |
@@ -140,17 +142,19 @@ and inbox have the sandbox's chats. They are for the owner's workers alone, refu
 
 | Method | Fields | Answer |
 |---|---|---|
-| `group_member` | `join` | `ok` or `reason`; `name`, `harness`, `conversation`, `asks_first`, `shared_with` |
+| `group_member` | `join` | `ok` or `reason`, or `is`, the number it has in this group already; `name`, `harness`, `conversation`, `asks_first`, `shared_with` |
 | `group_turn` | `turn`, `text`, `files`, `starts` (`no`, `exited`, `paused`) | as `group_read` |
 | `group_read` | `turn`, `have` (how many replies the keeper has) | `state`, `why`, `waits_for`, `resets_ms`, `conversation`; `replies` `{part, at_ms, text, files, cut}`; `own_chat`; `closed`, when no reply can come any more |
 | `group_file` | `turn`, `part`, `file`, `offset` | a piece of a file of a reply |
-| `group_stop` | `turn` | `state`: cancelled, stopping, or over |
+| `group_stop` | `turn`, `only_waiting` | `state`: cancelled, given, stopping, or over |
 | `group_leave` | none | done, also when it was no member |
 | `group_kept` | `groups`, no agent | done: every other membership of this keeper's ends |
 
 - Files of a turn go with `stage_agent_file`, as those of a message that moves.
 - `group_read` answers about the turn it names and nothing else: no other row, title or count of that chat.
-- `group_stop` cancels a turn that waits, also one that has not arrived. One that runs is interrupted only while the last message of the
+- `group_turn` for a conversation that the member no longer has gives nothing unless its turn is known: `unknown`, with the present `conversation`.
+- `group_stop` cancels a turn that waits, also one that has not arrived, and that for good. A turn handed on to another computer is not cancelled by
+  the one it left. With `only_waiting`, which the keeper asks with to write a turn anew, one that was given goes on. Without, one that runs is interrupted only while the last message of the
   chat is the group's and nothing else went in with it. At a question or an approval it stays `stopping`, and the keeper asks again when the member's state changes.
 - The keeper reads when a member's listing changes, when a link comes back, and after its own start. An idle group asks nothing.
 
