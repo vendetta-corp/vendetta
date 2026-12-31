@@ -20,7 +20,7 @@ use vendetta_agents::agents::{
     message_log::reading::{self, Source},
 };
 use vendetta_group_host::{Alert, Groups, Home};
-use vendetta_message_log::{Error, Log};
+use vendetta_message_log::{Error, Log, Room};
 use vendetta_protocol::{
     Event,
     rpc::{
@@ -76,6 +76,22 @@ impl Kept {
         ensure!(self.on, OFF);
         self.now()
             .context("group_failed: The coordinator is still starting. Try again")
+    }
+
+    /// Opens the log, unless it is open; false while another process has it. Once open it stays so
+    /// here, whatever fails after that: opened a second time it would be in use, by this process.
+    fn opens_log(&self, room: Room) -> vendetta_message_log::Result<bool> {
+        if self.log.get().is_some() {
+            return Ok(true);
+        }
+        match Log::open(&self.state.join("group-log"), room) {
+            Err(Error::InUse) => Ok(false),
+            opened => {
+                let log = opened?;
+                self.log.get_or_init(|| Arc::new(Mutex::new(log)));
+                Ok(true)
+            }
+        }
     }
 
     /// Where the files of messages that are to come are staged.
@@ -257,13 +273,10 @@ pub(super) fn start(coordinator: &Arc<Coordinator>) -> std::io::Result<()> {
 /// listed all the same, and say that they can't be used.
 fn keep(coordinator: &Arc<Coordinator>) -> Result<bool> {
     let kept = &coordinator.groups;
-    let opened = match Log::open(
-        &kept.state.join("group-log"),
-        coordinator.message_logs.room(),
-    ) {
-        Err(Error::InUse) => return Ok(false),
-        opened => opened.map(|log| kept.log.get_or_init(|| Arc::new(Mutex::new(log)))),
-    };
+    let opened = kept.opens_log(coordinator.message_logs.room());
+    if let Ok(false) = opened {
+        return Ok(false);
+    }
     let groups = match kept.now() {
         Some(groups) => groups,
         None => {
@@ -458,4 +471,25 @@ pub(super) fn read(coordinator: &Coordinator, method: &str, params: Value) -> Re
     let log = coordinator.groups.log.get();
     let log = reading::wait(log.context("The coordinator's message log is not open")?)?;
     reading::answer(&Source::Keeper(&log), method, params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_log_that_is_open_here_is_not_in_use_at_the_next_try() {
+        let state = tempfile::tempdir().unwrap();
+        let room = Room {
+            accept: 0,
+            delete: 0,
+        };
+        let kept = Kept::new(true, state.path());
+        assert!(kept.opens_log(room).unwrap());
+        assert!(kept.opens_log(room).unwrap(), "what came after it failed");
+        let next = Kept::new(true, state.path());
+        assert!(!next.opens_log(room).unwrap(), "another still has it");
+        drop(kept);
+        assert!(next.opens_log(room).unwrap());
+    }
 }
