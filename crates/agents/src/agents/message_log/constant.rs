@@ -23,6 +23,7 @@ use std::{
 use vendetta_protocol::{
     conversation_identity, conversation_key,
     reference::conversation_hash,
+    rpc::group_chats::HARNESS as GROUP,
     services::{APP_CHATS, AppChat, AppHistory},
 };
 
@@ -166,7 +167,8 @@ pub(super) fn compare(chats: &[AppChat], agents: &[Value], now: Instant) {
         .collect();
     let waited = found(|found| std::mem::replace(&mut found.waited, waiting.clone()));
     let row_moves = !waited.is_subset(&waiting);
-    let own = |key: &&str| conversation_identity(key).is_some();
+    // Nor a group, which is no agent's.
+    let own = |key: &&str| conversation_identity(key).is_some_and(|(harness, _)| harness != GROUP);
     let chats: Vec<&AppChat> = chats
         .iter()
         .filter(|chat| own(&chat.conversation_key.as_str()))

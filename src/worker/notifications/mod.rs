@@ -338,6 +338,19 @@ pub(crate) fn run(
         vendetta_agents::agents::annotations::publish_with(server.publisher());
         vendetta_agents::agents::pictures::publish_with(server.publisher());
         vendetta_agents::agents::message_log::publish_with(server.publisher());
+        if config.features.groups
+            && vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_none()
+        {
+            use vendetta_agents::agents::group_keeper;
+            let here = group_keeper::Here::new(
+                config.tmux_socket(),
+                server.scans(),
+                server.publisher(),
+                server.owner_group_alert(),
+            );
+            let watch = server.agent_watcher();
+            group_keeper::start(here, move || watch())?;
+        }
     }
     let directory = history::directory();
     // The loop wakes with every change in the state folder, many a second

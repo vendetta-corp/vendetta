@@ -74,6 +74,7 @@ vendetta-instance = { path = "crates/instance" }
 vendetta-library = { path = "crates/library" }
 vendetta-base = { path = "crates/base" }
 vendetta-agents = { path = "crates/agents" }
+vendetta-group-host = { path = "crates/group-host" }
 vendetta-message-log = { path = "crates/message-log" }
 vendetta-people = { path = "crates/people" }
 vendetta-projects = { path = "crates/projects" }
@@ -97,6 +98,7 @@ vendetta-protocol-rt = { path = "crates/protocol-rt" }
 vendetta-app-wire = { path = "crates/app-wire" }
 vendetta-list-order = { path = "crates/list-order" }
 vendetta-scheduler = { path = "crates/scheduler" }
+vendetta-safe-fs = { path = "crates/safe-fs" }
 vendetta-secrets = { path = "crates/secrets" }
 vendetta-ui-common = { path = "crates/ui-common" }
 png.workspace = true

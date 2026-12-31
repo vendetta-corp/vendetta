@@ -407,6 +407,32 @@ fn a_turn_waits_for_the_owner_and_its_agents_manager_hears_nothing_of_it() {
     }
 }
 
+/// Its harness stores the owner's prompt with the reply, so that the log reads neither before the
+/// turn is over: the last it has is the group's.
+#[test]
+fn the_owners_turn_after_a_groups_alerts_though_the_log_has_not_read_its_prompt() {
+    let team = team(&["api"]);
+    let key = team.key["api"].clone();
+    ask(&team.worker, &joins(&key, "g", 1));
+    for n in 1..=3 {
+        let of = turn(&key, ("g", 1), n, "How far?");
+        ask(&team.worker, &of);
+        works(&team, "api", &of);
+        answers(&team, "api", "GROUP_REPLY");
+        reads(&team.worker, &of, "it is over", |read| {
+            read.state == TurnState::Over
+        });
+        team.worker.seen_ended(team.agent("api"));
+        let own = format!("OWN_REPLY_{n}");
+        team.turn("api", &own);
+        wait("its own reply alerts", || {
+            json!(team.alerted("api")).to_string().contains(&own)
+        });
+    }
+    let alerts = json!(team.alerted("api")).to_string();
+    assert!(!alerts.contains("GROUP_REPLY"), "{alerts}");
+}
+
 #[test]
 fn a_member_goes_on_with_its_process_and_a_turn_says_that_its_agent_left() {
     let mut team = team(&["api", "web"]);

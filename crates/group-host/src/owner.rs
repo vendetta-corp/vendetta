@@ -3,7 +3,7 @@
 
 use crate::{CALL, Error, Groups, Home, Slot, State, calls, step::lock};
 use std::{collections::HashSet, time::Instant};
-use vendetta_groups::{Joining, Keeper, MAX_AGENTS, Place, Send, Words};
+use vendetta_groups::{Host, Joining, Keeper, MAX_AGENTS, Place, Send, Source, Words};
 use vendetta_message_log::NewFile;
 use vendetta_protocol::{
     group_prompt::plain_name,
@@ -180,6 +180,17 @@ impl<H: Home> Groups<H> {
         })
     }
 
+    /// The number of the message that its app sent as `client_id`, where it is saved already.
+    pub fn sent(&self, id: &str, client_id: &str) -> Result<Option<i64>> {
+        self.act(|it, state| {
+            let found = it.step(state, id, Vec::new(), |_, step| {
+                step.find(&Source::send(client_id))
+            });
+            let row = found.ok_or_else(|| missing(state, id))??;
+            Ok(row.map(|row| row.n))
+        })
+    }
+
     /// Writes a message down and gives its number.
     pub fn send(&self, id: &str, message: Message) -> Result<i64> {
         let known = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
@@ -238,7 +249,13 @@ impl<H: Home> Groups<H> {
             let log = it.home.log().ok_or(Error::Unusable)?;
             let deleted = lock(&log).delete_conversation(HARNESS, id);
             state.wrote = true;
-            deleted.map_err(|_| Error::Failed)?;
+            if deleted.is_err() {
+                // It may be deleted for all that, with a file of it left.
+                if let Some(slot) = state.groups.get_mut(id) {
+                    slot.failed(Instant::now());
+                }
+                return Err(Error::Failed);
+            }
             it.drop_group(state, id);
             Ok(())
         })

@@ -65,6 +65,8 @@ pub(super) struct Hub {
     /// The notifications ntfy sent, this worker's or the coordinator's: the
     /// coordinator's, started anew, sends none of them again.
     pub(super) sent: HashSet<u64>,
+    /// The notifications that tell of a group chat.
+    pub(super) of_groups: HashSet<u64>,
     /// Each test notification's deliveries: by plugin, whether it reported delivery.
     pub(super) tests: HashMap<u64, std::collections::BTreeMap<String, Option<bool>>>,
     /// Agents' alerts, pending and recently fired, kept in memory only.

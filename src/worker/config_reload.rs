@@ -454,6 +454,8 @@ impl Plan {
             Some("plugins.terminal-tmux.socket changed".to_owned())
         } else if changed("person") {
             Some("[person] changed".to_owned())
+        } else if changed("features") {
+            Some("[features] changed".to_owned())
         } else {
             None
         };
@@ -733,6 +735,14 @@ mod tests {
         assert!(Plan::new(&old, &socket).restart.is_some());
         let person = loaded("[person]\nname = 'ana'\nadmin = 'admin'\nroot = '/r'\nlinks = '/l'\n");
         assert!(Plan::new(&loaded(""), &person).restart.is_some());
+        let groups = loaded("[features]\ngroups = true\n");
+        assert!(
+            Plan::new(&loaded("[features]\n"), &groups)
+                .restart
+                .is_some()
+        );
+        assert!(Plan::new(&groups, &groups).restart.is_none());
+        assert!(!loaded("").config.features.groups);
     }
 
     #[test]

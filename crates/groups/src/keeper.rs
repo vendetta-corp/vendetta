@@ -38,6 +38,8 @@ pub enum Refused {
     /// It works in another place than the group.
     OtherPlace,
     NotIn,
+    /// The message that this one answers is not in the group.
+    NoMessage,
     /// No such message, or it asks nothing that this could change.
     NotNow,
 }
@@ -187,7 +189,10 @@ impl Keeper {
             it.change(host, |_| ())?;
             let mut to = it.named(OWNER, &[], &send.text.0);
             if let Some(re) = send.re {
-                let row = host.rows(re - 1, re)?.pop().ok_or(Refused::NotNow)?;
+                if !(1..=it.group.taken).contains(&re) {
+                    return Err(Refused::NoMessage);
+                }
+                let row = host.rows(re - 1, re)?.pop().ok_or(Refused::NoMessage)?;
                 to.extend(row.data.from.filter(|from| it.group.is_agent(*from)));
                 to.sort_unstable();
                 to.dedup();
@@ -864,8 +869,8 @@ impl Keeper {
                         let turn_id = turn.id.clone();
                         let what = match want {
                             Want::Turn => match prompt::write(host, group, member, turn) {
-                                Ok(text) => What::Turn {
-                                    text: Words(text),
+                                Ok(asks) => What::Turn {
+                                    asks,
                                     starts: group.starts(&turn.id),
                                     turn: turn_id,
                                 },

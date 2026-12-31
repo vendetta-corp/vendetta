@@ -72,6 +72,8 @@ pub struct Config {
     ///
     /// Guide: [Managers](master.md#managers)
     pub teams: crate::settings::teams::Settings,
+    /// Parts that are not ready for everyone yet, each off unless set.
+    pub features: crate::settings::features::Settings,
     /// How this host launches each harness (`[harnesses.NAME]`).
     ///
     /// Guide: [Harnesses](configuration.md#harnesses)
@@ -190,6 +192,7 @@ impl Default for Config {
             schedules: Schedules::default(),
             auto_delete: crate::settings::auto_delete::Settings::default(),
             teams: crate::settings::teams::Settings::default(),
+            features: crate::settings::features::Settings::default(),
             harnesses: crate::settings::harnesses::Settings::default(),
             launch: crate::settings::launch::Settings::default(),
             sandboxes: crate::settings::sandboxes::Settings::default(),

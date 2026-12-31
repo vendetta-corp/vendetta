@@ -85,7 +85,11 @@ pub fn end(which: impl Fn(&Membership) -> bool) -> Result<()> {
         return Ok(());
     }
     take_back(|of| ends.iter().any(|known| known.is(&of.group, of.no)))?;
-    forget(which)
+    // One that joined meanwhile stays, whatever `which` would say of it.
+    forget(|known| {
+        let mut ends = ends.iter();
+        ends.any(|one| known.is(&one.group, one.no) && known.keeper == one.keeper)
+    })
 }
 
 /// Ends the memberships that `which` picks, and leaves what waits for them.
@@ -343,6 +347,25 @@ mod tests {
         let now = groups.followed(&[listed("p1", "c2")], |_| None).unwrap();
         assert_eq!(is(&now, 1), ("c1", "p1"));
         assert_eq!(is(&now, 2), ("c2", "p1"));
+    }
+
+    #[test]
+    fn a_group_that_is_joined_while_others_end_stays() {
+        let state = tempfile::tempdir().unwrap();
+        let instance = vendetta_instance::Instance::new("group-members");
+        instance.set_var("XDG_STATE_HOME", state.path());
+        let _entered = instance.enter();
+        update(|groups| groups.join(member("g", 1, "c1", "p1"))).unwrap();
+        let joins = std::cell::Cell::new(true);
+        end(|_| {
+            if joins.take() {
+                update(|groups| groups.join(member("h", 1, "c1", "p1"))).unwrap();
+            }
+            true
+        })
+        .unwrap();
+        let left = &checked().unwrap().members;
+        assert_eq!(left, &[member("h", 1, "c1", "p1")]);
     }
 
     #[test]

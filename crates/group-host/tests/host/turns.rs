@@ -1,6 +1,8 @@
 //! What is asked of the members, when, and what comes back of it.
 
-use crate::world::Life;
+use crate::world::{ID, Life};
+use vendetta_group_host::Message;
+use vendetta_message_log::NewFile;
 use vendetta_protocol::rpc::group_chats::AskIs;
 
 #[test]
@@ -78,8 +80,7 @@ fn a_restart_goes_on_with_a_turn_and_copies_its_reply_once() {
 fn an_idle_group_asks_nothing() {
     let life = Life::group_of(&["Api"]);
     life.send("Nobody is asked by this.");
-    life.until_group(|group| group.members.iter().all(|member| !member.busy));
-    assert!(!life.groups.waits());
+    life.until_nothing_waits();
     let before = life.calls();
     for state in ["running", "idle"] {
         life.listed("Api", state);
@@ -92,6 +93,24 @@ fn an_idle_group_asks_nothing() {
     let mut after = life.calls();
     assert_eq!(after.remove("group_turn"), Some(1));
     assert_eq!(after, before);
+}
+
+#[test]
+fn who_looks_for_changes_rests_until_a_group_waits() {
+    let life = Life::of(&["Api"]);
+    let (woken, wakes) = std::sync::mpsc::channel();
+    let groups = life.groups.clone();
+    vendetta_instance::spawn(move || {
+        groups.rest_until_waits();
+        woken.send(()).unwrap();
+    });
+    life.groups.log_opened();
+    life.groups.listed("", &[]);
+    assert!(wakes.try_recv().is_err());
+    // It waits for the agent to join.
+    life.create(&["Api"]).unwrap();
+    let limit = std::time::Duration::from_secs(20);
+    wakes.recv_timeout(limit).unwrap();
 }
 
 #[test]
@@ -120,4 +139,74 @@ fn a_member_whose_chat_is_deleted_leaves_and_what_it_said_stays() {
     let group = life.until_group(|group| group.members[0].left);
     assert!(!group.members[1].left);
     assert_eq!(life.words(), ["@Api go", "Said."]);
+}
+
+fn with_files(life: &Life, files: &[(&str, usize)]) {
+    let files = files.iter().map(|(media_type, size)| NewFile {
+        bytes: vec![b'x'; *size],
+        media_type: (*media_type).into(),
+    });
+    let message = Message {
+        client_id: "files".into(),
+        text: "@Api look".into(),
+        re: None,
+        files: files.collect(),
+    };
+    life.ask(|groups| groups.send(ID, message)).unwrap();
+}
+
+#[test]
+fn a_member_is_given_the_files_of_what_it_is_asked_and_told_where_they_are() {
+    let life = Life::group_of(&["Api"]);
+    let big = 4 * 1024 * 1024 + 7;
+    with_files(&life, &[("image/png", 5), ("application/pdf", big)]);
+    let prompt = life.asked("Api", 1);
+    let paths = ["/files/5.png".to_owned(), format!("/files/{}.pdf", 5 + big)];
+    let world = life.shared.0.lock().unwrap();
+    let (_, turn) = (world.calls.iter())
+        .find(|(method, _)| *method == "group_turn")
+        .unwrap();
+    assert_eq!(turn["files"], serde_json::json!(paths));
+    assert!(paths.iter().all(|path| prompt.contains(path)), "{prompt}");
+    assert_eq!(world.count("group_file"), 3);
+    assert_eq!(world.staged.len(), 5 + big);
+}
+
+#[test]
+fn a_member_that_takes_no_files_is_told_how_many_there_were() {
+    let life = Life::of(&["Api"]);
+    let sandbox = Some("shop".to_owned());
+    (life.shared.0.lock().unwrap().agents)
+        .get_mut("test:Api")
+        .unwrap()
+        .sandbox = sandbox;
+    life.create(&["Api"]).unwrap();
+    life.until(|world| world.agents["test:Api"].member.is_some());
+    with_files(&life, &[("image/png", 5), ("image/png", 6)]);
+    assert!(life.asked("Api", 1).contains("2 files"));
+    let world = life.shared.0.lock().unwrap();
+    assert_eq!(world.count("group_file"), 1);
+}
+
+#[test]
+fn files_arrive_after_a_call_that_failed_and_none_twice() {
+    for (refused, files) in [
+        // The first is given again, as nobody knows where it is.
+        (("group_file", "no answer in time"), 3),
+        (("group_turn", "too many calls wait for an answer"), 2),
+        // They were swept meanwhile.
+        (("group_turn", "group_files: not here"), 4),
+    ] {
+        let life = Life::group_of(&["Api"]);
+        life.shared.0.lock().unwrap().refuse = Some(refused);
+        with_files(&life, &[("image/png", 5), ("image/png", 6)]);
+        let prompt = life.asked("Api", 1);
+        assert_eq!(
+            prompt.matches("/files/").count(),
+            2,
+            "{refused:?}: {prompt}"
+        );
+        let world = life.shared.0.lock().unwrap();
+        assert_eq!(world.count("group_file"), files, "{refused:?}");
+    }
 }

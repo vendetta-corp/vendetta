@@ -2,6 +2,7 @@
 
 mod found;
 mod given;
+mod groups;
 mod matched;
 mod own;
 mod rewritten;

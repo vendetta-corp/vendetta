@@ -20,6 +20,7 @@ use vendetta_protocol::rpc::chat_log::{
     LogChanges, LogChat, LogChats, LogComputer, LogFile, LogFilePart, LogPage, LogPlace, LogRow,
     OneLogRow, WITHHELD,
 };
+use vendetta_protocol::rpc::group_chats::HARNESS as GROUP;
 
 const CHATS: usize = 500;
 const ROWS: usize = 50;
@@ -108,6 +109,12 @@ impl<'a> Source<'a> {
 
     /// Whether the conversation may be read here.
     fn lets(&self, harness: &str, conversation: Option<&str>) -> bool {
+        // Its keeper alone lists a group, while groups are on.
+        if harness == GROUP
+            && !(matches!(self, Self::Own(_)) && crate::agents::group_keeper::kept().is_some())
+        {
+            return false;
+        }
         let Self::Shared(_, shares, _) = self else {
             return true;
         };

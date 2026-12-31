@@ -32,6 +32,10 @@ const LAST: usize = 20;
 /// `VENDETTA_TEST_GROUP_QUIET_READS_MS` in a test.
 const QUIET_READS: Duration = Duration::from_secs(2);
 
+/// How long after a turn's end a listing waits for that: it says whose the turn was once and for all.
+/// `VENDETTA_TEST_GROUP_LISTING_READS_MS` in a test.
+const LISTING_READS: Duration = Duration::from_millis(500);
+
 /// A turn's message.
 #[derive(Debug)]
 pub struct Turn {
@@ -249,49 +253,85 @@ fn part(row: &Row) -> String {
     }
 }
 
-/// Marks the agents of a listing quiet whose turn is a group's.
+/// Marks the agents of a listing quiet whose turn is a group's. Where the log may not have the prompt
+/// of the turn yet, the agent is not marked: a turn of the owner's must alert.
 pub fn mark_quiet(agents: &mut [Value]) {
     for agent in agents {
         let updated_ms = agent["updated_ms"].as_i64().unwrap_or_default();
+        // One that left work in the background is over too.
+        let runs = agent["state"] == "running" && agent["background"].is_null();
         if agent["flagged"] != true
             && let Some(key) = agent["conversation_key"].as_str()
-            && is_quiet(key, updated_ms)
+            && match runs {
+                true => runs_quiet(key, updated_ms),
+                false => ended_quiet(key, updated_ms, left(LISTING_READS, updated_ms)),
+            }
         {
             agent["quiet"] = true.into();
         }
     }
 }
 
+/// What is left of the listing's wait for a turn that ended at `ended_ms`.
+fn left(limit: Duration, ended_ms: i64) -> Duration {
+    let limit = vendetta_protocol::timer("GROUP_LISTING_READS", limit);
+    let since = chrono::Utc::now().timestamp_millis() - ended_ms;
+    limit.saturating_sub(Duration::from_millis(since.max(0) as u64))
+}
+
+/// As [`is_quiet`], of a turn that runs: its transcript grows ahead of the log, which is no matter
+/// while the group's prompt has no answer. After that it may be the next turn that runs.
+fn runs_quiet(conversation: &str, updated_ms: i64) -> bool {
+    let Some(prompt) = groups_prompt(conversation, updated_ms) else {
+        return false;
+    };
+    // Asked first: what the log reads after that is only more.
+    is_read_within(conversation, Duration::ZERO) && is_quiet(conversation, updated_ms)
+        || is_unanswered(&prompt).unwrap_or(false)
+}
+
+fn is_unanswered(prompt: &Row) -> Result<bool, Error> {
+    let Some(n) = prompt.n else {
+        return Ok(true);
+    };
+    let log = log()?;
+    let mut end = None;
+    let finals = finals(&lock(&log), &prompt.chat, (n, i64::MAX), &mut end)?;
+    Ok(finals.is_empty() && end.is_none())
+}
+
 /// Whether the turn of the agent in `conversation` that ran until `updated_ms`, or runs, is one of a
 /// group that it is a member of: then nothing but that was said to it last. Not where that can't be
 /// read.
 pub fn is_quiet(conversation: &str, updated_ms: i64) -> bool {
-    let Ok(groups) = group_members::checked() else {
-        return false;
-    };
+    groups_prompt(conversation, updated_ms).is_some()
+}
+
+/// The prompt of the turn that [`is_quiet`].
+fn groups_prompt(conversation: &str, updated_ms: i64) -> Option<Row> {
+    let groups = group_members::checked().ok()?;
     let its = |member: &&Membership| member.conversation == conversation;
     let mut its = groups.members.iter().filter(its).peekable();
-    if its.peek().is_none() {
-        return false;
-    }
-    let of = match last_until(conversation, updated_ms) {
-        Ok(Some(row)) => of_group(&row),
-        _ => None,
-    };
-    of.is_some_and(|of| match of {
+    its.peek()?;
+    let row = last_until(conversation, updated_ms).ok()??;
+    let is_its = match of_group(&row)? {
         Some(of) => its.any(|member| member.group == of.group && member.no == of.no),
         None => true,
-    })
+    };
+    is_its.then_some(row)
 }
 
 /// As [`is_quiet`], of a turn that has just ended, once the log has read it: what the owner typed in
 /// its terminal may not be there before. Where that takes too long it is not.
 pub fn was_quiet(conversation: &str, updated_ms: i64) -> bool {
-    if !is_quiet(conversation, updated_ms) {
-        return false;
-    }
     let limit = vendetta_protocol::timer("GROUP_QUIET_READS", QUIET_READS);
-    is_read_within(conversation, limit) && is_quiet(conversation, updated_ms)
+    ended_quiet(conversation, updated_ms, limit)
+}
+
+fn ended_quiet(conversation: &str, updated_ms: i64, limit: Duration) -> bool {
+    is_quiet(conversation, updated_ms)
+        && is_read_within(conversation, limit)
+        && is_quiet(conversation, updated_ms)
 }
 
 /// The last message the agent in `conversation` was given by `until_ms`. One without a place in the

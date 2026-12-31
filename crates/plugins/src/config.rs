@@ -562,9 +562,10 @@ pub fn apps_plugin(plugins: &Plugins) -> &str {
 
 /// Checks the `[plugins]` tables; `person` says the config is a person's.
 /// A plugin's name: a lowercase letter, then lowercase letters, digits, and
-/// hyphens, up to 64 characters.
+/// hyphens, up to 64 characters; not `group`, a group chat's harness in the message log.
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
+        && name != vendetta_protocol::rpc::group_chats::HARNESS
         && name.len() <= 64
         && name.starts_with(|c: char| c.is_ascii_lowercase())
         && name
@@ -576,7 +577,7 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
     for (name, plugin) in plugins {
         ensure!(
             valid_name(name),
-            "plugins.{name}: plugin names are lowercase letters, digits, and hyphens"
+            "plugins.{name}: plugin names are lowercase letters, digits, and hyphens, and not \"group\""
         );
         // A worker names the coordinator's plugins relayed to it so: one of
         // its own by such a name would read what the owner confirmed for those.

@@ -7,6 +7,7 @@ use super::{
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use vendetta_agents::agents::deletion::{self, Deleting};
+use vendetta_protocol::rpc::group_chats::HARNESS;
 
 /// A new handle or disappearing discovery result is not proof of process exit.
 /// Both keys must name the same provider, and the replacement must be live.
@@ -130,6 +131,10 @@ impl Control {
             reason: Some(reason.to_owned()),
             ..Default::default()
         };
+        let own = vendetta_protocol::on_its_worker(key);
+        if vendetta_protocol::conversation_identity(own).is_some_and(|(of, _)| of == HARNESS) {
+            return Ok(rejected("It is a group: delete it as one"));
+        }
         let caller = match self.called_by()? {
             CalledBy::Owner => None,
             CalledBy::Agent(caller) => Some(caller),

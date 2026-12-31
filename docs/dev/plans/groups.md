@@ -59,9 +59,12 @@ and reads on over its link, and the coordinator checks them. `fleet_key` is of t
 | Row | Source | `data` |
 |---|---|---|
 | message of the owner or a person | `send:ID`, the client's id of it | `from`, `to` (whom it asks), `re` (the row it answers) |
-| reply of a member | `turn:ID`, part: which of its replies | `from`, `turn`, `to`, `re`; `cut` when it was too long |
+| reply of a member | `turn:ID/PART`, the part as its worker names it | `from`, `turn`, `to`, `re`; `cut` when it was too long |
 | answered in its own chat | `turn:ID:own` | `from`, `turn` |
 | joined, left, renamed, cleared, stopped | `event:ID` | `what`, `who` |
+
+**Deleting a group** takes its rows, then its file, and then tells each computer with members which groups are left (`group_kept`), again at every link until it
+answered. No `group_leave` a member goes out for it: that is for one taken out.
 
 **The rest** is `groups/ID.json` (0600, atomic, synced), with no words in it:
 
@@ -237,7 +240,7 @@ One row, one test. **M** member's side, **K** keeper, **A** app and clients.
 | 22 | Its chat moves to another computer, with a turn waiting or running | Joined there; what waited is cancelled as `moved` and asked in a new turn; replies read there once the transcript is; there and back again the same | transcript, chats' homes | M, K |
 | 23 | Its chat is deleted | Leaves, says so; what it said stays | deletion | M, K |
 | 24 | Removed during a turn, and added again | Later replies stay in its own chat, no longer quiet; a new number, nothing old asked | membership | M, K |
-| 25 | Group deleted during turns; a member's computer off just then | Waiting turns cancelled, memberships end, there at its next link | `group_leave`, `group_kept` | M, K |
+| 25 | Group deleted during turns; a member's computer off just then | Waiting turns cancelled, memberships end, there at its next link | `group_kept` | M, K |
 | 26 | A turn, read or stop of another keeper, group, number or place | Refused, one test a method | membership | M |
 | 27 | An agent, plugin, person, app or made host calls a member's method | Refused, one test a method | reach table, coordinator policy | M |
 | 28 | Agents of two places: created with, added, two at once | Refused with the reason | place check | K |
@@ -272,7 +275,7 @@ quiet, members, asks, count and Stop. Dropped, as the inbox and the log do it: t
 
 ## Pull requests, in order
 
-`main` can be released after each. Until the last no client shows anything, and `group_create` refuses.
+`main` can be released after each. Until the last no client shows anything, and with the switch off each `group_*` of the owner's refuses.
 
 - **1. Members' side.** Nothing calls it yet.
   - **a.** `group_member`, `group_turn`, `group_read` and who may call them, the prompt line, the group's own rows in the inbox, membership and place, quiet. Until b a
@@ -281,8 +284,11 @@ quiet, members, asks, count and Stop. Dropped, as the inbox and the log do it: t
   - **b.** `group_stop`, `group_file`, `group_leave`, `group_kept`, files of a turn, auto-delete, a turn over a limit, moves, `/clear` with a turn waiting, leaving the
     coordinator. Rows M of 13, 16 and 20 that are left, 22 to 25, 32, 33, 38 and 42.
 - **2a. The engine.** Crate `groups` with its tests on a made-up desk: nothing runs it yet. Rows K that need no link.
-- **2b. The keeper.** The engine in the worker and in the coordinator, its log, the owner's `group_*`, joining and leaving, alerts, the switch. The other rows K, with a nightly test
-  of a coordinator, two workers and a sandbox.
+- **2b. The keeper on one machine:** a worker joined to no coordinator.
+  - **a.** Crate `group-host`, which worker and coordinator share: the log, the files, the calls and when it looks. Nothing runs it yet.
+  - **b.** The worker's part of it, the owner's `group_*` (`docs/protocol.md`), alerts, the switch. Rows K of 1 to 4, 7, 13, 18, 20, 23 to 25, 28, 29, 31, 32, 35, 36, 39
+    to 41 and 44.
+- **2c. The coordinator as keeper,** its log, joining and leaving. The other rows K, with a nightly test of a coordinator, two workers and a sandbox.
 - **3. People.** Their calls and limits; rows P.
 - **4. Web,** with the app plugin, wire and kit it needs, the held messages too. Rows A.
 - **5. iPhone.** Built on this commit before the merge.

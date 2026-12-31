@@ -75,6 +75,43 @@ const TYPES: [(&str, &str, Shape); 20] = [
     ("md", "text/markdown", Shape::Text),
 ];
 
+/// What a message's file is stored as, beside [`TYPES`]; of two names the first is the type's.
+const MEDIA: [(&str, &str); 13] = [
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("png", "image/png"),
+    ("webp", "image/webp"),
+    ("gif", "image/gif"),
+    ("heic", "image/heic"),
+    ("mp4", "video/mp4"),
+    ("mov", "video/quicktime"),
+    ("m4a", "audio/mp4"),
+    ("mp3", "audio/mpeg"),
+    ("wav", "audio/wav"),
+    ("ogg", "audio/ogg"),
+    ("flac", "audio/flac"),
+];
+
+fn stored() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let types = TYPES.iter().map(|(name, mime, _)| (*name, *mime));
+    MEDIA.into_iter().chain(types)
+}
+
+/// The media type a file of any name is stored as with its message.
+pub fn media_type(path: &Path) -> &'static str {
+    let extension = path.extension().and_then(|name| name.to_str());
+    let extension = extension.unwrap_or_default();
+    let mut stored = stored();
+    let found = stored.find(|(name, _)| extension.eq_ignore_ascii_case(name));
+    found.map_or("application/octet-stream", |(_, mime)| mime)
+}
+
+/// The extension a file of that type is written with.
+pub fn extension(media_type: &str) -> &'static str {
+    let found = stored().find(|(_, mime)| *mime == media_type);
+    found.map_or("bin", |(name, _)| name)
+}
+
 fn kind(path: &Path) -> Option<(&'static str, Shape)> {
     let extension = path.extension()?.to_str()?;
     TYPES
@@ -170,6 +207,20 @@ mod tests {
 
     fn probed(name: &str, bytes: &[u8]) -> Result<&'static str> {
         probe(Path::new(name), &mut Cursor::new(bytes), bytes.len() as u64)
+    }
+
+    #[test]
+    fn a_stored_files_type_and_its_extension_name_each_other() {
+        for (name, stored, written) in [
+            ("a.PNG", "image/png", "png"),
+            ("a.jpeg", "image/jpeg", "jpg"),
+            ("a.pdf", "application/pdf", "pdf"),
+            ("a.odd", "application/octet-stream", "bin"),
+            ("a", "application/octet-stream", "bin"),
+        ] {
+            assert_eq!(media_type(Path::new(name)), stored);
+            assert_eq!(extension(stored), written);
+        }
     }
 
     #[test]

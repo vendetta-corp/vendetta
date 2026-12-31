@@ -75,7 +75,10 @@ use vendetta_agents::agents::{handle::Listing, owner::Refusal};
 use vendetta_base::conduit::{Outgoing, QUEUE};
 use vendetta_base::park;
 use vendetta_plugins::Supervision;
-use vendetta_protocol::{Event, Topic, WORKER_STARTING, rpc::plugins as rpc_plugins};
+use vendetta_protocol::{
+    Event, Topic, WORKER_STARTING,
+    rpc::{group_chats::HARNESS as GROUP, plugins as rpc_plugins},
+};
 vendetta_instance::instance_local! {
     /// Numbers each connection, so the one that reported a dictation owns it.
     pub(super) static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
@@ -536,6 +539,21 @@ impl Server {
         })
     }
 
+    /// Tells the owner something of a group chat, which opens from it.
+    pub(crate) fn owner_group_alert(
+        &self,
+    ) -> Box<dyn Fn(vendetta_group_host::Alert) + Send + Sync> {
+        let told = self.owner_told(false, None);
+        Box::new(move |alert: vendetta_group_host::Alert| {
+            let target = vendetta_protocol::rpc::alerts::Target {
+                kind: GROUP.into(),
+                name: Some(alert.group),
+            };
+            let text = format!("{}: {}", alert.title, alert.text);
+            told(&alert.title, &text, Some(target));
+        })
+    }
+
     /// [`Self::owner_alert`], posted in every chat platform's root chat too.
     pub(crate) fn owner_notice(&self) -> vendetta_secrets::Tell {
         let told = self.owner_told(true, None);
@@ -551,6 +569,8 @@ impl Server {
         let hub = self.hub.clone();
         move |title: &str, text: &str, target: Option<vendetta_protocol::rpc::alerts::Target>| {
             let now = chrono::Utc::now().timestamp_millis();
+            let target = target.or_else(|| default_target.clone());
+            let of_group = target.as_ref().is_some_and(|target| target.kind == GROUP);
             if let Ok(text) = crate::worker::alerts::text(text) {
                 let mut locked = hub.lock().unwrap();
                 let added = locked.alerts.add(
@@ -563,7 +583,7 @@ impl Server {
                         conversation_key: None,
                         computer: crate::worker::coordinator::own_name()
                             .or_else(|| Some(vendetta_protocol_rt::programs::host_name())),
-                        target: target.or_else(|| default_target.clone()),
+                        target,
                     },
                     now,
                 );
@@ -574,12 +594,18 @@ impl Server {
                     locked.alerts.fire(now);
                     locked.publish(&Event::Alerts);
                 }
-                locked.notify(rpc_plugins::Notification {
+                let notice = locked.notify(rpc_plugins::Notification {
                     agent: title.to_owned(),
                     event: "error".into(),
                     text,
                     ..rpc_plugins::Notification::default()
                 });
+                if let Some(id) = notice.filter(|_| of_group) {
+                    let hub = &mut *locked;
+                    hub.of_groups.insert(id);
+                    let kept = &hub.notifications;
+                    (hub.of_groups).retain(|id| kept.iter().any(|notice| notice.id == *id));
+                }
             }
         }
     }

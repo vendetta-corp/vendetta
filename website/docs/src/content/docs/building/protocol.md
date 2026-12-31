@@ -95,7 +95,8 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   argument, the method runs once, as the owner, only when they allow it, and its answer
   goes back to the agent. Only methods the control dispatches that take no
   `list_agents`/`list_history` handle can be asked for; approvals (`answer_agent_*`,
-  `owner_agents_confirm`), the message log (`chat_log*`), secrets (`secret_*`), credentials (`credential_*`) and
+  `owner_agents_confirm`), the message log (`chat_log*`), group chats
+  (`group_*`), secrets (`secret_*`), credentials (`credential_*`) and
   sharing (`sharing_*`: logins, passwords, MCP, Git, Voice) never are.
 
 Same-user processes are never a security boundary: an agent can still type into the
@@ -171,6 +172,7 @@ afresh.
 | `history` | The lifecycle history changed. |
 | `deletions` | A local deletion request changed, or a deletion that waits for its worker; reread `waiting_deletions`. |
 | `chat_log {worker}` | The [message log](#message-log) of computer `worker` has something new, or its chats changed; read on with `chat_log_changes`. |
+| `groups` | A [group chat](#group-chats) came, went, or changed: its members, or how they stand; reread `group_list`. |
 | `tasks` | The owner's tasks changed; the plugin serving [`tasks`](#tasks) raises it. |
 | `dictation` | A dictation started, changed, or ended. |
 | `notifications` | An alert arrived, or one came due for plugins that push it. |
@@ -851,7 +853,8 @@ quiet or not: Telegram and Discord get it without a sound, and the apps no push.
   turn the owner joins alerts), and when the update starts no turn within 60 s.
 - The worker keeps it in memory: after a restart it is false.
 - A turn of a [group](#group-members) is quiet here for as long as nothing else was said to its agent after it, also after
-  a restart: its reply alerts in the group. Its managers hear nothing of it.
+  a restart: its reply alerts in the group. Its managers hear nothing of it. Where that can't be told yet, as before
+  the message log has read the turn's prompt, it is not quiet.
 
 A final reply is quiet when the listing that first shows its turn over says
 `quiet: true`; any later listing says the same until the next turn starts, so a reply
@@ -1271,7 +1274,7 @@ Additional methods, for any client:
 | `start_master {}`, `confirm_master_start` | The Master's guarded launch from `[master.start]`, in Chats, in the Master's folder, which it makes when missing. `start_master` answers `{target, tmux_session_id, window, pane, server_key, project, created}`, `created` false for a Master already running; a person's Master, in their Chats sandbox, answers its `create_agent` receipt with `created`. |
 | `alert {text, sound?, at_ms?, agent?, computer?, target?}` | Sets an alert that sounds on the owner's app devices at `at_ms` (now when absent, at most a day ahead): `text` one line of 1 to 300 characters, `sound` `ping` (default), `chime`, `bell`, or `alarm`. Who it belongs to, first match wins: the agent among the caller and its ancestors, matched to a `list_agents` entry by pid and start time; the agent `agent` names, a conversation key (or a process key, read as its conversation) of a live agent or a recorded conversation, an unknown key ignored, never refused; the supervised plugin that calls; else the calling process. An agent's alert goes to that conversation's chat, any other to the root chat. Root-chat alerts also carry `computer` (this worker's own name; a caller's value is accepted only over the coordinator's link) and optional `target` `{kind, name?}` (one line each) naming what a tap opens (`resources`, `project`, or `topic`). At most 64 wait at once, in the worker's memory only: a restart loses them. Replies `{id, at_ms, conversation_key, origin}`, `conversation_key` `null` for the root chat. `vendetta alert` and `vendetta timer` (an alert set its duration ahead) call it, passing `VENDETTA_AGENT` as `agent`. |
 | `agent_key {}` | `{conversation_key}`: the conversation of the agent among the caller and its ancestors, found as for `alert`; refused outside every agent. `vendetta agent key` prints it, for an agent to pass as `VENDETTA_AGENT` to a script it starts detached. |
-| `alerts` | `{alerts: [{id, text, sound, conversation_key, origin, set_ms, at_ms, state, ended_ms?, posted?}]}`: every pending alert and the newest 64 that fired or were cancelled, `state` `pending`, `fired`, or `cancelled`, the most recently changed first (`ended_ms`, else `set_ms`). IDs are unique and increase in the order alerts were set, across restarts. Kept in memory only. Messaging reads it on each `alerts` event, past a baseline read when it starts, and hands on each change it has not seen: an alert set ten seconds or more ahead starts a timer, one that fires sounds, and one cancelled stops its timer. `posted: true` marks the worker's own word that Telegram and Discord, which sound no alerts, post in their root chat. |
+| `alerts` | `{alerts: [{id, text, sound, conversation_key, origin, set_ms, at_ms, state, ended_ms?, posted?}]}`: every pending alert and the newest 64 that fired or were cancelled, `state` `pending`, `fired`, or `cancelled`, the most recently changed first (`ended_ms`, else `set_ms`). IDs are unique and increase in the order alerts were set, across restarts. Kept in memory only. Messaging reads it on each `alerts` event, past a baseline read when it starts, and hands on each change it has not seen: an alert set ten seconds or more ahead starts a timer, one that fires sounds, and one cancelled stops its timer. `posted: true` marks the worker's own word that Telegram and Discord, which sound no alerts, post in their root chat. Those of group chats are listed to the owner, plugins that relay their decisions, such as the app, and plugins that deliver alerts, and to nobody else. |
 | `prompts {conversation_key?, prompts?}` | `{prompts: [{prompt, conversation_key, delivery?, why?, cancellable?, recordings?, changed_ms, origin, text_hash}], unanswered?, disk_full?}`: what became of the prompts `send_message` accepted, every one still `waiting`, the newest 64 `read`, `dropped`, or `cancelled`, and the newest 64 without `delivery`, the most recently changed first. `origin` is `{kind, conversation_key?, name?}` as above; `text_hash` is the lowercase hex SHA-256 over the prompt's trimmed text, so a router can tell which prompt a transcript shows. With `conversation_key`, that conversation's alone, and also who sent its prompts others sent among the newest 1024 of them, which the worker saves in its state directory (`prompt-origins.json`: conversation keys, hashes, origins, and times, never text) and reads back after a restart; those have no `delivery`; while its worker can't read the messages it saved (a full disk, or its log not open yet, for up to two minutes), the conversation itself is in `unanswered`. With `prompts`, ids `send_message` or `prompts` gave, those alone, each asked of the worker or sandbox that gave it: one no longer known is left out, as is one of a sandbox that is stopped or removed or of a worker that left the fleet, and one whose worker or sandbox did not answer is in `unanswered`, to ask again on a `prompts` event or later; `disk_full: true` says that a full disk is why. Ids asked for with a `conversation_key` are asked of that conversation's worker, whatever became of the conversation. Another worker's are listed only by id or by their `conversation_key`. Ids, states, and origins only, no text. `cancellable: true` marks a `waiting` one its harness still holds, which `cancel_prompt` can withdraw: a saved one, and Claude's Mod's, prompts and slash commands sent mid-turn. One typed into an agent's own input (Codex, omp) waits there and is not. |
 | `cancel_prompt {prompt}` | Withdraws a `cancellable` prompt by its `prompt` id before the agent reads it: its harness takes it out only while it still holds it, so it never reaches the agent, a held slash command never runs, and it reads `cancelled` (publishing `prompts`). `{prompt, cancelled: true}`, again for a saved message withdrawn already, or `{prompt, cancelled: false, reason}`, where `reason` is `never` (no message is saved under that `request`, and a `send_message` of it that comes later is refused with `delivery: "cancelled"`; the worker remembers the last 1024 of these until it restarts, and a send that comes after the restart is taken), `unknown` (from an older worker: it has no such prompt, or can't say whether it arrived, and may still take it), `read`, `dropped`, `cancelled`, `not_cancellable` (it waits where nothing takes it back), `gone` (its process ended), `delivered` (its harness no longer held it: it is reaching the agent), or `uncertain` (it may have arrived). An outcome the harness leaves unknown is an error and is never tried again. A sandbox's, `NAME:<id>`, is withdrawn in its sandbox, and another worker's, `WORKER/<id>`, on that worker. The owner's and supervised plugins' alone. |
 | `edit_prompt {prompt, text}` | Changes the words of the owner's saved message (`send_message`'s `request`) its agent was not given yet: `{prompt, edited: true}`, or `edited: false`, nothing changed, once the agent has it, its fate is settled, or it was never saved. Into `/new` or `/clear` it is refused as those are. Callers and other workers' as `cancel_prompt`. |
@@ -1283,7 +1286,7 @@ Additional methods, for any client:
 | `live` | `{activities: [...]}`: those showing, then the newest 16 ended, as `live_set` replies them. |
 | `actions` | `{actions: [{plugin, name, run, description}]}`: every action offered for desktop-wide keys, the worker's own (`plugin` `vendetta`) first. |
 | `dictation_state` | `{state, age_ms}`: the latest reported dictation, or `null`, and how long ago it came. A display shows an ending for as long as it likes. |
-| `notifications` | `{notifications: [{id, agent, project, pane, provider, event, text, at_ms, push?}]}`: the worker's newest 100 alerts, newest first, kept while any connection subscribes to `notifications`, and for the coordinator's ntfy once it delivered here: which agent, its project and tmux pane (empty outside tmux), what happened (`finished`, `needs input`, `needs approval`, `reported an error`, `hit its usage limit`; `error` for the worker's own, `test` for `test_notification`'s), and all it said or asks, in lines, up to 4,000 characters. `push {title, body, chat, expires_ms, test?}` comes once the alert is due (its chat shown, or the wait over; see `hold_alerts`): what a plugin that delivers alerts sends, as private as `[notifications]` makes it, `chat` the hash that opens that very agent's chat ([References](/building/app-protocol/#references)) or `null`, and `expires_ms` when it stops being worth sending. Kept in memory only. |
+| `notifications` | `{notifications: [{id, agent, project, pane, provider, event, text, at_ms, push?}]}`: the worker's newest 100 alerts, newest first, kept while any connection subscribes to `notifications`, and for the coordinator's ntfy once it delivered here: which agent, its project and tmux pane (empty outside tmux), what happened (`finished`, `needs input`, `needs approval`, `reported an error`, `hit its usage limit`; `error` for the worker's own, `test` for `test_notification`'s), and all it said or asks, in lines, up to 4,000 characters. `push {title, body, chat, expires_ms, test?}` comes once the alert is due (its chat shown, or the wait over; see `hold_alerts`): what a plugin that delivers alerts sends, as private as `[notifications]` makes it, `chat` the hash that opens that very agent's chat ([References](/building/app-protocol/#references)) or `null`, and `expires_ms` when it stops being worth sending. Kept in memory only. Those of group chats are listed to the owner, plugins that relay their decisions, such as the app, and plugins that deliver alerts, and to nobody else. |
 | `config_reload` | Has the worker read and apply its config file now, as it does about a second after the file changes: `{changed, started, stopped, restarted, errors, restart, summary}`, the top-level sections that changed, the plugins started, stopped, and restarted, those that could not be, and why the worker restarts to apply it, or `null`. An invalid file is an error and changes nothing. `vendetta config reload` calls it. |
 | `test_notification` | Adds a `test` alert from `Vendetta`, due at once, and waits up to 30 s for each plugin that called `deliver_notifications` to report it: `{deliveries: [{plugin, delivered}]}`, one that never reported `delivered: false`. `vendetta notify test` calls it. |
 
@@ -2502,6 +2505,45 @@ through (a reveal's: what covers that item), their word, for the admin's audit. 
 to its audit with `person`, their agent's key wrapped as theirs
 ([`peer_key`](#keys-and-entries)), and passes the provider `Shared with NAME: REASON`.
 `secret_status` on the person's worker lists the admin's provider as plugin `admin`.
+
+## Group chats
+
+One chat of the owner with several of their agents. The worker keeps it with `[features] groups = true`, while it is joined
+to no coordinator. These calls are the owner's alone, at their terminal or in their app: anyone else is refused
+`owner_only`. Then `group_off` says that groups are switched off, and `group_elsewhere` that the worker is joined to a
+coordinator.
+
+What was said is read as any chat's of the [message log](#message-log), under harness `group`: its
+`conversation` is the conversation key of the group's id. A row's
+`data` names who said it and whom it asks.
+
+| Method | Notes |
+|---|---|
+| `group_list {}` | `{groups: [GROUP]}`, every group kept here. |
+| `group_create {group, title, agents: [{agent, name?}]}` | Makes a group of 1 to 8 agents, by their conversation or process keys, in the place of the first: all outside sandboxes, or all in one. `group` is its new id, 16 random lowercase hex digits; asked again it is the same group. Nothing is made when one of them can't be a member. A `name` left out is the agent's title. |
+| `group_delete {group}` | Deletes the group and all that was said in it. Its members keep their own chats. |
+| `group_add {group, agent, name?}`, `group_remove {group, no}` | Adds an agent, or takes member `no` out. What it said stays. |
+| `group_rename {group, no?, name}` | Renames a member, or without `no` the group. |
+| `group_send {group, client_id, text, re?, files?}` | Writes the owner's message: `{n}`, its number in the group's chat, once it is saved. It asks the members it names as `@NAME` and whose message it answers (`re`, that message's number); with neither it asks nobody. `client_id` is 1 to 64 letters, digits, `-`, or `_`; sent again it is the same message. `files` are up to 20 paths `stage_agent_file` answered, 256 MB together. |
+| `group_interrupt {group, no?}` | Stop: cancels what waits and ends what runs, of all or of one member. |
+| `group_ask_again {group, row, no}` | Lets member `no` answer message `row` that is held for the owner, or asks it again what it left without an answer. |
+| `group_cancel_ask {group, row, no}` | Takes back what waits or is held. |
+
+All but `group_list`, `group_delete`, and `group_send` answer the group as it is now, a `GROUP`: `{id, title, created_ms,
+place?, out_of_use?, members, asks}`. `out_of_use` is `damaged` or `newer` (its file), or `log` (the message log can't be
+read, or lacks what was said): it can only be deleted. A member is `{no, name, agent, harness, left?, busy?, waits_for?,
+resets_ms?}`; the owner is number 0. An ask is `{row, from, member, state, why?, again?}`, one member asked by one message:
+`waiting`, `held` (an agent's, until the owner lets it be answered), `given`, `answered`, `own_chat` (in its own chat
+alone), `unanswered`, `cancelled`, or `may_have_arrived`; with `again` it can be asked again.
+
+The owner is alerted, with the target `{kind: "group", name: ID}`, when a member replies to them or names them, when an ask
+is held, and by the last reply once nothing else runs. A member's own question or approval alerts as it does without a
+group.
+
+Refusals: `group_none`, `group_invalid`, `group_unusable`, `group_deleted`, `group_failed` (nothing was saved),
+`group_no_room` (the disk is almost full), `group_too_long`, `group_files`, `group_full`, `group_already_in`,
+`group_other_place`, `group_not_in`, `group_no_message` (the one that `re` names), `group_not_now`,
+`group_no_member` (with `group_member`'s reason), and `group_unreachable`.
 
 ## Group members
 

@@ -1043,6 +1043,56 @@ fn live_activities_belong_to_their_caller_and_publish_live() {
 }
 
 #[test]
+fn what_is_told_of_a_group_is_listed_to_plugins_that_deliver_or_relay_alone() {
+    vendetta_layers_testing::serve();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
+    let supervision = Supervision::default();
+    let server = Server::bind(
+        directory.path().join("control/test.sock"),
+        directory.path().join("no-tmux"),
+        supervision.clone(),
+    )
+    .unwrap();
+    let client = Client::connect(server.path(), "some").unwrap();
+    client.subscribe(&[Topic::Notifications]).unwrap();
+    server.owner_group_alert()(vendetta_group_host::Alert {
+        group: "0123".into(),
+        title: "Trip".into(),
+        text: "Api replied to you.".into(),
+    });
+    server.owner_alert()("Vendetta", "Something else.");
+    let pid = std::process::id();
+    let start = vendetta_agents::agents::discovery::process_start(pid);
+    let listed = |manifest: Manifest| {
+        supervision.trust("some", manifest, pid, start.clone());
+        ["alerts", "notifications"].map(|method| {
+            let listed = client.call(method, json!({})).unwrap();
+            let texts = listed[method].as_array().unwrap().iter();
+            let mut texts: Vec<_> =
+                (texts.map(|one| one["text"].as_str().unwrap().to_owned())).collect();
+            texts.sort();
+            texts
+        })
+    };
+    let other = vec!["Something else.".to_owned()];
+    let all = vec![
+        "Something else.".to_owned(),
+        "Trip: Api replied to you.".into(),
+    ];
+    assert_eq!(listed(Manifest::default()), [other.clone(), other]);
+    let delivers = Manifest {
+        delivers_alerts: true,
+        ..Manifest::default()
+    };
+    assert_eq!(listed(delivers), [all.clone(), all.clone()]);
+    let relays = Manifest {
+        approves_secrets: true,
+        ..Manifest::default()
+    };
+    assert_eq!(listed(relays), [all.clone(), all]);
+}
+
+#[test]
 fn notifications_reach_the_hud_newest_first_and_bounded() {
     vendetta_layers_testing::serve();
     let directory = vendetta_layers_testing::tempdir().unwrap();

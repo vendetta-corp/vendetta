@@ -2,7 +2,7 @@
 
 use crate::world::{ID, Life};
 use vendetta_group_host::Error;
-use vendetta_protocol::rpc::group_chats::{AskIs, OutOfUse};
+use vendetta_protocol::rpc::group_chats::{AskIs, HARNESS, OutOfUse};
 
 #[test]
 fn a_damaged_or_newer_file_puts_out_its_group_alone_and_stays_as_it_is() {
@@ -88,6 +88,38 @@ fn a_file_that_outlived_the_deletion_of_its_rows_goes_at_the_start() {
     while file.exists() {
         std::thread::yield_now();
     }
+    assert!(life.groups.list().unwrap().groups.is_empty());
+}
+
+#[test]
+fn a_group_whose_rows_went_away_under_it_goes_by_itself() {
+    let life = Life::group_of(&["Api"]);
+    life.send("Before.");
+    let log = life.shared.0.lock().unwrap().log.clone().unwrap();
+    log.lock()
+        .unwrap()
+        .delete_conversation(HARNESS, ID)
+        .unwrap();
+    assert_eq!(life.try_send("one", "text"), Err(Error::Failed));
+    goes(&life);
+}
+
+#[test]
+fn a_deletion_that_failed_halfway_is_ended_at_the_next_look() {
+    let life = Life::group_of(&["Api"]);
+    life.send("Before.");
+    // Nothing that the log could remove, so that it fails once the rows are gone.
+    let stays = life.folder.path().join("log/files/stays");
+    std::fs::create_dir(stays).unwrap();
+    assert_eq!(life.ask(|groups| groups.delete(ID)), Err(Error::Failed));
+    goes(&life);
+    assert_eq!(life.ask(|groups| groups.delete(ID)), Ok(()));
+}
+
+/// Waits until the group and its file are gone, and its member was told.
+fn goes(life: &Life) {
+    life.until(|world| world.agents.values().all(|agent| agent.member.is_none()));
+    assert!(!life.file().exists());
     assert!(life.groups.list().unwrap().groups.is_empty());
 }
 

@@ -1,12 +1,13 @@
 //! A process that keeps groups, made up but for its log and files: agents that answer as their
 //! worker would, and what the owner is told.
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
     sync::{Arc, Condvar, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_group_host::{Alert, Groups, Home, Message};
 use vendetta_instance::Instance;
@@ -41,9 +42,13 @@ pub struct World {
     pub down: bool,
     /// The answer to the next call of this method is lost on its way, the call is not.
     pub lose: Option<&'static str>,
+    /// The next call of this method is refused so.
+    pub refuse: Option<(&'static str, &'static str)>,
     pub calls: Vec<(&'static str, Value)>,
     pub alerts: Vec<Alert>,
     pub changes: usize,
+    /// The bytes of all files that members were given.
+    pub staged: Vec<u8>,
 }
 
 type Shared = Arc<(Mutex<World>, Condvar)>;
@@ -97,6 +102,9 @@ impl World {
         if self.down {
             return Err("no link".into());
         }
+        if let Some((_, said)) = self.refuse.take_if(|(of, _)| *of == method) {
+            return Err(said.into());
+        }
         let came = self.answer_of(method, params);
         if self.lose.take_if(|lost| *lost == method).is_some() {
             return Err("the link dropped".into());
@@ -142,6 +150,20 @@ impl World {
         }
         if agent.member != params["no"].as_u64() {
             return Err("group_member: not this one".into());
+        }
+        if method == "group_file" {
+            if agent.sandbox.is_some() {
+                return Err("sandbox_unsupported: no files".into());
+            }
+            let piece = STANDARD.decode(params["file"]["data"].as_str().unwrap());
+            self.staged.extend(piece.unwrap());
+            let size = params["file"]["size"].as_u64().unwrap();
+            let whole = params["file"]["offset"] != 0 || size < 4 * 1024 * 1024;
+            let path = whole.then(|| {
+                let extension = params["file"]["extension"].as_str().unwrap();
+                format!("/files/{}.{extension}", self.staged.len())
+            });
+            return Ok(json!({"id": "", "upload": "u", "path": path}));
         }
         let id = params["turn"].as_str().unwrap();
         let there = agent.turns.iter().position(|turn| turn.id == id);
@@ -316,6 +338,15 @@ impl Life {
                 .unwrap();
             assert!(!waited.1.timed_out(), "it stays {group:?}");
             world = waited.0;
+        }
+    }
+
+    /// Waits until the groups took up all they were answered, which nobody is told of.
+    pub fn until_nothing_waits(&self) {
+        let limit = Instant::now() + Duration::from_secs(20);
+        while self.groups.waits() {
+            assert!(Instant::now() < limit, "it waits on: {:?}", self.group());
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
