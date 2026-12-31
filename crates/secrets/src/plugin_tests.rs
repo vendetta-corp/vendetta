@@ -15,6 +15,9 @@ impl Providers for Hosted {
             ("pass".into(), "proton-pass".into()),
         ]
     }
+    fn started(&self, _: &str, _: &str) -> Vec<Vec<String>> {
+        vec![Vec::new()]
+    }
     fn status(&self, _: &str, _: &Asker, _: &AtomicBool) -> Result<ProviderStatus> {
         Err(error(ErrorCode::Failed, "not used"))
     }

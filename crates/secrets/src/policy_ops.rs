@@ -78,9 +78,10 @@ impl Secrets {
         claims
     }
 
-    /// The providers trusted now, by scheme and plugin: Vendetta's own Proton
-    /// Pass as shipped, and those the owner confirmed. An impostor serving a
-    /// scheme first is never called with a reference or a value.
+    /// The providers trusted now, by scheme and plugin: Vendetta's own as
+    /// shipped, and those the owner confirmed, by the command each was started
+    /// with and the one the config names, where that can be read. An impostor
+    /// serving a scheme first is never called with a reference or a value.
     pub fn trusted_providers(&self) -> Vec<(String, String)> {
         self.trusted_for(&Asker::default())
     }
@@ -88,14 +89,33 @@ impl Secrets {
     /// As [`Self::trusted_providers`], with the admin's provider as it
     /// serves `asker` on a person's worker.
     pub(crate) fn trusted_for(&self, asker: &Asker) -> Vec<(String, String)> {
-        let current = self.current().unwrap_or_default();
-        let claims = self.claims(&current);
-        let confirmed = self
-            .with_store(|store| Ok(store.confirmed.providers.clone()))
-            .unwrap_or_default();
+        let current = self.current().ok();
+        let claims = self.claims(current.as_ref().unwrap_or(&Default::default()));
+        let confirmed = self.confirmed_providers();
         let mut trusted: Vec<(String, String)> = claims
             .into_iter()
-            .filter(|claim| policy::provider_trusted(claim, &confirmed))
+            .filter(|claim| {
+                let started = self.providers.started(&claim.scheme, &claim.plugin);
+                let trusted = started.iter().all(|command| {
+                    let command = command.clone();
+                    let started = ProviderClaim {
+                        command,
+                        ..claim.clone()
+                    };
+                    policy::provider_trusted(&started, &confirmed)
+                });
+                // Not known is not trusted, as shipped or otherwise.
+                !started.is_empty()
+                    && trusted
+                    && current.as_ref().is_none_or(|current| {
+                        // With a layer left out, the config may name only part of the command.
+                        let part = |command: &Vec<String>| {
+                            claim.command.iter().all(|word| command.contains(word))
+                        };
+                        policy::provider_trusted(claim, &confirmed)
+                            || current.problem.is_some() && started.iter().any(part)
+                    })
+            })
             .map(|claim| (claim.scheme, claim.plugin))
             .collect();
         // The admin's, on a person's worker: their link is the trust.
@@ -105,6 +125,11 @@ impl Secrets {
             }
         }
         trusted
+    }
+
+    fn confirmed_providers(&self) -> Vec<ProviderClaim> {
+        self.with_store(|store| Ok(store.confirmed.providers.clone()))
+            .unwrap_or_default()
     }
 
     /// Refuses a scheme no trusted provider serves now.
@@ -122,11 +147,20 @@ impl Secrets {
             .iter()
             .any(|(served, _)| served == scheme)
         {
+            let confirmed = self.confirmed_providers();
+            let waits = self.confirmable().is_ok_and(|current| {
+                (self.claims(&current).iter()).any(|claim| {
+                    claim.scheme == scheme && !policy::provider_trusted(claim, &confirmed)
+                })
+            });
+            let why = if waits {
+                "waits for the owner's `vendetta secret confirm`"
+            } else {
+                "is not known to run what the config names; see `vendetta config check`"
+            };
             return Err(error(
                 ErrorCode::Unavailable,
-                &format!(
-                    "the provider of {scheme} waits for the owner's `vendetta secret confirm`"
-                ),
+                &format!("the provider of {scheme} {why}"),
             ));
         }
         Err(error(

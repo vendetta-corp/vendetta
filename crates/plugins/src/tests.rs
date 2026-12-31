@@ -901,6 +901,98 @@ fn a_plugin_changed_while_it_waits_to_restart_runs_the_new_table() {
 }
 
 #[test]
+fn a_plugins_table_is_known_from_its_start_to_its_end() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runs, go) = (directory.path().join("runs"), directory.path().join("go"));
+    // It ends only once told, however it is stopped.
+    let script = format!(
+        "trap \"\" TERM; echo run >> {}; until [ -e {} ]; do sleep 0.05; done",
+        runs.display(),
+        go.display()
+    );
+    let parsed = |setting: u32| {
+        let text = format!(
+            "[plugins.one]\ncommand = ['/bin/sh', '-c', '{script}']\nsetting = {setting}\n"
+        );
+        (load(&text).unwrap(), text.parse::<toml::Table>().unwrap())
+    };
+    let settings = || -> Vec<i64> {
+        let tables = crate::started::tables("one");
+        let setting = |table: &toml::Value| table["setting"].as_integer().unwrap();
+        (tables
+            .iter()
+            .map(|table| setting((**table).as_ref().unwrap())))
+        .collect()
+    };
+    let (config, raw) = parsed(1);
+    let mut supervisor = Supervisor::start(
+        &config,
+        &raw,
+        &directory.path().join("control.sock"),
+        None,
+        &Supervision::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    wait_for("plugin did not start", || runs.exists());
+    assert_eq!(settings(), [1]);
+
+    // Changed: the old process still runs, the new one is next.
+    let (config, raw) = parsed(2);
+    supervisor.apply(&config, &raw, false);
+    assert_eq!(settings(), [1, 2]);
+    fs::write(&go, "").unwrap();
+    wait_for("the old table was kept", || settings() == [2]);
+
+    drop(supervisor);
+    assert!(settings().is_empty());
+}
+
+/// The programs a plugin's table sets come from the table it is started with, on a restart
+/// too, not from what the file says by then.
+#[test]
+fn a_plugin_is_given_the_programs_of_the_table_it_starts_with() {
+    use vendetta_protocol_rt::plugin_programs::{PROGRAMS_ENV, Programs};
+    let directory = tempfile::tempdir().unwrap();
+    let (given, file) = (
+        directory.path().join("given"),
+        directory.path().join("config.toml"),
+    );
+    let plugin = |name: &str, setting: &str| {
+        let script = format!("echo \"${PROGRAMS_ENV}\" >> {}; exit 1", given.display());
+        format!("[plugins.{name}]\ncommand = ['/bin/sh', '-c', '{script}']\n{setting}")
+    };
+    let start = |text: &str| {
+        // The file names another by the time it starts.
+        fs::write(&file, plugin("one", "pass_cli = '/opt/other'\n")).unwrap();
+        let _ = fs::remove_file(&given);
+        let supervisor = Supervisor::start(
+            &load(text).unwrap(),
+            &text.parse::<toml::Table>().unwrap(),
+            &directory.path().join("control.sock"),
+            Some(&file),
+            &Supervision::default(),
+            Vec::new(),
+        )
+        .unwrap();
+        let lines = || fs::read_to_string(&given).unwrap_or_default();
+        wait_for("plugin did not restart", || lines().lines().count() > 1);
+        drop(supervisor);
+        lines()
+            .lines()
+            .map(|line| Programs::parse(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    for programs in start(&plugin("one", "")) {
+        assert_eq!(programs, Programs::default());
+    }
+    for programs in start(&plugin("one", "pass_cli = '/opt/own'\n")) {
+        assert_eq!(programs.get("pass_cli"), Some("/opt/own"));
+        assert_eq!(programs.get("systemd_creds"), None);
+    }
+}
+
+#[test]
 fn a_replaced_executable_keeps_its_directory() {
     assert!(sibling("vendetta-app").unwrap().is_absolute());
 }

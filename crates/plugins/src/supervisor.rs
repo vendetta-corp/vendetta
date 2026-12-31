@@ -3,6 +3,7 @@
 use crate::config::{Plugin, Plugins, configured, enabled_plugins};
 use crate::demand;
 use crate::manifest::Manifest;
+use crate::started::{self, Started};
 use crate::supervision::Supervision;
 use anyhow::{Context, Result};
 use std::{
@@ -18,7 +19,11 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::SOCKET_ENV;
-use vendetta_protocol_rt::{error_line, last_error_file, take_last_error};
+use vendetta_protocol_rt::{
+    error_line, last_error_file,
+    plugin_programs::{PROGRAMS_ENV, Programs},
+    take_last_error,
+};
 
 const CONFIG_ENV: &str = "VENDETTA_CONFIG";
 const FIRST_RESTART: Duration = Duration::from_secs(1);
@@ -162,8 +167,6 @@ struct Slot {
 /// One supervised plugin: what starts it, and the flags that end or restart it.
 struct Entry {
     name: String,
-    /// Its `[plugins.NAME]` table as loaded, to tell when it changes.
-    table: Option<toml::Value>,
     launch: Arc<Mutex<Launch>>,
     stop: Arc<AtomicBool>,
     restart: Arc<AtomicBool>,
@@ -244,15 +247,16 @@ impl Supervisor {
         };
         set_on_demand(supervisor.id, plugins);
         for (name, plugin) in enabled_plugins(plugins) {
-            supervisor.add(name, plugin, table(raw, name, plugin.manifest(name)))?;
+            supervisor.add(name, plugin, raw)?;
         }
         crate::commands::report(plugins, &supervisor.builtins);
         Ok(supervisor)
     }
 
-    fn launch(&self, name: &str, plugin: &Plugin) -> Result<Launch> {
+    fn launch(&self, name: &str, plugin: &Plugin, table: Option<toml::Value>) -> Result<Launch> {
         Ok(Launch {
             name: name.to_owned(),
+            table: started::with(name, table),
             manifest: plugin.manifest(name),
             argv: plugin.argv(name)?,
             lease: plugin.lease_job(name),
@@ -262,8 +266,9 @@ impl Supervisor {
         })
     }
 
-    fn add(&mut self, name: &str, plugin: &Plugin, table: Option<toml::Value>) -> Result<()> {
-        let launch = Arc::new(Mutex::new(self.launch(name, plugin)?));
+    fn add(&mut self, name: &str, plugin: &Plugin, raw: &toml::Table) -> Result<()> {
+        let table = table(raw, name, plugin.manifest(name));
+        let launch = Arc::new(Mutex::new(self.launch(name, plugin, table)?));
         // A plugin turned off and on again starts once its last run ended.
         let previous = self
             .retiring
@@ -295,7 +300,6 @@ impl Supervisor {
             })?;
         self.plugins.push(Entry {
             name: name.to_owned(),
-            table,
             launch,
             stop,
             restart,
@@ -333,12 +337,12 @@ impl Supervisor {
                 continue;
             };
             let table = table(raw, &name, plugin.manifest(&name));
-            if shared || self.plugins[index].table != table {
-                match self.launch(&name, plugin) {
+            let changed = *self.plugins[index].launch.lock().unwrap().table != table;
+            if shared || changed {
+                match self.launch(&name, plugin, table) {
                     Ok(launch) => {
                         let entry = &mut self.plugins[index];
                         *entry.launch.lock().unwrap() = launch;
-                        entry.table = table;
                         entry.restart.store(true, Ordering::Release);
                         entry.bell.ring();
                         changes.restarted.push(name);
@@ -352,7 +356,7 @@ impl Supervisor {
             if self.plugins.iter().any(|entry| &entry.name == name) {
                 continue;
             }
-            match self.add(name, plugin, table(raw, name, plugin.manifest(name))) {
+            match self.add(name, plugin, raw) {
                 Ok(()) => changes.started.push(name.clone()),
                 Err(error) => errors.push(format!("plugins.{name}: {error:#}")),
             }
@@ -454,6 +458,9 @@ impl Drop for Supervisor {
 #[derive(Clone)]
 struct Launch {
     name: String,
+    /// Its `[plugins.NAME]` table as loaded, to tell when it changes. The supervising
+    /// thread's own copy of the launch holds the table of the process that runs.
+    table: Arc<Started>,
     manifest: Manifest,
     argv: Vec<String>,
     /// The job whose lease it runs under.
@@ -753,6 +760,8 @@ fn build_plugin_command(
         command.env(CONFIG_ENV, config);
     }
     command.envs(launch.env.iter().map(|(key, value)| (key, value)));
+    let programs = Programs::of((*launch.table).as_ref());
+    command.env(PROGRAMS_ENV, programs.text());
     let mut command = if scoped {
         vendetta_instance::own_unit(command, &format!("plugin-{}", launch.name))
     } else {

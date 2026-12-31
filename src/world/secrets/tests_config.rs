@@ -216,10 +216,10 @@ fn config_references_read_once_the_owner_confirms_them() {
     reads(&vault, TELEGRAM);
 
     // A provider other than the shipped one waits for the owner before it is asked anything.
-    let extra = Vault::serve_as("extra", "extra-secrets");
     world.configure(&format!(
         "{settled}\n[plugins.extra-secrets]\ncommand = [\"/bin/true\"]\n"
     ));
+    let extra = Vault::serve_as("extra", "extra-secrets");
     let mut pending = Value::Null;
     wait("the new provider waits for the owner", || {
         pending = world.config_pending();

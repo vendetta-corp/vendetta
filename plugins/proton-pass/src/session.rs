@@ -171,7 +171,7 @@ struct LoginFailure {
 
 pub struct Session {
     root: PathBuf,
-    tools: Tools,
+    pub(crate) tools: Tools,
     keyring: Vec<(String, String)>,
     verified: Option<Instant>,
     verified_for: Duration,

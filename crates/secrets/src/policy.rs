@@ -11,6 +11,7 @@ use vendetta_protocol::secrets::{
     AllowEntry, ConfigReference, Item, PendingConfig, Policy, ProviderClaim, SecretRef, VaultName,
     VaultSelector,
 };
+use vendetta_protocol_rt::plugin_programs::{PROGRAM_SETTINGS, Programs};
 
 /// The scheme Vendetta's own provider serves, and that plugin: trusted
 /// without confirmation while it runs as shipped.
@@ -89,16 +90,12 @@ pub fn coordinator_references(plugins: &toml::Table) -> Vec<ConfigReference> {
     plugin_tables(plugins, "coordinator-").references
 }
 
-/// Settings of a `[plugins.NAME]` table that name a program the plugin runs
-/// (`local-secrets` unseals its key with `systemd_creds`, `proton-pass` runs
-/// `pass_cli`): bound with its
-/// `command`, so a provider running another is trusted, and its references
-/// read, only once the owner confirms again.
-/// Each with its defaults, which are no change from the shipped plugin.
-const PROGRAM_SETTINGS: &[(&str, &[&str])] = &[
-    ("systemd_creds", &["systemd-creds"]),
-    ("pass_cli", &["pass-cli", "~/.local/bin/pass-cli"]),
-];
+/// What plugin `name` runs with `table` as its `[plugins.NAME]`: its `command` and the
+/// programs it sets besides, empty for Vendetta's own as shipped.
+pub fn command(name: &str, table: Option<&toml::Value>) -> Vec<String> {
+    let plugins = table.map(|table| (name.to_owned(), table.clone()));
+    plugin_tables(&plugins.into_iter().collect(), "").command(name)
+}
 
 /// Each coordinator plugin's command as [`coordinator_references`] binds it.
 pub fn coordinator_commands(plugins: &toml::Table) -> BTreeMap<String, Vec<String>> {
@@ -129,10 +126,10 @@ fn plugin_tables(plugins: &toml::Table, prefix: &str) -> FromConfig {
             );
         }
         // A program the plugin runs besides its own is part of what it runs.
+        let programs = Programs::of(Some(value));
         for (setting, defaults) in PROGRAM_SETTINGS {
-            if let Some(program) = value
-                .get(*setting)
-                .and_then(toml::Value::as_str)
+            if let Some(program) = programs
+                .get(setting)
                 .filter(|program| !defaults.contains(program))
             {
                 commands

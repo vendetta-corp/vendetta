@@ -2,7 +2,7 @@
 //! where providers, plugins and the coordinator tell what they read late.
 use super::*;
 use crate::tests::{APP, CONFIG, FakeOwnerAgents, Setup, setup};
-use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, atomic::Ordering};
 use vendetta_protocol::secrets::{ConfigReference, PluginReference};
 
 const PROVIDER: &str = "[plugins.builds]\ncommand = [\"builds\"]\n";
@@ -383,4 +383,129 @@ fn a_question_taken_back_and_asked_again_is_new() {
         let found = (cards(&setup).len(), alerts(&setup));
         assert_eq!(found, (1, 2), "{open}, {silent}");
     }
+}
+
+/// Vendetta's own plugin running another program, which nobody confirmed.
+const OTHER: &str = "[plugins.proton-pass]\npass_cli = \"/opt/other\"\n";
+const BROKEN: &str = "[plugins.builds\n";
+
+fn trusted(setup: &Setup) -> Vec<String> {
+    let trusted = setup.secrets.trusted_providers().into_iter();
+    trusted.map(|(_, plugin)| plugin).collect()
+}
+
+fn write(setup: &Setup, text: &str) {
+    *setup.config.lock().unwrap() = text.to_owned();
+}
+
+/// Vendetta's own two and `builds`, whose command is confirmed.
+fn managers() -> Setup {
+    let setup = told("");
+    *setup.served.lock().unwrap() = [
+        ("build", "builds"),
+        ("local", "local-secrets"),
+        ("pass", "proton-pass"),
+    ]
+    .map(|(scheme, plugin)| (scheme.to_owned(), plugin.to_owned()))
+    .to_vec();
+    confirm(&setup);
+    assert_eq!(trusted(&setup), ["builds", "local-secrets", "proton-pass"]);
+    setup
+}
+
+#[test]
+fn while_the_config_cant_be_read_a_provider_counts_as_what_it_was_started_with() {
+    let setup = managers();
+    let before = setup.config.lock().unwrap().clone();
+    let text = format!("{before}{OTHER}");
+    // Those confirmed and those as shipped serve on, and nobody is asked.
+    for broken in [BROKEN, "secrets = 1\n"] {
+        write(&setup, &before);
+        trusted(&setup);
+        write(&setup, broken);
+        assert_eq!(trusted(&setup), ["builds", "local-secrets", "proton-pass"]);
+        setup.secrets.check_pending();
+        assert!(cards(&setup).is_empty() && alerts(&setup) == 0);
+        assert!(
+            setup
+                .secrets
+                .policy_view()
+                .unwrap()
+                .config_pending
+                .is_none()
+        );
+        write(&setup, &before);
+        setup.secrets.check_pending();
+        assert!(cards(&setup).is_empty() && alerts(&setup) == 0);
+
+        // One started with a program nobody confirmed does not.
+        write(&setup, &text);
+        assert_eq!(trusted(&setup), ["builds", "local-secrets"]);
+        write(&setup, broken);
+        assert_eq!(trusted(&setup), ["builds", "local-secrets"]);
+        let refused = setup.secrets.trusted("pass", &Asker::default());
+        let refused = format!("{:#}", refused.unwrap_err());
+        assert!(refused.contains("vendetta config check"), "{refused}");
+    }
+    // Read again, it waits as any other, once.
+    write(&setup, &text);
+    let refused = setup.secrets.trusted("pass", &Asker::default());
+    assert!(format!("{:#}", refused.unwrap_err()).contains("secret confirm"));
+    for _ in 0..2 {
+        setup.secrets.check_pending();
+        assert_eq!(cards(&setup).len(), 1);
+        assert_eq!(alerts(&setup), 1);
+    }
+    confirm(&setup);
+    write(&setup, BROKEN);
+    assert_eq!(trusted(&setup), ["builds", "local-secrets", "proton-pass"]);
+}
+
+#[test]
+fn a_provider_nobody_started_here_is_not_trusted() {
+    let mut setup = managers();
+    let before = setup.config.lock().unwrap().clone();
+    write(&setup, BROKEN);
+    setup.restart();
+    setup.secrets.check_pending();
+    assert!(trusted(&setup).is_empty());
+    assert!(cards(&setup).is_empty() && alerts(&setup) == 0);
+    write(&setup, &before);
+    setup.secrets.check_pending();
+    assert_eq!(trusted(&setup), ["builds", "local-secrets", "proton-pass"]);
+    assert!(cards(&setup).is_empty() && alerts(&setup) == 0);
+}
+
+#[test]
+fn a_provider_counts_as_its_old_command_until_that_ended() {
+    let setup = managers();
+    let other = vec!["pass_cli=/opt/other".to_owned()];
+    (setup.started.lock().unwrap().old).insert("proton-pass".into(), other);
+    assert_eq!(trusted(&setup), ["builds", "local-secrets"]);
+    setup.started.lock().unwrap().old.clear();
+    assert_eq!(trusted(&setup), ["builds", "local-secrets", "proton-pass"]);
+}
+
+/// `coordinator.toml` names the command, and its layer is left out.
+#[test]
+fn a_command_from_a_layer_left_out_counts_as_started() {
+    let mut setup = managers();
+    let all = setup.config.lock().unwrap().clone();
+    let own = Arc::new(Mutex::new(all.replace(PROVIDER, "")));
+    let text = own.clone();
+    setup.secrets.config = Box::new(move || {
+        let mut found = policy::parse_config(&text.lock().unwrap())?;
+        found.problem = Some("coordinator.toml ignored".into());
+        Ok(found)
+    });
+    assert_eq!(trusted(&setup), ["builds", "local-secrets", "proton-pass"]);
+    // Started with one nobody confirmed.
+    write(&setup, &format!("{all}{OTHER}"));
+    assert_eq!(trusted(&setup), ["builds", "local-secrets"]);
+    // Not started with it yet, but the file that reads names it.
+    write(&setup, &all);
+    own.lock().unwrap().push_str(OTHER);
+    assert_eq!(trusted(&setup), ["builds", "local-secrets"]);
+    setup.secrets.check_pending();
+    assert!(cards(&setup).is_empty() && alerts(&setup) == 0);
 }

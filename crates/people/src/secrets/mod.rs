@@ -131,6 +131,19 @@ impl Providers for Served {
         }
         served
     }
+    fn started(&self, scheme: &str, plugin: &str) -> Vec<Vec<String>> {
+        // The worker's own, and the coordinator's, which answers for what it runs.
+        let tables = vendetta_plugins::started::tables(plugin);
+        if (scheme == synced::SCHEME && synced::served())
+            || (scheme == coordinated::SCHEME && coordinated::forwarded() && tables.is_empty())
+        {
+            return vec![Vec::new()];
+        }
+        tables
+            .iter()
+            .map(|table| policy::command(plugin, table.as_ref().as_ref()))
+            .collect()
+    }
     fn asleep(&self, scheme: &str) -> bool {
         providers::asleep(scheme)
     }

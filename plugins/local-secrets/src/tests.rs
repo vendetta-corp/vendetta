@@ -684,3 +684,20 @@ fn a_seal_that_fails_while_another_start_sealed_the_key_uses_that_key_and_leaves
     assert_eq!(key.as_slice(), "k".repeat(32).as_bytes());
     assert!(!root.join("key.bin").exists());
 }
+
+#[test]
+fn it_runs_the_program_it_was_started_with_whatever_the_file_names() {
+    let file = "[plugins.local-secrets]\nsystemd_creds = '/opt/other'\n";
+    let table = vendetta_plugin_rt::parse_plugin_table::<crate::Settings>(file, "local-secrets");
+    let settings = table.unwrap().settings.unwrap();
+    for (given, runs) in [
+        ("{}", "systemd-creds"),
+        (r#"{"systemd_creds":"/opt/own"}"#, "/opt/own"),
+    ] {
+        let programs = crate::Programs::parse(given).unwrap();
+        assert_eq!(
+            crate::creds(&settings, &programs).0,
+            Some(PathBuf::from(runs))
+        );
+    }
+}
