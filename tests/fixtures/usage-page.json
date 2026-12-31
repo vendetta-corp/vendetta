@@ -12,18 +12,7 @@
       "style": "card",
       "title": "Antigravity"
     },
-    "card:claude:coordinator:coordinator:1": {
-      "children": [
-        "h:claude:1",
-        "m:claude:1:0",
-        "m:claude:1:1"
-      ],
-      "kind": "section",
-      "provider": "claude",
-      "style": "card",
-      "title": "Claude · Coordinator · Max 5x"
-    },
-    "card:claude:own:owner:1": {
+    "card:claude:0": {
       "children": [
         "h:claude:0",
         "m:claude:0:0",
@@ -33,7 +22,18 @@
       "kind": "section",
       "provider": "claude",
       "style": "card",
-      "title": "Claude · Owner · Max 20x"
+      "title": "Claude · Max 20x"
+    },
+    "card:claude:1": {
+      "children": [
+        "h:claude:1",
+        "m:claude:1:0",
+        "m:claude:1:1"
+      ],
+      "kind": "section",
+      "provider": "claude",
+      "style": "card",
+      "title": "Claude · Max 5x"
     },
     "card:codex": {
       "children": [
@@ -57,8 +57,8 @@
     },
     "cards": {
       "children": [
-        "card:claude:own:owner:1",
-        "card:claude:coordinator:coordinator:1",
+        "card:claude:0",
+        "card:claude:1",
         "card:agy",
         "card:codex",
         "card:omp:openai"

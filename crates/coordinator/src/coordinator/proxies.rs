@@ -388,7 +388,7 @@ fn targets(coordinator: &Coordinator, plugin: &str) -> Value {
 }
 
 /// A report's part for worker `id`: its targets unwrapped, and the source
-/// whole for the owner's own; one made for a person is not told the login's limits.
+/// whole for the owner's own; one made for a person is not told the login's limits, nor its account.
 fn part(report: &Value, id: &str, owners: bool) -> Value {
     let targets: Vec<Value> = report["targets"]
         .as_array()
@@ -398,7 +398,9 @@ fn part(report: &Value, id: &str, owners: bool) -> Value {
         .collect();
     let mut source = report["source"].clone();
     if !owners && let Some(source) = source.as_object_mut() {
-        source.remove("limits");
+        for owners_alone in ["limits", "account", "organization"] {
+            source.remove(owners_alone);
+        }
     }
     json!({"source": source, "targets": targets})
 }
@@ -739,14 +741,16 @@ mod tests {
             .unwrap();
         assert_eq!(key.len(), 12);
         let limits = json!([{"name": "weekly", "used_percent": 7.0}]);
-        let report = json!({"source": {"present": true, "limits": limits}, "targets": [
+        let source =
+            json!({"present": true, "limits": limits, "account": "a", "organization": "b"});
+        let report = json!({"source": source, "targets": [
             {"id": host["id"], "instance": host["instance"], "requests": 1},
             {"id": theirs["id"], "instance": theirs["instance"], "requests": 2},
             {"id": "worker:ffffffffffffffff/sandbox:lab", "instance": "worker:ffffffffffffffff"},
         ]});
         assert_eq!(
             part(&report, id, true),
-            json!({"source": {"present": true, "limits": limits}, "targets": [
+            json!({"source": source, "targets": [
                 {"id": "host", "instance": null, "requests": 1},
                 {"id": "instance:ana/sandbox:shop", "instance": "ana", "requests": 2},
             ]})

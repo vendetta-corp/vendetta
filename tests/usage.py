@@ -289,10 +289,10 @@ def main():
             assert CANARY_TOKEN not in serialized, 'canary token leaked onto Usage page'
 
             nodes = shown['nodes']
-            assert 'card:claude:own:owner:1' in nodes, nodes.keys()
+            assert 'card:claude:0' in nodes, nodes.keys()
             assert 'card:omp:anthropic' not in nodes, f'omp anthropic must merge into Claude login card: {nodes.keys()}'
-            owner_card = nodes['card:claude:own:owner:1']
-            assert owner_card['title'] == 'Claude · Owner · Max 20x', owner_card
+            owner_card = nodes['card:claude:0']
+            assert owner_card['title'] == 'Claude · Max 20x', owner_card
             owner_texts = ' '.join(
                 json.dumps(nodes[k])
                 for k in owner_card['children']

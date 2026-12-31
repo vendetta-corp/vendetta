@@ -1,5 +1,5 @@
 // The rail at the window's edge: the inbox, then every screen by its icon and name; the plan's usage and Settings at its foot.
-import { Inbox, LayoutGrid, Settings } from "lucide-react";
+import { ChartColumn, Inbox, LayoutGrid, Settings } from "lucide-react";
 import { type ReactNode, useCallback, useState } from "react";
 import type { BindingId } from "../kit/keymap";
 import { fill, shortLimit } from "../kit/usage";
@@ -50,40 +50,20 @@ function ScreenItem({ screen }: { screen: Screen }) {
   return <RailItem id={screen.id} label={screen.label} icon={screen.icon(18)} count={text} dot={tone === "ask" || tone === "alarm" ? tone : undefined} detail={text} title={text ? `${screen.label}: ${text}` : undefined} current={screen.current} onClick={screen.run} />;
 }
 
-/** How full the fullest plan limit is, as a ring: the part used is the part drawn. */
-function UsageRing({ percent }: { percent: number }) {
-  const around = 2 * Math.PI * 7;
-  return (
-    <svg className="rail__ring" data-fill={fill(percent)} viewBox="0 0 18 18" width={18} height={18}>
-      <circle className="rail__ring-track" cx={9} cy={9} r={7} />
-      <circle className="rail__ring-used" cx={9} cy={9} r={7} strokeDasharray={`${(around * Math.min(100, percent)) / 100} ${around}`} transform="rotate(-90 9 9)" />
-    </svg>
-  );
-}
-
-/** The plan's usage: "72% used" of its fullest limit; the usage screen, or without one every limit in a dialog. */
-function UsageItem({ screen }: { screen?: Screen }) {
+/** Without the usage screen, the Master's plan: a dot near a limit, every limit in the tooltip and in the dialog it opens. */
+function MasterUsageItem() {
   const { topic, info } = useMasterUsage();
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
-  const limits = info?.limits ?? [];
-  if (!screen && (!topic || !limits.length)) return null;
-  // As the usage screen says it, over every login; else the Master's own plan.
-  const said = screen?.status?.text.match(/^(\d+)%/)?.[1];
-  const percent = said ? Number(said) : limits.length ? Math.round(Math.max(...limits.map((limit) => limit.usedPercent))) : undefined;
-  const every = limits.map((limit) => `${shortLimit(limit)} ${Math.round(limit.usedPercent)}% used`).join(", ");
+  if (!topic || !info?.limits.length) return null;
+  const name = providerName(info.provider);
+  const percent = Math.round(Math.max(...info.limits.map((limit) => limit.usedPercent)));
+  const full = fill(percent);
+  const every = info.limits.map((limit) => `${shortLimit(limit)} ${Math.round(limit.usedPercent)}% used`).join(", ");
   return (
     <>
-      <RailItem
-        id={screen?.id}
-        label={percent === undefined ? "Usage" : `${percent}% used`}
-        icon={percent === undefined ? screen!.icon(18) : <UsageRing percent={percent} />}
-        detail={percent === undefined ? undefined : "plan usage"}
-        title={info && every ? `${providerName(info.provider)} usage: ${every}` : "Usage"}
-        current={screen?.current}
-        onClick={() => (screen ? screen.run() : setOpen(true))}
-      />
-      {open && topic && <UsageDialog topic={topic} onClose={close} />}
+      <RailItem label="Usage" icon={<ChartColumn size={18} />} dot={full === "high" ? "alarm" : full === "mid" ? "ask" : undefined} detail={full === "low" ? undefined : `${name} ${percent}%`} title={`${name} usage: ${every}`} onClick={() => setOpen(true)} />
+      {open && <UsageDialog topic={topic} onClose={close} />}
     </>
   );
 }
@@ -118,7 +98,7 @@ function Screens() {
         <ScreenItem key={screen.id} screen={screen} />
       ))}
       <span className="rail__space" />
-      <UsageItem screen={usage} />
+      {usage ? <ScreenItem screen={usage} /> : <MasterUsageItem />}
       <RailItem id="settings" label="Settings" icon={<Settings size={18} />} current={route.kind === "settings"} onClick={() => store.show({ kind: "settings" })} />
     </nav>
   );

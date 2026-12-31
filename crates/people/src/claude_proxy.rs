@@ -481,6 +481,8 @@ fn valid(report: &Value) -> bool {
                     "refresh",
                     "synced",
                     "limits",
+                    "account",
+                    "organization",
                     "codex",
                     "agy",
                 ],
@@ -1127,7 +1129,7 @@ mod tests {
 
     #[test]
     fn reports_are_kept_only_in_their_shape_and_never_carry_more() {
-        let good = json!({"source": {"present": true, "expires_ms": 5, "refreshed_ms": null, "refresh": null},
+        let good = json!({"source": {"present": true, "expires_ms": 5, "refreshed_ms": null, "refresh": null, "limits": [], "account": "a", "organization": "b"},
                           "targets": [{"id": "sandbox:m", "kind": "sandbox", "instance": null, "sandbox": "m",
                                        "state": "ready", "last_used_ms": null, "requests": 0,
                                        "input_tokens": 0, "output_tokens": 0, "error": null}]});

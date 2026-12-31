@@ -140,8 +140,9 @@ test("the rail holds every screen with its figure, the plan's usage and Settings
   // A plugin screen carries its badge.
   expect(nav().getByRole("button", { name: /^Apps, \d/ })).toBeInTheDocument();
   expect(nav().getByRole("button", { name: "Settings" })).toBeInTheDocument();
-  const usage = await waitFor(() => nav().getByRole("button", { name: /^\d+% used, plan usage$/ }));
-  // The tooltip names every limit, not only the fullest.
+  const usage = await waitFor(() => nav().getByRole("button", { name: /^Usage/ }));
+  // No bare figure: the tooltip names every limit.
+  expect(usage).toHaveTextContent(/^Usage$/);
   expect(usage.title).toMatch(/usage: .+% used, .+% used/);
   await waitFor(() => expect(nav().getByRole("button", { name: /^Tasks/ })).toHaveAttribute("aria-current", "page"));
   // Calendar while on Tasks shows the calendar, and Tasks brings the list back.

@@ -733,6 +733,7 @@ fn report(
             "refresh": refresh,
         })
     });
+    let [account, organization] = limits.marks();
     json!({
         "source": {
             "present": token.is_some(),
@@ -747,6 +748,8 @@ fn report(
             },
             // The plan's limits as its answers last stated them.
             "limits": limits.all(),
+            "account": account,
+            "organization": organization,
             // The Codex and Antigravity logins (#298, #299), served beside it: never a token.
             "codex": codex,
             "agy": agy,

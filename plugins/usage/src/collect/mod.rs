@@ -29,6 +29,7 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+use vendetta_protocol::relayed::account_mark;
 use vendetta_protocol_rt::Client;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -401,15 +402,17 @@ fn assemble_inner(
             || (provider == "omp" && vendor.eq_ignore_ascii_case("google-antigravity"));
 
         if is_claude && (!limits.is_empty() || plan.is_some()) {
-            let source = if person.is_some() {
-                AccountSource::Person
-            } else if login_source.as_deref() == Some("coordinator") {
+            // The coordinator's login is one, whoever's agent is on it.
+            let source = if login_source.as_deref() == Some("coordinator") {
                 AccountSource::Coordinator
+            } else if person.is_some() {
+                AccountSource::Person
             } else {
                 AccountSource::Own
             };
             let owner_label = person
                 .as_deref()
+                .filter(|_| source == AccountSource::Person)
                 .map(|p| people_names.get(p).map_or(p, String::as_str).to_owned());
             let harness = if provider == "omp" {
                 "omp"
@@ -478,7 +481,6 @@ fn assemble_inner(
             as_of_ms: now_ms,
             claude_accounts,
             agy,
-            computer: String::new(),
             agy_elsewhere,
             codex,
             omp_accounts,
@@ -488,13 +490,8 @@ fn assemble_inner(
 }
 
 fn hash_id(text: Option<&str>) -> Option<u128> {
-    let text = text.map(str::trim).filter(|s| !s.is_empty())?;
-    let mut hash = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128;
-    for &b in text.as_bytes() {
-        hash ^= u128::from(b);
-        hash = hash.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b);
-    }
-    Some(hash)
+    let text = text.filter(|s| !s.trim().is_empty())?;
+    u128::from_str_radix(&account_mark(text), 16).ok()
 }
 
 fn account_key_from_value(value: &Value) -> AccountKey {

@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
-use vendetta_protocol::relayed::Limit;
+use vendetta_protocol::relayed::{Limit, account_mark};
 
 /// Each window's part of the headers' names, its name, and its minutes.
 const WINDOWS: [(&str, &str, u64); 2] = [("5h", "5-hour", 300), ("7d", "weekly", 10_080)];
@@ -31,6 +31,20 @@ impl PlanLimits {
 
     pub fn all(&self) -> Vec<Limit> {
         self.0.lock().unwrap().limits.clone()
+    }
+
+    /// The marks of the account and organization they are of, where the login names them.
+    pub fn marks(&self) -> [Option<String>; 2] {
+        let heard = self.0.lock().unwrap();
+        let named = heard
+            .account
+            .as_deref()
+            .and_then(|name| name.strip_prefix("account "));
+        let mut ids = named
+            .unwrap_or_default()
+            .split(' ')
+            .filter(|id| !id.is_empty());
+        [ids.next(), ids.next()].map(|id| id.map(account_mark))
     }
 
     /// What to keep across restarts.
@@ -115,6 +129,23 @@ mod tests {
             .into_iter()
             .map(|one| (one.name, one.used_percent, one.resets_at_ms, one.as_of_ms))
             .collect()
+    }
+
+    #[test]
+    fn the_account_is_told_by_marks_alone() {
+        let limits = PlanLimits::default();
+        assert_eq!(limits.marks(), [None, None]);
+        limits.belong_to("account one two".into(), 0);
+        assert_eq!(
+            limits.marks(),
+            [Some(account_mark("one")), Some(account_mark("two"))]
+        );
+        limits.belong_to("account one ".into(), 0);
+        assert_eq!(limits.marks(), [Some(account_mark("one")), None]);
+        for unnamed in ["synced 5", "unnamed", "signed out"] {
+            limits.belong_to(unnamed.into(), 0);
+            assert_eq!(limits.marks(), [None, None], "{unnamed}");
+        }
     }
 
     #[test]

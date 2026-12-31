@@ -2514,10 +2514,11 @@ These carry names, states, and counts, never a token.
 | `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends; the coordinator's for the targets it serves, kept apart. A login that is not `present` could not be read, unless its `refresh` is `signed_out`: the plugin looked, and there is none. |
 | `claude_login {}` | any (`vendetta claude-proxy status`) | `{plugin, default: {setting, login}, coordinator, source, sources: {own, coordinator}, reserve?, targets}`: `plugin` `running` while either side serves, else `unavailable`; `default` `[claude] login` (`auto`, `own`, `coordinator`) and the source it gives now; `coordinator` `serving`, `unreachable`, `no_proxy`, or `off`; each side's `source` (`source` this worker's while a target takes it, else the coordinator's); `reserve` `{state, label, text}`, joined to a coordinator that runs the proxy: this worker's login while the coordinator does not answer, `state` `off`, `starting`, `missing`, `expired`, `ready`, or `in_use`, `label` and `text` in words, with what to do; every target that takes Claude, `host` (this worker's agents) included, with `login` (`own`, `coordinator`) and its side's report row, `state: "unavailable"` and `error` when that side cannot serve it. |
 
-`source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null, limits?, codex, agy}`,
+`source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null, limits?, account?, organization?, codex, agy}`,
 the access token's expiry only; `limits` the Claude account's windows, as `agent_info`'s, each as the
-API's last answer that stated it said, kept over the plugin's restarts, and told of the coordinator's
-login to the owner's workers alone; `codex` and `agy`, while some target gets the Codex or
+API's last answer that stated it said, kept over the plugin's restarts, and `account` and
+`organization` marks (hashes) that tell whether two logins are one subscription; these three are told
+of the coordinator's login to the owner's workers alone; `codex` and `agy`, while some target gets the Codex or
 Antigravity login, the same fields (Codex's with its `plan`), else `null`. While a report is kept, people may take the admin's Claude
 login. Each target: `{id, kind, instance, sandbox, state, last_used_ms,
 requests, input_tokens, output_tokens, error}`, `state` one of `waiting`, `ready`,
