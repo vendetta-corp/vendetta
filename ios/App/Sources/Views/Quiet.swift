@@ -273,10 +273,11 @@ extension AgentState {
 
 /// An agent's state, the web client's `StateGlyph`: one circle, its tone and its sign. A check is
 /// ready, `?` asks, `!` needs approval, a clock waits for its usage limit. At work an arc turns, about
-/// a dot when it is the manager's team that works; a starting agent's turns in grey, and one that is
+/// a dot while its team works too (`team`, `RowLook.team`); a starting agent's turns in grey, and one that is
 /// gone leaves the circle. A new state cross-fades in.
 struct StateGlyph: View {
     var state: AgentState
+    var team = false
     var size: CGFloat = 16
     /// Monochrome counts tint only the states that need the owner.
     var tinted = true
@@ -305,7 +306,7 @@ struct StateGlyph: View {
         case .running, .starting, .teamWorking:
             Circle().inset(by: size * 1.4 / 16).stroke(color.opacity(0.28), lineWidth: size * 2.4 / 16)
             GlyphArc(size: size, color: color)
-            if state == .teamWorking {
+            if team || state == .teamWorking {
                 Circle().fill(color).frame(width: size * 5.2 / 16, height: size * 5.2 / 16)
             }
         case .unknown, .exited:

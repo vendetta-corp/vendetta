@@ -14,6 +14,8 @@ public struct RowLook: Equatable, Sendable {
     }
 
     public var state: AgentState
+    /// Its ring has a dot: its team works.
+    public var team: Bool
     public var dimmed: Bool
     public var unread: Bool
     /// From two unread; one is the dot alone.
@@ -31,6 +33,8 @@ public struct RowLook: Equatable, Sendable {
         public var kept = false
         public var unread = 0
         public var starting = false
+        /// Anyone in its team, at any depth, is at work.
+        public var teamWorks = false
         public var failed: String?
         /// What it says of its deletion that waits.
         public var deletion: KitDeletionNote?
@@ -67,7 +71,7 @@ public struct RowLook: Equatable, Sendable {
         var kit: KitRowFacts {
             KitRowFacts(
                 state: state.rawValue, away: away, sandboxDown: sandboxDown, unlinked: unlinked, muted: muted, kept: kept,
-                unread: UInt32(clamping: max(unread, 0)), starting: starting, failed: failed, deletion: deletion, deleting: deleting, stopping: stopping,
+                unread: UInt32(clamping: max(unread, 0)), starting: starting, teamWorks: teamWorks, failed: failed, deletion: deletion, deleting: deleting, stopping: stopping,
                 forceStopping: forceStopping, restarting: restarting, interrupting: interrupting, renaming: renaming, muting: muting, keeping: keeping,
                 teamUpdating: teamUpdating, header: header)
         }
@@ -75,6 +79,7 @@ public struct RowLook: Equatable, Sendable {
 
     init(_ kit: KitRowLook) {
         state = AgentState(rawValue: kit.state) ?? .unknown
+        team = kit.team
         dimmed = kit.dimmed
         unread = kit.unread
         count = kit.count
@@ -92,6 +97,7 @@ public struct RowLook: Equatable, Sendable {
     /// Before the kit has said: its state, nothing else.
     public init(state: AgentState) {
         self.state = state
+        team = state == .teamWorking
         dimmed = false
         unread = false
         spoken = state.label

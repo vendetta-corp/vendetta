@@ -86,7 +86,7 @@ team folds under it: on the iPhone tap the chevron at the end of the manager's r
 words ("1 needs you"), on the web the one under its state. A search opens folded teams. A member of
 several managers shows beneath each.
 
-Pin or unpin a project or a chat from its menu; pins are the same on every device and in the
+Pin or unpin a project or a chat from its menu; a pin beside its name marks it, and pins are the same on every device and in the
 chooser. **Edit pins**, in the web app's Ctrl+K, and **More → Pins** on the iPhone reorder pinned
 projects. A dragged chat moves
 only among its group's rows, a dragged manager among its peers with its team folded.

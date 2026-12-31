@@ -183,7 +183,7 @@ struct AgentInfoSheet: View {
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 9) {
                 if let picture = info.picture { TitlePicture(picture: picture, size: 32) }
-                StateGlyph(state: state, size: 18).accessibilityHidden(true)
+                StateGlyph(state: state, team: feed.look.team, size: 18).accessibilityHidden(true)
                 Text(words).font(.system(.callout, weight: .semibold)).foregroundStyle(Quiet.ink).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 if away == nil, start == nil { since(info, state) }
@@ -588,7 +588,7 @@ struct AgentInfoSheet: View {
                     Image(systemName: "crown").symbolSize(14, .medium).foregroundStyle(Quiet.ink2)
                         .symbolFrame(18).accessibilityLabel(state.label)
                 } else {
-                    StateGlyph(state: state, size: 18)
+                    StateGlyph(state: state, team: model.feed(agent.id).look.team, size: 18)
                 }
                 HStack(spacing: 6) {
                     if let picture = agent.picture { TitlePicture(picture: picture, size: 20) }

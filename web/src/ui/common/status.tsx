@@ -1,5 +1,5 @@
 // A chat's own marks, team tags, the sandbox's, and a project's.
-import { Apple, BellOff, Bookmark, Cloud, Container, Cpu, FileCog, Flame, Laptop, Monitor, RefreshCw, Server, Terminal, Users } from "lucide-react";
+import { Apple, BellOff, Bookmark, Cloud, Container, Cpu, FileCog, Flame, Laptop, Monitor, Pin, RefreshCw, Server, Terminal, Users } from "lucide-react";
 import { useState } from "react";
 import type { AgentSandbox, Avatar as ChatAvatar, SandboxState, Topic } from "../../kit/models";
 import type { Declared } from "../../kit/wire";
@@ -33,6 +33,7 @@ export function ChatPicture({ avatar, size = 18, className }: { avatar?: ChatAva
 
 /** What each mark means, as its tooltip says it. */
 const MARK_SAYS = {
+  pinned: "Pinned: first in its project",
   muted: "Muted: no notifications but its alerts",
   declared: "Declared in the project's vendetta.toml: never deleted automatically",
   kept: "Kept: never deleted automatically",
@@ -47,6 +48,15 @@ export function MutedMark({ untitled }: Untitled) {
   return (
     <span className="muted-mark" role="img" aria-label="Muted" title={untitled ? undefined : MARK_SAYS.muted}>
       <BellOff size={12} aria-hidden />
+    </span>
+  );
+}
+
+/** A pinned chat's mark beside its name: it stays first in its project. */
+export function PinnedMark({ untitled }: Untitled) {
+  return (
+    <span className="pinned-mark" role="img" aria-label="Pinned" title={untitled ? undefined : MARK_SAYS.pinned}>
+      <Pin size={12} aria-hidden />
     </span>
   );
 }
@@ -82,32 +92,38 @@ export function DeclaredMark({ declared, untitled }: Untitled & { declared?: Dec
   );
 }
 
+/** Whether the owner pinned this chat, on any device. */
+export const usePinned = (topic?: string): boolean => useApp((s) => !!topic && s.state.pinned.agents.includes(topic));
+
 type Marked = Pick<Topic, "muted" | "declared" | "kept" | "ephemeral" | "start">;
 
 /** A declared agent's failed start and why, as its row's warning says it; none where it did not fail, or starts again. */
 export const failedStart = (topic?: Pick<Topic, "declared" | "start">): string | undefined => (topic?.declared?.failed && !topic.start ? `Failed to start: ${reasonText(topic.declared.failed)}` : undefined);
 
 /** What a chat's marks mean, for a tooltip where something lies over them: each on a line of its own. */
-export function marksSay(topic: Marked): string[] {
+export function marksSay(topic: Marked, pinned = false): string[] {
   const failed = failedStart(topic);
   return [
     ...(failed ? [failed] : []),
     ...(topic.muted ? [MARK_SAYS.muted] : []),
+    ...(pinned ? [MARK_SAYS.pinned] : []),
     ...(topic.declared ? [MARK_SAYS.declared] : []),
     ...(topic.kept ? [MARK_SAYS.kept] : topic.ephemeral ? [MARK_SAYS.ephemeral] : []),
   ];
 }
 
 /**
- * What stays true of a chat, on its row and in its header, as on iOS: muted, declared in a file, kept or ephemeral.
+ * What stays true of a chat, on its row and in its header, as on iOS: muted, pinned, declared in a file, kept or ephemeral.
  * All follow its name; on a phone the name keeps `muted` alone, and the others (`stays`) follow the place under it.
  */
-export function ChatMarks({ topic, untitled, only }: Untitled & { topic: Marked; only?: "muted" | "stays" }) {
+export function ChatMarks({ topic, untitled, only }: Untitled & { topic: Marked & Pick<Topic, "id">; only?: "muted" | "stays" }) {
+  const pinned = usePinned(topic.id);
   const muted = only !== "stays" && topic.muted && <MutedMark untitled={untitled} />;
   if (only === "muted") return muted || null;
   return (
     <>
       {muted}
+      {pinned && <PinnedMark untitled={untitled} />}
       {topic.declared && <DeclaredMark declared={topic.declared} untitled={untitled} />}
       {topic.kept ? <KeptMark untitled={untitled} /> : topic.ephemeral && <EphemeralMark untitled={untitled} />}
     </>

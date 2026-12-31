@@ -55,16 +55,25 @@ test("a running chat's queued message shows at once on the message box, with a w
   await waitFor(() => expect(screen.queryByRole("list", { name: "Queued messages" })).toBeNull());
 });
 
-test("the composer shows the model as text and how full the context is, which opens the agent's details", async () => {
-  const { user } = await openApp("#/topic/t2");
-  const figure = await screen.findByRole("button", { name: "67% of the context used" });
-  expect(figure).toHaveTextContent(/^67%$/);
-  expect(figure.previousElementSibling).toHaveTextContent(/^GPT-5\.5 Codex · high/);
-  await user.click(figure);
-  const details = await screen.findByRole("dialog", { name: /^About / });
+test("the model, effort and context under the composer are one button, which opens the agent's details and closes them again", async () => {
+  const { user } = await openApp("#/topic/t1");
+  const line = await screen.findByRole("button", { name: /^Opus 5\.5, xhigh, .*71% of the context used$/ });
+  expect(line).toHaveTextContent(/^Opus 5\.5 · xhigh.*71%$/);
+  expect(within(line).queryByRole("button")).toBeNull();
+  const details = () => screen.queryByRole("dialog", { name: /^About / });
+  // Any word of it is the same press.
+  for (const word of [".composer__model", ".composer__effort", ".composer__context"]) {
+    await user.click(line.querySelector(word)!);
+    expect(details()).toBeInTheDocument();
+    // Where the model and effort change.
+    expect(await within(details()!).findByRole("combobox", { name: "Switch model" })).toBeInTheDocument();
+    await user.click(line.querySelector(word)!);
+    expect(details()).toBeNull();
+  }
+  await user.click(line);
   await user.keyboard("{Escape}");
-  await waitFor(() => expect(details).not.toBeInTheDocument());
-  expect(figure).toHaveFocus();
+  await waitFor(() => expect(details()).toBeNull());
+  expect(line).toHaveFocus();
 });
 
 test("a harness that doesn't tell how much its model holds shows no figure", async () => {

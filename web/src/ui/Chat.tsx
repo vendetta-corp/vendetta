@@ -126,8 +126,10 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const [picture, setPicture] = useState(false);
   const [usage, setUsage] = useState(false);
   /** The chat whose agent's details are open. */
-  const [details, setDetails] = useState<string>();
+  const [details, setDetails] = useState<{ topic?: string; over?: boolean }>();
   const detailsFrom = useRef<Element>(null);
+  /** The composer's line: gone while it records, and another one after. */
+  const line = useRef<HTMLButtonElement>(null);
   const [teamChoices, setTeamChoices] = useState(false);
   /** A new agent in this manager's team, its screen open. */
   const [addingToTeam, setAddingToTeam] = useState(false);
@@ -289,11 +291,17 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   /** What there is to know of its agent, under its title; closed by a key, what opened it has the focus again. */
   const openDetails = useCallback(() => {
     detailsFrom.current = document.activeElement;
-    setDetails(topic);
+    setDetails({ topic });
+  }, [topic]);
+  /** The same over the composer's line, which closes it again. */
+  const toggleDetails = useCallback(() => {
+    detailsFrom.current = null;
+    setDetails((open) => (open?.over && open.topic === topic ? undefined : { topic, over: true }));
   }, [topic]);
   const closeDetails = useCallback((refocus: boolean) => {
     setDetails(undefined);
-    if (refocus && detailsFrom.current instanceof HTMLElement) detailsFrom.current.focus({ preventScroll: true });
+    const from = detailsFrom.current ?? line.current;
+    if (refocus && from instanceof HTMLElement) from.focus({ preventScroll: true });
   }, []);
 
   const { menu, block, toggle, menuItems, barBadge, updateLabel } = useChatBarMenu({
@@ -580,8 +588,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
               running={running}
               pending={pending}
               clearPending={clearPending}
-              onUsage={openUsage}
-              onDetails={openDetails}
+              line={line}
+              onDetails={toggleDetails}
             />
           )}
         </MessageBox>
@@ -590,7 +598,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
       {reading && <Reader message={reading} onClose={() => setReading(undefined)} />}
       {photos && <ChatPhotos items={gallery} onClose={() => setPhotos(false)} />}
       {picture && topic && <ChatPictureDialog topic={topic} onClose={closePicture} />}
-      {info && topic && details === topic && <AgentInfoWindow topic={topic} info={info} name={name} provider={provider} away={!!away} under={block} onClose={closeDetails} onUsage={openUsage} onChanges={inspectorRoom ? openChanges : undefined} onConfirm={setConfirm} />}
+      {info && topic && details?.topic === topic && <AgentInfoWindow topic={topic} info={info} name={name} provider={provider} away={!!away} under={block} over={details.over ? line : undefined} onClose={closeDetails} onUsage={openUsage} onChanges={inspectorRoom ? openChanges : undefined} onConfirm={setConfirm} />}
       {usage && topic && <UsageDialog topic={topic} onClose={closeUsage} />}
       {teamChoices && topic && <TeamChoicesDialog topic={topic} onClose={closeTeamChoices} />}
       {snoozing && topic && <SnoozeDialog topic={topic} onClose={() => setSnoozing(false)} />}

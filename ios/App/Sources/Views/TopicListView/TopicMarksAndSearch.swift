@@ -95,9 +95,10 @@ struct DeclaredMark: View {
     }
 }
 
-/// What stays true of a chat, on its row and in its header: muted, declared in a file, kept or ephemeral. All
+/// What stays true of a chat, on its row and in its header: muted, pinned, declared in a file, kept or ephemeral. All
 /// follow its name; on a phone the name keeps `muted` alone, and the others (`stays`) follow the place under it.
 struct ChatMarks: View {
+    @Environment(AppModel.self) private var model
     var topic: Topic
     /// Names its bell for its row.
     var row = false
@@ -106,13 +107,14 @@ struct ChatMarks: View {
     enum Part { case muted, stays }
 
     /// Whether it has any of `stays`.
-    static func stays(_ topic: Topic) -> Bool { topic.declared != nil || topic.kept || topic.ephemeral }
+    static func stays(_ topic: Topic, pinned: Bool) -> Bool { pinned || topic.declared != nil || topic.kept || topic.ephemeral }
     /// Whether it has any.
-    static func any(_ topic: Topic) -> Bool { topic.muted || stays(topic) }
+    static func any(_ topic: Topic, pinned: Bool) -> Bool { topic.muted || stays(topic, pinned: pinned) }
 
     var body: some View {
         if topic.muted, only != .stays { MutedMark(topic: row ? topic.id : nil) }
         if only != .muted {
+            if model.pins.pinned(agent: topic.id) { PinnedMark() }
             DeclaredMark(declared: topic.declared)
             KeptMark(kept: topic.kept, ephemeral: topic.ephemeral)
         }
