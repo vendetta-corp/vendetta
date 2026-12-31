@@ -3,7 +3,11 @@
 //! the host shows this person, some numbers among them left out. A person who left and came back
 //! has another number there, and so another chat.
 
-use super::{Shared, groups::call, live_log, log};
+use super::{
+    Shared,
+    groups::{call, is_out_of_reach},
+    live_log, log,
+};
 use crate::app::{groups::Group, in_group, live_log::KeptChat, live_log::in_a_line};
 use crate::app_wire as wire;
 use anyhow::{Context, Result, ensure};
@@ -26,41 +30,63 @@ const NEWEST: usize = 20;
 /// The pages gone back at most for the row last read.
 const BACK: usize = 10;
 
-/// Up to where each group was read here, by its id, with this person's number in it.
 #[derive(Default)]
-pub(super) struct Seen(HashMap<String, (u32, i64)>);
+pub(super) struct Seen {
+    /// Up to where each group was read here, by its id, with this person's number in it.
+    groups: HashMap<String, (u32, i64)>,
+    /// The devices were told which groups there are, as they are now.
+    told: bool,
+}
 
 impl Seen {
     /// Takes what is new in the groups as they were just listed, and tells the devices. An error is
-    /// that one can't be read now: it is looked at again.
+    /// that one can't be read now: it is looked at again, and those after it were read all the same,
+    /// unless nobody answers.
     pub(super) fn look(&mut self, shared: &Shared) -> Result<()> {
         let groups = shared.hub.lock().host_groups();
-        let ended: Vec<String> = (self.0.keys())
+        let ended: Vec<String> = (self.groups.keys())
             .filter(|id| groups.iter().all(|group| group.id != **id))
             .cloned()
             .collect();
         for id in &ended {
-            self.0.remove(id);
+            self.groups.remove(id);
             let worker = wire::log_of_group(id);
             shared.hub.lock().logs_listed(&worker, Vec::new(), true);
         }
-        let mut is_new = !ended.is_empty();
+        self.told &= ended.is_empty();
+        let mut trouble = None;
         for group in &groups {
             let at = (group.you, group.last);
-            if self.0.get(&group.id) == Some(&at) {
+            if self.groups.get(&group.id) == Some(&at) {
                 continue;
             }
-            let kept = kept(shared, group)?;
+            let kept = match kept(shared, group) {
+                Ok(kept) => kept,
+                Err(error) if is_out_of_reach(&error) => return Err(error),
+                Err(error) => {
+                    trouble.get_or_insert(error);
+                    continue;
+                }
+            };
             let worker = wire::log_of_group(&group.id);
             shared.hub.lock().logs_listed(&worker, vec![kept], true);
-            is_new |= self.0.insert(group.id.clone(), at).is_none();
+            self.told &= self.groups.insert(group.id.clone(), at).is_some();
             log::tell(shared, false, &worker);
         }
-        if is_new {
+        // Also after the first look: a device that was here before it may hold a group that ended
+        // while this app was down.
+        if shared.person && !std::mem::replace(&mut self.told, true) {
             log::tell(shared, false, "");
         }
         live_log::place_reads(shared)?;
-        live_log::count_groups(shared, |_, error| Err(error))
+        live_log::count_groups(shared, |_, error| {
+            if is_out_of_reach(&error) {
+                return Err(error);
+            }
+            trouble.get_or_insert(error);
+            Ok(())
+        })?;
+        trouble.map_or(Ok(()), Err)
     }
 }
 

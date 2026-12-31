@@ -332,16 +332,13 @@ fn a_persons_link_tells_of_their_groups_and_of_no_other() {
         linked
     };
     let (mut ana, mut bob) = (hears("ana"), hears("bob"));
-    // Each is told how things stand at the first news, whatever it was.
     let no = add_ana(&team, false);
-    for one in [&mut ana, &mut bob] {
-        assert_eq!(one.events_until("groups"), ["groups"]);
-    }
+    assert_eq!(ana.events_until("groups"), ["groups"]);
     send(&team, "nobody", "To nobody", None);
     assert_eq!(ana.events_until("groups"), ["groups"]);
     owner(&team, "group_remove", in_group(json!({"no": no})));
     assert_eq!(ana.events_until("groups"), ["groups"]);
-    // What comes now is the first that bob hears since.
+    // What comes now is the first that bob hears.
     wait("bob's worker rests", || {
         registry(&team.worker.state(), &[("bob", "Bob")]);
         true

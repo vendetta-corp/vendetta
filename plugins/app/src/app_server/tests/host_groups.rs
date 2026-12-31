@@ -17,7 +17,11 @@ struct Host {
     refuses: Option<&'static str>,
     /// The same for the next `person_group_send` alone.
     once: Option<&'static str>,
+    /// Another group comes first that can't be read.
+    broken: bool,
 }
+
+const BROKEN: &str = "00000000000000b2";
 
 struct Desk {
     fixture: Fixture,
@@ -56,6 +60,9 @@ fn answer(host: &mut Host, method: &str, params: &Value) -> Reply {
     if let Some(refusal) = once.filter(|_| method.starts_with("person_")) {
         return Reply::Err(refusal.to_owned());
     }
+    if params["group"] == BROKEN {
+        return Reply::Err("group_failed: It can't be read".into());
+    }
     let last = last(host);
     Reply::Ok(match method {
         "chat_log" => json!({"computers": []}),
@@ -64,7 +71,12 @@ fn answer(host: &mut Host, method: &str, params: &Value) -> Reply {
                 group["last"] = json!(last);
                 group
             });
-            json!({"groups": group.into_iter().collect::<Vec<_>>()})
+            let broken = host.broken.then(|| {
+                let mut group = group.clone().unwrap();
+                group["id"] = json!(BROKEN);
+                group
+            });
+            json!({"groups": broken.into_iter().chain(group).collect::<Vec<_>>()})
         }
         "person_group_read" => {
             let limit = params["limit"].as_i64().unwrap_or(100);
@@ -105,6 +117,7 @@ impl Desk {
             rows: rows(),
             refuses,
             once: None,
+            broken: false,
         }));
         let held = host.clone();
         let worker = Worker::serve(path.clone(), move |method, params| {
@@ -546,4 +559,40 @@ fn a_persons_restarted_app_sends_once_it_heard_of_the_group() {
         sent,
         [json!({"group": GROUP, "client_id": "a", "text": "Hi"})]
     );
+}
+
+#[test]
+fn a_device_here_before_the_first_list_hears_that_there_is_one() {
+    let desk = Desk::which(Some("group_away: The group can't be reached now"));
+    let mut socket = pair(&desk.fixture).0;
+    ask(&mut socket, "log", "computers", json!({}));
+    // She was taken out while her app was down: nothing here ever had the group.
+    desk.change(|host| (host.refuses, host.group) = (None, None));
+    let told = next_of(&mut socket, "log");
+    assert!(told["worker"].is_null(), "{told}");
+    let logs = ask(&mut socket, "log", "computers", json!({}));
+    assert_eq!(logs["value"]["computers"], json!([]));
+}
+
+#[test]
+fn a_group_that_cannot_be_read_holds_up_none_after_it() {
+    let desk = Desk::new();
+    desk.opened();
+    desk.change(|host| {
+        host.broken = true;
+        host.rows.push(
+            json!({"n": 10, "at_ms": 10_000, "kind": "message", "from": 4, "name": "Bo",
+                "text": "Later"}),
+        );
+    });
+    desk.line("not read on", |line| line["preview"] == "Bo: Later");
+}
+
+#[test]
+fn a_reply_in_a_group_waits_for_its_row_as_long_as_any_call() {
+    use super::super::live_log::quoted_within;
+    use crate::app::LogOf;
+    assert_eq!(quoted_within(LogOf::Host), super::super::CALL_TIMEOUT);
+    // The device's other words wait for this one.
+    assert!(quoted_within(LogOf::Person) < super::super::CALL_TIMEOUT);
 }

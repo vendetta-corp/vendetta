@@ -225,6 +225,14 @@ test("a group whose answer was lost is the same one again after its form was clo
   expect(ids[1]).toBe(ids[0]);
 });
 
+test("a deleted group's id makes none again", async () => {
+  const { store } = await openGroup("people");
+  store.groupIds.set("Launch", "00000000000000a1");
+  await store.call("agents", "delete", { topic: "group-people" }, 10);
+  await waitFor(() => expect(store.state.topics["group-people"]).toBeUndefined());
+  expect(store.groupIds.size).toBe(0);
+});
+
 /** The names over the cards of what people wrote. */
 const cards = () => all(".chat__scroll .bubble--origin").map((el) => el.getAttribute("aria-label"));
 const marks = () => all(".chat__scroll .row-mark").map((el) => el.textContent);

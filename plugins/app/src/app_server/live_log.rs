@@ -484,6 +484,15 @@ impl std::fmt::Display for NotRead {
     }
 }
 
+/// How long a message waits for the row it replies to. The device's next words wait for one of a
+/// chat someone shares; what goes to a group has a lane of its own.
+pub(super) fn quoted_within(of: LogOf) -> Duration {
+    match of {
+        LogOf::Person => QUOTED,
+        LogOf::Computer | LogOf::Host => super::CALL_TIMEOUT,
+    }
+}
+
 /// The row `key` of the kept `chat`, that a message replies to.
 pub(super) fn replied_to(
     shared: &Shared,
@@ -493,15 +502,13 @@ pub(super) fn replied_to(
 ) -> Result<wire::Message> {
     const GONE: &str = "The replied-to message is no longer available";
     let log = shared.hub.lock().log_with(topic, chat).context(GONE)?;
-    let is_near = log_of(&log.worker) == LogOf::Computer;
+    let limit = quoted_within(log_of(&log.worker));
     let asked = rpc::ChatLogRow {
         worker: log.worker,
         chat: log.chat,
         key: Some(key.parse().ok().context(GONE)?),
         until_ms: None,
     };
-    // The device's next words wait for this one, and who shares the chat may take their time.
-    let limit = if is_near { super::CALL_TIMEOUT } else { QUOTED };
     let found = deadline::by(Instant::now() + limit, || log::ask(shared, &asked));
     let found: rpc::OneLogRow = match found {
         Err(error) if super::groups::is_out_of_reach(&error) => {

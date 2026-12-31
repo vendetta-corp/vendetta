@@ -190,6 +190,11 @@ final class GroupTests: XCTestCase {
         XCTAssertNotEqual(model.groupIds.id(title: "Launch", agents: [("t-notes", "")]), asked)
         await wait("opened") { model.current == .topic("group-\(first)") }
         XCTAssertEqual(model.feed("group-\(first)").group?.members.map(\.name), ["Copy", "Photos"])
+        // A deleted group's id makes none again.
+        let again = model.groupIds.id(title: "Launch", agents: [("t-notes", "")])
+        _ = await model.request("agents", "delete", ["topic": .string("group-\(first)")])
+        await wait("deleted") { model.listing.topics["group-\(first)"] == nil }
+        XCTAssertNotEqual(model.groupIds.id(title: "Launch", agents: [("t-notes", "")]), again)
     }
 
     /// `@` lists a group's agents first, by their names there, and leaves out their own chats, groups, and what reads as one of them.

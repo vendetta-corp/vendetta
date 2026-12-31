@@ -10,9 +10,6 @@ import { AgentPicker } from "./Group";
 /** What a group is made by: 16 lowercase hex digits, so the same one asked for again is one group. */
 const newId = () => [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 
-/** The id each choice was asked for by: the same again is one group, however often the answer is lost, its form is closed or its agents' titles change, and another is another. */
-const asked = new Map<string, string>();
-
 /** Its body and foot, under New chat's head. */
 export function NewGroup({ onClose }: { onClose: () => void }) {
   const all = useApp((s) => s.state.topics);
@@ -47,11 +44,11 @@ export function NewGroup({ onClose }: { onClose: () => void }) {
     const named = title.trim() || suggested;
     const joining = agents.map(({ topic, name }) => ({ topic, name: name?.trim() || own(topic) }));
     const chosen = JSON.stringify([title.trim(), agents.map(({ topic, name }) => [topic, name?.trim() || null])]);
-    const id = asked.get(chosen) ?? newId();
-    asked.set(chosen, id);
+    const id = store.groupIds.get(chosen) ?? newId();
+    store.groupIds.set(chosen, id);
     const outcome = await store.createGroup(id, named, joining);
     // Made, the same choice is another group next time.
-    if (outcome.kind === "done") asked.delete(chosen);
+    if (outcome.kind === "done") store.groupIds.delete(chosen);
     if (!live.current) {
       if (outcome.kind !== "done") store.showToast(outcome.message, true);
       return;

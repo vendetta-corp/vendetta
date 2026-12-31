@@ -667,7 +667,13 @@ impl Session {
             topics.iter().all(offered),
             "peer_unsupported: a link subscribes to agents, history, teams, transcripts, prompts, shares, people, providers, chat_log, and groups only"
         );
+        let follows_groups = topics.contains(&Topic::Groups);
         let (events, overflowed) = (self.peers.context.subscribe)(topics);
+        let mut groups_stood = None;
+        if follows_groups {
+            // Before the answer: what they read after it is no older than this.
+            super::groups::is_news(&self.directory(), &self.person, &mut groups_stood);
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
             let (writer, stop, keys) = (writer.clone(), stop.clone(), self.process_keys.clone());
@@ -675,9 +681,8 @@ impl Session {
             vendetta_instance::Builder::new()
                 .name("peer-events".into())
                 .spawn(move || {
-                    let news = |stood: &mut Option<_>| {
-                        super::groups::is_news(&peers.directory(), &person, stood)
-                    };
+                    let news =
+                        || super::groups::is_news(&peers.directory(), &person, &mut groups_stood);
                     write_events(
                         &events,
                         &overflowed,
@@ -1321,11 +1326,10 @@ fn write_events(
     stop: &AtomicBool,
     process_keys: &Mutex<HashSet<String>>,
     person: &str,
-    group_news: impl Fn(&mut Option<u64>) -> bool,
+    mut group_news: impl FnMut() -> bool,
 ) {
     let mut seq = 0;
     let mut log_stood = None;
-    let mut groups_stood = None;
     // When to look what the groups' last news are to this person: once for all that come together.
     let mut groups_due: Option<Instant> = None;
     loop {
@@ -1344,7 +1348,7 @@ fn write_events(
             Ok(event) => event,
             Err(RecvTimeoutError::Timeout) => {
                 groups_due = None;
-                if !group_news(&mut groups_stood) {
+                if !group_news() {
                     continue;
                 }
                 Event::Groups

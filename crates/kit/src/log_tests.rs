@@ -1692,8 +1692,8 @@ fn a_group_kept_elsewhere_is_read_as_a_log_of_its_own_and_ends_with_it() {
     let says = app.book.says(GROUP, CHAT, true, false, "");
     assert!(says.above.is_empty(), "nor told of");
     // It is on the device, for while its host is away.
-    let again = LogBook::restored(&app.book.saved());
-    assert_eq!(again.rows(GROUP, CHAT).len(), 3);
+    let saved = app.book.saved();
+    assert_eq!(LogBook::restored(&saved).rows(GROUP, CHAT).len(), 3);
 
     // Its host is away: what was read stays, and no computer's log is called unreadable.
     logs.person = json!({"worker": GROUP, "name": "", "as_of": 7, "failed": true, "earlier": 0});
@@ -1708,8 +1708,26 @@ fn a_group_kept_elsewhere_is_read_as_a_log_of_its_own_and_ends_with_it() {
     let gone = BTreeSet::from([(GROUP.into(), CHAT.into())]);
     assert_eq!(logs.settle(&mut app).gone, gone);
     assert_eq!((app.book.rows(HERE, CHAT).len(), rows(&app)), (2, 0));
+    let title = |app: &App| {
+        let says = app.book.says(GROUP, CHAT, true, true, "");
+        says.instead.unwrap().title
+    };
+    assert_eq!(title(&app), "You aren't in this group any more");
     let again = LogBook::restored(&app.book.saved());
     assert!(again.rows(GROUP, CHAT).is_empty());
+
+    // So a chat that was on the device says, opened before the group is known to be over.
+    let mut app = App {
+        book: LogBook::restored(&saved),
+        ..App::default()
+    };
+    app.book.connected();
+    app.book.open(GROUP, CHAT);
+    logs.settle(&mut app);
+    assert_eq!(
+        (title(&app), rows(&app)),
+        ("You aren't in this group any more".into(), 0)
+    );
 }
 
 #[test]
