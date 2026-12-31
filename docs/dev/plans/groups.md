@@ -150,7 +150,7 @@ turn: made ─▶ waits ─▶ given ─▶ running ─▶ over (why)
 - **May have arrived:** where a harness cannot say whether it took the prompt, it is not given again. The turn's line in the transcript settles it, also later;
   until then the ask says so, with Resend.
 - **Whose reply:** the member's final replies between the turn's prompt and the next message in its chat. Each is copied once, also one that a background job
-  brings later. Vendetta's own prompts after a limit or a move are no next message. Where another message came before the
+  brings later. Vendetta's own prompt after a limit is no next message; that after a move is, as its answer says only where the agent is. Where another message came before the
   turn's end or went in with its prompt, the group says only "answered in its own chat". So does a result that comes after another prompt.
 - **Over:** the agent is at rest, and its log has read the transcript to its end since. An error, a limit, an interruption, an exit and a deletion are its `why`.
 

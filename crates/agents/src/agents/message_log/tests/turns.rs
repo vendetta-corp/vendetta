@@ -218,7 +218,6 @@ fn a_reply_is_the_turns_until_the_next_message_however_late() {
         entry("tool", Kind::Tool, "", Value::Null),
         // What Vendetta says to have it go on is no other message.
         message("goes on", &format!("{} go on", Own::UsageLimit.line())),
-        message("goes on there", &format!("{} go on", Own::Moved.line())),
         reply("later"),
     ]);
     let late = came();
@@ -228,6 +227,28 @@ fn a_reply_is_the_turns_until_the_next_message_however_late() {
     let over = came();
     assert_eq!(parts(&over), ["first/0", "later/0"]);
     assert!(over.next && !over.own_chat);
+}
+
+#[test]
+fn what_an_agent_says_of_its_move_is_no_reply_of_the_turn_before() {
+    let there = |id: &str| message(id, &format!("{} say that you are here", Own::Moved.line()));
+    let chat = Chat::new("turn-moved");
+    chat.write(&[message("one", &prompt(TURN)), reply("its"), there("moved")]);
+    chat.write(&[reply("I am here")]);
+    let came_there = came();
+    assert_eq!(parts(&came_there), ["its/0"]);
+    assert!(came_there.next && came_there.end.is_none());
+    // That is not told in its own chat as a turn of the owner's.
+    assert!(turns::is_last(&conversation(), TURN).unwrap());
+    drop(chat);
+
+    let chat = Chat::new("turn-cut-by-a-move");
+    chat.write(&[message("one", &prompt(TURN)), there("moved"), reply("here")]);
+    let cut = came();
+    assert_eq!(
+        (cut.end, cut.replied, cut.own_chat),
+        (Some(TurnEnd::Moved), false, false)
+    );
 }
 
 #[test]

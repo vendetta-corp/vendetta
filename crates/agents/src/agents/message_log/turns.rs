@@ -132,17 +132,21 @@ fn came(log: &Log, prompt: &Row, turn: &str, have: &[String]) -> Result<Came, Er
     };
     let next = next(log, &prompt.chat, n, turn)?;
     came.next = next.is_some();
+    let moved = next.as_ref().is_some_and(was_moved);
     // Its harness made one prompt of it and another message.
     if !group_prompt::is_whole(turn, &prompt.text) {
         came.own_chat = true;
         return Ok(came);
     }
-    let before = next.unwrap_or(i64::MAX);
+    let before = next.and_then(|row| row.n).unwrap_or(i64::MAX);
     let finals = finals(log, &prompt.chat, (n, before), &mut came.end)?;
     came.replied = !finals.is_empty();
     if let Some(last) = finals.last() {
         came.last = Some(part(last));
         came.links = last.text.to_ascii_lowercase().contains("vendetta://");
+    }
+    if moved && !came.replied {
+        came.end = came.end.or(Some(TurnEnd::Moved));
     }
     came.own_chat = came.next && !came.replied && came.end.is_none();
     let have: HashSet<&str> = have.iter().map(String::as_str).collect();
@@ -180,8 +184,14 @@ fn went(row: &Row) -> bool {
 }
 
 fn goes_on(row: &Row) -> bool {
-    let ours = [Own::UsageLimit.origin(), Own::Moved.origin()];
-    prompt_lines::read(&row.text).is_some_and(|origin| ours.contains(&origin))
+    let limit = Own::UsageLimit.origin();
+    was_moved(row) || prompt_lines::read(&row.text).is_some_and(|origin| origin == limit)
+}
+
+/// Whether it says that the chat came to another computer. The answer is that it is there, and no
+/// group's.
+fn was_moved(row: &Row) -> bool {
+    prompt_lines::read(&row.text).is_some_and(|origin| origin == Own::Moved.origin())
 }
 
 /// The id a harness has the message of `row` under: none of one it was not given by Vendetta.
@@ -203,19 +213,21 @@ fn is_after(log: &Log, row: &Row, n: i64) -> Result<bool, Error> {
     Ok(!finals.is_empty() || end.is_some())
 }
 
-/// The place of the first message after `n`, the prompt of `turn`, that is another's: the turn's own
-/// row may have its place there.
-fn next(log: &Log, chat: &str, n: i64, turn: &str) -> Result<Option<i64>, Error> {
-    let is_another = |row: &&Row| begins(row) && row.request.as_deref() != Some(turn);
+/// The first message after `n`, the prompt of `turn`, that is another's: the turn's own row may have
+/// its place there.
+fn next(log: &Log, chat: &str, n: i64, turn: &str) -> Result<Option<Row>, Error> {
+    let is_another = |row: &Row| {
+        begins(row) && row.request.as_deref() != Some(turn) || went(row) && was_moved(row)
+    };
     let mut after = n;
     loop {
         let rows = log.between(chat, &[Kind::Message], (after, i64::MAX), 20)?;
         let Some(last) = rows.last().and_then(|row| row.n) else {
             return Ok(None);
         };
-        for row in rows.iter().filter(is_another) {
-            if is_after(log, row, n)? {
-                return Ok(row.n);
+        for row in rows {
+            if is_another(&row) && is_after(log, &row, n)? {
+                return Ok(Some(row));
             }
         }
         after = last;
