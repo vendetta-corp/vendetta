@@ -60,6 +60,7 @@ class Model:
         self.held = {}
         # The prompts of the groups' turns, by turn, and what came back of the tools called.
         self.turns, self.results = {}, {}
+        self.asked = []
 
     def until(self, name):
         return self.held.setdefault(name, threading.Event())
@@ -67,6 +68,7 @@ class Model:
     def __call__(self, text, request):
         if not request.get('tools'):
             return 'A title'
+        self.asked.append(time.time() * 1000)
         prompt, results = '', []
         for turn in request['messages']:
             blocks = turn['content'] if isinstance(turn['content'], list) else [{'type': 'text', 'text': turn['content']}]
@@ -101,7 +103,7 @@ class Model:
         if does == 'pick':
             return anthropic_model.tool(call, 'AskUserQuestion', QUESTION)
         if does == 'look':
-            path = re.search(r'with 1 file: "([^"]+)"', prompt)
+            path = re.search(r'"(/[^"]+\.png)"', prompt)
             return anthropic_model.tool(call, 'Read', {'file_path': path[1]}) if path else f'{said} NO FILE'
         return said
 
@@ -210,6 +212,8 @@ class Device(Client):
             if frame.get('reason') != 'starting':
                 self.held.pop(frame['client_id'], None)
                 self.failed.append(frame)
+        elif kind == 'web_push_registered':
+            self.answers['web_push'] = frame
         elif kind == 'toast':
             self.answers['toast'] = frame
         for name in ('request', 'id'):
@@ -270,7 +274,7 @@ class Device(Client):
 
     def rows(self, topic):
         """The newest rows of a chat."""
-        log = self.topics[topic].get('log')
+        log = self.topics.get(topic, {}).get('log')
         if not log:
             return []
         answer = self.ask('log', 'page', {**log, 'limit': 100})
@@ -282,6 +286,7 @@ class World:
 
     def __init__(self, stack, root, model):
         self.stack, self.root, self.model = stack, root, model
+        self.began = time.time() * 1000
         self.agents = {}
         self.sides = {}
 
@@ -291,16 +296,23 @@ class World:
         return self.device
 
     def why(self):
-        logs = ''.join(f'--- {path.name}\n{path.read_text(errors="replace")[-1500:]}' for path in self.root.glob('*.log'))
-        said = [(row['kind'], one.get('in_group'), one.get('text') or one.get('line')) for row, one in self.told()]
-        group = self.device.topics.get(getattr(self, 'group', None), {}).get('group_chat')
-        own = {name: self.device.topics.get(topic, {}).get('state') for name, topic in self.agents.items()}
-        return f'\n{json.dumps(group)}\n{own}\n' + '\n'.join(map(str, said)) + f'\n{logs}'
+        """How all stands, for a failure: the words are the test's own."""
+        logs = ''.join(f'--- {path.name}\n{path.read_text(errors="replace")[-700:]}' for path in self.root.glob('*.log'))
+        said = [(round((row['message']['ts'] - self.began) / 1000, 1), one.get('in_group'), one.get('text')) for row, one in self.told()]
+        chats = [(one.get('title'), one['state'], one.get('group_chat')) for one in self.device.topics.values()]
+        return '\n'.join(['', *map(str, [*chats, *said, *(self.notices() if self.told() else [])]), logs])
 
     def told(self):
         if not getattr(self, 'group', None) or self.group not in self.device.topics:
             return []
         return [(row, row['message']) for row in self.device.rows(self.group) if row.get('message')]
+
+    def notices(self):
+        return [row['line'] for row in self.device.rows(self.group) if row.get('line')]
+
+    def said(self):
+        return [(one['in_group']['n'], one['in_group']['by'], one['text']) for row, one in self.told()
+                if row['kind'] in ('message', 'reply')]
 
     def start(self, name, how, place=None):
         """Has the device start an agent, which begins to talk at once."""
@@ -317,6 +329,9 @@ class World:
 
     def chat(self):
         return self.device.topics[self.group]['group_chat']
+
+    def topic(self, name):
+        return next(one['topic'] for one in self.chat()['members'] if one['name'] == name)
 
     def no(self, name):
         return next(one['no'] for one in self.chat()['members'] if one['name'] == name and not one.get('left'))
@@ -368,6 +383,14 @@ class World:
             return cards and self.device.topics[self.group]['state'] == what and cards[-1]
         return self.device.wait(opened, lambda: f'No {what} of {name}: {self.device.messages.get(topic)}{self.why()}')
 
+    def allow(self, name):
+        """Allows what a member asks to do: the press that did."""
+        card = self.card(name, 'approval')
+        allow = next(button for line in card['buttons'] for button in line if button['data'].endswith(':allow'))
+        press = {'type': 'press', 'topic': self.agents[name], 'message': card['id'], 'data': allow['data']}
+        self.device.send(press)
+        return press
+
     def hears(self, name, row, *words, exactly=True):
         """The one reply of `name` after `row`, by the words its prompt had."""
         self.device.wait(lambda: self.replies(name, row), lambda: f'{name} does not answer {row}{self.why()}')
@@ -389,6 +412,68 @@ class Side(Claude):
         self.port = waiting.free_port()
         return harness, (f'[plugins.app]\nlisten = "127.0.0.1:{self.port}"\n'
                          f'public_url = "wss://{self.name}.example.invalid:{self.port}/v1"\n{GROUPS}')
+
+    def tmux(self, *args):
+        return subprocess.run(['tmux', '-S', self.socket, *args], env=self.env, check=True, capture_output=True,
+                              text=True).stdout
+
+    def shown(self, pane):
+        return self.tmux('capture-pane', '-p', '-t', pane)
+
+    def session(self, title):
+        agents = json.loads(self.cli('agent', 'list'))['agents']
+        return next(one['session_id'] for one in agents if one['title'] == title)
+
+    def pane(self, words):
+        """Where `words` are shown."""
+        panes = self.tmux('list-panes', '-a', '-F', '#{pane_id}').split()
+        return next(pane for pane in panes if words in self.shown(pane))
+
+
+class Fleet:
+    """The coordinator, with groups on and an app of its own."""
+
+    def __init__(self, root):
+        self.root = root / 'c'
+        (self.root / 'config/vendetta').mkdir(parents=True)
+        (self.root / 'run').mkdir(mode=0o700)
+        self.port, self.app = waiting.free_port(), waiting.free_port()
+        self.log = root / 'c.log'
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'VENDETTA_AGENT'))}
+        self.env.update(XDG_STATE_HOME=str(self.root / 'state'), XDG_CONFIG_HOME=str(self.root / 'config'),
+                        XDG_RUNTIME_DIR=str(self.root / 'run'), VENDETTA_TEST_COORDINATOR_POLL_MS='200')
+        self.switch(True)
+        self.start()
+
+    def switch(self, on):
+        (self.root / 'config/vendetta/coordinator.toml').write_text(
+            f'[coordinator]\nlisten = "127.0.0.1:{self.port}"\n[plugins.app]\nlisten = "127.0.0.1:{self.app}"\n'
+            f'public_url = "wss://c.example.invalid:{self.app}/v1"\n[features]\ngroups = {str(on).lower()}\n')
+
+    def start(self):
+        with open(self.log, 'ab') as log:
+            self.process = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=owned_worker.guarded(self.env),
+                                            stdout=log, stderr=log)
+
+        def answers():
+            try:
+                base.Coordinator(self.env, 'group-chats').close()
+                return True
+            except ConnectionRefusedError:
+                # The socket of the one before.
+                return False
+        waiting.wait(answers, 'The coordinator does not answer', SOON, every=.1)
+
+    def stop(self):
+        self.process.terminate()
+        self.process.wait(timeout=30)
+
+    def cli(self, *args):
+        done = subprocess.run([str(BINARY), 'coordinator', *args], env=self.env, capture_output=True, text=True,
+                              timeout=SOON)
+        assert done.returncode == 0, done
+        return done.stdout.strip()
 
 
 def whom_it_asks(w):
@@ -453,15 +538,11 @@ def stop_ends_the_groups(w):
 
 def the_owner_decides_once(w):
     row = w.say(f'@Ada {SAID}-run DOES run {SAID}-ran')
-    card = w.card('Ada', 'approval')
-    allow = next(button for line in card['buttons'] for button in line if button['data'].endswith(':approve'))
-    press = {'type': 'press', 'topic': w.agents['Ada'], 'message': card['id'], 'data': allow['data']}
-    w.device.send(press)
-    w.device.send(press)
+    w.device.send(w.allow('Ada'))
     w.stand(row, Ada='answered')
     ran = list(w.root.rglob(f'{SAID}-ran.txt'))
     assert len(ran) == 1 and len(ran[0].read_text().splitlines()) == 1, (ran, w.why())
-    w.hears('Ada', row, 'over', 'stopped', 'waits', 'goes', 'run', 'ran', exactly=False)
+    w.hears('Ada', row, 'stopped', 'waits', 'goes', 'run', 'ran', exactly=False)
     for name in ('Ada', 'Bo'):
         row = w.say(f'@{name} {SAID}-pick DOES pick')
         card = w.card(name, 'question')
@@ -476,6 +557,9 @@ def a_picture_comes_along(w):
     for name in ('Ada', 'Bo'):
         row = w.say(f'@{name} {SAID}-look DOES look', attachments=[
             {'kind': 'photo', 'mime': 'image/png', 'data': base64.b64encode(PICTURE).decode()}])
+        # With no terminal Claude starts in the mode that asks before it opens a file outside its folder.
+        if name == 'Ada':
+            w.allow(name)
         w.stand(row, **{name: 'answered'})
     took = [json.dumps(result) for result in w.model.results['look']]
     assert len(took) == 2 and all('"image"' in result for result in took), took
@@ -501,6 +585,173 @@ def the_worker_is_killed(w):
     assert heard.count(f'{SAID}-meanwhile') >= 1, heard
 
 
+def it_joins_a_coordinator(w):
+    w.rests()
+    a, phone, before = w.sides['a'], w.device, w.said()
+    row = w.say(f'@Ada @Bo {SAID}-joins DOES hold joins')
+    w.stand(row, Ada='given', Bo='given')
+    waits = w.say(f'@Bo {SAID}-behind')
+    fleet = w.fleet = Fleet(w.root)
+    w.stack.callback(fleet.stop)
+    b = w.sides['b'] = Side(w.root, 'b')
+    w.stack.callback(b.end)
+    for side in (a, b):
+        side.cli('coordinator', 'join', f'http://127.0.0.1:{fleet.port}', fleet.cli('invite'), '--name', side.name)
+    w.phone, w.phones_group = phone, w.group
+    w.pair(fleet.app, json.loads(fleet.cli('pair', '--json'))['code'], 'Owned tablet')
+    w.group = w.device.wait(lambda: next((topic['id'] for topic in w.device.topics.values()
+                                          if topic.get('group_chat') and topic.get('log')), None), w.why)
+    w.device.wait(lambda: not w.chat().get('out_of_use') and all(one.get('topic') for one in w.chat()['members']), w.why)
+    w.agents = {one['name']: one['topic'] for one in w.chat()['members']}
+    assert w.said()[:len(before)] == before, (before, w.said())
+    w.model.until('joins').set()
+    w.stand(row, Ada='answered', Bo='answered')
+    w.stand(waits, Bo='answered')
+    w.ready('Cy', w.start('Cy', 'headless', 'b'))
+    w.device.does('group_add', topic=w.group, agent=w.agents['Cy'], name='Cy')
+    w.device.wait(lambda: any(one['name'] == 'Cy' for one in w.chat()['members']), w.why)
+    both = w.say(f'@Ada @Cy {SAID}-three')
+    w.hears('Ada', both, 'three', exactly=False)
+    w.hears('Cy', both, 'joins', 'behind', 'three', exactly=False)
+
+
+def the_coordinator_goes_away(w):
+    w.rests()
+    row = w.say(f'@Ada @Cy {SAID}-away DOES hold away')
+    w.stand(row, Ada='given', Cy='given')
+    w.fleet.stop()
+    chat = lambda: w.phone.topics[w.phones_group]['group_chat']
+    w.phone.wait(lambda: chat().get('away'), lambda: f'{chat()}{w.why()}')
+    first, second = f'@Bo {SAID}-phone', f'@Bo {SAID}-tablet'
+    w.phone.write(w.phones_group, first, taken=False)
+    w.model.until('away').set()
+    w.device.write(w.group, second, taken=False)
+    w.fleet.start()
+    w.phone.wait(lambda: not chat().get('away'), lambda: f'{chat()}{w.why()}')
+    w.phone.taken()
+    w.device.taken()
+    w.stand(row, Ada='answered', Cy='answered')
+    for text in (first, second):
+        w.stand(w.place(text), Bo='answered')
+    assert (len(w.replies('Ada', row)), len(w.replies('Cy', row))) == (1, 1), w.why()
+    heard = [word for text in w.replies('Bo', row) for word in WORD.findall(text)]
+    assert {f'{SAID}-phone', f'{SAID}-tablet'} <= set(heard), heard
+
+
+def members_come_and_go(w):
+    w.rests()
+    # Cleared in its terminal, it reads the newest again.
+    a = w.sides['a']
+    pane = a.pane('Bo HEARD')
+    before = a.session('Bo')
+    a.tmux('send-keys', '-t', pane, '-l', '/clear')
+    w.device.wait(lambda: '/clear' in a.shown(pane), lambda: a.shown(pane))
+
+    def cleared():
+        # Its menu of commands may take the first Enter.
+        if '❯ /clear' in a.shown(pane):
+            a.tmux('send-keys', '-t', pane, 'Enter')
+        return a.session('Bo') != before
+    wait(cleared, lambda: f'/clear did nothing: {a.shown(pane)}', SOON, every=.5)
+    row = w.say(f'@Bo {SAID}-cleared')
+    w.hears('Bo', row, 'three', 'cleared', exactly=False)
+    # Said once its next turn is asked for.
+    w.device.wait(lambda: any('Bo began a new conversation' in line for line in w.notices()),
+                  lambda: f'It does not say that Bo was cleared{w.why()}')
+    w.rests()
+    # Ended, it is started by the owner's ask.
+    w.agents['Bo'] = w.topic('Bo')
+    w.device.does('stop', topic=w.agents['Bo'])
+    w.device.wait(lambda: w.device.topics[w.agents['Bo']]['state'] == 'exited', w.why)
+    row = w.say(f'@Bo {SAID}-again')
+    w.hears('Bo', row, 'again', exactly=False)
+    # Moved, it is the same member there.
+    w.rests()
+    w.agents['Bo'] = w.topic('Bo')
+
+    def goes():
+        return w.device.ask('agents', 'move', {'topic': w.agents['Bo'], 'to': 'b'}).get('ok')
+    w.device.wait(goes, lambda: f"{w.device.ask('agents', 'move', {'topic': w.agents['Bo'], 'to': 'b'})}{w.why()}")
+    row = w.say(f'@Bo {SAID}-moved')
+    w.hears('Bo', row, 'moved', exactly=False)
+    assert w.sides['b'].transcripts() and w.no('Bo') == 2, w.why()
+    # Deleted, it is out, and what it said stays.
+    w.rests()
+    said = len(w.replies('Cy'))
+    w.device.does('delete', topic=w.agents['Cy'])
+    w.device.wait(lambda: any(one['name'] == 'Cy' and one.get('left') for one in w.chat()['members']), w.why)
+    row = w.say(f'@Cy @Ada {SAID}-gone')
+    w.stand(row, Ada='answered')
+    assert len(w.replies('Cy')) == said, w.why()
+
+
+def one_alert_a_reply(w):
+    w.rests()
+    service, browser, key = PushService(), bun('keys'), w.device.features['web_push_key']
+    w.stack.callback(service.server.shutdown)
+    w.device.answers.pop('web_push', None)
+    w.device.send({'type': 'web_push_subscribe', 'key': key, 'subscription': {
+        'endpoint': f'{service.origin}/push/tablet', 'expirationTime': None,
+        'keys': {'p256dh': browser['p256dh'], 'auth': browser['auth']}}})
+    w.device.wait(lambda: 'web_push' in w.device.answers, 'Not subscribed')
+
+    def pushed():
+        opened = []
+        for _, headers, body in list(service.requests):
+            said = bun('open', stdin=json.dumps({
+                'jwk': browser['jwk'], 'p256dh': browser['p256dh'], 'auth': browser['auth'], 'key': key,
+                'body': base64.urlsafe_b64encode(body).decode(), 'authorization': headers['authorization']}))
+            opened.append(json.loads(said['plaintext']))
+        return [(one.get('topic'), one['title'], one['body']) for one in opened]
+    line = lambda: w.device.lines[w.group]
+    w.device.send({'type': 'read', 'topic': w.group, 'n': line()['newest_n'], 'log_chat': line()['log_chat']})
+    w.device.wait(lambda: not line()['unread'], lambda: f'Unread still: {line()}')
+    row = w.say(f'@Ada {SAID}-alert')
+    w.stand(row, Ada='answered')
+    w.device.wait(lambda: service.requests, lambda: f'No push{w.why()}')
+    w.device.wait(lambda: line()['unread'] == 1, lambda: f'Unread: {line()}')
+    # A private reply is pushed after it: by then the group's own is not pushed twice.
+    w.device.write(w.agents['Ada'], f'{SAID}-private')
+    w.device.wait(lambda: any('private' in body for _, _, body in pushed()), lambda: f'{pushed()}{w.why()}')
+    got = pushed()
+    assert [topic for topic, _, _ in got] == [w.group, w.agents['Ada']], got
+
+
+def the_switch(w):
+    w.rests()
+    before = w.said()
+    for on in (False, True):
+        w.fleet.switch(on)
+        w.fleet.stop()
+        w.fleet.start()
+        for device in (w.device, w.phone):
+            device.wait(lambda: device.linked and on == any(topic.get('group_chat') for topic in device.topics.values()),
+                        lambda: f'Groups are to be {on}: {[one for one in device.topics.values()]}{w.why()}')
+    w.device.wait(lambda: w.chat() and not w.chat().get('away'), w.why)
+    assert w.said() == before, (before, w.said())
+    row = w.say(f'@Ada {SAID}-on')
+    w.stand(row, Ada='answered')
+
+
+# The message log's folders: a worker's, and the coordinator's own and its copies.
+LOGS = {'log', 'group-log', 'message-logs'}
+
+
+def nobody_else_has_the_words(w):
+    """No file of Vendetta's but the message log, and no log line; Claude's own files and the agents' folders do."""
+    theirs = {side.claude for side in w.sides.values()} | {side.root / 'state/data/vendetta/chats' for side in w.sides.values()}
+
+    def has(path):
+        try:
+            return SAID.encode() in path.read_bytes()
+        except FileNotFoundError:
+            return False
+    leaked = [str(path.relative_to(w.root)) for path in w.root.rglob('*')
+              if path.is_file() and not theirs & set(path.parents)
+              and not LOGS & set(path.relative_to(w.root).parts) and has(path)]
+    assert not leaked, f'Words of the chats are in {leaked}'
+
+
 STEPS = [
     ('a message asks whom it names, each reads what it missed, and answers once', whom_it_asks),
     ('agents ask each other 6 times, more is held until the owner lets it go', they_ask_each_other),
@@ -508,12 +759,19 @@ STEPS = [
     ("an approval and questions are the member's own cards, each decided once", the_owner_decides_once),
     ('a picture reaches the agent that is asked', a_picture_comes_along),
     ('a killed worker goes on with what ran and what waited', the_worker_is_killed),
+    ('a worker that joins brings its group along, and an agent of another comes in', it_joins_a_coordinator),
+    ('while the coordinator is away turns go on and what is written waits, once', the_coordinator_goes_away),
+    ('a member that ended, was cleared or moved goes on, and a deleted one is out', members_come_and_go),
+    ("a reply counts and alerts once, and its member's own chat is quiet", one_alert_a_reply),
+    ('switched off nothing shows, and on again all is there', the_switch),
 ]
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--hold', action='store_true')
+    parser.add_argument('--steps', type=lambda said: {int(one) for one in said.split(',')},
+                        help='only these after the first, as 3,4: to look at one of them')
     options = parser.parse_args()
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
@@ -530,9 +788,13 @@ def main():
             a = w.sides['a'] = Side(root, 'a')
             stack.callback(a.end)
             w.pair(a.port, json.loads(a.cli('app', 'pair', '--json'))['code'], 'Owned phone')
-            for says, step in STEPS:
+            for number, (says, step) in enumerate(STEPS, 1):
+                if number > 1 and options.steps and number not in options.steps:
+                    continue
                 step(w)
                 print(f'PASS {says} ({time.monotonic() - began:.0f} s)', flush=True)
+            nobody_else_has_the_words(w)
+            print("PASS no file of Vendetta's but the message log has a word said", flush=True)
             if options.hold:
                 print(f'HOLD {root}', flush=True)
                 sys.stdin.readline()
