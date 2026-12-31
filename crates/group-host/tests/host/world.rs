@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
     sync::{Arc, Condvar, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_group_host::{Alert, Groups, Home, Message};
 use vendetta_instance::Instance;
@@ -338,6 +338,15 @@ impl Life {
                 .unwrap();
             assert!(!waited.1.timed_out(), "it stays {group:?}");
             world = waited.0;
+        }
+    }
+
+    /// Waits until the groups took up all they were answered, which nobody is told of.
+    pub fn until_nothing_waits(&self) {
+        let limit = Instant::now() + Duration::from_secs(20);
+        while self.groups.waits() {
+            assert!(Instant::now() < limit, "it waits on: {:?}", self.group());
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
