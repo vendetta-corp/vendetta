@@ -316,8 +316,9 @@ quiet, members, asks, count and Stop. Dropped, as the inbox and the log do it: t
     members and asks, whom a message asks and who can join. No client draws one yet. Rows A 44 and 48.
   - **b.** Its screens: who wrote what, states, asks with their buttons, making and changing a group, a member's question and approval in the
     group. Rows A 41, 43 and 50, one test in the browser from making a group to a reply.
-- **5. iPhone.** Built on this commit before the merge. What waits for a group goes as `away` ends, as on the web, and what the kit asks to
-  send again (`send_again`) after its rest.
+- **5. iPhone:** the web app's screens as the phone has them: New chat → Group, the **Agents** sheet from the chat's menu, a member's question or
+  approval as Home's card. Voice notes, voice mode and calls are not offered in a group, nor is a group in a manager's picker. What waits for a group goes as `away` ends,
+  as on the web, and what the kit asks to send again (`send_again`) after its rest.
 - **6. Terminal:** the chooser and `vendetta group` (list, read, send, make, add, remove, rename, stop, delete), which is no command while the switch is off.
   It has no files, and neither lets an agent answer nor resends.
   The desktop HUD shows no alert of a group yet. The worker tells a group's alerts to the owner and to plugins that deliver alerts or approve for the owner, and the HUD is

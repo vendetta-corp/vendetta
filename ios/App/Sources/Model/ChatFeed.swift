@@ -178,6 +178,18 @@ final class ChatFeed {
         }
     }
 
+    /// Of a chat of several agents: who is in it, how its asks stand and what it is at, as the kit words it.
+    private(set) var group: GroupView?
+    @ObservationIgnored private var grouped: WireTopicGroup?
+
+    /// Works that out again as the group changes, and each minute (`force`): a usage limit says when it ends.
+    func regroup(_ state: ChatState, force: Bool = false) {
+        guard force || grouped != topic?.groupChat else { return }
+        grouped = topic?.groupChat
+        let next = grouped == nil ? nil : id.flatMap { state.groupView($0) }
+        if group != next { group = next }
+    }
+
     /// The running turn's newest call, as `Topic.currentTool`.
     @ObservationIgnored var tool: CurrentTool? { linesFrom?.tool }
     private(set) var queue: MessageQueue?
@@ -295,6 +307,7 @@ final class ChatFeed {
         refreshCards(state, deliversNow: false)
         countTurn(state, messages: true)
         keepStart(topic?.start)
+        regroup(state)
     }
 
     /// Takes this chat's part of `state`, setting only what changed, so views
@@ -319,6 +332,7 @@ final class ChatFeed {
         let summary = ChatSummary(state, topic: id)
         let (chat, calls, working) = Self.split(summary.topic)
         if topic != chat { topic = chat }
+        regroup(state)
         keepStart(chat?.start)
         countTurn(state, messages: changed)
         if tools != calls { tools = calls }

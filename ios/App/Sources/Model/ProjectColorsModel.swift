@@ -27,11 +27,18 @@ extension AppModel {
     static let answerPatience: TimeInterval = 10
     /// How long it stays out of Needs you at most while the overview has not moved it.
     static let answerLongest: TimeInterval = 60
+    static let notAnswered = "Not answered yet. Open the chat to answer."
 
     /// What a needs-you card answers in place: the request its chat's words name, and no other. An approval
     /// they don't say all of is answered in its chat.
     func cardAnswer(_ agent: WireOverviewAgent) -> CardAnswer? {
-        guard let id = asking(agent), let feed = agent.topic.map(feed) else { return nil }
+        guard asking(agent) != nil, let feed = agent.topic.map(feed) else { return nil }
+        return cardAnswer(feed)
+    }
+
+    /// The same of a chat, whatever card asks for it.
+    func cardAnswer(_ feed: ChatFeed) -> CardAnswer? {
+        guard let id = feed.asking else { return nil }
         let answer = feed.messages.last { $0.id == id }.flatMap(CardAnswer.init)
         if case .approval = answer, !feed.asksWhole { return nil }
         return answer
@@ -53,6 +60,16 @@ extension AppModel {
     /// press is sent the card collapses out of Needs you until the overview
     /// moves it; a press that cannot go leaves it, with why.
     func answer(_ key: String, _ button: Choice, on message: Message) async {
+        guard await answer(asked: key, button, on: message) else { return }
+        withAnimation(.cardCollapse) { answered[key] = DashboardAnswer(message: message.id, at: .now) }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.answerPatience * 1_000_000_000) + 100_000_000)
+            self?.settleAnswers()
+        }
+    }
+
+    /// Sends the press; one that cannot go says why on the card of `key`.
+    func answer(asked key: String, _ button: Choice, on message: Message) async -> Bool {
         answerErrors[key] = nil
         Haptics.select()
         let frame: JSON = [
@@ -62,13 +79,9 @@ extension AppModel {
         guard await send(frame, saysLost: true).value else {
             Haptics.error()
             answerErrors[key] = "Offline. Choice not sent."
-            return
+            return false
         }
-        withAnimation(.cardCollapse) { answered[key] = DashboardAnswer(message: message.id, at: .now) }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(Self.answerPatience * 1_000_000_000) + 100_000_000)
-            self?.settleAnswers()
-        }
+        return true
     }
 
     /// Brings back the cards answered here that the page moved on, that
@@ -95,7 +108,7 @@ extension AppModel {
                 next[key] = nil
             } else if open != nil, waited >= Self.answerPatience {
                 next[key] = nil
-                errors[key] = "Not answered yet. Open the chat to answer."
+                errors[key] = Self.notAnswered
             } else if waited >= Self.answerLongest {
                 next[key] = nil
             }

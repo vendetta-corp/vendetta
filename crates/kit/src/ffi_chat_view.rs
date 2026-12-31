@@ -32,6 +32,9 @@ pub struct KitMenuChat {
     pub sandbox: bool,
     pub in_turn: bool,
     pub headless: bool,
+    pub group: bool,
+    pub group_away: bool,
+    pub group_closed: bool,
 }
 
 impl From<KitMenuChat> for chat_menu::Chat {
@@ -61,9 +64,39 @@ impl From<KitMenuChat> for chat_menu::Chat {
             sandbox: chat.sandbox,
             in_turn: chat.in_turn,
             headless: chat.headless,
-            ..Self::default()
+            group: chat.group,
+            group_away: chat.group_away,
+            group_closed: chat.group_closed,
         }
     }
+}
+
+/// What the screens of a group say that never changes ([`crate::group`]).
+#[derive(uniffi::Record)]
+pub struct KitGroupWords {
+    pub adding: String,
+    pub asks_nobody: String,
+    pub agents: String,
+    pub cut: String,
+    pub deleting: String,
+}
+
+#[uniffi::export]
+pub fn group_words() -> KitGroupWords {
+    use crate::group::{ADDING, AGENTS, ASKS_NOBODY, CUT, DELETING};
+    KitGroupWords {
+        adding: ADDING.into(),
+        asks_nobody: ASKS_NOBODY.into(),
+        agents: AGENTS.into(),
+        cut: CUT.into(),
+        deleting: DELETING.into(),
+    }
+}
+
+/// A new group's title from its agents' names ([`crate::group::title_of`]).
+#[uniffi::export]
+pub fn group_title_of(names: Vec<String>) -> String {
+    crate::group::title_of(&names.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 /// Whether an agent's details offer another login ([`chat_menu::login_offered`]).

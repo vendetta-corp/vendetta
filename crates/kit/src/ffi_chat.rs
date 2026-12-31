@@ -5,6 +5,7 @@
 use crate::chat::{self, Chat, ChatChange, Effect};
 use crate::ffi_chat_view::KitDeletionNote;
 use crate::ffi_log::{KitLogBook, KitLogName, KitLogSpan};
+use crate::group::{self, GroupView, Joins};
 use crate::log_view::LogLine;
 use crate::models::{Message, Picture, Topic};
 use crate::rows;
@@ -133,7 +134,7 @@ pub struct KitMessage {
 /// `Message`'s are declared, little-endian; a string is its UTF-8 length
 /// (u32) and bytes; an optional value a 0 or 1 byte before it; a list its
 /// count (u32) and items; `plan`, `progress`, `progress_update`, `progress_item`, `question`, `answered`, `approval`, `secret`, `refs`, `origin`,
-/// `marks`, `spoken`, `page_marks`, `mentions`, and `note` as their JSON, then
+/// `marks`, `spoken`, `page_marks`, `mentions`, `note`, and `in_group` as their JSON, then
 /// `edits` (JSON, a list of `LiveEdit`), `edits_link`, and `parts` (JSON, a list of `Part`). After `rev`, what the kit works
 /// out of it: `is_own`, `offers_send_again`, `resend_text`, `is_status`,
 /// `may_be_spoken`, `is_thinking` and `step` (a shown response's), `is_blank`, and of one drawn
@@ -269,6 +270,7 @@ impl Pack {
         self.json(m.page_marks.as_ref());
         self.json(m.mentions.as_ref());
         self.json(m.note.as_ref());
+        self.json(m.in_group.as_ref());
         self.json((!m.edits.is_empty()).then_some(&m.edits));
         self.ostr(m.edits_link.as_deref());
         self.json((!m.parts.is_empty()).then_some(&m.parts));
@@ -319,7 +321,11 @@ pub struct KitTopic {
     pub id: String,
     pub title: String,
     pub state: String,
+    /// What lists count it as (`Topic::counted`).
+    pub counted: String,
     pub group: Option<String>,
+    /// Of a chat of several agents, the wire `TopicGroup` as JSON.
+    pub group_chat: Option<String>,
     pub master: bool,
     pub manager: bool,
     /// A manager's replies to team updates alert the owner; none on any other chat.
@@ -400,7 +406,9 @@ fn topic(chat: &Chat, t: &Topic) -> KitTopic {
         id: t.id.clone(),
         title: t.title.clone(),
         state: t.state.name().to_owned(),
+        counted: t.counted().name().to_owned(),
         group: t.group.clone(),
+        group_chat: some_json(&t.group_chat),
         master: t.master,
         manager: t.manager,
         team_updates: t.team_updates,
@@ -532,6 +540,8 @@ pub struct KitScalars {
     pub admin: bool,
     pub restart_headless: bool,
     pub restart_login: bool,
+    /// Chats of several agents can be made.
+    pub group_chats: bool,
     pub awaiting_copies: u32,
 }
 
@@ -1009,6 +1019,7 @@ fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport 
             admin: f.admin,
             restart_headless: f.restart_headless,
             restart_login: f.restart_login,
+            group_chats: f.groups,
             awaiting_copies: state.awaiting.len() as u32,
         },
         topics,
@@ -1389,6 +1400,46 @@ impl ChatEngine {
     /// A chat's pinned plan as one bar, as JSON (`plan_bar::PlanBar`); none without a plan.
     pub fn plan_bar(&self, topic: Option<String>) -> Option<String> {
         self.with(|chat| serde_json::to_string(&chat.plan_bar(topic.as_deref())?).ok())
+    }
+
+    /// A group's chat as it stands now (`group::view`); none for another chat.
+    pub fn group_view(&self, topic: &str, now_ms: i64) -> Option<GroupView> {
+        self.with(|chat| Some(group::view(chat.group_of(Some(topic))?, now_ms)))
+    }
+
+    /// Whether `text`, a reply to the message `reply` or to none, asks no one of the group
+    /// (`group::asks_nobody`); never of another chat.
+    pub fn group_asks_nobody(&self, topic: &str, text: &str, reply: Option<String>) -> bool {
+        self.with(|chat| {
+            let replied = reply.and_then(|id| chat.shown(Some(topic), &id));
+            chat.group_of(Some(topic))
+                .is_some_and(|group| group::asks_nobody(group, text, replied.as_ref()))
+        })
+    }
+
+    /// The places of those of `titles` that a group's `@` leaves out (`group::read_as_members`);
+    /// none of another chat's.
+    pub fn group_read_as_members(&self, topic: &str, titles: Vec<String>) -> Vec<u32> {
+        self.with(|chat| {
+            let group = chat.group_of(Some(topic));
+            group.map_or_else(Vec::new, |group| group::read_as_members(group, &titles))
+        })
+    }
+
+    /// The picker's agents (`group::joins`), for `group`'s chat or a new group, with the chats
+    /// picked so far and the snapshot's `harnesses` as JSON.
+    pub fn group_joins(
+        &self,
+        group: Option<String>,
+        picked: Vec<String>,
+        harnesses: &str,
+    ) -> Vec<Joins> {
+        let harnesses = crate::harnesses::read(harnesses);
+        let picked: Vec<&str> = picked.iter().map(String::as_str).collect();
+        self.with(|chat| {
+            let topics = chat.state.topics.values();
+            group::joins(topics, chat.group_of(group.as_deref()), &picked, &harnesses)
+        })
     }
 
     /// The prose a message the chat shows reads aloud, by its ID or a

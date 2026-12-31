@@ -212,6 +212,8 @@ struct HistoryRow: View {
 struct NewAgentSheet: View {
     enum Kind: String, CaseIterable, Identifiable {
         case agent = "Agent", manager = "Manager"
+        /// Several agents in one chat, which New chat alone makes.
+        case group = "Group"
         var id: Self { self }
     }
 
@@ -348,7 +350,7 @@ struct NewAgentSheet: View {
     private func advanced(managing: Bool) -> some View {
         Section {
             Picker("Type", selection: $kind) {
-                ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
+                ForEach([Kind.agent, .manager]) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("new-agent-type")
@@ -974,7 +976,7 @@ struct ChatsAsked: Equatable {
 
     /// The agents that match, as the chat list orders them, but `left`.
     func agents(exited: Bool = true, but left: Set<String> = []) -> [Topic] {
-        listing.tree(filter: query, exited: exited).sections.flatMap(\.topics).filter { !left.contains($0.id) }
+        listing.tree(filter: query, exited: exited).sections.flatMap(\.topics).filter { !left.contains($0.id) && $0.groupChat == nil }
     }
 }
 

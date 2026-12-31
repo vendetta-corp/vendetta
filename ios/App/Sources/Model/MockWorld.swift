@@ -570,7 +570,7 @@ extension MockSocket {
         snapshot["harnesses"] = Self.harnesses
         snapshot["web_base"] = Self.webBase
         snapshot["features"] = [
-            "send_age": true, "live_text": true, "restart_headless": true, "restart_login": true, "personal_hub": true, "live_activities": .bool(MockSocket.showsLive), "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
+            "groups": .bool(MockGroups.shared.on), "send_age": true, "live_text": true, "restart_headless": true, "restart_login": true, "personal_hub": true, "live_activities": .bool(MockSocket.showsLive), "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
             "narration_rewrite": false,
             // `-UITestVoiceLimit 8`: voice notes stop and send after 8 seconds.
             "voice_max_seconds": .number(Double(UITestScenario.argument("-UITestVoiceLimit").flatMap(Int.init) ?? 900)),
@@ -611,7 +611,7 @@ extension MockSocket {
             return .object(object)
         } + sharing.groups + Self.extraGroups())
         snapshot["topics"] = .array(
-            Self.teamWorking((topics + sharing.topics { Self.topic($0, $1, $2, group: $3) } + Self.extraTopics())
+            Self.teamWorking((topics + sharing.topics { Self.topic($0, $1, $2, group: $3) } + Self.extraTopics() + MockGroups.shared.topics())
                 .filter { !Self.deletedTopics.contains($0["id"].string ?? "") }))
         var all = messages + sharing.messages(message) + Self.extraMessages()
             + Self.firstMessages.filter { !Self.deletedTopics.contains($0.key) }.map(\.value)

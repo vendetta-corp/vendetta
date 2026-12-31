@@ -47,7 +47,7 @@ enum HomeGroups {
             let feed = model.feed(topic.id)
             chats.append(
                 StateChat(
-                    topic: topic.id, state: WireTopicState(rawValue: model.shownState(topic).rawValue),
+                    topic: topic.id, state: WireTopicState(rawValue: model.countedState(topic).rawValue),
                     unread: unread(feed) > 0, sinceMs: model.chat.activity(topic),
                     snoozedUntilMs: topic.snoozedUntilMs, settled: topic.settled != nil, group: topic.group, muted: topic.muted))
         }
@@ -92,7 +92,7 @@ enum HomeGroups {
                 listed.contains(block.topic.id) || ([block.topic] + block.members).contains { !parked($0, at) }
             }
             let asks = kept.filter { block in
-                ([block.topic] + block.members).contains { model.shownState($0).waitsOnOwner && !parked($0, at) }
+                ([block.topic] + block.members).contains { model.countedState($0).waitsOnOwner && !parked($0, at) }
             }
             let asked = Set(asks.map(\.id))
             layout.tree.sections[index].rows = asks + kept.filter { !asked.contains($0.id) }

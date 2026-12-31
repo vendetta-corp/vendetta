@@ -35,8 +35,21 @@ extension AppModel {
         }
     }
 
-    /// Whether the chat's computer is linked: one away has its messages wait on, until it is back (`workersChanged`).
-    private func canReach(_ topic: String?) -> Bool { unreachableWorker(topic.flatMap { state.topics[$0] }) == nil }
+    /// A chat's waiting messages were refused: they go again after a rest, and none of them before.
+    func sendAgain(_ topic: String, afterMs: Int) {
+        guard restingChats.insert(topic).inserted else { return }
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, afterMs)) * 1_000_000)
+            self?.restingChats.remove(topic)
+            self?.sendWaiting()
+        }
+    }
+
+    /// Whether the chat isn't resting and its computer is linked: one away has its messages wait on, until it is back (`workersChanged`).
+    private func canReach(_ topic: String?) -> Bool {
+        guard let topic else { return true }
+        return !restingChats.contains(topic) && unreachableWorker(state.topics[topic]) == nil
+    }
 
     private func sendWaiting(in topic: String?) async {
         while isOnline, shown, canReach(topic), let next = state.held.first(where: { $0.topic == topic }) {

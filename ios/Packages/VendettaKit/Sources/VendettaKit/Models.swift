@@ -266,7 +266,12 @@ public struct Topic: Equatable, Sendable, Identifiable {
     public var id: String
     /// The agent's name, without status symbols, icons, or the project.
     public var title: String
-    public var state: AgentState { didSet { currentTool = Self.current(state, tools) } }
+    public var state: AgentState {
+        didSet {
+            currentTool = Self.current(state, tools)
+            counted = state
+        }
+    }
     public var group: String?
     public var master: Bool
     /// The agent manages a team: the chats whose `managers` name it.
@@ -371,6 +376,11 @@ public struct Topic: Equatable, Sendable, Identifiable {
     public var settled: WireSettled?
     /// Its agent's change totals and pull request, where the worker knows them.
     public var git: WireTopicGit?
+    /// What lists, projects and "next needing you" count it as (`Topic::counted`): a member's question in a
+    /// group counts in that member's chat.
+    public internal(set) var counted: AgentState
+    /// Of a chat of several agents: who is in it and what each was asked.
+    public internal(set) var groupChat: WireTopicGroup?
     /// Its chat in the message log, which it is drawn from.
     public var log: LogName?
     /// What its menus read of it, as the kit reads the engine's chat
@@ -432,6 +442,7 @@ public struct Topic: Equatable, Sendable, Identifiable {
         self.snoozedUntilMs = snoozedUntilMs
         self.settled = settled
         self.git = git
+        counted = state
         currentTool = Self.current(state, tools)
     }
 
@@ -454,6 +465,9 @@ public struct Topic: Equatable, Sendable, Identifiable {
             shares: wire.shares ?? [], start: wire.start, conversation: wire.conversation, fleetKey: wire.fleet_key, provider: wire.provider,
             snoozedUntilMs: wire.snoozed_until_ms, settled: wire.settled, git: wire.git)
     }
+
+    /// What is sent to it waits: its agent is starting, or who keeps its group is away.
+    public var takesNothing: Bool { start != nil || groupChat?.away == true }
 
     /// The pin of the page a blob holds: the same blob, or a later version of
     /// the same page file.
@@ -773,6 +787,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// A note between the people of a shared chat: who wrote it and whom it
     /// names. It never reached the agent, and has no delivery, receipt, or Resend.
     public var note: WireNote?
+    /// In a group: its place there, and who wrote it.
+    public var inGroup: WireInGroup?
     /// A running turn's live code changes a shown response carries, in the
     /// order of its tool lines, which the kit has already taken out (`showLiveDiffs`).
     /// Held in memory: the kit saves none.

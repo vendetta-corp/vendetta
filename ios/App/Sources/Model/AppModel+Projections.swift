@@ -58,7 +58,10 @@ extension AppModel {
     }
     /// Every chat's right column worded again, as each minute passes, and when a limit resets.
     func refreshRights() {
-        for feed in feeds.values { feed.refreshRight(force: true) }
+        for feed in feeds.values {
+            feed.refreshRight(force: true)
+            if feed.group != nil { feed.regroup(chat, force: true) }
+        }
         refreshWords(feeds.values.compactMap { $0.topic?.state == .limited ? $0.id : nil })
     }
     func show(_ next: Listing) {
@@ -224,6 +227,7 @@ extension AppModel {
             place.project = project?.name
             place.sharedBy = project?.sharedBy
             place.branch = topic.checkout?.branch
+            place.members = topic.groupChat.map { $0.members ?? [] }
             // The Master manages everyone: it goes unsaid.
             place.manager = topic.managers.lazy.compactMap { [listing] in listing.topics[$0] }.first { !$0.master }?.title
             let shown = feed.look.state

@@ -184,7 +184,7 @@ struct ChatView: View {
                     }
                     // Its card in the chat says it where there is one, and answers it or says that the terminal does.
                     // Out of reach, nobody knows what it waits on.
-                    if let info, info.state == .approval, gone == nil,
+                    if let info, info.state == .approval, info.groupChat == nil, gone == nil,
                         !Approvals.told(in: messages, answers: { drawn.looks[$0.id]?.showsButtons(shared: info.shared) == true }) {
                         ChatApprovalBanner(info: info)
                     }
@@ -274,11 +274,13 @@ struct ChatView: View {
                                 EndedComposerNote(note: ended) { confirmDelete = true }
                             } else if let gone {
                                 UnreachableComposerNote(note: model.note(gone))
+                            } else if let group = feed.group, group.closed {
+                                UnreachableComposerNote(note: group.note ?? "")
                             } else {
                                 Composer(
                                     topic: topic, replyTo: $replyTo, replyItem: $replyItem, facts: facts,
-                                    inspect: { inspecting = .agent }, running: running,
-                                    starting: starting)
+                                    inspect: { inspecting = .agent }, running: feed.group?.stops ?? running,
+                                    starting: starting, group: feed.group)
                             }
                             }
                         }
@@ -300,7 +302,7 @@ struct ChatView: View {
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         // The line under the title always stands: a list that touched the title's edge would scroll beneath it.
         .modifier(ChatPlace(space: pickerSpace))
-        .onChange(of: !calls && gone == nil && info?.ended == nil, initial: true) { _, written in pickerSpace.written = written }
+        .onChange(of: !calls && gone == nil && info?.ended == nil && feed.group?.closed != true, initial: true) { _, written in pickerSpace.written = written }
             ,
             title: title, running: running, messages: messages)
     }
@@ -316,7 +318,7 @@ struct ChatView: View {
         .onChange(of: finds) { finding = finding ?? "" }
         .sheet(isPresented: $photos) { ChatPhotos(items: chatMedia.filter(\.blob.isMedia)) }
         .task(id: "\(topic ?? ""):\(model.isOnline):\(model.state.epoch ?? ""):\(model.workers.count):\(model.harnesses.count)") {
-            guard model.isOnline, let topic, let info, !model.moveUnsupported else { return }
+            guard model.isOnline, let topic, let info, info.groupChat == nil, !model.moveUnsupported else { return }
             let hostAway = model.unreachableWorker(info) != nil
             guard (model.outOfReach(info) == nil || hostAway),
                 ChatMove.canMoveChat(
@@ -521,7 +523,8 @@ struct ChatView: View {
             // Earlier ones load as the reader reaches the top.
             items.append(ChatItem(id: ChatScroll.older, look: .line("older \(feed.loadingOlder || drawn.earlier)")))
         }
-        if messages.isEmpty, drawn.lines.isEmpty, let empty = emptyKind(away: gone?.host, starting: starting) {
+        // A new group has its agents' joining to show, and still nothing to read.
+        if messages.isEmpty, drawn.lines.isEmpty || feed.group != nil, let empty = emptyKind(away: gone?.host, starting: starting) {
             items.append(ChatItem(id: "~empty", look: .line(empty)))
         }
         let newest = messages.last?.id
@@ -532,6 +535,7 @@ struct ChatView: View {
         let plan = feed.progress
         // An ended agent hears no answer either while its sandbox is down.
         let readOnly = gone != nil || info?.sandbox?.stateLabel != nil
+        let asked = Dictionary(grouping: feed.group?.asks ?? [], by: \.row)
         items += LogItems.lines(drawn.lines[""])
         for (index, row) in rows.enumerated() {
             let start = row.messages[0]
@@ -568,6 +572,10 @@ struct ChatView: View {
                 look.looks[message.id].map { message.takesAnswer($0, shared: look.shared, readOnly: look.readOnly) } ?? false
             }
             items.append(ChatItem(id: row.id, revision: Self.revision(row, look), look: .row(look), asks: asks))
+            for message in row.messages {
+                guard let n = message.inGroup?.n else { continue }
+                items += (asked[n] ?? []).map { AskLook($0, $0.card.map { model.feed($0) }).item }
+            }
             items += LogItems.lines(drawn.lines[row.id])
         }
         // This device ended the turn: said under its last message, until a newer one
@@ -608,6 +616,8 @@ struct ChatView: View {
         Group {
             switch item.look {
             case .row(let look): rowView(look).coordinateSpace(.named(CardSpace.name)).environment(\.chatRowID, look.row.id)
+            case .ask(let look):
+                if let topic { AskRow(topic: topic, ask: look.line).coordinateSpace(.named(CardSpace.name)).environment(\.chatRowID, item.id) }
             case .line(let line): lineView(item.id, line)
             }
         }
@@ -664,7 +674,7 @@ struct ChatView: View {
                 "Its messages show once it can be reached again.")
                 .padding(.top, 80)
         } else {
-            EmptyState("No messages yet", info?.ended == nil ? "Send a prompt to start." : nil)
+            EmptyState("No messages yet", feed.group.map { $0.closed ? nil : "Name an agent with @ to ask it." } ?? (info?.ended == nil ? "Send a prompt to start." : nil))
                 .padding(.top, 80)
         }
     }
@@ -733,7 +743,8 @@ struct ChatView: View {
     func native(_ item: ChatItem) -> ChatBubble.Row? {
         guard case .row(let look) = item.look, case .message(let message) = look.row, look.match != message.id,
             look.highlighted != message.id, look.routine == nil, !look.marked, !look.unlogged, look.speaking != message.id, look.thread == nil,
-            let drawn = look.looks[message.id]
+            // Who wrote it in a group, and that it was cut, stand with it.
+            let drawn = look.looks[message.id], drawn.writer == nil, message.inGroup?.cut != true
         else { return nil }
         let sender = message.origin?.topic.flatMap { model.listing.topics[$0] != nil ? $0 : nil }
         return ChatBubble.Row(

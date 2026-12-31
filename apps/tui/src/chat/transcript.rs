@@ -458,7 +458,7 @@ impl Drawing<'_> {
             ),
         ];
         if let Some(key) = &self.view.actions_key {
-            let can = ask.title.into_iter().chain(ask.cancels.then_some("Cancel"));
+            let can = (ask.title.as_deref().into_iter()).chain(ask.cancels.then_some("Cancel"));
             let can: Vec<&str> = can.collect();
             if !can.is_empty() {
                 spans.push(Span::styled(

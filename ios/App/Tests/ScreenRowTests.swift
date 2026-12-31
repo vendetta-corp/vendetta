@@ -451,7 +451,7 @@ final class ScreenRowTests: XCTestCase {
     private struct AskHost: View {
         var text: String
         @Bindable var fold: Fold
-        var body: some View { AskLine(text: fold.before + text, request: fold.request, fold: $fold.now) }
+        var body: some View { AskText(text: fold.before + text, request: fold.request, fold: $fold.now) }
     }
 
     func testAnArgumentsNameAndValueAreToldApart() {
