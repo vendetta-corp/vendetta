@@ -1,7 +1,7 @@
 //! Per-connection session state, startup, cleanup (`finish`), core
 //! dispatch, and shared RPC serialization helpers.
 
-use super::auth::Peer;
+use super::auth::{Peer, hears_groups};
 use super::connection::{Shared, Writer};
 use super::dispatch;
 use super::hub::{
@@ -9,7 +9,7 @@ use super::hub::{
     live_end, live_set, prompts, report_dictation, report_health, report_shown, set_actions,
     subscribe_events,
 };
-use super::{CONNECTIONS, UnderWay};
+use super::{CONNECTIONS, GROUP, UnderWay};
 use crate::control::methods::Control;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -341,6 +341,11 @@ impl Session {
                                 notice.push = None;
                             }
                         }
+                        let of_groups = hub.of_groups.clone();
+                        drop(hub);
+                        if !of_groups.is_empty() && !hears_groups(peer, control) {
+                            notifications.retain(|notice| !of_groups.contains(&notice.id));
+                        }
                         Ok(serde_json::to_value(rpc_plugins::Notifications {
                             notifications,
                         })?)
@@ -356,15 +361,19 @@ impl Session {
                     })(),
                     "alerts" => (|| -> Result<Value> {
                         let _: vendetta_protocol::rpc::alerts::ListAlerts = arguments(params)?;
+                        let mut alerts: Vec<_> = {
+                            let hub = hub.lock().unwrap();
+                            hub.alerts.list().into_iter().cloned().collect()
+                        };
+                        let of_group = |alert: &vendetta_protocol::rpc::alerts::Alert| {
+                            let target = alert.origin.target.as_ref();
+                            target.is_some_and(|target| target.kind == GROUP)
+                        };
+                        if alerts.iter().any(of_group) && !hears_groups(peer, control) {
+                            alerts.retain(|alert| !of_group(alert));
+                        }
                         let local = serde_json::to_value(vendetta_protocol::rpc::alerts::Alerts {
-                            alerts: hub
-                                .lock()
-                                .unwrap()
-                                .alerts
-                                .list()
-                                .into_iter()
-                                .cloned()
-                                .collect(),
+                            alerts,
                         })?;
                         Ok(if listed_own {
                             local

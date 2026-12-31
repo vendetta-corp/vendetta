@@ -112,15 +112,19 @@ fn answers(team: &Team, name: &str, text: &str) {
     team.set(name, json!({"state": "idle", "detail": "Done"}));
 }
 
-/// What the owner was told of the group, oldest first.
+/// What the owner was told of the group, oldest first; nobody else reads any of it.
 fn alerts(team: &Team) -> Vec<String> {
-    let kept = team.worker.call("alerts", json!({})).unwrap();
-    let alerts = kept["alerts"].as_array().unwrap().iter().rev();
-    let opens = json!({"kind": "group", "name": GROUP});
-    alerts
-        .filter(|alert| alert["origin"]["target"] == opens)
-        .map(|alert| alert["text"].as_str().unwrap().to_owned())
-        .collect()
+    let of_group = |kept: Value| -> Vec<String> {
+        let alerts = kept["alerts"].as_array().unwrap().iter().rev();
+        let opens = json!({"kind": "group", "name": GROUP});
+        alerts
+            .filter(|alert| alert["origin"]["target"] == opens)
+            .map(|alert| alert["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let others = team.worker.call("alerts", json!({})).unwrap();
+    assert!(of_group(others).is_empty());
+    of_group(team.as_owner("alerts", json!({})).unwrap())
 }
 
 #[test]

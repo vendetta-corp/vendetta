@@ -62,6 +62,22 @@ impl Peer {
     }
 }
 
+/// Whether the caller is told of the owner's group chats: the owner, a plugin that relays their
+/// decisions, as their app does, and one that delivers alerts.
+pub(super) fn hears_groups(peer: &Peer, control: &Control) -> bool {
+    if let Some((_, manifest)) = peer.supervised() {
+        return manifest.delivers_alerts || manifest.approves_secrets;
+    }
+    let owner = !control.is_coordinator_link()
+        && !control.is_sandbox_link()
+        && control.require_owner("alerts").is_ok();
+    if !owner {
+        // The call itself is answered, only with less.
+        control.take_starting();
+    }
+    owner
+}
+
 /// Refuses what no other worker asks over the coordinator's link, whose
 /// calls run as the owner's here: a secret of this worker's to any, and to
 /// all but the owner's workers its open requests' cards ([`cards`]) and what
