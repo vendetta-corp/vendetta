@@ -87,6 +87,8 @@ pub(crate) enum Pending {
     /// An `agents` action from the chat menu or its dialogs: the chat, the
     /// action, what its toast names (`agent_toasts`), and its arguments.
     Agent(String, String, ToastSubject, Value),
+    /// A new group chat.
+    NewGroup,
     /// A plugin's item in the chat menu: the chat, the plugin.
     Plugin(String, String),
     /// Usage & context's read of a chat's agent.
@@ -196,6 +198,8 @@ pub(crate) struct Model {
     pub(super) jobs_answers: Vec<JobsAnswer>,
     /// A plugin page an action's result asked to open: plugin, page.
     pub follow: Option<(String, String)>,
+    /// What became of new groups: each one's chat, or why there is none.
+    pub(super) made_groups: Vec<Result<String, String>>,
     /// The chat whose restart the worker refused as busy, with its optional
     /// `headless` target: the view asks whether to force it.
     pub force_restart: Option<(String, ToastSubject, Value)>,
@@ -215,6 +219,8 @@ pub(crate) struct Model {
     pub(super) returned: Vec<(String, String)>,
     /// An agent whose chat to open once the app lists it: a new one.
     pub wanted: Option<(super::KeyNames, std::time::Instant)>,
+    /// A chat to open once the app lists it: a group just made.
+    pub(super) wanted_topic: Option<String>,
     /// The open chat was opened and not seen since.
     pub opened: bool,
     /// Chats deleted while connected, for the chooser's rows to drop.
@@ -289,6 +295,8 @@ impl Model {
             jobs_answers: Vec::new(),
             follow: None,
             force_restart: None,
+            made_groups: Vec::new(),
+            wanted_topic: None,
             tasks_asked: false,
             outbox: Vec::new(),
             toast: None,
@@ -406,7 +414,7 @@ impl Model {
         })
     }
 
-    /// The note in the composer's place: its move under way (once moving, not waiting), its deletion that waits, else why it is out of reach.
+    /// The note in the composer's place: its move under way (once moving, not waiting), its deletion that waits, why it is out of reach, else why a group takes nothing more.
     pub(crate) fn read_only(&self, topic: &Topic) -> Option<String> {
         if let Some(moving) = self
             .moving
@@ -426,9 +434,11 @@ impl Model {
             });
         }
         let deletion = topic.deletion_note().filter(|note| note.instead);
+        let closed = || topic.group_chat.as_ref()?.out_of_use.clone();
         deletion
             .map(|note| note.text)
             .or_else(|| self.unreachable(topic))
+            .or_else(closed)
     }
 
     /// Where a chat's agent runs, or its start will (`start_place`).
@@ -733,7 +743,10 @@ impl Model {
         let open_changed = open.is_some_and(|open| {
             changes.topics.contains(open) || changes.messages.contains_key(open)
         }) || changes.queues
-            || changes.progress;
+            || changes.progress
+            || self.shows_card_of(&|own| {
+                changes.topics.contains(own) || changes.messages.contains_key(own)
+            });
         Changed {
             // Titles, states, unread counts, and activity all show in the list.
             list: !changes.topics.is_empty() || changes.groups || !changes.messages.is_empty(),
@@ -916,6 +929,13 @@ impl Model {
         }
         let mut changed = changed;
         match (&request.kind, outcome) {
+            (Pending::NewGroup, outcome) => {
+                let made = outcome.map_err(|(message, ..)| message);
+                self.made_groups.push(made.and_then(|value| {
+                    let topic = value["topic"].as_str().map(str::to_owned);
+                    topic.ok_or_else(|| "Vendetta's answer could not be read.".to_owned())
+                }));
+            }
             (Pending::Commands(topic), Ok(value)) => {
                 let list = value["commands"]
                     .as_array()
@@ -1183,6 +1203,7 @@ impl Model {
                             result: Err(offline),
                         });
                 }
+                Pending::NewGroup => self.made_groups.push(Err(offline)),
                 _ => self.toast = Some((offline, true)),
             }
             return;
@@ -1426,9 +1447,10 @@ impl Model {
         let Some(open) = self.open.clone().filter(|_| self.online()) else {
             return;
         };
-        let shows = self
-            .topic(&open)
-            .is_some_and(|topic| topic.start.is_none() && self.read_only(topic).is_none());
+        let shows = self.topic(&open).is_some_and(|topic| {
+            let is_agents = topic.start.is_none() && topic.group_chat.is_none();
+            is_agents && self.read_only(topic).is_none()
+        });
         let runs = on_screen
             && (self.topic(&open)).is_some_and(|topic| topic.state == AgentState::Running);
         let due = runs
@@ -1475,6 +1497,27 @@ impl Model {
             json!({"type": "agents", "action": action, "args": args}),
             false,
         );
+    }
+
+    /// Whether this very action is on its way.
+    pub(super) fn asked_agent(&self, topic: &str, action: &str, args: &Value) -> bool {
+        let is_it = |request: &Request| matches!(&request.kind, Pending::Agent(t, a, _, with) if t == topic && a == action && with == args);
+        self.requests.values().any(is_it)
+    }
+
+    /// Makes the group `id` of `agents`, each `{topic, name}`: asked again it is the same one.
+    pub(super) fn make_group(&mut self, id: &str, title: &str, agents: Vec<Value>) {
+        let args = json!({"group": id, "title": title, "agents": agents});
+        self.request(
+            Pending::NewGroup,
+            json!({"type": "agents", "action": "group_create", "args": args}),
+            false,
+        );
+    }
+
+    /// Whether a new group is on its way.
+    pub(super) fn makes_group(&self) -> bool {
+        self.requests.values().any(|r| r.kind == Pending::NewGroup)
     }
 
     /// An agent action's answer, toasted in the kit's words, as the apps do.
@@ -1665,7 +1708,8 @@ impl Model {
             .requests
             .values()
             .any(|r| r.kind == Pending::Commands(topic.to_owned()));
-        if asking || self.commands.contains_key(topic) || !self.online() {
+        let is_group = self.topic(topic).is_some_and(|it| it.group_chat.is_some());
+        if asking || is_group || self.commands.contains_key(topic) || !self.online() {
             return;
         }
         let request = self.next_id("req");
@@ -1948,6 +1992,12 @@ impl Model {
 
     /// The chat waited for, once the app lists it; it is waited for 30 seconds.
     pub(super) fn take_wanted(&mut self) -> Option<String> {
+        let made = self
+            .wanted_topic
+            .take_if(|it| self.chat.state.topics.contains_key(it));
+        if made.is_some() {
+            return made;
+        }
         let (names, since) = self.wanted.as_ref()?;
         let topic = self.topic_of(names);
         if topic.is_some() || since.elapsed() > std::time::Duration::from_secs(30) {

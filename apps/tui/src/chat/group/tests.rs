@@ -1,0 +1,426 @@
+//! Group chats in the Chats view, over a model fed what the app plugin sends of them.
+use super::super::session::Incoming;
+use super::super::tests::{fixture, view};
+use super::super::{ChatView, Focus, Outcome};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use serde_json::{Value, json};
+use vendetta_ui_common::icons::IconSet;
+
+const GROUP: &str = "group-7c1f09ab52e6d344";
+
+fn member(no: u32, name: &str, topic: &str) -> Value {
+    json!({"no": no, "name": name, "topic": topic, "harness": "claude"})
+}
+
+fn ask(row: u64, from: u32, member: u32, state: &str, more: Value) -> Value {
+    let mut ask = json!({"row": row, "from": from, "member": member, "state": state});
+    let more = more.as_object().unwrap().clone();
+    ask.as_object_mut().unwrap().extend(more);
+    ask
+}
+
+/// What `by` (0: the owner) wrote as the group's message `n`.
+fn said(n: u64, by: u32, text: &str, to: &[u32]) -> Value {
+    let from = if by == 0 { "owner" } else { "agent" };
+    json!({"id": format!("g{n}"), "topic": GROUP, "from": from, "ts": super::now_ms() - 600_000 + n as i64 * 1000,
+        "kind": "text", "text": text, "format": if by == 0 { "plain" } else { "markdown" },
+        "in_group": {"n": n, "by": by, "to": to}})
+}
+
+/// A group's chat.
+fn topic_of(id: &str, title: &str, state: &str, group: Value) -> Value {
+    let mut topic = fixture("sync.json")[0]["topics"][2].clone();
+    topic.as_object_mut().unwrap().remove("group");
+    let own = json!({"id": id, "title": title, "state": state, "created_ms": super::now_ms(),
+        "group_chat": group});
+    let own = own.as_object().unwrap().clone();
+    topic.as_object_mut().unwrap().extend(own);
+    topic
+}
+
+/// The fixture's chats and one group, which has `members`, `asks` and `messages`.
+fn snapshot(state: &str, group: Value, messages: Vec<Value>) -> Value {
+    let mut frame = fixture("sync.json")[0].clone();
+    frame["features"]["groups"] = json!(true);
+    let topic = topic_of(GROUP, "Launch", state, group);
+    let sections = frame["list"]["sections"].as_array_mut().unwrap();
+    let row = json!({"band": "live", "depth": 0, "topic": GROUP});
+    sections.push(json!({"id": "", "title": "Other", "rows": [row]}));
+    frame["topics"].as_array_mut().unwrap().push(topic);
+    frame["messages"].as_array_mut().unwrap().extend(messages);
+    frame
+}
+
+fn opened(frame: Value) -> ChatView {
+    let mut view = view(&[frame]);
+    view.open_chat(GROUP);
+    view.model.outbox.clear();
+    view
+}
+
+/// Copy (t1) and Photos (t2), and what they and the owner said.
+fn two(state: &str, asks: Value, more: Value) -> Value {
+    let mut group = json!({"members": [member(1, "Copy", "t1"), member(2, "Photos", "t2")],
+        "asks": asks});
+    let more = more.as_object().unwrap().clone();
+    group.as_object_mut().unwrap().extend(more);
+    let messages = vec![
+        said(1, 0, "@Copy write the text", &[1]),
+        said(2, 1, "It is written. @Photos which picture?", &[2]),
+    ];
+    snapshot(state, group, messages)
+}
+
+fn drawn(view: &mut ChatView, width: u16, height: u16) -> Vec<String> {
+    let icons = IconSet::detect(vendetta_protocol::Icons::Text);
+    let rows = crate::test_support::trimmed(width, height, |frame| {
+        view.draw(frame, frame.area(), &icons, false, None)
+    });
+    view.look(false);
+    rows
+}
+
+fn screen(view: &mut ChatView) -> String {
+    drawn(view, 120, 36).join("\n")
+}
+
+fn press(view: &mut ChatView, code: KeyCode) -> Outcome {
+    view.key(KeyEvent::new(code, KeyModifiers::empty()))
+}
+
+fn chord(view: &mut ChatView, c: char, with: KeyModifiers) {
+    view.key(KeyEvent::new(KeyCode::Char(c), with));
+}
+
+fn typed(view: &mut ChatView, text: &str) {
+    for c in text.chars() {
+        press(view, KeyCode::Char(c));
+    }
+}
+
+/// The `agents` actions asked for, with their arguments, and forgets them.
+fn acted(view: &mut ChatView) -> Vec<(String, Value)> {
+    let sent = std::mem::take(&mut view.model.outbox);
+    let acts = sent.into_iter().filter(|frame| frame["type"] == "agents");
+    acts.map(|frame| {
+        let action = frame["action"].as_str().unwrap().to_owned();
+        (action, frame["args"].clone())
+    })
+    .collect()
+}
+
+fn answered(view: &mut ChatView, request: &Value, result: Result<Value, &str>) {
+    let frame = match result {
+        Ok(value) => {
+            json!({"type": "agents_result", "request": request, "ok": true, "value": value})
+        }
+        Err(why) => {
+            json!({"type": "agents_result", "request": request, "ok": false, "message": why})
+        }
+    };
+    let mut changed = super::super::model::Changed::default();
+    view.absorb(Incoming::Frame(frame), &mut changed);
+    view.settle(changed);
+}
+
+#[test]
+fn a_group_names_its_writers_and_says_how_each_ask_stands() {
+    let asks = json!([
+        ask(1, 0, 1, "own_chat", json!({})),
+        ask(2, 1, 2, "held", json!({}))
+    ]);
+    let mut view = opened(two("idle", asks, json!({})));
+    let screen = screen(&mut view);
+    for says in [
+        "Copy",
+        "Copy answered in its own chat",
+        "Copy asks Photos  . Let it answer · Cancel",
+        "Ctrl+X stop",
+        "Copy, Photos",
+    ] {
+        assert!(screen.contains(says), "{says}:\n{screen}");
+    }
+    // It says nowhere that an agent works: the one that does is in the list.
+    assert_eq!(screen.matches("Working").count(), 1, "{screen}");
+}
+
+#[test]
+fn a_dot_lets_an_agent_answer_or_takes_its_ask_back() {
+    let asks = json!([ask(2, 1, 2, "held", json!({}))]);
+    let mut view = opened(two("idle", asks, json!({})));
+    screen(&mut view);
+    // None is selected: the newest with something to do.
+    press(&mut view, KeyCode::Char('.'));
+    let menu = screen(&mut view);
+    assert!(menu.contains("Let it answer · Photos"), "{menu}");
+    assert!(menu.contains("Open Copy's own chat"), "{menu}");
+    press(&mut view, KeyCode::Enter);
+    let args = json!({"topic": GROUP, "row": 2, "no": 2});
+    let asked = acted(&mut view);
+    assert_eq!(asked, [("group_ask_again".to_owned(), args.clone())]);
+    // The same again while that is on its way is one.
+    press(&mut view, KeyCode::Char('.'));
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(acted(&mut view), []);
+    press(&mut view, KeyCode::Char('.'));
+    press(&mut view, KeyCode::Down);
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(acted(&mut view), [("group_cancel_ask".to_owned(), args)]);
+}
+
+/// Copy asks the owner what `card`, a message of its own chat, says.
+fn asking(waits_for: &str, mut card: Value) -> Value {
+    card["ts"] = json!(super::now_ms());
+    let asks = json!([ask(1, 0, 1, "given", json!({}))]);
+    let mut frame = two(waits_for, asks, json!({}));
+    frame["topics"][1]["state"] = json!(waits_for);
+    frame["topics"][4]["group_chat"]["members"][0]["waits_for"] = json!(waits_for);
+    frame["messages"].as_array_mut().unwrap().push(card);
+    frame
+}
+
+#[test]
+fn a_members_question_is_answered_where_it_was_asked() {
+    let mut view = opened(asking(
+        "question",
+        fixture("question.json")[2]["message"].clone(),
+    ));
+    let shown = screen(&mut view);
+    let at = |words: &str| {
+        shown
+            .find(words)
+            .unwrap_or_else(|| panic!("{words}:\n{shown}"))
+    };
+    assert!(at("write the text") < at("Copy has a question for you"));
+    assert!(at("Copy has a question for you") < at("Who hears about it?"));
+    assert!(at("Who hears about it?") < at("It is written"), "{shown}");
+    press(&mut view, KeyCode::Char('2'));
+    let sent = &view.model.outbox;
+    let press_of = sent.iter().find(|frame| frame["type"] == "press").unwrap();
+    // To the member's own chat, whose card it is.
+    assert_eq!(press_of["topic"], "t1", "{press_of}");
+    assert_eq!(press_of["message"], "201", "{press_of}");
+    assert_eq!(view.model.open.as_deref(), Some(GROUP));
+}
+
+#[test]
+fn an_at_offers_the_members_first_and_words_that_name_nobody_say_so() {
+    let mut view = opened(two("idle", json!([]), json!({})));
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(view.focus, Focus::Composer);
+    typed(&mut view, "well done");
+    let nobody = "This asks nobody. Name an agent with @, or reply to one.";
+    assert!(screen(&mut view).contains(nobody));
+    typed(&mut view, " @");
+    let menu = screen(&mut view);
+    let at = |words: &str| {
+        let row = menu.lines().position(|line| line.contains(words));
+        row.unwrap_or_else(|| panic!("{words}:\n{menu}"))
+    };
+    let (copy, photos) = (at("Copy     In this group"), at("Photos   In this group"));
+    assert!(copy < photos && photos < at("Resumed  vendetta"), "{menu}");
+    // Their own chats are not offered beside them.
+    assert!(!menu.contains("Fix it   vendetta") && !menu.contains("Review   vendetta"));
+    assert!(!menu.contains(nobody), "{menu}");
+    typed(&mut view, "ph");
+    let menu = screen(&mut view);
+    press(&mut view, KeyCode::Tab);
+    let text = view.composer.text();
+    assert!(text.starts_with("well done @Photos"), "{text}\n{menu}");
+    assert!(!screen(&mut view).contains(nobody));
+    press(&mut view, KeyCode::Enter);
+    let sent = view.model.outbox.iter().find(|f| f["type"] == "send");
+    let sent = sent.unwrap();
+    assert_eq!(sent["topic"], GROUP);
+    assert_eq!(sent["text"].as_str().unwrap().trim(), "well done @Photos");
+    assert_eq!(sent.get("mentions"), None, "{sent}");
+}
+
+#[test]
+fn a_group_takes_no_queue_and_ctrl_x_stops_it_without_asking() {
+    let asks = json!([ask(1, 0, 1, "given", json!({}))]);
+    let mut view = opened(two("running", asks, json!({})));
+    press(&mut view, KeyCode::Enter);
+    typed(&mut view, "@Copy later");
+    view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+    assert!(view.model.outbox.iter().all(|f| f["type"] != "queue"));
+    assert!(screen(&mut view).contains("A group has no queue"));
+    assert_eq!(view.composer.text(), "@Copy later");
+    chord(&mut view, 'x', KeyModifiers::CONTROL);
+    let stopped = ("interrupt".to_owned(), json!({"topic": GROUP}));
+    assert_eq!(acted(&mut view), [stopped]);
+    // Nothing runs or waits: nothing to stop, and never the dialog that ends an agent.
+    let mut view = opened(two("idle", json!([]), json!({})));
+    chord(&mut view, 'x', KeyModifiers::CONTROL);
+    assert!(view.model.outbox.is_empty() && view.dialog.is_none());
+}
+
+#[test]
+fn a_group_that_cannot_be_reached_says_so_and_a_closed_one_takes_nothing() {
+    let mut view = opened(two(
+        "idle",
+        json!([ask(2, 1, 2, "held", json!({}))]),
+        json!({"away": true}),
+    ));
+    let away = screen(&mut view);
+    assert!(away.contains("can't be reached"), "{away}");
+    assert!(!away.contains("Let it answer"), "{away}");
+    let closed = "Its sandbox was deleted. You can read it or delete it.";
+    let mut view = opened(two("idle", json!([]), json!({"out_of_use": closed})));
+    let shown = screen(&mut view);
+    assert!(shown.contains(closed), "{shown}");
+    press(&mut view, KeyCode::Enter);
+    typed(&mut view, "@Copy go on");
+    press(&mut view, KeyCode::Enter);
+    assert!(view.model.outbox.iter().all(|f| f["type"] != "send"));
+}
+
+fn agents(view: &mut ChatView) {
+    chord(view, '.', KeyModifiers::ALT);
+    let menu = screen(view);
+    let entries = &view.chat_menu.as_ref().unwrap().entries;
+    let at = entries.iter().position(|entry| entry.label == "Agents");
+    let at = at.unwrap_or_else(|| panic!("{menu}"));
+    for _ in 0..at {
+        press(view, KeyCode::Down);
+    }
+    press(view, KeyCode::Enter);
+}
+
+#[test]
+fn the_agents_dialog_adds_names_stops_and_takes_out() {
+    let mut frame = two(
+        "running",
+        json!([ask(2, 1, 2, "given", json!({}))]),
+        json!({}),
+    );
+    frame["topics"][4]["group_chat"]["members"][1]["busy"] = json!(true);
+    let mut view = opened(frame);
+    agents(&mut view);
+    let shown = screen(&mut view);
+    assert!(shown.contains("Copy") && shown.contains("a add"), "{shown}");
+    assert!(!shown.contains("s stop it"), "{shown}");
+    press(&mut view, KeyCode::Down);
+    assert!(screen(&mut view).contains("s stop it"));
+    press(&mut view, KeyCode::Char('s'));
+    let of = |more: Value| {
+        let mut args = json!({"topic": GROUP});
+        args.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        args
+    };
+    assert_eq!(
+        acted(&mut view),
+        [("interrupt".into(), of(json!({"no": 2})))]
+    );
+    press(&mut view, KeyCode::F(2));
+    for _ in 0.."Photos".len() {
+        press(&mut view, KeyCode::Backspace);
+    }
+    typed(&mut view, "Pictures");
+    press(&mut view, KeyCode::Enter);
+    let named = of(json!({"no": 2, "name": "Pictures"}));
+    assert_eq!(acted(&mut view), [("group_rename_member".into(), named)]);
+    press(&mut view, KeyCode::Char('a'));
+    let picks = screen(&mut view);
+    assert!(picks.contains("Resumed"), "{picks}");
+    typed(&mut view, "resu");
+    press(&mut view, KeyCode::Enter);
+    let added = of(json!({"agent": "t3"}));
+    assert_eq!(acted(&mut view), [("group_add".into(), added)]);
+    press(&mut view, KeyCode::Delete);
+    assert!(screen(&mut view).contains("Remove Photos?"));
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(
+        acted(&mut view),
+        [("group_remove".into(), of(json!({"no": 2})))]
+    );
+    // Enter goes to the member's own chat.
+    press(&mut view, KeyCode::Up);
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(view.model.open.as_deref(), Some("t1"));
+}
+
+#[test]
+fn a_group_is_made_of_picked_agents_and_opens() {
+    let mut view = opened(two("idle", json!([]), json!({})));
+    assert!(view.has_groups());
+    view.new_group();
+    typed(&mut view, "rev");
+    press(&mut view, KeyCode::Char(' '));
+    press(&mut view, KeyCode::F(2));
+    typed(&mut view, "er");
+    press(&mut view, KeyCode::Enter);
+    let shown = screen(&mut view);
+    assert!(
+        shown.contains("[x] Review") && shown.contains("here: Reviewer"),
+        "{shown}"
+    );
+    press(&mut view, KeyCode::Enter);
+    let request = view.model.outbox.last().unwrap()["request"].clone();
+    let made = acted(&mut view);
+    assert_eq!(made.len(), 1);
+    let (action, args) = &made[0];
+    assert_eq!(action, "group_create");
+    assert_eq!(args["title"], "Reviewer");
+    assert_eq!(args["agents"], json!([{"topic": "t2", "name": "Reviewer"}]));
+    let id = args["group"].as_str().unwrap().to_owned();
+    assert!(id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+    // Refused, it says why and keeps all; the same content again is the same group.
+    answered(
+        &mut view,
+        &request,
+        Err("Review can't join: it is another person's"),
+    );
+    assert!(screen(&mut view).contains("Review can't join"));
+    press(&mut view, KeyCode::Enter);
+    let request = view.model.outbox.last().unwrap()["request"].clone();
+    assert_eq!(acted(&mut view)[0].1["group"], json!(id));
+    // It is in the list before its answer comes, or after.
+    let topic = format!("group-{id}");
+    answered(&mut view, &request, Ok(json!({"topic": topic})));
+    assert!(view.dialog.is_none());
+    let group = json!({"members": [member(1, "Reviewer", "t2")]});
+    let made = topic_of(&topic, "Reviewer", "idle", group);
+    let made = json!({"type": "topic", "seq": 11, "topic": made});
+    let mut changed = super::super::model::Changed::default();
+    view.absorb(Incoming::Frame(made), &mut changed);
+    view.settle(changed);
+    assert_eq!(view.model.open.as_deref(), Some(topic.as_str()));
+}
+
+#[test]
+fn a_groups_row_says_who_is_in_it_or_who_asks() {
+    let row = |frame: Value| {
+        let mut view = view(&[frame]);
+        let lines = drawn(&mut view, 160, 30);
+        let is_it = |line: &&String| line.contains("Launch");
+        lines.iter().find(is_it).unwrap().clone()
+    };
+    let idle = row(two("idle", json!([]), json!({})));
+    assert!(idle.contains("Copy, Photos"), "{idle}");
+    let mut asks = two(
+        "approval",
+        json!([ask(1, 0, 1, "given", json!({}))]),
+        json!({}),
+    );
+    asks["topics"][4]["group_chat"]["members"][0]["waits_for"] = json!("approval");
+    let asks = row(asks);
+    assert!(asks.contains("Copy needs your approval"), "{asks}");
+}
+
+#[test]
+fn renaming_and_deleting_speak_of_the_group() {
+    let mut view = opened(two("idle", json!([]), json!({})));
+    press(&mut view, KeyCode::F(2));
+    assert!(screen(&mut view).contains("Rename group"));
+    press(&mut view, KeyCode::Esc);
+    press(&mut view, KeyCode::Delete);
+    let shown = drawn(&mut view, 200, 36).join("\n");
+    assert!(
+        shown.contains("Its messages go for good. The agents and their"),
+        "{shown}"
+    );
+    assert!(!shown.contains("Its agent stops"), "{shown}");
+}

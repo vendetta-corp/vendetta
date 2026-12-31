@@ -113,6 +113,12 @@ impl Dialog {
             .iter()
             .enumerate()
             .map(|(index, input)| match input {
+                Input::Type if self.group => {
+                    dialog::Field::choice("Type", "Group · several agents in one chat")
+                }
+                Input::Type if self.window && self.offers_group => {
+                    dialog::Field::choice("Type", "Agent")
+                }
                 Input::Type if self.window => {
                     dialog::Field::fixed("Type", "Agent · managers start in an Agents tab")
                 }
@@ -253,6 +259,7 @@ impl Dialog {
             (false, true, 0) => "New manager".to_owned(),
             (false, true, 1) => "New manager for 1 agent".to_owned(),
             (false, true, count) => format!("New manager for {count} agents"),
+            (false, false, _) if self.group => "New group".to_owned(),
             (false, false, _) => "New agent".to_owned(),
         };
         let headless_at = inputs.iter().position(|input| *input == Input::Headless);
@@ -314,6 +321,13 @@ impl Dialog {
                 keys,
                 &[(Action::Confirm, "launch"), (Action::Cancel, "cancel")],
             )
+        } else if self.group {
+            let choices = keys.pair(Action::Collapse, Action::Expand);
+            dialog::hints(&[
+                (keys.label(Action::Confirm), "pick its agents"),
+                (keys.label(Action::Cancel), "cancel"),
+                (choices, "change choice"),
+            ])
         } else {
             let choices = keys.pair(Action::Collapse, Action::Expand);
             dialog::hints(&[

@@ -142,8 +142,14 @@ impl App {
 
     /// Closes the screen [`Self::keyed_screen`] gives.
     pub(super) fn close_keyed_screen(&mut self) {
+        let launch = self.launch_dialog.take();
+        if launch.as_ref().is_some_and(|dialog| dialog.group)
+            && let Some(chats) = self.chats.as_mut()
+        {
+            chats.new_group();
+        }
         if self.session_dialog.take().is_none()
-            && self.launch_dialog.take().is_none()
+            && launch.is_none()
             && self.team_dialog.take().is_none()
             && self.project_dialog.take().is_none()
             && self.tasks_screen.take().is_none()

@@ -312,6 +312,7 @@ impl Dialog {
                 let backwards = matches!(action, Some(Action::Collapse | Action::Up));
                 self.error.clear();
                 match input {
+                    Input::Type if self.offers_group => self.cycle_type(backwards),
                     Input::Type if self.window => {
                         self.error = "A manager starts in its project's Agents tab, so this chooser, which starts agents in a new terminal window, cannot start one.".into();
                     }
@@ -359,6 +360,8 @@ impl Dialog {
                 }
                 self.hold(input);
             }
+            // The Chats view goes on.
+            Some(Action::Confirm) if self.group => return true,
             Some(Action::Confirm) => match self.arguments() {
                 Ok(arguments) => {
                     self.reviewed = Some(arguments);
@@ -369,6 +372,20 @@ impl Dialog {
             _ => {}
         }
         false
+    }
+
+    /// Agent, manager, group: a manager not where agents start in a window.
+    fn cycle_type(&mut self, backwards: bool) {
+        let kinds: &[(bool, bool)] = match self.window {
+            true => &[(false, false), (false, true)],
+            false => &[(false, false), (true, false), (false, true)],
+        };
+        let now = kinds
+            .iter()
+            .position(|kind| *kind == (self.manager, self.group));
+        (self.manager, self.group) = kinds[cycled(now.unwrap_or(0), kinds.len(), backwards)];
+        let at = self.inputs().iter().position(|input| *input == Input::Type);
+        self.field = at.unwrap_or(0);
     }
 
     /// Sends `arguments` on a thread of its own, which follows a place made first.

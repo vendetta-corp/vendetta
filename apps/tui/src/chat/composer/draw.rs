@@ -176,6 +176,8 @@ impl Composer {
         if self.text.is_empty() {
             let hint = if self.answering && self.reply_to.is_some() {
                 "Your answer"
+            } else if self.members.is_some() && self.attachments.is_empty() {
+                "Message · @ names an agent"
             } else if self.attachments.is_empty() {
                 "Message · / for commands"
             } else {

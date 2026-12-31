@@ -46,10 +46,19 @@ The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the a
 - Own-message actions match the apps' menu: Send now and Cancel on a waiting one; Send again (with reply, files, mentions) and Discard on a failed or refused one. The newest `SENDS_KEPT` alone keep files and mentions, in memory; one refused before a restart, its files not held, offers only Discard. An open menu follows its message and closes with it.
 - Ctrl+o opens an agent in one of this machine's terminals; one in a sandbox, shared, or on another worker shows read-only in the preview; one in no pane says where it runs.
 
+### Group chats
+
+- Behind `features.groups` as the server says it: off, no row, key, choice or help names one. Who is asked, what an ask says and what can be done about it, and who can join are the kit's (`crates/kit/src/group.rs`); `chat/group.rs` draws and takes the keys.
+- No key is a group's own: `.` on a message (with none selected, on the newest ask something can be done about) lets an agent answer, resends, or takes an ask back; Ctrl+X stops the group and never asks to end an agent; Alt+. → Agents adds, names, stops and takes out; New agent's Type makes one (`n`).
+- A member's question or approval is its own chat's card, drawn under the message that asked it and pressed there. A choice answered in words opens that chat.
+- A group has no queue, terminal, slash commands, jobs or usage, and no "Working" line: what it is at stands over the message box.
+- Over the message box, before the message goes: that it asks nobody, or that the group can't be reached and the message waits.
+
 ### List
 
 - A row ends with its age; its last words (`row_preview`) take a second line when every row fits, else follow the title; none while it needs the owner or shows a draft.
 - The top line counts chats needing the owner and others' unread replies.
+- A group's row says who in it asks the owner, else, at rest, who is in it.
 - All chats (`saved.rs`) reads the same `LogBook`, in memory only, and lays out only what shows.
 
 ## Validation

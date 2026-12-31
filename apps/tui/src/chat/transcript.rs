@@ -10,7 +10,7 @@ use super::markdown::{
     clip, dim, emphasis, inline, link_of, link_style, markdown_lines, paragraph, spans_width,
     take_links, wrap,
 };
-use crate::dialog::{BLUE, FG, GREEN, MAUVE, MUTED, RAISED, RED, YELLOW};
+use crate::dialog::{BLUE, FG, GREEN, MAUVE, MUTED, RAISED, RED, SECONDARY, YELLOW};
 use crate::plugin_page::{ADD_BG, DEL_BG};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -21,6 +21,7 @@ use vendetta_app_wire::{
     TimerState, ToolDetail, ToolStatus,
 };
 use vendetta_kit::approval::{self, GroupPlace};
+use vendetta_kit::group::{self, AskLine};
 use vendetta_kit::log_view::{LogLine, LogLineKind};
 use vendetta_kit::models::{self, Delivery, Format, Kind, Message, Sender};
 #[cfg(test)]
@@ -70,6 +71,12 @@ pub(crate) struct TranscriptView {
     pub agent: Option<String>,
     /// The group the chat is, which names who wrote each message.
     pub group: Option<vendetta_app_wire::TopicGroup>,
+    /// In a group, how each ask of its messages stands.
+    pub asks: Vec<AskLine>,
+    /// What its members ask the owner now, by their own chats, oldest first.
+    pub member_cards: HashMap<String, Vec<Message>>,
+    /// The key of a message's actions, said where an ask has some.
+    pub actions_key: Option<String>,
     /// `[tui] chat_width`: the widest the text runs, centered past it; 0
     /// runs it the panel's width.
     pub cap: usize,
@@ -131,6 +138,9 @@ pub(crate) struct LinkHit {
 /// The selection mark's columns on the left, and as many kept clear on the
 /// right.
 const GUTTER: usize = 2;
+
+/// Under a member that asks what only its own chat or terminal answers.
+const IN_ITS_CHAT: &str = "It is answered in its own chat.";
 
 /// Prefix of a live-edit card's span ID in `Transcript.spans` and `TranscriptView.unfolded`.
 pub(crate) const EDIT_PREFIX: &str = "edit:";
@@ -255,8 +265,20 @@ pub(crate) fn drawn(
             out.lines
                 .push(Line::styled("Not in the message log", dim()));
         }
+        let asked: Vec<&AskLine> = (row.messages.iter())
+            .filter_map(|&at| rows.shown[at].in_group.as_ref())
+            .flat_map(|it| view.asks.iter().filter(move |ask| ask.row == it.n))
+            .collect();
+        let (carded, plain): (Vec<&AskLine>, Vec<&AskLine>) =
+            asked.into_iter().partition(|ask| ask.card.is_some());
+        for ask in plain {
+            out.ask(ask);
+        }
         if !row_spanned && !first.writing {
             out.spans.push((row.id.clone(), start..out.lines.len()));
+        }
+        for ask in carded {
+            out.member_asks(ask);
         }
         out.quiet(under.get(&Some(row.id.as_str())));
     }
@@ -281,6 +303,11 @@ pub(crate) fn drawn(
             Span::styled("● ", Style::default().fg(YELLOW)),
             Span::styled(format!("{at} · {elapsed}"), dim()),
         ]));
+    }
+    let members = view.group.iter().flat_map(|group| &group.members);
+    if members.into_iter().any(|it| it.resets_ms.is_some()) {
+        // An ask says how long a usage limit still holds its member.
+        out.ticks(now_ms + 60_000);
     }
     let Drawing {
         lines,
@@ -406,6 +433,46 @@ impl Drawing<'_> {
         self.cards.extend(hit.map(|hit| CardHit { lines, ..hit }));
     }
 
+    /// How it stands with one agent the message above asks, and that something can be done.
+    fn ask(&mut self, ask: &AskLine) {
+        let mut spans = vec![
+            Span::styled("↳ ", dim()),
+            Span::styled(
+                crate::dialog::one_line(&ask.words).into_owned(),
+                Style::default().fg(SECONDARY),
+            ),
+        ];
+        if let Some(key) = &self.view.actions_key {
+            let can = ask.title.into_iter().chain(ask.cancels.then_some("Cancel"));
+            let can: Vec<&str> = can.collect();
+            if !can.is_empty() {
+                spans.push(Span::styled(
+                    format!("  {key} {}", can.join(" · ")),
+                    Style::default().fg(BLUE),
+                ));
+            }
+        }
+        self.one_line(spans);
+    }
+
+    /// The same for one that asks the owner something: its own chat's cards, answered here too.
+    fn member_asks(&mut self, ask: &AskLine) {
+        let cards = (ask.card.as_ref()).and_then(|topic| self.view.member_cards.get(topic));
+        let cards = cards.map_or(&[][..], Vec::as_slice);
+        let mut start = self.lines.len();
+        self.ask(ask);
+        if cards.is_empty() {
+            self.text(IN_ITS_CHAT, dim());
+            let id = ask.card.clone().unwrap_or_default();
+            self.spans.push((id, start..self.lines.len()));
+        }
+        for card in cards {
+            self.message(card);
+            self.spans.push((card.id.clone(), start..self.lines.len()));
+            start = self.lines.len();
+        }
+    }
+
     fn message(&mut self, message: &Message) -> bool {
         let start = self.lines.len();
         let open = self.view.unfolded.contains(&message.id);
@@ -440,10 +507,9 @@ impl Drawing<'_> {
             return false;
         }
         if self.headed && is_reply(message) {
-            let name = self
-                .view
-                .agent
-                .as_deref()
+            let writer = (self.view.group.as_ref()).and_then(|it| group::writer(it, message));
+            let name = (writer.as_ref().map(|writer| writer.name.as_str()))
+                .or(self.view.agent.as_deref())
                 .map(str::trim)
                 .filter(|name| !name.is_empty())
                 .unwrap_or("Agent");
@@ -615,6 +681,9 @@ impl Drawing<'_> {
             return false;
         } else {
             self.content(message, self.width);
+        }
+        if message.in_group.as_ref().is_some_and(|it| it.cut) {
+            self.text(group::CUT, dim());
         }
         if !message.buttons.is_empty() && !self.view.read_only {
             let (lines, hit) = cards::choice_buttons(message, self.width);

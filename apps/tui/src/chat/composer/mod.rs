@@ -82,6 +82,8 @@ pub(crate) struct Composer {
     mention_active: Cell<usize>,
     /// The @ word the owner moved the highlight on; none leaves it on the first row.
     mention_moved: RefCell<Option<String>>,
+    /// The names of the group's agents where the chat is a group, which end an @ typed by hand.
+    pub members: Option<Vec<String>>,
     /// The @ menu as last drawn.
     mention_menu: RefCell<MentionMenu>,
     mention_choice: RefCell<MentionChoice>,
@@ -96,9 +98,9 @@ pub(crate) struct Composer {
 /// An agent or task the message can name with @, as the apps' `Mention`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Mention {
-    /// `agent`, `task`, `photo`, or `person`.
+    /// `agent`, `task`, `photo`, `person`, or `member` of the group.
     pub kind: &'static str,
-    /// The chat's topic, or the task's ID.
+    /// The chat's topic, the task's ID, or the member's number.
     pub id: String,
     pub name: String,
     /// What tells it apart: an agent's computer, project and manager, a task's project.
@@ -108,7 +110,7 @@ pub(crate) struct Mention {
 impl Mention {
     /// The kind a kept draft names, as the wire has it.
     pub(crate) fn kind_of(kind: &str) -> Option<&'static str> {
-        ["agent", "task", "photo", "person"]
+        ["agent", "task", "photo", "person", "member"]
             .into_iter()
             .find(|known| *known == kind)
     }
@@ -232,7 +234,9 @@ impl Composer {
         if self.query().is_some() || gone.is_some_and(|rest| !rest.contains('@')) {
             return None;
         }
-        let picked: Vec<&str> = self.mentioned.iter().map(|m| m.name.as_str()).collect();
+        let picked = self.mentioned.iter().map(|m| m.name.as_str());
+        let members = self.members.iter().flatten().map(String::as_str);
+        let picked: Vec<&str> = picked.chain(members).collect();
         mentions::typing(&self.text[..self.cursor], &picked)
     }
 
@@ -371,7 +375,8 @@ impl Composer {
 
     /// The command name being typed, while the menu may show.
     fn query(&self) -> Option<&str> {
-        commands::typing(&self.text).filter(|_| self.dismissed.as_deref() != Some(&self.text))
+        let typing = commands::typing(&self.text).filter(|_| self.members.is_none());
+        typing.filter(|_| self.dismissed.as_deref() != Some(&self.text))
     }
 
     fn pick(&mut self, name: &str) -> ComposerAction {
