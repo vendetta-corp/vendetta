@@ -21,6 +21,7 @@ fn request(provider: &str, on: &Logins, folders: Vec<String>) -> Option<Defaults
         agent: harnesses::request_with(&harness, provider, on),
         configured: harness.args,
         folders,
+        starting: false,
     })
 }
 
@@ -90,7 +91,10 @@ fn said(
 /// defaults it leaves out: each that would not start now is named.
 pub fn as_shown(provider: &str, on: &Logins, cwd: &str, choice: Choice, shown: Choice) -> Choice {
     let now = || {
-        let request = request(provider, on, vec![cwd.to_owned()])?;
+        let request = DefaultsRequest {
+            starting: true,
+            ..request(provider, on, vec![cwd.to_owned()])?
+        };
         let link = harness_link::held(provider).ok()?;
         // The folder's own comes last, where it differs.
         link.get().start_defaults(&request).ok()?.pop()

@@ -121,12 +121,20 @@ pub(crate) fn unpicked(
             name,
         ),
     };
-    let (effort, effort_label) = match &set.effort {
+    // As the worker does, it leaves out one the model doesn't take.
+    let started = picked.or(set.model.as_deref());
+    let taken = |effort: &&String| {
+        let listed = models.iter().find(|one| Some(one.id.as_str()) == started);
+        listed
+            .and_then(|model| model.efforts.as_ref())
+            .is_none_or(|own| own.contains(effort))
+    };
+    let (effort, effort_label) = match set.effort.as_ref().filter(taken) {
         Some(effort) => (Some(effort.clone()), effort.clone()),
         None => agreed(
             each.iter()
                 .map(|one| {
-                    let effort = effort_of((*one)?, picked.or(set.model.as_deref()))?;
+                    let effort = effort_of((*one)?, started)?;
                     Some((effort.clone(), effort.clone()))
                 })
                 .collect(),

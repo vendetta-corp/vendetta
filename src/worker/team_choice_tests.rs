@@ -54,5 +54,24 @@ fn a_team_choice_takes_the_workflows_of_its_project_under_the_managers() {
             .as_deref(),
         Some("m2")
     );
+    // An effort the model named takes, and one it doesn't: then that model's own.
+    vendetta_layers_testing::serve();
+    for (model, effort) in [("m2", Some("high")), ("solo", None), ("m2@low", None)] {
+        let named = Choice {
+            model: Some(model.into()),
+            effort: None,
+        };
+        for manager in [None, Some(&manager)] {
+            let effort = effort.map(|effort| manager.map_or(effort, |_| "low"));
+            let chosen = vendetta_agents::agents::harnesses::team_choice(
+                "fixture",
+                named.clone(),
+                manager,
+                Some("shop"),
+            );
+            assert_eq!(chosen.model.as_deref(), Some(model));
+            assert_eq!(chosen.effort.as_deref(), effort, "{model}");
+        }
+    }
     vendetta_projects::workflows::configure(&Default::default());
 }

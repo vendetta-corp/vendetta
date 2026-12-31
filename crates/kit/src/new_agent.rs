@@ -1232,6 +1232,15 @@ mod tests {
                 &all,
                 Value::Null,
             ),
+            // An effort of theirs that the model picked does not take is left out.
+            (
+                json!({"provider": "agy", "picked_for": "agy", "pick": {"model": "helium"},
+                    "in_team": {"agy": {"model": "neon", "effort": "high"}}}),
+                [Some("neon"), Some("medium")],
+                ["Neon", "medium"],
+                &["low", "medium"],
+                Value::Null,
+            ),
             (
                 json!({"in_team": {}}),
                 [Some("opus"), Some("max")],

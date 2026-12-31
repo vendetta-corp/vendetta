@@ -293,7 +293,8 @@ impl LaunchPolicy {
     pub(super) fn beside(mut self, provider: &str, own: &[String]) -> Result<Self> {
         if !own.is_empty() && !self.arguments.is_empty() {
             let flags = crate::agents::launch::flags::ChoiceFlags::of(provider)?;
-            self.arguments = flags.beside(&self.arguments, own);
+            let configured = flags.clone().fitting(provider, self.arguments, own)?;
+            self.arguments = flags.beside(&configured, own);
         }
         Ok(self)
     }
@@ -547,6 +548,41 @@ pub fn arguments(provider: &str, choice: &Choice) -> Result<Vec<String>> {
         .arguments)
 }
 
+/// Whether `provider` starts `model` at `effort`: false only where it takes
+/// each and refuses the two together.
+pub(super) fn takes(provider: &str, model: &str, effort: &str) -> bool {
+    let taken = |model: Option<&str>, effort: Option<&str>| {
+        let choice = Choice {
+            model: model.map(str::to_owned),
+            effort: effort.map(str::to_owned),
+        };
+        arguments(provider, &choice).is_ok()
+    };
+    taken(Some(model), Some(effort)) || !(taken(Some(model), None) && taken(None, Some(effort)))
+}
+
+/// `chosen`, at `inherited` where it names no effort and its model, as listed
+/// or as its harness starts it, takes that.
+pub fn inheriting(provider: &str, mut chosen: Choice, inherited: Option<String>) -> Choice {
+    if chosen.effort.is_none() {
+        chosen.effort = inherited.filter(|effort| {
+            let Some(model) = chosen.model.as_deref() else {
+                return true;
+            };
+            let listed = settings()
+                .harness(provider)
+                .map(|harness| offered(&harness, provider))
+                .unwrap_or_default();
+            let own = listed.into_iter().find(|listed| listed.id == model);
+            match own.and_then(|listed| listed.efforts) {
+                Some(efforts) => efforts.contains(effort),
+                None => takes(provider, model, effort),
+            }
+        });
+    }
+    chosen
+}
+
 /// The provider's own commands that move a running agent to `choice`'s
 /// model, then its effort, as typed; checked as a launch's are.
 pub fn live_commands(provider: &str, choice: &Choice) -> Result<Vec<String>> {
@@ -725,7 +761,8 @@ fn first_on(
 /// What an agent its manager creates in `project` runs with, each part on
 /// its own: what the create names, else the manager's team's for the
 /// provider, else the workflows' that apply there (every project's alone
-/// with no project).
+/// with no project). An effort the model doesn't take
+/// is left out.
 pub fn team_choice(
     provider: &str,
     chosen: Choice,
@@ -734,16 +771,15 @@ pub fn team_choice(
 ) -> Choice {
     let manager = manager.cloned().unwrap_or_default();
     let settings = crate::agents::above::above().team_settings(project.unwrap_or_default());
-    Choice {
+    let chosen = Choice {
         model: chosen
             .model
             .or(manager.model)
             .or_else(|| settings.models.get(provider).map(|o| o.value.clone())),
-        effort: chosen
-            .effort
-            .or(manager.effort)
-            .or_else(|| settings.efforts.get(provider).map(|o| o.value.clone())),
-    }
+        effort: chosen.effort,
+    };
+    let workflows = || settings.efforts.get(provider).map(|o| o.value.clone());
+    inheriting(provider, chosen, manager.effort.or_else(workflows))
 }
 
 /// Whether `[harnesses.PROVIDER]` defaults new launches of `provider` to headless

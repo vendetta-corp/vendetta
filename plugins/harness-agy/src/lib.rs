@@ -410,7 +410,12 @@ impl Plugin for Agy {
         models(&read(&MODELS))
     }
 
+    /// Never sure at a start: `/model` in any terminal changes agy's default,
+    /// and a model named without its effort may start at another one.
     fn start_defaults(&self, request: &DefaultsRequest) -> Vec<StartDefault> {
+        if request.starting {
+            return Vec::new();
+        }
         vec![start_default(
             request,
             &read(&MODELS),
@@ -799,8 +804,9 @@ fn joined_choice(model: &str, effort: Option<&str>) -> String {
     }
 }
 
-/// `--model` and `--effort` for a launch; agy refuses an id that names an
-/// effort beside another one, and an effort `listed` doesn't have for the model.
+/// `--model` and `--effort` for a launch; as agy does, it refuses an id that
+/// names an effort beside another one, and an effort `listed` doesn't have for
+/// the model.
 /// `efforts` is what [`model_efforts`] read.
 fn choice_arguments(
     model: Option<&str>,
@@ -814,6 +820,12 @@ fn choice_arguments(
     };
     let efforts: Value = serde_json::from_str(efforts).unwrap_or_default();
     let own = model.and_then(|model| efforts[model].as_str());
+    if let (Some(effort), Some(named)) = (effort, named) {
+        ensure!(
+            effort == named,
+            "The model names the effort {named}, not {effort}"
+        );
+    }
     let effort = effort.or(named);
     let known = listed.iter().find(|known| model == Some(&known.id));
     if let (Some(effort), Some(known)) = (effort, known) {
@@ -941,7 +953,9 @@ fn start_default(
             .and_then(|known| known.efforts.as_ref())
             .is_none_or(|all| all.iter().any(|taken| taken == effort))
     };
-    if let Some(effort) = asked.filter(takes).or(tagged) {
+    // A configured id's effort holds beside `--effort`, as without a terminal.
+    let named = configured.and_then(|(_, effort)| effort);
+    if let Some(effort) = named.or(asked.filter(takes)).or(tagged) {
         efforts.insert(model.to_owned(), effort.to_owned());
     }
     StartDefault {

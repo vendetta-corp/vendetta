@@ -591,8 +591,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         .unwrap_or_default();
     let chosen = vendetta_agents::agents::harnesses::Choice {
         model: args.model.take().or(of_role.model),
-        effort: args.effort.take().or(of_role.effort),
+        effort: args.effort.take(),
     };
+    let chosen = vendetta_agents::agents::harnesses::inheriting(provider, chosen, of_role.effort);
     // An agent its manager starts runs as the owner configured for
     // teams, but for what its profile names.
     let choice = match &manager {

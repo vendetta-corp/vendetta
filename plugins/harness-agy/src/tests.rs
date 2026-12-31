@@ -262,11 +262,27 @@ fn it_starts_on_its_own_model_at_that_models_effort() {
         shown(&["--model=gemini-4-neon-xhigh"], LISTED, start),
         neon("xhigh")
     );
+    // Beside an effort too, as without a terminal it starts.
+    assert_eq!(
+        shown(
+            &["--model=gemini-4-neon-xhigh", "--effort=low"],
+            LISTED,
+            start
+        ),
+        neon("xhigh")
+    );
     assert_eq!(
         shown(&["--model=gemini-pro-orchestrator-neon"], LISTED, start),
         some("gemini-pro-orchestrator-neon", "Orchestrator (Neon)", None)
     );
     assert_eq!(shown(&[], LISTED, ""), (None, None, None));
+    // At a start it vouches for none of it, so what was shown is named.
+    let starting = DefaultsRequest {
+        configured: vec!["--model=gemini-4-neon-high".into()],
+        starting: true,
+        ..DefaultsRequest::default()
+    };
+    assert!(Agy.start_defaults(&starting).is_empty());
 }
 
 #[test]
@@ -381,9 +397,12 @@ fn a_model_and_an_effort_are_flags_of_their_own() {
     assert_eq!(args(Some("gemini-4-neon"), Some("low")), neon("low"));
     // Alone, it starts at its own effort.
     assert_eq!(args(Some("gemini-4-neon"), None), neon("high"));
-    // An id that names its effort is that model at it, unless another is asked for.
+    // An id that names its effort is that model at it, and at no other.
     assert_eq!(args(Some("gemini-4-neon-xhigh"), None), neon("xhigh"));
-    assert_eq!(args(Some("gemini-4-neon-xhigh"), Some("low")), neon("low"));
+    assert_eq!(
+        args(Some("gemini-4-neon-xhigh"), Some("low")),
+        Err("The model names the effort xhigh, not low".into())
+    );
     assert_eq!(args(None, Some("low")), flags(&["--effort=low"]));
     let orchestrator = Some("gemini-pro-orchestrator-neon");
     assert_eq!(
