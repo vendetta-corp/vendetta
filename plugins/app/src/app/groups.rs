@@ -32,8 +32,37 @@ pub(crate) struct Groups {
     replied: HashMap<String, u64>,
     /// Until when a group that could not take a message takes none, by its id.
     resting: HashMap<String, Instant>,
-    /// Where the files are that went ahead of a message the group has not taken yet, by its id.
-    pub(crate) attached: HashMap<String, Vec<String>>,
+    /// Where the files are that went ahead of a message the group has not taken yet, by its id, and
+    /// when the first did.
+    attached: HashMap<String, (Instant, Vec<String>)>,
+}
+
+/// Who keeps the groups has a file that went ahead for a day. A message its device cancelled is
+/// never heard of again. `VENDETTA_TEST_GROUP_FILES_MS` in a test.
+const ATTACHED: Duration = Duration::from_secs(24 * 60 * 60);
+
+impl Groups {
+    /// The files that went ahead of the message `id`, in its order.
+    pub(crate) fn attached(&self, id: &str) -> Vec<String> {
+        let files = self.attached.get(id).map(|(_, files)| files.clone());
+        files.unwrap_or_default()
+    }
+
+    /// `files` are the first of the message `id`, all that went so far. Its own stay however old
+    /// they are: who keeps the groups refuses what it has no more, and all go anew.
+    pub(crate) fn attach(&mut self, id: &str, files: &[String]) {
+        let kept = vendetta_protocol::timer("GROUP_FILES", ATTACHED);
+        self.attached
+            .retain(|of, (since, _)| of == id || since.elapsed() < kept);
+        let new = || (Instant::now(), Vec::new());
+        let (_, known) = self.attached.entry(id.to_owned()).or_insert_with(new);
+        *known = files.to_vec();
+    }
+
+    /// Whether any had gone.
+    pub(crate) fn detach(&mut self, id: &str) -> bool {
+        self.attached.remove(id).is_some()
+    }
 }
 
 impl Default for Groups {
@@ -332,6 +361,12 @@ impl State {
         self.save()?;
         self.emit_topic(&topic);
         self.sync_log(&id);
+        // The log may have had it first: what lands from now on is new.
+        if counted.is_none()
+            && let Some(n) = self.kept_of(&id).map(|kept| kept.n)
+        {
+            self.counted_to(&id, n);
+        }
         self.list_moved();
         Ok(id)
     }

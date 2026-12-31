@@ -26,6 +26,7 @@ const CODES: &[&str] = &[
     "install_refused",
     "install_unknown",
     "lease_stale",
+    "log_busy",
     "login_denied",
     "login_missing",
     "login_sandbox",
@@ -193,6 +194,8 @@ mod tests {
             text(&refused, false),
             "sharing_unknown: no person or project called bob"
         );
+        let busy = anyhow::anyhow!("log_busy: try again in a moment");
+        assert_eq!(text(&busy, true), "try again in a moment");
         let nested = anyhow::anyhow!("owner_only: at your terminal").context("Add the project");
         assert_eq!(
             text(&nested, true),

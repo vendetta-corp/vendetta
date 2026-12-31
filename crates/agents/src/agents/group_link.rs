@@ -4,13 +4,16 @@
 use anyhow::{Error, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use std::time::Duration;
+use vendetta_base::link::{Lease, Unsent};
 use vendetta_group_host::{Groups, Home};
 use vendetta_protocol::rpc::{
     Request,
     chat_log::{COORDINATOR, LogComputer},
     coordinator::{GROUP_LOG, GROUPS_PROTOCOL, JOINING_PROTOCOL},
     group_chats::{GroupChats, GroupList},
+    hosts::PROVISIONED_HOST,
 };
+use vendetta_protocol_rt::uncertain;
 
 /// A call may wait there for every member's worker in turn.
 const CALL: Duration = Duration::from_secs(60);
@@ -59,19 +62,24 @@ pub fn read(method: &str, params: Value) -> Result<Value> {
 /// The coordinator's log among those that can be read here; none where it keeps no groups for
 /// this worker.
 pub fn log() -> Option<LogComputer> {
+    listed(read("chat_log", json!({})))
+}
+
+/// Any other refusal passes: what is shown of its log stays.
+fn listed(read: Result<Value>) -> Option<LogComputer> {
     let away = LogComputer {
         worker: COORDINATOR.into(),
         failed: true,
         ..LogComputer::default()
     };
-    match read("chat_log", json!({})) {
+    match read {
         Ok(log) => Some(serde_json::from_value(log).unwrap_or(away)),
-        Err(error) => error.to_string().starts_with("group_away:").then_some(away),
+        Err(error) => {
+            let text = error.to_string();
+            let lasts = matches!(text.split(':').next(), Some("group_off" | PROVISIONED_HOST));
+            (!lasts).then_some(away)
+        }
     }
-}
-
-fn away() -> Error {
-    anyhow!("group_away: The coordinator keeps the group chats, and is out of reach")
 }
 
 fn ask(method: &str, params: Value, within: Duration, speaks: u32) -> Result<Value> {
@@ -80,9 +88,71 @@ fn ask(method: &str, params: Value, within: Duration, speaks: u32) -> Result<Val
         link.protocol() >= speaks,
         "group_off: The coordinator needs an update to keep group chats"
     );
+    asked(link.lease().map_err(|_| away())?, method, params, within)
+}
+
+fn asked(mut lease: Lease, method: &str, params: Value, within: Duration) -> Result<Value> {
     // Not an answer of the coordinator's: whether it did it is not known, and it may be asked again.
-    match (link.lease().map_err(|_| away())?).call(method, params, within) {
-        Err(error) if vendetta_protocol_rt::uncertain(&error) => bail!(away()),
+    match lease.call(method, params, within) {
+        Err(error) if uncertain(&error) || error.is::<Unsent>() => bail!(away()),
         answer => answer,
+    }
+}
+
+fn away() -> Error {
+    anyhow!("group_away: The coordinator keeps the group chats, and is out of reach")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vendetta_base::link::Link;
+    use vendetta_link::{Line, Side, frame_line};
+
+    /// The coordinator answers the hello, and the link ends before the call.
+    #[test]
+    fn a_link_that_closes_before_the_call_is_the_coordinator_out_of_reach() {
+        let accept = Box::new(|| bail!("Nothing asks here"));
+        let (link, lines) = Link::new(Side::Dialer, accept, Box::new(|_| ()));
+        let end = link.clone();
+        let peer = std::thread::spawn(move || {
+            loop {
+                let Some(line) = lines.try_recv() else {
+                    std::thread::yield_now();
+                    continue;
+                };
+                if let Line::Frame { c, frame } = Line::<Value>::parse(&line).unwrap() {
+                    let asked: Value = serde_json::from_str(frame.get()).unwrap();
+                    let hello = json!({"type": "response", "id": asked["id"], "result": {}});
+                    let line = frame_line(c, hello.to_string().as_bytes());
+                    end.received(Line::parse(&line).unwrap()).unwrap();
+                    return;
+                }
+            }
+        });
+        let lease = link.lease().unwrap();
+        peer.join().unwrap();
+        link.close();
+        let error = asked(lease, "group_list", json!({}), READ).unwrap_err();
+        assert!(error.to_string().starts_with("group_away: "), "{error}");
+    }
+
+    #[test]
+    fn a_log_that_cant_be_read_now_is_listed_and_one_without_groups_is_not() {
+        for passes in [
+            "group_away: Out of reach",
+            "group_failed: The coordinator is still starting. Try again",
+            "coordinator_unreachable: The link ended",
+            "log_busy: Try again",
+        ] {
+            let log = listed(Err(anyhow!(passes))).expect(passes);
+            assert_eq!((&*log.worker, log.failed), (COORDINATOR, true));
+        }
+        for lasts in [
+            "group_off: Switched off",
+            "provisioned_host: Another's host",
+        ] {
+            assert_eq!(listed(Err(anyhow!(lasts))), None);
+        }
     }
 }
