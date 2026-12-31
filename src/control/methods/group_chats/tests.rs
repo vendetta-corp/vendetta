@@ -4,11 +4,12 @@
 use super::*;
 use std::time::{Duration, Instant};
 use vendetta_agents::agents::{
+    group_keeper::Here,
     message_log,
     owner::Owner,
     prompts::{Origin, OriginKind},
 };
-use vendetta_protocol::rpc::people::StageAgentFile;
+use vendetta_protocol::rpc::group_chats::*;
 
 const GROUP: &str = "7c1f09ab52e6d344";
 const WORDS: &str = "SECRET_WORDS";
@@ -37,12 +38,12 @@ impl Desk {
     fn keeps(&self) {
         message_log::begin();
         message_log::start().unwrap();
-        let here = Here::new(
-            self.directory.path().join("no-tmux"),
-            Default::default(),
-            Box::new(|_| ()),
-            Box::new(|_| ()),
-        );
+        let here = Here {
+            tmux_socket: self.directory.path().join("no-tmux"),
+            scans: Default::default(),
+            publish: Box::new(|_| ()),
+            tell: Box::new(|_| ()),
+        };
         group_keeper::start(here, || std::sync::mpsc::channel().1).unwrap();
     }
 
@@ -63,6 +64,7 @@ fn calls() -> Vec<(&'static str, Value)> {
         json!({"group": GROUP, "agent": "a"}),
         json!({"group": GROUP, "no": 1}),
         json!({"group": GROUP, "name": "Launch"}),
+        json!({"file": {"id": "", "offset": 0, "size": 1, "data": "YQ==", "extension": "txt"}}),
         json!({"group": GROUP, "client_id": "one", "text": WORDS}),
         json!({"group": GROUP}),
         member.clone(),
@@ -160,18 +162,9 @@ fn a_message_sent_again_needs_its_files_no_more() {
         std::thread::yield_now();
     }
 
-    let staged = StageAgentFile {
-        id: String::new(),
-        upload: None,
-        offset: 0,
-        size: 3,
-        data: String::new(),
-        video: false,
-        extension: "txt".into(),
-    };
-    let folder = uploads::folder();
-    let staged = uploads::stage(&folder, &staged, "", b"abc", std::time::SystemTime::now());
-    let file = staged.unwrap().path.unwrap();
+    let piece = json!({"id": "", "offset": 0, "size": 3, "data": "YWJj", "extension": "txt"});
+    let staged = owner.call("group_attach", json!({"file": piece})).unwrap();
+    let file = staged["path"].as_str().unwrap().to_owned();
     let send = json!({"group": GROUP, "client_id": "one", "text": "", "files": [file]});
     let sent = owner.call("group_send", send.clone()).unwrap();
     std::fs::remove_file(&file).unwrap();

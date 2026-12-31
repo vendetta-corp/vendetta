@@ -14,6 +14,7 @@ mod error;
 mod files;
 mod follow;
 mod noted;
+mod open;
 mod owner;
 mod step;
 mod view;
@@ -61,14 +62,9 @@ pub trait Home: Send + Sync + 'static {
     fn wrote(&self);
     /// The name of the worker that runs an agent, or ran it last: calls to one go together.
     fn line(&self, agent: &str) -> String;
-    /// Makes a call to a worker, and is back by `limit`, with an error if need be.
-    fn ask(
-        &self,
-        line: &str,
-        method: &'static str,
-        params: Value,
-        limit: Duration,
-    ) -> Result<Value, String>;
+    /// Makes a call to a worker. Back with an answer, or with an error once none can come any more
+    /// and the call does nothing there after that, however long this takes.
+    fn ask(&self, line: &str, method: &'static str, params: Value) -> Result<Value, String>;
     /// A group changed, came or went.
     fn changed(&self);
     fn alert(&self, alert: Alert);
@@ -88,6 +84,7 @@ pub struct Groups<H> {
     folder: PathBuf,
     state: Mutex<State>,
     noted: Mutex<Noted>,
+    open: Mutex<open::Open>,
     wake: Condvar,
     me: Weak<Self>,
 }
@@ -146,6 +143,7 @@ impl<H: Home> Groups<H> {
             folder,
             state: Mutex::default(),
             noted: Mutex::default(),
+            open: Mutex::default(),
             wake: Condvar::new(),
             me: me.clone(),
         });
@@ -424,7 +422,7 @@ impl<H: Home> Groups<H> {
                     let groups = groups.iter().map(|id| (*id).clone()).collect();
                     let (method, params) = calls::typed(&GroupKept { groups });
                     self.on_a_thread(name, move |it, line| {
-                        let came = it.home.ask(line, method, params, limit());
+                        let came = it.ask(line, None, method, params, limit());
                         it.told_kept(line, came.is_ok());
                     });
                 }
@@ -432,8 +430,14 @@ impl<H: Home> Groups<H> {
             }
             // What gives, stops or joins goes ahead of what only asks.
             let first = |(_, call): &(String, Call)| !matches!(call.what, What::Read { .. });
-            let at = line.waiting.iter().position(first).unwrap_or(0);
-            let Some((group, call)) = line.waiting.remove(at) else {
+            let at = {
+                let open = self.open();
+                let free = |(group, call): &(String, Call)| !open.elsewhere(name, group, call.no);
+                let mut all = line.waiting.iter();
+                let ahead = all.position(|one| first(one) && free(one));
+                ahead.or_else(|| line.waiting.iter().position(free))
+            };
+            let Some((group, call)) = at.and_then(|at| line.waiting.remove(at)) else {
                 return;
             };
             line.running += 1;
@@ -459,7 +463,8 @@ impl<H: Home> Groups<H> {
         let mut call = call.clone();
         self.give_files(line, group, &mut call)?;
         let (method, params) = calls::request(group, &call);
-        let came = self.home.ask(line, method, params, limit());
+        let of = Some((group.to_owned(), call.no));
+        let came = self.ask(line, of, method, params, limit());
         if let (Err(said), What::Turn { turn, .. }) = (&came, &call.what)
             && said.starts_with("group_files:")
         {

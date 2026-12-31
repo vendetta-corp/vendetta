@@ -6,9 +6,8 @@
 mod tests;
 
 use super::conversation::inbox as giving;
-use super::{Control, Method, uploads};
+use super::{Control, Method};
 use anyhow::{Context, Result, bail, ensure};
-use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -23,6 +22,7 @@ use vendetta_agents::agents::{
         inbox::{self, State},
         turns::{self, Turn},
     },
+    staged,
 };
 use vendetta_base::enrollment;
 use vendetta_people::people::sandboxes::route::groups as sandboxes;
@@ -649,15 +649,8 @@ fn group_file(control: &mut Control, name: &str, arguments: Value) -> Result<Val
     let member = control.member(name, &args.agent, &args.group, args.no)?;
     ensure!(group_prompt::turn_id(&args.turn), "Not a turn's id");
     takes_files(&member)?;
-    let piece = (STANDARD.decode(&args.file.data)).context("A piece that is not base64")?;
     let whose = format!("group:{}:{}:{}", args.group, args.no, args.turn);
-    let staged = uploads::stage(
-        &uploads::folder(),
-        &args.file,
-        &whose,
-        &piece,
-        SystemTime::now(),
-    )?;
+    let staged = staged::stage(&staged::folder(), &args.file, &whose, SystemTime::now())?;
     Ok(serde_json::to_value(staged)?)
 }
 

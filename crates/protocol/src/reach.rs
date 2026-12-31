@@ -556,6 +556,7 @@ const TABLE: &[(Reach, &[&str])] = &[
         &[
             "group_add",
             "group_ask_again",
+            "group_attach",
             "group_cancel_ask",
             "group_create",
             "group_delete",

@@ -55,6 +55,7 @@ pub(crate) const NEVER_ASKED: &[&str] = &[
     // What their owner says in a group, and who is in it.
     "group_add",
     "group_ask_again",
+    "group_attach",
     "group_cancel_ask",
     "group_create",
     "group_delete",

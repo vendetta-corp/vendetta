@@ -125,7 +125,7 @@ impl<H: Home> Groups<H> {
         let unreachable = || Error::Unreachable(key.clone());
         let params = serde_json::to_value(asked).map_err(|_| unreachable())?;
         let method = wire::GroupMember::METHOD;
-        let came = self.home.ask(&line, method, params, limit);
+        let came = self.ask(&line, None, method, params, limit);
         let came = came.map_err(|said| match said {
             said if said.contains("group_off:") => Error::Off(key.clone()),
             said if said.contains("Unknown method") => Error::Older(key.clone()),

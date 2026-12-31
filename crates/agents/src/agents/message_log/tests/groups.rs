@@ -61,12 +61,12 @@ fn a_group_is_listed_only_where_groups_are_kept() {
     let _entered = desk.instance.enter();
     let keeper = with_group(&desk);
     assert_eq!(listed(&keeper), 0);
-    let here = Here::new(
-        desk.folder.path().join("no-tmux"),
-        Default::default(),
-        Box::new(|_| ()),
-        Box::new(|_| ()),
-    );
+    let here = Here {
+        tmux_socket: desk.folder.path().join("no-tmux"),
+        scans: Default::default(),
+        publish: Box::new(|_| ()),
+        tell: Box::new(|_| ()),
+    };
     group_keeper::start(here, || mpsc::channel().1).unwrap();
     assert_eq!(listed(&keeper), 1);
 }

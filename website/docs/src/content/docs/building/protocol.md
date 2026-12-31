@@ -2523,12 +2523,13 @@ What was said is read as any chat's of the [message log](#message-log), under ha
 | `group_delete {group}` | Deletes the group and all that was said in it. Its members keep their own chats. |
 | `group_add {group, agent, name?}`, `group_remove {group, no}` | Adds an agent, or takes member `no` out. What it said stays. |
 | `group_rename {group, no?, name}` | Renames a member, or without `no` the group. |
-| `group_send {group, client_id, text, re?, files?}` | Writes the owner's message: `{n}`, its number in the group's chat, once it is saved. It asks the members it names as `@NAME` and whose message it answers (`re`, that message's number); with neither it asks nobody. `client_id` is 1 to 64 letters, digits, `-`, or `_`; sent again it is the same message. `files` are up to 20 paths `stage_agent_file` answered, 256 MB together. |
+| `group_attach {file}` | Writes a piece of a file for a message to come: `file` and the answer are those of `stage_agent_file`, with an empty `id`. |
+| `group_send {group, client_id, text, re?, files?}` | Writes the owner's message: `{n}`, its number in the group's chat, once it is saved. It asks the members it names as `@NAME` and whose message it answers (`re`, that message's number); with neither it asks nobody. `client_id` is 1 to 64 letters, digits, `-`, or `_`; sent again it is the same message. `files` are up to 20 paths `group_attach` answered, 256 MB together. |
 | `group_interrupt {group, no?}` | Stop: cancels what waits and ends what runs, of all or of one member. |
 | `group_ask_again {group, row, no}` | Lets member `no` answer message `row` that is held for the owner, or asks it again what it left without an answer. |
 | `group_cancel_ask {group, row, no}` | Takes back what waits or is held. |
 
-All but `group_list`, `group_delete`, and `group_send` answer the group as it is now, a `GROUP`: `{id, title, created_ms,
+All but `group_list`, `group_delete`, `group_attach`, and `group_send` answer the group as it is now, a `GROUP`: `{id, title, created_ms,
 place?, out_of_use?, members, asks}`. `out_of_use` is `damaged` or `newer` (its file), or `log` (the message log can't be
 read, or lacks what was said): it can only be deleted. A member is `{no, name, agent, harness, left?, busy?, waits_for?,
 resets_ms?}`; the owner is number 0. An ask is `{row, from, member, state, why?, again?}`, one member asked by one message:

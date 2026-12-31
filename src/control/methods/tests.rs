@@ -446,7 +446,7 @@ fn a_library_change_is_the_owners_decision() {
 /// before they are routed: a plugin that does not speak for them is refused.
 const ASK_THEMSELVES: &str = "
     chat_log chat_log_changes chat_log_chats chat_log_file chat_log_page chat_log_row
-    group_add group_ask_again group_cancel_ask group_create group_delete group_interrupt
+    group_add group_ask_again group_attach group_cancel_ask group_create group_delete group_interrupt
     group_list group_remove group_rename group_send
     mcp_add mcp_login_begin mcp_login_finish mcp_remove owner_agents_confirm skill_install
     skill_remove skill_update skip_set workflow_install workflow_remove workflow_set

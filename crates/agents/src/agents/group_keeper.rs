@@ -13,8 +13,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicUsize, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError},
+        mpsc::{Receiver, RecvTimeoutError},
     },
     time::Duration,
 };
@@ -22,8 +21,6 @@ use vendetta_group_host::{Alert, Groups, Home};
 use vendetta_message_log::Log;
 use vendetta_protocol::Event;
 
-/// How many calls run at once, those among them whose keeper waits no more.
-const CALLS: usize = 8;
 /// All members' calls go to one worker, this one.
 const LINE: &str = "";
 /// How long the agents' listings are still held after the last group waits, when none comes.
@@ -49,24 +46,6 @@ pub struct Here {
     pub scans: SharedScan,
     pub publish: Box<dyn Fn(&Event) + Send + Sync>,
     pub tell: Box<dyn Fn(Alert) + Send + Sync>,
-    running: Arc<AtomicUsize>,
-}
-
-impl Here {
-    pub fn new(
-        tmux_socket: PathBuf,
-        scans: SharedScan,
-        publish: Box<dyn Fn(&Event) + Send + Sync>,
-        tell: Box<dyn Fn(Alert) + Send + Sync>,
-    ) -> Self {
-        Self {
-            tmux_socket,
-            scans,
-            publish,
-            tell,
-            running: Arc::default(),
-        }
-    }
 }
 
 impl Home for Here {
@@ -87,34 +66,14 @@ impl Home for Here {
         LINE.to_owned()
     }
 
-    fn ask(
-        &self,
-        _line: &str,
-        method: &'static str,
-        params: Value,
-        limit: Duration,
-    ) -> Result<Value, String> {
-        if self.running.fetch_add(1, Ordering::SeqCst) >= CALLS {
-            self.running.fetch_sub(1, Ordering::SeqCst);
-            return Err("too many calls wait for an answer".into());
-        }
-        let (answer, came) = mpsc::channel();
-        let (socket, scans) = (self.tmux_socket.clone(), self.scans.clone());
-        let running = self.running.clone();
-        let call = move || {
-            let called = call(socket, scans, method, params);
-            running.fetch_sub(1, Ordering::SeqCst);
-            let _ = answer.send(called);
+    fn ask(&self, _line: &str, method: &'static str, params: Value) -> Result<Value, String> {
+        let open = handle::Open {
+            scans: Some(self.scans.clone()),
+            ..handle::Open::default()
         };
-        let made = vendetta_instance::Builder::new()
-            .name("group-member".into())
-            .spawn(call);
-        if let Err(error) = made {
-            self.running.fetch_sub(1, Ordering::SeqCst);
-            return Err(error.to_string());
-        }
-        came.recv_timeout(limit)
-            .unwrap_or_else(|_| Err("no answer in time".into()))
+        crate::terminals::terminal::open(Some(self.tmux_socket.clone()))
+            .and_then(|terminals| handle::open(terminals, open).call(method, params))
+            .map_err(|error| format!("{error:#}"))
     }
 
     fn changed(&self) {
@@ -164,16 +123,6 @@ pub fn follow_keeper() {
         }
         *followed = Some(now);
     }
-}
-
-fn call(socket: PathBuf, scans: SharedScan, method: &str, params: Value) -> Result<Value, String> {
-    let open = handle::Open {
-        scans: Some(scans),
-        ..handle::Open::default()
-    };
-    crate::terminals::terminal::open(Some(socket))
-        .and_then(|terminals| handle::open(terminals, open).call(method, params))
-        .map_err(|error| format!("{error:#}"))
 }
 
 /// Has the groups go on; `watch` gives the worker's own listings of its agents, as they change. The

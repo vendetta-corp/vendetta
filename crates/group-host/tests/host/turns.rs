@@ -58,6 +58,39 @@ fn what_is_asked_of_a_worker_that_is_down_goes_once_it_is_back() {
 }
 
 #[test]
+fn a_member_that_moved_is_asked_only_once_its_old_worker_can_do_nothing_late() {
+    let life = Life::group_of(&["ana", "ben"]);
+    life.instance.set_var("VENDETTA_TEST_GROUP_CALL_MS", "30");
+    life.shared.0.lock().unwrap().hangs = Some("group_turn");
+    life.send("@ana Build it");
+    life.until(|world| world.count("group_turn") == 1);
+    {
+        // The chat goes to another worker, whose calls are answered.
+        let mut world = life.shared.0.lock().unwrap();
+        for agent in world.agents.values_mut() {
+            agent.line = "new".into();
+        }
+    }
+    life.groups.connected("new");
+    // A look at ana's turn came to nothing by then, and another began.
+    life.until(|world| world.asked_at.iter().any(|line| line == "new"));
+    life.send("@ben And you?");
+    life.until(|world| world.count("group_turn") >= 2);
+    let asked_at_new = |world: &crate::world::World, name: &str| {
+        let calls = world.calls.iter().zip(&world.asked_at);
+        let mut new = calls.filter(|(_, line)| *line == "new");
+        new.any(|((_, params), _)| params["agent"] == format!("test:{name}"))
+    };
+    life.until(|world| asked_at_new(world, "ben"));
+    assert!(!asked_at_new(&life.shared.0.lock().unwrap(), "ana"));
+
+    life.shared.0.lock().unwrap().hangs = None;
+    life.shared.1.notify_all();
+    assert!(life.asked("ana", 1).contains("Build it"));
+    assert!(asked_at_new(&life.shared.0.lock().unwrap(), "ana"));
+}
+
+#[test]
 fn while_groups_are_kept_elsewhere_nothing_is_asked_or_due() {
     let life = Life::group_of(&["Api"]);
     let set = |elsewhere| life.shared.0.lock().unwrap().elsewhere = elsewhere;
