@@ -30,6 +30,11 @@ const AGAIN_MAX: Duration = Duration::from_secs(5);
 /// A connection that lasted this long was no flap: the next loss starts at `AGAIN` again.
 const LASTED: Duration = Duration::from_secs(30);
 
+/// `AGAIN`, or `VENDETTA_TEST_CONTROL_AGAIN_MS` in a test.
+fn again_first() -> Duration {
+    vendetta_protocol::timer("CONTROL_AGAIN", AGAIN)
+}
+
 type Ready = Arc<dyn Fn(&Client) -> Result<()> + Send + Sync>;
 
 pub struct Kept {
@@ -95,7 +100,7 @@ impl Kept {
         ready: impl Fn(&Client) -> Result<()> + Send + Sync + 'static,
     ) -> Result<Self> {
         let ready: Ready = Arc::new(ready);
-        let mut wait = AGAIN;
+        let mut wait = again_first();
         let mut refusal = Refusal::default();
         let client = loop {
             match connect(&path, plugin, &ready) {
@@ -122,7 +127,7 @@ impl Kept {
             connecting: None,
             since: now,
             due: now,
-            wait: AGAIN,
+            wait: again_first(),
             refusal,
         })
     }
@@ -164,7 +169,7 @@ impl Kept {
                 self.connecting = None;
                 log(self.refusal.over(&self.plugin));
                 if self.since.elapsed() > LASTED {
-                    self.wait = AGAIN;
+                    self.wait = again_first();
                 }
                 self.since = now;
                 self.waker.follow(&client);

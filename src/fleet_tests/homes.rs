@@ -149,7 +149,11 @@ fn awaits(worker: &Worker) -> bool {
 
 #[test]
 fn a_computer_that_was_off_gives_nothing_to_a_chat_that_moved() {
-    timers(&[("COORDINATOR_POLL", "100"), ("INBOX_AGAIN", "100")]);
+    timers(&[
+        ("COORDINATOR_POLL", "100"),
+        ("INBOX_AGAIN", "100"),
+        ("CHAT_MOVES_COPY_WAIT", "200"),
+    ]);
     let coordinator = Coordinator::start("");
     let mut a = Worker::start("a", "");
     let b = Worker::start("b", "[harnesses.carried]\ncommand = [\"/bin/sh\"]\n");
