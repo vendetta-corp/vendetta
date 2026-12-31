@@ -3452,7 +3452,8 @@ fn usage_reads_the_agent_and_switches_its_model_and_effort_as_the_apps() {
                 "model": {"id": "opus", "name": "Opus (latest)", "effort": "high"},
                 "context": {"used": 713_000, "window": 1_000_000},
                 "session": {"input": 1200, "output": 3400, "responses": 7},
-                "limits": [{"name": "Weekly", "used_percent": 41.6}]}}),
+                "limits": [{"name": "Weekly", "used_percent": 41.6},
+                    {"name": "5-hour", "used_percent": 7.0, "as_of_ms": now_ms() - 3 * 3_600_000}]}}),
         ),
         &mut changed,
     );
@@ -3462,7 +3463,8 @@ fn usage_reads_the_agent_and_switches_its_model_and_effort_as_the_apps() {
         "high effort",
         "713k of 1M tokens · 71%",
         "Weekly",
-        "42% used",
+        "42% used · age unknown",
+        "7% used · as of 3 hours ago",
         "m switch model",
     ] {
         assert!(screen.contains(shown), "{shown} in {screen}");
@@ -3487,10 +3489,13 @@ fn usage_reads_the_agent_and_switches_its_model_and_effort_as_the_apps() {
     let again = view.model.outbox.last().unwrap()["request"].clone();
     let answer = json!({"type": "agents_result", "request": again, "action": "info", "ok": true,
         "value": {"provider": "claude", "supported": true,
-            "model": {"id": "opus", "name": "Opus (latest)", "effort": "low"}}});
+            "model": {"id": "opus", "name": "Opus (latest)", "effort": "low"},
+            "plan": "max 20x", "limits": []}});
     view.absorb(Incoming::Frame(answer), &mut changed);
     let screen = drawn(&mut view, 120, 50).join("\n");
     assert!(screen.contains("low effort"), "{screen}");
+    let why = "Not known yet: they come with the next answer";
+    assert!(screen.contains(why), "a plan never stands alone: {screen}");
     // m, the second model, Enter: only the model goes.
     press(&mut view, KeyCode::Char('m'));
     press(&mut view, KeyCode::Down);

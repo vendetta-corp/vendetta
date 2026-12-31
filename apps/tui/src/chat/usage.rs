@@ -708,13 +708,16 @@ impl UsageDialog {
                         };
                         spans.push(Span::styled(format!(" · {text}"), muted));
                     }
-                    if let Some(at) = limit.as_of_ms {
-                        spans.push(Span::styled(
-                            format!(" · as of {}", recorded_ago(at, now_ms)),
-                            muted,
-                        ));
-                    }
+                    let age = match limit.as_of_ms {
+                        Some(at) => format!(" · as of {}", recorded_ago(at, now_ms)),
+                        None => " · age unknown".into(),
+                    };
+                    spans.push(Span::styled(age, muted));
                     out.push(Line::from(spans));
+                }
+                if info.limits.is_empty() {
+                    let why = "Not known yet: they come with the next answer";
+                    out.push(Line::styled(why, muted));
                 }
                 if let Some(plan) = &info.plan {
                     out.push(Line::from(vec![

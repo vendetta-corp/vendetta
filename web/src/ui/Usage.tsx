@@ -43,7 +43,10 @@ const FRESH_MS = 2 * 60_000;
 
 /** A plan's limits, a line each, wherever they show: how much of it is used, and when it starts again. */
 export function Limits({ title, limits, now }: { title: string; limits: UsageLimit[]; now: number }) {
-  const age = (limit: UsageLimit) => (limit.asOfMs && now - limit.asOfMs > FRESH_MS ? `as of ${recordedAgo(limit.asOfMs, now)}` : undefined);
+  const age = (limit: UsageLimit) => {
+    if (!limit.asOfMs) return "age unknown";
+    return now - limit.asOfMs > FRESH_MS ? `as of ${recordedAgo(limit.asOfMs, now)}` : undefined;
+  };
   // One age for all of them is said once, beside the plan's name.
   const ages = new Set(limits.map(age));
   const shared = ages.size === 1 ? [...ages][0] : undefined;
@@ -75,6 +78,9 @@ export function Limits({ title, limits, now }: { title: string; limits: UsageLim
     </ul>
   );
 }
+
+/** Why a plan shows none. */
+const NO_LIMITS = "Not known yet: they come with the next answer";
 
 /** What the limits belong to: the plan by its name. */
 export const limitsTitle = (plan?: string): string => (plan ? `${planName(plan)} plan` : "Plan limits");
@@ -137,7 +143,14 @@ function Details({ info, now, topic, reread }: { info: AgentInfo; now: number; t
       </Section>
       {(limits.length > 0 || plan || credits) && (
         <section className="usage__section" aria-label="Limits">
-          {limits.length > 0 ? <Limits title={limitsTitle(plan)} limits={limits} now={now} /> : <h3>{limitsTitle(plan)}</h3>}
+          {limits.length > 0 ? (
+            <Limits title={limitsTitle(plan)} limits={limits} now={now} />
+          ) : (
+            <>
+              <h3>{limitsTitle(plan)}</h3>
+              <p className="usage__line muted">{NO_LIMITS}</p>
+            </>
+          )}
           {credits && (
             <dl className="usage__grid">
               <Stat label="Credits" value={credits.unlimited ? "Unlimited" : credits.balance ?? ""} />
