@@ -167,7 +167,7 @@ fn a_record_cut_short_later_stays_whole_in_its_place_and_is_no_difference() {
     omp.write("s", &records);
     keeper.cut.clear();
     let stamp = stamp(&omp.path("s")).unwrap();
-    keeper.read.insert(named("s"), stamp);
+    keeper.read.insert(named("s"), None, stamp);
     keeper.check(&omp.harness, &named("s")).unwrap();
     assert_eq!(found::of(findings::Kind::History).len(), 1);
 }

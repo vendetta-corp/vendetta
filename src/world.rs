@@ -20,6 +20,7 @@ pub(crate) mod coordinator;
 mod create_interrupted;
 pub(crate) mod create_photos;
 mod ephemeral;
+mod group_members;
 mod held_restart;
 mod late_session;
 mod owner_agents;

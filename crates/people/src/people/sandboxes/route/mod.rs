@@ -8,6 +8,7 @@
 
 mod attach;
 mod forward;
+pub mod groups;
 mod lifecycle;
 mod listings;
 pub mod saved;

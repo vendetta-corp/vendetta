@@ -1,13 +1,13 @@
 //! The group chats that agents of this worker are members of, `group-members.json`: which member of
-//! which group an agent is, who keeps that group, and the conversation it is in now. Only the
-//! keeper of a group adds to it. A membership follows its agent's process over `/clear`, and its
-//! conversation into the process that resumes it.
+//! which group an agent is, who keeps that group, and the conversation it is in now. Only its
+//! keeper adds to a group: the coordinator, or this worker itself. A membership follows its agent's
+//! process over `/clear`, and its conversation into the process that resumes it.
 
 use super::kept::Store;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use vendetta_protocol::rpc::groups::{Member, Place};
+use vendetta_protocol::rpc::groups::Place;
 
 /// The most memberships there are here.
 const LIMIT: usize = 1024;
@@ -17,7 +17,8 @@ const LIMIT: usize = 1024;
 pub struct Membership {
     pub group: String,
     pub no: u32,
-    /// The worker that keeps the group; none for this one.
+    /// The coordinator that keeps the group, by the id it knows this worker by, as no other
+    /// coordinator does; none for this worker itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keeper: Option<String>,
     /// The group's place, as this worker sees it.
@@ -100,28 +101,32 @@ impl Groups {
         self.members.iter().find(|member| member.is(group, no))
     }
 
-    /// The membership `member` names, when the worker `keeper` made it, in that place.
-    pub fn of(&self, keeper: Option<&str>, member: &Member) -> Option<&Membership> {
-        self.get(&member.group, member.no)
-            .filter(|known| known.keeper.as_deref() == keeper && known.place == member.place)
+    /// Member `no` of `group`, when `keeper` keeps that.
+    pub fn of(&self, keeper: Option<&str>, group: &str, no: u32) -> Option<&Membership> {
+        self.get(group, no)
+            .filter(|known| known.keeper.as_deref() == keeper)
     }
 
     /// Adds `joins`, or takes it as that member's now when its keeper asks again. A number is one
-    /// agent's for good, and one agent is one member of a group.
-    pub fn join(&mut self, joins: Membership) -> Result<()> {
+    /// agent's for good, and one agent is one member of a group: one that is in it under another
+    /// number stays that. Answers the number it has.
+    pub fn join(&mut self, joins: Membership) -> Result<u32> {
         ensure!(
             self.members
                 .iter()
                 .filter(|known| known.group == joins.group)
                 .all(|known| known.keeper == joins.keeper && known.place == joins.place),
-            "This group is kept by another worker, or is of another place"
+            "This group is kept elsewhere, or is of another place"
         );
-        let another = self.members.iter().any(|known| {
+        let already = self.members.iter().find(|known| {
             known.group == joins.group
                 && known.no != joins.no
                 && known.conversation == joins.conversation
         });
-        ensure!(!another, "This agent is another member of the group");
+        if let Some(known) = already {
+            return Ok(known.no);
+        }
+        let no = joins.no;
         match (self.members.iter_mut()).find(|known| known.is(&joins.group, joins.no)) {
             Some(known) => {
                 ensure!(
@@ -138,7 +143,7 @@ impl Groups {
                 self.members.push(joins);
             }
         }
-        Ok(())
+        Ok(no)
     }
 
     /// These memberships once each went on with its agent; none when nothing changed. `last` is the
@@ -238,7 +243,8 @@ mod tests {
         // Asked again, it is the same.
         groups.join(member("g", 1, "c1", "p1")).unwrap();
         assert_eq!(groups.members.len(), 3);
-        groups.join(member("g", 3, "c1", "p1")).unwrap_err();
+        assert_eq!(groups.join(member("g", 3, "c1", "p1")).unwrap(), 1);
+        assert_eq!(groups.members.len(), 3);
         groups.join(member("g", 1, "c9", "p9")).unwrap_err();
         // The first resumes the second's conversation in its own process.
         let now = groups.followed(&[listed("p1", "c2")], |_| None).unwrap();
@@ -249,34 +255,25 @@ mod tests {
     #[test]
     fn a_membership_is_its_keepers_and_its_places_alone() {
         let mut groups = Groups::default();
-        let kept = Membership {
-            keeper: Some("a".into()),
-            ..member("g", 1, "c1", "p1")
+        let kept = |no, by: Option<&str>| Membership {
+            keeper: by.map(str::to_owned),
+            ..member("g", no, &format!("c{no}"), "p")
         };
-        groups.join(kept.clone()).unwrap();
-        let named = |no, place| Member {
-            group: "g".into(),
-            no,
-            place,
+        groups.join(kept(1, Some("a"))).unwrap();
+        assert_eq!(groups.of(Some("a"), "g", 1), Some(&kept(1, Some("a"))));
+        assert_eq!(groups.of(Some("b"), "g", 1), None);
+        assert_eq!(groups.of(None, "g", 1), None);
+        assert_eq!(groups.of(Some("a"), "g", 2), None);
+        // Nor does another keeper, or one of another place, add to that group.
+        groups.join(kept(2, Some("b"))).unwrap_err();
+        groups.join(kept(2, None)).unwrap_err();
+        let place = Place::Sandbox {
+            name: "s".into(),
+            created_ms: 1,
         };
-        let own = named(1, Place::Own {});
-        assert_eq!(groups.of(Some("a"), &own), Some(&kept));
-        assert_eq!(groups.of(Some("b"), &own), None);
-        assert_eq!(groups.of(None, &own), None);
-        assert_eq!(groups.of(Some("a"), &named(2, Place::Own {})), None);
-        let host = Place::Host { worker: None };
-        assert_eq!(groups.of(Some("a"), &named(1, host.clone())), None);
-        // Nor does another keeper or place add to that group.
-        let another = Membership {
-            keeper: Some("b".into()),
-            ..member("g", 2, "c2", "p2")
-        };
-        groups.join(another).unwrap_err();
         let elsewhere = Membership {
-            place: host,
-            no: 2,
-            conversation: "c2".into(),
-            ..kept
+            place,
+            ..kept(2, Some("a"))
         };
         groups.join(elsewhere).unwrap_err();
     }

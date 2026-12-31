@@ -852,6 +852,50 @@ pub(crate) fn save_moved(conversation: &str, request: &str, text: &str) -> Resul
     Ok(())
 }
 
+/// Whether an agent runs `conversation`; an error where that is not known.
+pub(in crate::control::methods) fn runs(control: &mut Control, conversation: &str) -> Result<bool> {
+    Ok(running(control, conversation)?.is_some())
+}
+
+/// Saves a group's turn for the member in `conversation`, once under its id. With `starts` it
+/// starts an agent that has exited, as an owner's message does.
+pub(in crate::control::methods) fn accept_group(
+    control: &mut Control,
+    conversation: &str,
+    (turn, text): (&str, &str),
+    of: inbox::GroupTurn,
+    starts: bool,
+) -> Result<()> {
+    let (harness, session) =
+        vendetta_protocol::logged_identity(conversation).context("It names no conversation")?;
+    let starts = starts && !runs(control, conversation)?;
+    let kept = Kept {
+        origin: vendetta_protocol::prompt_lines::Own::Group.origin(),
+        owners: false,
+        command: false,
+        schedule: None,
+        naming: None,
+        to: None,
+        given_ms: None,
+        cancelled: false,
+        after_turn: None,
+        group: Some(of),
+        starts_by: None,
+        starts: starts.then(|| starts_after_all(conversation)),
+        about: Vec::new(),
+        files: Vec::new(),
+        recordings: Vec::new(),
+    };
+    queue::begins(conversation);
+    let key = (harness.to_owned(), session.to_owned());
+    match inbox::accept(&key, turn, text, &kept) {
+        Err(Error::DiskFull) => bail!(InputBlockReason::DiskFull),
+        saved => saved?,
+    };
+    inbox::changed();
+    Ok(())
+}
+
 /// For a message that starts its agent here, whoever closed the run the chat had here before.
 fn starts_after_all(conversation: &str) -> Starts {
     let last = super::super::moves::last_run(conversation);

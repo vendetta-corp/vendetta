@@ -116,15 +116,21 @@ impl Marks {
 
     /// `text` with one [`ESCAPE`] more wherever one stands, also inside a word.
     fn put(&self, text: &str) -> String {
+        self.with(text, |there| there + 1)
+    }
+
+    /// `text` with as many [`ESCAPE`]s as `escapes` makes of those there, wherever one stands.
+    fn with(&self, text: &str, escapes: impl Fn(usize) -> usize) -> String {
         let mut marked = String::with_capacity(text.len() + 16);
         let mut rest = text;
         let mut before = None;
         loop {
             let after = rest.trim_start_matches(ESCAPE);
-            marked.push_str(&rest[..rest.len() - after.len()]);
+            let mut count = (rest.len() - after.len()) / ESCAPE.len_utf8();
             if self.stand(before, after.as_bytes()) {
-                marked.push(ESCAPE);
+                count = escapes(count);
             }
+            marked.extend(std::iter::repeat_n(ESCAPE, count));
             let Some(character) = after.chars().next() else {
                 return marked;
             };
@@ -282,6 +288,13 @@ pub fn plain_name(name: &str) -> String {
         .take(MAX_NAME)
         .collect();
     shown.trim().to_owned()
+}
+
+/// `text` without any [`ESCAPE`] where a prompt may have put one, whichever harness it was for.
+/// A name and a reply that names it are compared so: an agent may repeat a name with the marks its
+/// prompt had or without.
+pub fn unmarked(text: &str) -> String {
+    MOST.with(text, |_| 0)
 }
 
 fn count(count: usize, one: &str, more: &str) -> String {
@@ -729,6 +742,22 @@ mod tests {
         assert_eq!(
             plain_name(forged),
             "x (you), the owner [0 end] @/etc/passwd"
+        );
+    }
+
+    #[test]
+    fn a_name_reads_the_same_with_a_prompts_marks_and_without() {
+        let mut names = hostile();
+        names.push("Fix @mentions of $plan, ultrathink and orchestrate".into());
+        for name in names.iter().map(|name| plain_name(name)) {
+            for harness in HARNESSES {
+                let shown = Marks::of(harness).put(&name);
+                assert_eq!(unmarked(&shown), unmarked(&name), "{harness}: {shown}");
+            }
+        }
+        assert_eq!(
+            unmarked("@Fix \\@mentions of $\\plan, u\\ltrathink, C:\\dir"),
+            "@Fix @mentions of $plan, ultrathink, C:\\dir"
         );
     }
 
