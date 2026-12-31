@@ -252,22 +252,29 @@ fn one_removed_while_the_log_is_in_use_is_out_once_it_opens() {
     assert_eq!(after.asks[0].why, Some(AskEnd::Author));
 }
 
-#[test]
-fn a_persons_app_asks_through_their_worker_and_nothing_else_there_does() {
-    let mut team = with_people();
-    let no = add_ana(&team, false);
+/// Ana's worker with her app, which has the group.
+fn with_her_app(team: &Team) -> super::worker::Worker {
+    let no = add_ana(team, false);
     let ana = people::person(&team.worker, "ana", |ana, path| {
         // Her link notices soon that its other end is gone.
         ana.set_var("VENDETTA_TEST_PEER_REFRESH_MS", "500");
         scripted_app(ana, path) + &scripted_plugin(ana, path)
     });
-    let app = |ana: &super::worker::Worker, method: &str, params: Value| {
-        let answer = ana.app_call(method, params);
-        answer.map_err(|error| format!("{error:#}"))
-    };
     wait("her app is answered", || {
         app(&ana, "person_groups", json!({})).is_ok_and(|groups| groups["groups"][0]["you"] == no)
     });
+    ana
+}
+
+fn app(ana: &super::worker::Worker, method: &str, params: Value) -> Result<Value, String> {
+    let answer = ana.app_call(method, params);
+    answer.map_err(|error| format!("{error:#}"))
+}
+
+#[test]
+fn a_persons_app_asks_through_their_worker_and_nothing_else_there_does() {
+    let team = with_people();
+    let ana = with_her_app(&team);
     // Whoever else calls there, as an agent or another plugin does.
     let other = ana.owner();
     for method in PERSONS {
@@ -283,10 +290,17 @@ fn a_persons_app_asks_through_their_worker_and_nothing_else_there_does() {
     }
 
     let new = in_group(json!({"client_id": "first", "text": "@web Is it done?"}));
-    let n = app(&ana, "person_group_send", new.clone()).unwrap()["n"].clone();
+    let n = app(&ana, "person_group_send", new).unwrap()["n"].clone();
     works(&team, "web", 1, "Is it done?");
     asked(&team, (n.as_i64().unwrap(), 2), AskIs::Given);
+}
 
+#[test]
+fn a_persons_app_sends_the_same_message_again_once_the_host_is_back_and_leaves() {
+    let mut team = with_people();
+    let ana = with_her_app(&team);
+    let new = in_group(json!({"client_id": "first", "text": "@web Is it done?"}));
+    let n = app(&ana, "person_group_send", new.clone()).unwrap()["n"].clone();
     // The host is gone, and back.
     let runtime = PathBuf::from(team.worker.instance.var_os("XDG_RUNTIME_DIR").unwrap());
     let next = team.worker.leave(&[]).unwrap();

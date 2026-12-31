@@ -294,18 +294,35 @@ fn a_turn_is_given_once_and_its_reply_goes_to_the_group_alone_over_a_restart() {
     team.worker.seen_ended(team.agent("api"));
 
     // Another agent's turn that ended later alerts the owner, as neither of these did.
-    let own = |name: &str, text: &str| {
-        team.worker.prompt_record(team.agent(name), "And you?");
-        team.run(name);
-        answers(&team, name, text);
-        wait("its own reply alerts", || {
-            json!(team.alerted(name)).to_string().contains(text)
-        });
-    };
-    own("web", "WEB_REPLY");
+    own_alerts(&team, "web", "WEB_REPLY");
     assert_eq!(team.alerted("api"), Vec::<Value>::new());
-    // Its own next turn does too.
-    own("api", "OWN_REPLY");
+}
+
+/// The owner asks `name`, and its reply `text` alerts them.
+fn own_alerts(team: &Team, name: &str, text: &str) {
+    works_for_the_owner(team, name);
+    answers(team, name, text);
+    wait("its own reply alerts", || {
+        json!(team.alerted(name)).to_string().contains(text)
+    });
+}
+
+#[test]
+fn an_agents_own_next_turn_after_a_groups_alerts() {
+    let team = team(&["api"]);
+    let key = team.key["api"].clone();
+    ask(&team.worker, &joins(&key, "g", 1));
+    let of = turn(&key, ("g", 1), 1, "How far?");
+    ask(&team.worker, &of);
+    works(&team, "api", &of);
+    answers(&team, "api", "GROUP_REPLY");
+    reads(&team.worker, &of, "it is over", |read| {
+        read.state == TurnState::Over
+    });
+    team.worker.seen_ended(team.agent("api"));
+    own_alerts(&team, "api", "OWN_REPLY");
+    let alerts = json!(team.alerted("api")).to_string();
+    assert!(!alerts.contains("GROUP_REPLY"), "{alerts}");
 }
 
 /// Nobody could say that it arrived, or the worker ended before anybody did: its prompt and its reply
@@ -378,12 +395,8 @@ fn send_now_puts_a_groups_turn_into_no_turn_that_runs() {
 }
 
 #[test]
-fn a_turn_waits_for_the_owner_and_its_agents_manager_hears_nothing_of_it() {
-    let team = team(&["lead", "api", "web"]);
-    team.assign("lead", &["api", "web"]);
-    team.set("lead", json!({"state": "idle", "detail": "Done"}));
-    wait("the manager rests", || team.state("lead") == "idle");
-    let before = team.typed("lead").len();
+fn a_turn_waits_for_the_owner_before_it_is_given_and_while_it_runs() {
+    let team = team(&["api"]);
     let key = team.key["api"].clone();
     ask(&team.worker, &joins(&key, "g", 1));
 
@@ -391,9 +404,6 @@ fn a_turn_waits_for_the_owner_and_its_agents_manager_hears_nothing_of_it() {
     let first = turn(&key, ("g", 1), 1, "How far?");
     let resets_ms = chrono::Utc::now().timestamp_millis() + 60 * 60 * 1000;
     team.set("api", json!({"state": "approval", "detail": "Run it?"}));
-    wait("its approval alerts the owner", || {
-        !team.alerted("api").is_empty()
-    });
     ask(&team.worker, &first);
     for (changes, waits) in [
         (json!({}), TurnWait::Approval),
@@ -430,6 +440,29 @@ fn a_turn_waits_for_the_owner_and_its_agents_manager_hears_nothing_of_it() {
     });
     let now = (asks.state, asks.waits_for);
     assert_eq!(now, (TurnState::Running, Some(TurnWait::Approval)));
+    team.run("api");
+    answers(&team, "api", "GROUP_REPLY");
+    reads(&team.worker, &first, "it is over", |read| {
+        read.state == TurnState::Over
+    });
+}
+
+#[test]
+fn an_agents_manager_hears_nothing_of_a_groups_turn() {
+    let team = team(&["lead", "api", "web"]);
+    team.assign("lead", &["api", "web"]);
+    team.set("lead", json!({"state": "idle", "detail": "Done"}));
+    wait("the manager rests", || team.state("lead") == "idle");
+    let before = team.typed("lead").len();
+    let key = team.key["api"].clone();
+    ask(&team.worker, &joins(&key, "g", 1));
+    let first = turn(&key, ("g", 1), 1, "How far?");
+    ask(&team.worker, &first);
+    works(&team, "api", &first);
+    team.set("api", json!({"state": "approval", "detail": "Run it?"}));
+    wait("its approval alerts the owner", || {
+        !team.alerted("api").is_empty()
+    });
     team.run("api");
     answers(&team, "api", "GROUP_REPLY");
     reads(&team.worker, &first, "it is over", |read| {
@@ -518,9 +551,9 @@ fn a_member_goes_on_with_its_process_and_a_turn_says_that_its_agent_left() {
     assert_eq!(taken(team.agent("api")), [&*asked.text]);
 }
 
-/// A stop ends the turn it names, waiting, running or not here yet, and never what the owner asked.
+/// Nor does it end what the owner asked.
 #[test]
-fn a_stop_ends_its_own_turn_for_good_and_no_other() {
+fn a_stop_of_a_turn_that_waits_or_is_not_here_yet_holds_over_a_restart() {
     let team = team(&["api"]);
     let key = team.key["api"].clone();
     ask(&team.worker, &joins(&key, "g", 1));
@@ -539,8 +572,14 @@ fn a_stop_ends_its_own_turn_for_good_and_no_other() {
     }
     assert_eq!(team.agent("api").interrupts(), 0);
     assert_eq!(team.state("api"), "running");
-    answers(&team, "api", "OWN_REPLY");
+}
 
+/// A stop ends the turn it names and never what the owner asked.
+#[test]
+fn a_stop_ends_its_own_turn_for_good_and_no_other() {
+    let team = team(&["api"]);
+    let key = team.key["api"].clone();
+    ask(&team.worker, &joins(&key, "g", 1));
     let runs = turn(&key, ("g", 1), 3, "Go");
     ask(&team.worker, &runs);
     works(&team, "api", &runs);
@@ -807,13 +846,21 @@ fn a_stopped_turn_is_not_gone_on_with_after_the_limit() {
         });
     }
     assert_eq!(stops(&team.worker, &turns[0], false), StopState::Given);
-    // The stopped one's ends more than a check before: once the other goes on, it would have too.
-    limited("api", 50);
-    limited("web", 350);
+    let goes_on = vendetta_protocol::prompt_lines::LIMIT_RESET;
+    // Long enough that a check sees it limited until then: only such a one goes on.
+    limited("api", 500);
+    wait("its limit is over", || team.state("api") != "limited");
     // From here on it counts how long that rests.
     read(&team.worker, &turns[0]);
-    let goes_on = vendetta_protocol::prompt_lines::LIMIT_RESET;
-    wait("the other goes on", || team.typed("web").contains(goes_on));
+    // A check that sees the other limited from now on finds this one's over too.
+    let mut since = None::<std::time::Instant>;
+    wait("the other goes on", || {
+        if since.is_none_or(|since| since.elapsed() > std::time::Duration::from_secs(2)) {
+            limited("web", 300);
+            since = Some(std::time::Instant::now());
+        }
+        team.typed("web").contains(goes_on)
+    });
     assert!(!team.typed("api").contains(goes_on));
     let over = reads(&team.worker, &turns[0], "it is over", |read| {
         read.state == TurnState::Over
