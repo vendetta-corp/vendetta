@@ -34,8 +34,10 @@ const LOOKS: Duration = Duration::from_secs(30);
 /// as one that may have. `VENDETTA_TEST_INBOX_UNSURE_MS` in a test.
 const UNSURE_TRIES: u32 = 10;
 const UNSURE: Duration = Duration::from_secs(60);
-/// How many conversations are given to at once.
+/// How many conversations are given to at once, and how many of one sandbox beside them: one that
+/// answers slowly holds up its own alone.
 const GIVERS: usize = 8;
+const GIVERS_OF_SANDBOX: usize = 2;
 /// How long a restart or an idle stop waits for a message that is being given.
 const GIVES: Duration = Duration::from_secs(5);
 /// How often the files of what waits are dated on.
@@ -79,7 +81,11 @@ pub(in crate::control::methods) struct Claim(String);
 impl Claim {
     fn take(conversation: &str) -> Option<Self> {
         let mut giving = GIVING.0.lock().unwrap();
-        (giving.len() < GIVERS && giving.insert(conversation.to_owned()))
+        let sandbox = |key| vendetta_protocol::sandbox_identity(key).map(|(name, _)| name);
+        let of = sandbox(conversation);
+        let most = of.map_or(GIVERS, |_| GIVERS_OF_SANDBOX);
+        let beside = giving.iter().filter(|key| sandbox(key) == of).count();
+        (beside < most && giving.insert(conversation.to_owned()))
             .then(|| Self(conversation.to_owned()))
     }
 
@@ -3285,6 +3291,24 @@ pub(super) mod tests {
         let mut tried: Vec<_> = ASKED.lock().unwrap().keys().cloned().collect();
         tried.sort();
         tried
+    }
+
+    #[test]
+    fn a_slow_sandbox_holds_up_its_own_chats_alone() {
+        let _entered = vendetta_instance::Instance::new("givers").enter();
+        let here =
+            |n: usize| vendetta_protocol::conversation_key("", BRIDGED, 0, "", &n.to_string());
+        let there = |sandbox: &str, n| vendetta_protocol::sandbox_key(sandbox, &here(n)).unwrap();
+        let slow = [there("slow", 0), there("slow", 1)].map(|key| Claim::take(&key).unwrap());
+        assert!(Claim::take(&there("slow", 2)).is_none());
+        let _other = Claim::take(&there("other", 0)).unwrap();
+        let _all: Vec<_> = (0..GIVERS)
+            .map(|n| Claim::take(&here(n)).unwrap())
+            .collect();
+        assert!(Claim::take(&here(GIVERS)).is_none());
+        assert!(Claim::take(&here(0)).is_none(), "one at a time");
+        drop(slow);
+        assert!(Claim::take(&there("slow", 2)).is_some());
     }
 
     #[test]
