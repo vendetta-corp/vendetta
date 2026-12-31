@@ -847,17 +847,18 @@ quiet or not: Telegram and Discord get it without a sound, and the apps no push.
   turn the owner joins alerts), and when the update starts no turn within 60 s.
 - The worker keeps it in memory: after a restart it is false.
 - A turn of a [group](#group-members) is quiet here for as long as nothing else was said to its agent after it, also after
-  a restart: its reply alerts in the group. Its managers hear nothing of it. Where that can't be told yet, as before
-  the message log has read the turn's prompt, it is not quiet. The entry then carries `quiet_group: true` (present
-  only when true); a person the agent is shared with gets `quiet: false` and no such field.
+  a restart: its reply alerts in the group. Its managers hear nothing of it. The entry then carries
+  `quiet_group: true` (present only when true); a person the agent is shared with gets `quiet: false` and no such field.
+  A listing waits for no transcript: until it is known whose the turn was, it is not quiet, and a later listing
+  says so once it is.
 
 A final reply is quiet when the listing that first shows its turn over says
 `quiet: true`; any later listing says the same until the next turn starts, so a reply
-read after its turn ended reads the same value. Questions, approvals, and errors of a
-quiet turn alert as usual. For a muted sub-manager "alert" means reach its managers:
-its quiet turn reaches nobody, and once flagged reaches each of its managers as a team
-update. A top manager's flagged reply reaches the owner, whichever of a member's
-managers flags it.
+read after its turn ended reads the same value. Of a group's turn the reply's own `quiet`
+counts. Questions, approvals, and errors of a quiet turn alert as usual. For a muted
+sub-manager "alert" means reach its managers: its quiet turn reaches nobody, and once
+flagged reaches each of its managers as a team update. A top manager's flagged reply
+reaches the owner, whichever of a member's managers flags it.
 
 | Method | Notes |
 |---|---|

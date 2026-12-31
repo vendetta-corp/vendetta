@@ -10,7 +10,10 @@ use crate::{
     desk::Desk,
     workers::{Agent, Is},
 };
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::atomic::{AtomicU64, Ordering},
+};
 use vendetta_groups::*;
 
 const RUNS: u64 = 100;
@@ -823,9 +826,12 @@ fn nothing_is_lost_doubled_or_misled_whatever_happens() {
         return;
     }
     let runs = of("VENDETTA_GROUPS_RUNS").unwrap_or(RUNS);
-    let share = |of: u64| (of..runs).step_by(4).map(run).sum::<usize>();
+    // Whoever is free takes the next: some take much longer than others.
+    let next = AtomicU64::new(0);
+    let seeds = || Some(next.fetch_add(1, Ordering::Relaxed)).filter(|seed| *seed < runs);
+    let share = || std::iter::from_fn(seeds).map(run).sum::<usize>();
     let given: usize = std::thread::scope(|threads| {
-        let shares = [0, 1, 2, 3].map(|of| threads.spawn(move || share(of)));
+        let shares = [(); 4].map(|()| threads.spawn(share));
         shares.map(|share| share.join().unwrap()).iter().sum()
     });
     println!("{runs} runs, {given} prompts given");

@@ -9,7 +9,8 @@
 //! `message` has a `role` (`user`, `assistant`, `toolResult`), `content` (a
 //! string or `text`, `thinking`, `toolCall`, and `image` blocks) and, for the
 //! assistant, a `stopReason`: `stop` or `length` close a turn, `toolUse`
-//! continues it.
+//! continues it. `{"type":"command","text"}` is a slash command, and an `unknown` record holds words
+//! in no form it knows.
 
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -20,8 +21,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_harness::{
-    Command, MAX_IMAGE_BYTES, MAX_IMAGES, Message, ParseContext, Plugin, ProgressBlocks, Reported,
-    ResumeTarget, SessionLayout, TurnEvent, Unattended, complete_line, fallback_id,
+    Command, MAX_IMAGE_BYTES, MAX_IMAGES, Message, OtherForm, ParseContext, Plugin, ProgressBlocks,
+    Reported, ResumeTarget, SessionLayout, TurnEvent, Unattended, complete_line, fallback_id,
     header_identity, owned, resume_from_file, safe_session_id,
 };
 use vendetta_omp_records as omp;
@@ -33,6 +34,10 @@ use vendetta_protocol::{
 pub const ID: &str = "fixture";
 /// Set before anything is served, the fixture says what became of each message.
 pub const SAVES_MESSAGES: &str = "FIXTURE_SAVES_MESSAGES";
+
+/// A folder, in the instance of a test: each look at a transcript's header adds a byte to `looks`
+/// in it, waits while `holds` is there, and ends without an answer while `ends` is.
+pub const LOOKS: &str = "FIXTURE_LOOKS";
 
 const LOGO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#94e2d5"/></svg>"##;
 
@@ -173,6 +178,17 @@ impl Plugin for Fixture {
                 )
     }
 
+    fn other_forms(&self, value: &Value) -> Vec<OtherForm> {
+        let text = value["text"].as_str();
+        let text = text.filter(|_| value["type"] == "command");
+        text.map(|text| OtherForm::Command(text.into()))
+            .into_iter()
+            .collect()
+    }
+    fn holds_words(&self, value: &Value) -> bool {
+        value["type"] == "unknown"
+    }
+
     fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
         let mut roots = Vec::new();
         if let Some(root) = vendetta_instance::var_os("FIXTURE_AGENT_DIR").map(PathBuf::from) {
@@ -195,6 +211,18 @@ impl Plugin for Fixture {
         })
     }
     fn session_header(&self, mut reader: &mut dyn BufRead, id: &str) -> Option<(String, String)> {
+        if let Some(looks) = vendetta_instance::var_os(LOOKS).map(PathBuf::from) {
+            let file = std::fs::File::options()
+                .create(true)
+                .append(true)
+                .open(looks.join("looks"));
+            file.and_then(|mut file| std::io::Write::write_all(&mut file, b"."))
+                .expect("a look is counted");
+            while looks.join("holds").exists() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(!looks.join("ends").exists(), "it ends");
+        }
         let mut header: Value = serde_json::from_str(&complete_line(&mut reader)?).ok()?;
         if header["type"] == "title" {
             header = serde_json::from_str(&complete_line(&mut reader)?).ok()?;

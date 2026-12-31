@@ -100,14 +100,16 @@ impl Linked {
             .join("vendetta/links")
             .join(self::admin())
             .join(format!("{caller}.sock"));
+        // Its file is there before anybody listens.
+        let mut stream = None;
         wait(&format!("{caller}'s link socket at the admin"), || {
-            link.exists()
+            stream = std::os::unix::net::UnixStream::connect(&link).ok();
+            stream.is_some()
         });
-        Self::open(&link, claim)
+        Self::on(stream.unwrap(), claim)
     }
 
-    pub(crate) fn open(path: &Path, claim: &str) -> Self {
-        let stream = std::os::unix::net::UnixStream::connect(path).unwrap();
+    fn on(stream: std::os::unix::net::UnixStream, claim: &str) -> Self {
         stream
             .set_read_timeout(Some(std::time::Duration::from_secs(30)))
             .unwrap();
