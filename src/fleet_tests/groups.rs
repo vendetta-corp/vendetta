@@ -25,14 +25,16 @@ use vendetta_protocol_rt::Client;
 const GROUP: &str = "7c1f09ab52e6d344";
 const ON: &str = "[features]\ngroups = true\n";
 const QUICK: &[(&str, &str)] = &[
-    ("INBOX_AGAIN", "100"),
-    ("INBOX_RARELY", "100"),
+    ("INBOX_AGAIN", "50"),
+    ("INBOX_RARELY", "50"),
     ("GROUP_SETTLE", "500"),
-    ("GROUP_RETRY", "100"),
-    ("GROUP_AGAIN", "100"),
+    ("GROUP_RETRY", "50"),
+    ("GROUP_AGAIN", "50"),
     ("GROUP_RARELY", "500"),
-    ("AGENT_SCAN", "100"),
-    ("COORDINATOR_POLL", "100"),
+    ("AGENT_SCAN", "50"),
+    ("COORDINATOR_POLL", "50"),
+    // No stand-in has devices of its own to tell of.
+    ("ADOPT_DEVICES", "0"),
 ];
 
 /// A coordinator that keeps groups, with an app.
@@ -439,18 +441,53 @@ fn a_group_over_two_computers_is_one_at_every_app_and_goes_on_over_a_cut_link() 
     }
 }
 
+/// The group has `all`, at `a`'s app too, after `taken` turns, and its `first` message sent again is
+/// no other.
+fn each_once(
+    keeper: &Keeper,
+    ([a, b], taken): ([&Place; 2], [usize; 2]),
+    first: i64,
+    all: &[(u64, String)],
+) {
+    wait(
+        || format!("each once: {:?}", keeper.said()),
+        || (keeper.said() == all).then_some(()),
+    );
+    assert_eq!([a.taken().len(), b.taken().len()], taken);
+    a.linked();
+    assert_eq!(a.send("first", "@api How far is it?"), first);
+    assert_eq!(a.said(), all);
+}
+
 #[test]
-fn a_restart_of_the_coordinator_at_any_step_of_a_turn_does_each_thing_once() {
+fn a_restart_of_the_coordinator_before_a_turn_is_given_does_each_thing_once() {
     let (mut keeper, a, b) = world();
     create(&a, &b);
-    // Just written; then given, and answered while it is gone; then answered, and asking on.
     let first = keeper.send("first", "@api How far is it?");
     keeper.restart(&[], || {});
     a.works(1, "How far is it?");
-    keeper.asked((first, 1), AskIs::Given);
-    keeper.restart(&[], || a.answers("Nearly. @web, is the page done?"));
+    a.answers("Nearly.");
     keeper.asked((first, 1), AskIs::Answered);
-    keeper.restart(&[], || {});
+    let all = [own(0, "@api How far is it?"), own(1, "Nearly.")];
+    each_once(&keeper, ([&a, &b], [1, 0]), first, &all);
+}
+
+/// A reply asks on, while the coordinator is away or right before that restarts.
+fn asks_on_over_a_restart(is_away: bool) {
+    let (mut keeper, a, b) = world();
+    create(&a, &b);
+    let first = keeper.send("first", "@api How far is it?");
+    a.works(1, "How far is it?");
+    keeper.asked((first, 1), AskIs::Given);
+    let answers = || a.answers("Nearly. @web, is the page done?");
+    if is_away {
+        keeper.restart(&[], answers);
+        keeper.asked((first, 1), AskIs::Answered);
+    } else {
+        answers();
+        keeper.asked((first, 1), AskIs::Answered);
+        keeper.restart(&[], || {});
+    }
     b.works(1, "is the page done?");
     b.answers("WEB_REPLY");
     let all = [
@@ -458,14 +495,17 @@ fn a_restart_of_the_coordinator_at_any_step_of_a_turn_does_each_thing_once() {
         own(1, "Nearly. @web, is the page done?"),
         own(2, "WEB_REPLY"),
     ];
-    wait(
-        || format!("each once: {:?}", keeper.said()),
-        || (keeper.said() == all).then_some(()),
-    );
-    assert_eq!([a.taken().len(), b.taken().len()], [1, 1]);
-    a.linked();
-    assert_eq!(a.send("first", "@api How far is it?"), first);
-    assert_eq!(a.said(), all);
+    each_once(&keeper, ([&a, &b], [1, 1]), first, &all);
+}
+
+#[test]
+fn a_reply_that_asks_on_while_the_coordinator_is_away_does_each_thing_once() {
+    asks_on_over_a_restart(true);
+}
+
+#[test]
+fn a_restart_of_the_coordinator_after_a_reply_that_asks_on_does_each_thing_once() {
+    asks_on_over_a_restart(false);
 }
 
 #[test]
@@ -553,6 +593,19 @@ fn agents_other_plugins_and_made_hosts_ask_for_no_group_and_hear_of_none() {
     assert_eq!(told(&of_lab), [false; 2]);
 }
 
+/// `web` at `b` has its own work, so that its turn waits.
+fn has_own_work(b: &Place) {
+    b.worker.0.prompt_record(&b.agent, "Go on");
+    let running = json!({"state": "running", "detail": "Working"});
+    b.worker.0.status(&b.agent, running);
+    b.worker.0.seen_running(&b.agent);
+}
+
+fn left(group: &GroupChat) -> Vec<u32> {
+    let gone = group.members.iter().filter(|one| one.left);
+    gone.map(|one| one.no).collect()
+}
+
 #[test]
 fn a_worker_that_goes_takes_its_agents_out_and_the_group_stays() {
     let (keeper, a, b) = world();
@@ -562,20 +615,12 @@ fn a_worker_that_goes_takes_its_agents_out_and_the_group_stays() {
         "group_add",
         json!({"group": GROUP, "agent": c.own, "name": "docs"}),
     );
-    // `web` has its own work, so that its turn waits.
-    b.worker.0.prompt_record(&b.agent, "Go on");
-    let running = json!({"state": "running", "detail": "Working"});
-    b.worker.0.status(&b.agent, running);
-    b.worker.0.seen_running(&b.agent);
+    has_own_work(&b);
     let first = keeper.send("first", "@api @web How far is it?");
     a.works(1, "How far is it?");
 
     b.worker.0.leave_coordinator().unwrap();
     let group = keeper.asked((first, 2), AskIs::Cancelled);
-    let left = |group: &GroupChat| -> Vec<u32> {
-        let gone = group.members.iter().filter(|one| one.left);
-        gone.map(|one| one.no).collect()
-    };
     assert_eq!(left(&group), [2]);
     // It works alone, and shows its own groups: none.
     wait(
@@ -587,8 +632,19 @@ fn a_worker_that_goes_takes_its_agents_out_and_the_group_stays() {
     );
     a.answers("NEARLY");
     keeper.asked((first, 1), AskIs::Answered);
+    let words = c.said();
+    assert!(words.contains(&own(1, "NEARLY")), "{words:?}");
+}
 
-    // Joined again it is in no group until it is added, as a new member.
+#[test]
+fn a_worker_that_joins_again_is_in_no_group_until_its_agent_is_added_as_a_new_member() {
+    let (keeper, a, b) = world();
+    create(&a, &b);
+    has_own_work(&b);
+    let first = keeper.send("first", "@web How far is it?");
+    b.worker.0.leave_coordinator().unwrap();
+    keeper.asked((first, 2), AskIs::Cancelled);
+
     let id = b.worker.join(&keeper.coordinator, "b");
     b.linked();
     assert_eq!(left(&b.group()), [2]);
@@ -600,20 +656,32 @@ fn a_worker_that_goes_takes_its_agents_out_and_the_group_stays() {
     let second = keeper.send("second", "@page And now?");
     b.works(1, "And now?");
     b.answers("NOW");
-    let group = keeper.asked((second, 4), AskIs::Answered);
-    assert_eq!(group.members[3].agent, worker_key(&id, &b.own).unwrap());
+    let group = keeper.asked((second, 3), AskIs::Answered);
+    assert_eq!(group.members[2].agent, worker_key(&id, &b.own).unwrap());
+    let words = a.said();
+    assert!(words.contains(&own(3, "NOW")), "{words:?}");
+    let is_own = |(_, text): &(u64, String)| text == "OWN_REPLY";
+    assert!(!words.iter().any(is_own), "{words:?}");
+}
 
-    // Another is removed while its agent works on a turn.
-    let third = keeper.send("third", "@api Go on");
+#[test]
+fn a_worker_removed_while_its_agent_works_ends_the_turn_and_its_words_stay() {
+    let (keeper, a, b) = world();
+    create(&a, &b);
+    let first = keeper.send("first", "@api How far is it?");
+    a.works(1, "How far is it?");
+    a.answers("NEARLY");
+    keeper.asked((first, 1), AskIs::Answered);
+    let second = keeper.send("second", "@api Go on");
     a.works(2, "Go on");
-    keeper.asked((third, 1), AskIs::Given);
+    keeper.asked((second, 1), AskIs::Given);
     let remove = json!({"id": a.id});
     keeper.coordinator.call("coordinator_remove", remove);
-    let group = c.asked((third, 1), AskIs::Cancelled);
-    assert_eq!(left(&group), [1, 2]);
-    let words = c.said();
+    let group = b.asked((second, 1), AskIs::Cancelled);
+    let gone: Vec<bool> = group.members.iter().map(|one| one.left).collect();
+    assert_eq!(gone, [true, false]);
+    let words = b.said();
     assert!(words.contains(&own(1, "NEARLY")), "{words:?}");
-    assert!(!words.contains(&own(2, "OWN_REPLY")), "{words:?}");
 }
 
 #[test]
@@ -722,7 +790,17 @@ fn agents_of_one_sandbox_have_a_group_and_nobody_outside_joins_it() {
     assert_eq!(made.members[0].agent, boxed.own);
     let add = json!({"group": GROUP, "agent": a.own, "name": "api"});
     refused("one outside", a.ask("group_add", add), "place");
+}
 
+#[test]
+fn an_agent_of_a_sandbox_answers_its_group() {
+    timers(QUICK);
+    let keeper = Keeper::start("");
+    let boxed = Boxed::join(&keeper.coordinator, "c");
+    keeper.serves();
+    let agents = json!([{"agent": boxed.own, "name": "boxed"}]);
+    let new = json!({"group": GROUP, "title": "Inside", "agents": agents});
+    boxed.does("group_create", new);
     let first = keeper.send("first", "@boxed How far is it?");
     let inside = boxed.host.inside(Boxed::NAME);
     let prompt = wait(

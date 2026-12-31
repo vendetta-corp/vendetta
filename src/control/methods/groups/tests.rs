@@ -790,10 +790,17 @@ fn a_turn_goes_with_its_files_or_not_at_all() {
     let waits = read(&mut keeper, "group_turn", named.clone());
     assert_eq!(waits.state, TurnState::Waiting);
     let row = inbox::find(TURN).unwrap().unwrap();
-    assert_eq!(row.kept.files, std::slice::from_ref(&path));
+    let [file] = &row.kept.files[..] else {
+        panic!("{:?}", row.kept.files)
+    };
+    // Named for its member, whose harness then lets it read the file.
+    let prefix = vendetta_protocol_rt::agent_files_prefix(fixture::ID, SESSION);
+    assert!(file.contains(&format!("/{prefix}turn-")), "{file}");
+    assert!(row.text.contains(&**file) && !row.text.contains(&path));
+    assert!(std::path::Path::new(file).exists());
     // Asked for again it is the same turn, its file there or not.
     stop(&mut keeper, &agent, "g", 1, TURN);
-    assert!(!std::path::Path::new(&path).exists());
+    assert!(!std::path::Path::new(file).exists());
     let again = read(&mut keeper, "group_turn", named);
     assert_eq!(again.state, TurnState::Cancelled);
 }

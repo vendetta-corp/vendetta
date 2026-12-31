@@ -12,9 +12,8 @@ and `plugins/{claude-proxy,git-proxy}/AGENTS.md` first.
   not, for targets on its own login and as the reserve.
 - Reserve (`proxies/reserve.rs`): only a connection nobody took is handed over, so no request is
   sent twice. Only for targets that get the owner's login and don't name `claude@coordinator`.
-- Code that runs on both is one copy. Who gets what is each worker's: its people, sharing store,
-  resolver, and sandboxes never move. The coordinator asks the worker (`proxy_call`, the same
-  handlers) and wraps ids, people, and folders as that worker's.
+- Code that runs on both is one copy. Who gets what is each worker's, never the coordinator's to
+  decide: it asks (`proxy_call`).
 - Each worker target is one on the coordinator (`worker:ID`, `worker:ID/INNER`), folder `p/KEY`. A
   pipe names one of the worker's own targets and a socket of it, and joins that folder's socket
   only, never another worker's or a path the worker names. Until that proxy has asked the worker

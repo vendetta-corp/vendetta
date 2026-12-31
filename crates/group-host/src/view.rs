@@ -35,6 +35,7 @@ pub(crate) fn view(keeper: &Keeper) -> GroupChat {
         id: group.id.clone(),
         title: group.title.clone(),
         created_ms: group.created_ms,
+        muted: group.muted,
         place: Some(crate::calls::wire_place(&group.place)),
         out_of_use: None,
         rests: None,

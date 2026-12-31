@@ -5,10 +5,6 @@
 - `integrations/omp.ts`: the extension. It imports `./.vendetta/interactive.ts`, which `install`
   writes beside it (`install::interactive_helper`, shared with OpenCode); Bun tests use
   `tests/interactive-helper.ts`, live tests `tests/fixtures/omp_extension.py`.
-- `src/log.rs`: what the message log keeps beside prompts and replies.
-- `src/talk.rs`: a voice call's model, one RPC-mode omp per call.
-- What records say of turns and tool calls is `crates/omp-records`, shared with the worker's
-  fixture harness (`crates/layers-testing`), which its tests use instead of omp.
 - `integrations/master`: the Master's launcher, an isolated YOLO omp profile that starts the
   auth broker.
 
@@ -60,29 +56,27 @@
   question open. omp cannot restart itself.
 - Model and effort change natively (`ctx.models.resolve`, `setModel`, `setThinkingLevel`),
   even mid-turn and outside tmux; refused while a question or approval is open.
-- omp tells extensions of no model or effort change, but writes each to its session file: a watch
-  on that file compares the two in memory and moves `choice_ms`. A session with no file yet has none.
+- omp tells extensions of no model or effort change: a watch on its session file compares the two in
+  memory and moves `choice_ms`.
 - Titles: in tmux the pane title stands. Outside, the worker asks the harness, at most every 5 s,
   for the title of the transcript omp holds open (`<time>_<id>.jsonl`), else of the conversation by
   its id (from the lock omp holds open): omp fills an empty title slot in place once it names it.
 - `--vendetta-name=NAME` (one token) is given to a new root session once with
   `setSessionName`, unless it has a name.
-- The model picker: `ctx.models.list()` once per process, after omp's refresh behind its start,
-  and from `omp models refresh` (`src/models.rs`, hourly; only that sets `as_of_ms`).
-  Kept per login and source in `omp-models.json`. A routed provider's list is the
-  coordinator's. A session replaces only its own logins' lists, an empty one too. Each names
-  omp's default, run by a start with no model.
+- The model picker: `ctx.models.list()` once per process, after omp's refresh behind its start, and
+  hourly `omp models refresh` (only that sets `as_of_ms`), kept per login and source. A routed
+  provider's list is the coordinator's. A session replaces only its own logins' lists, an empty one
+  too. Each names omp's default, run by a start with no model.
 
 ## Shared logins
 
 The worker gives omp sockets, never a token; without a shared login nothing changes.
 
 - Coordinator's Claude login: `VENDETTA_ANTHROPIC_UNIX_SOCKET` and `ANTHROPIC_BASE_URL`
-  `http://claude.vendetta.invalid` (`claude_login_environment`); without the extension that
-  URL resolves nowhere. `sharedClaudeLogin` routes it to the socket with Bun's `unix` fetch
-  (omp's https transport bypasses `fetch`; plain http uses it) and registers an OAuth-shaped
-  placeholder key, which beats omp's stored login.
-  Its usage reader and model list go the same way (`usage`, `fetchDynamicModels`).
+  `http://claude.vendetta.invalid` (`claude_login_environment`); without the extension that URL
+  resolves nowhere. `sharedClaudeLogin` routes it to the socket with Bun's `unix` fetch (only plain
+  http uses it) and registers an OAuth-shaped placeholder key, which beats omp's stored login. Its
+  usage and model list go the same way.
 - Coordinator's Google login: `VENDETTA_GOOGLE_UNIX_SOCKET` (`agy.sock`). `sharedGoogleLogin`
   registers `google-antigravity` at `http://google.vendetta.invalid` with a placeholder token
   and the project `loadCodeAssist` names (3 s, else empty); omp waits for it before its session

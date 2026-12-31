@@ -409,6 +409,13 @@ impl Keeper {
         })
     }
 
+    /// Has the owner alerted of nothing in it, or again.
+    pub fn mute(&mut self, host: &mut impl Host, muted: bool) -> Result<(), Refused> {
+        self.step(host, |it, host| {
+            Ok(it.change(host, |group| group.muted = muted)?)
+        })
+    }
+
     /// Ends all that waits and runs, or what one member has.
     pub fn stop(&mut self, host: &mut impl Host, by: No, no: Option<No>) -> Result<(), Refused> {
         self.step(host, |it, host| {

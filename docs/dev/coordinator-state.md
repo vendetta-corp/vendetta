@@ -15,16 +15,17 @@ Read `coordinator.md` first. One worker's side: `projects.md`, `teams.md`, `agen
 - Teams and mutes are the coordinator's while a worker is joined: one copy, keys wrapped as their
   worker's, reads from the worker's copy. A worker's own
   housekeeping (renames, ended processes) touches only its own keys.
-- The teams copy also holds the global Manager updates setting (`Teams.team_updates`, not a key: a link's first merge ORs it) and each team's override (`Team.team_updates`).
+- The teams copy also holds the Manager updates settings; a link's first merge ORs the global one.
 - `shared_set` is refused when it drops a team managed on another worker of the owner's or that team's members there; a contained worker's, when it changes more than its own agents' (`hosts.md`).
 - Where a chat lives that moved: `coordinator/homes.rs` alone changes the record and its term; `agents::homes` is a worker's
   copy, told before anything else on a link. Whatever gives a message to a conversation or starts one asks `homes::ensure_here`.
-- What comes to a worker is `worker/moves.rs`: driven by the record alone, each step safe to do again, all of it before
-  `home_settle`. Until then the chat is whole at the worker it leaves, which changes nothing; `fleet_tests/chat_moves.rs` breaks off after
-  each step (`reached`), and a new step gets a name there. Anything that keeps agents by key follows the record: on the coordinator by
-  `homes::follow`, in a call by `homes::redirect`, in a list by `arrange`. The right to move is asked in `control/methods/moves.rs`, never later.
-- A harness that goes on from another file than the transcript says so with each look (`Plugin::session_state`): a copy without
-  that file can't be gone on from, whatever the owner knows.
+- What comes to a worker is `worker/moves.rs`, all of it before `home_settle`. Until then the chat
+  is whole at the worker it leaves, which changes nothing; `fleet_tests/chat_moves.rs` breaks off
+  after each step (`reached`), and a new step gets a name there. Anything that keeps agents by key
+  follows the record: on the coordinator by `homes::follow`, in a call by `homes::redirect`, in a
+  list by `arrange`.
+- A harness that goes on from another file than the transcript says so (`Plugin::session_state`): a
+  copy without it can't be gone on from.
 - The other worker is asked before anything stops (`chat_takes`), for every harness: whatever makes a move fail for good and can be known
   ahead is refused there, since a chat that left and can't go on runs nowhere. What fails later is told to the owner once
   (`Troubles` in `worker/moves.rs`).
@@ -54,5 +55,7 @@ Read `coordinator.md` first. One worker's side: `projects.md`, `teams.md`, `agen
 
 - `coordinator::shared`: teams, mutes, the manual order and pins; `agents::shared`: a joined worker's copy.
 - `coordinator::schedules`; the scheduler's side: `crates/scheduler` (`fires_here`, `Agents::claim`).
-- Groups: `coordinator::groups`; their log is `group-log` (what a worker brought of one it still has is a chat of harness `group-joining`, dropped when that worker leaves), one `groups/ID.json` each, files staged for a message in the media folder of `group-files.json`.
+- Groups: `group-log` (what a worker brought of one it still has is a chat of harness
+  `group-joining`, dropped when that worker leaves), a `groups/ID.json` each, and
+  `group-files.json`.
 - Shared settings: `coordinator::settings`, `worker::shared_settings`.

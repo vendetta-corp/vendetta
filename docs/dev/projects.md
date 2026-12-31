@@ -6,7 +6,6 @@ Projects as records across places (`projects::{registry,branch,placement,placing
 
 - `base::project_identity` never runs git. A repository's URL leaves that repository's own config only through its `split_login`; `without_login` is for free text (git's or a job's output, errors). A plugin's, workflow's, or skill's source is read with `base::source::Source`, whose `text` and `url` have no login: only a fetch, a record, and the config's writer take it (`fetched`, `given`).
 - `registry::locate` (cached 30 s) uses a terminal session's own folder, never a pane's current one. A gone folder, or a `/proc` cwd ending " (deleted)", keeps its last project or a known checkout's; never walk up to a parent repository.
-- With a coordinator, `projects.json` is the cache `sync` keeps (`docs/dev/coordinator-state.md`); `reconcile.rs`'s `hand_over` moves bindings between the workers that run a project's file.
 
 ## Behavior to preserve
 
@@ -14,9 +13,8 @@ Projects as records across places (`projects::{registry,branch,placement,placing
 
 - A project is a record: one repository, many checkouts, its agents wherever they run. A place is `host` or a sandbox's name (with a coordinator also `WORKER`, `WORKER/SANDBOX`).
 - Identity is the origin's normalized URL, else the default branch's upstream remote's. A remote naming another repository on this host takes that one's id. No remote: `local:PLACE:DIGEST`, never cloned elsewhere. Never a folder's name: two repositories of one name are two projects.
-- A sandbox is its own project: its clone is `local:SANDBOX:DIGEST` (`places::own_id`), named after the sandbox, whatever its remote: a checkout here of the same repository is another project. Whatever it lists inside its clone is that one record, the clone first; only the clone gives its origin. Everything (listing, groups, settings, trust, schedules, places) keys it by that id; its repository folder here is that project too. Its record keeps the clone's `origin`, outlives the sandbox (a launch re-makes it), and never runs on `host`. Another repository cloned inside keeps its own id. A person's Chats sandbox and attached sandboxes have none.
+- A sandbox is its own project: its clone is `local:SANDBOX:DIGEST` (`places::own_id`), named after the sandbox, whatever its remote: a checkout here of the same repository is another project. Whatever it lists inside its clone is that one record, the clone first; only the clone gives its origin. Everything (listing, groups, settings, trust, schedules, places) keys it by that id; its repository folder here is that project too. Its record outlives the sandbox (a launch re-makes it) and never runs on `host`. Another repository cloned inside keeps its own id. A person's Chats sandbox and attached sandboxes have none.
 - `vendetta sandbox project add --existing DIR` on a checkout takes it over (`registry::take_over`): a record left with no checkout goes, the sandbox's project taking its name and colour, unless something names it. `registry::taken_over` runs before unused records go. Messaging moves that group's chats, ended ones too.
-- A sandbox's project numbered after its sandbox (`home-2`) takes the sandbox's name once no record holds it.
 - An agent joins by its cwd. Worktrees are checkouts of one project; each row shows its checkout's folder and branch. A tmux session never names a project. A cwd in no repository is in Chats (`chats.md`).
 
 ### Starting an agent

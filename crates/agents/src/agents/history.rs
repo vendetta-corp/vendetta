@@ -586,6 +586,23 @@ pub fn session_file_of(provider: &str, session_id: &str) -> Option<String> {
     session_file_in(&directory(), provider, session_id)
 }
 
+/// [`session_file_of`] each of `conversations`, a harness and a session, in one look.
+pub fn session_files_now<'a>(
+    conversations: impl Iterator<Item = (&'a str, &'a str)>,
+) -> std::collections::HashMap<(String, String), String> {
+    let wanted: std::collections::HashSet<_> = conversations.collect();
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut entries =
+        load_newest_where(&directory(), now, LISTED_JOURNALS, Window::Week, |entry| {
+            !entry.session_file.is_empty()
+                && !entry.session_id.is_empty()
+                && wanted.contains(&(&*entry.provider, &*entry.session_id))
+        });
+    entries.sort_by_key(|entry| entry.updated_ms);
+    let file = |entry: Entry| ((entry.provider, entry.session_id), entry.session_file);
+    entries.into_iter().map(file).collect()
+}
+
 /// Every transcript a journal names of a conversation; an error when a journal can't be read.
 pub fn session_files_of(provider: &str, session_id: &str) -> Result<Vec<String>> {
     let before = unread();
@@ -677,15 +694,15 @@ fn newest_of(
     session_id: &str,
     has: impl Fn(&Entry) -> bool,
 ) -> Option<Entry> {
-    load(dir, chrono::Utc::now().timestamp_millis())
-        .into_iter()
-        .filter(|entry| {
-            entry.provider == provider
-                && entry.session_id == session_id
-                && !session_id.is_empty()
-                && has(entry)
-        })
-        .max_by_key(|entry| entry.updated_ms)
+    let now = chrono::Utc::now().timestamp_millis();
+    load_newest_where(dir, now, LISTED_JOURNALS, Window::Week, |entry| {
+        entry.provider == provider
+            && entry.session_id == session_id
+            && !session_id.is_empty()
+            && has(entry)
+    })
+    .into_iter()
+    .max_by_key(|entry| entry.updated_ms)
 }
 
 fn conversation_deleted_in(dir: &Path, provider: &str, session_id: &str) -> Result<bool> {
@@ -1247,6 +1264,7 @@ fn prune_kept(path: &Path) {
 /// The journal files a listing of the history reads, the newest first.
 const LISTED_JOURNALS: usize = 256;
 
+#[cfg(test)]
 fn load(dir: &Path, now: i64) -> Vec<Entry> {
     load_newest(dir, now, LISTED_JOURNALS, Window::Week)
 }

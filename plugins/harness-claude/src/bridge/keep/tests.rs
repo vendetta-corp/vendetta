@@ -1373,6 +1373,16 @@ fn nothing_vendetta_starts_claude_with_keeps_the_removal_checks_on() {
         removals::unruled(&json!({"effective": settings})),
         "{settings}"
     );
+    // It reads what was attached for this conversation, and no more.
+    let prefix = vendetta_protocol_rt::agent_files_prefix("claude", UUID);
+    let allowed = settings["permissions"]["allow"].as_array().unwrap();
+    assert!((1..=2).contains(&allowed.len()), "{settings}");
+    for rule in allowed {
+        let rule = rule.as_str().unwrap();
+        assert!(rule.starts_with("Read(//"), "{rule}");
+        let ends = format!("/worker-files.media/{prefix}*)");
+        assert!(rule.ends_with(&ends), "{rule}");
+    }
     let hooks = hooks::initialize(Some(""))["hooks"].take();
     let events = hooks.as_object().unwrap().keys();
     let listing = json!({"hooks": events.map(|event| json!({"event": event})).collect::<Vec<_>>()});

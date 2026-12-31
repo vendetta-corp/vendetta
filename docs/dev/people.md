@@ -5,16 +5,14 @@ People under the admin's account (`people::person`, `people::members`), shares (
 ## Where things live
 
 - Provider UI is plugin UI; the apps name no provider.
-- `people::remote` holds what `peers/route.rs` and `sandboxes/route.rs` share (wrapping keys, dropping paths, bounded calls, merged listings). Who may call what stays in each route.
 - `people::remote_services` (`service_call` `at`): only a host into its sandboxes (`reporter`) and the admin into a person's worker (`person.admin`), for methods declaring that `remote`. Never sideways; written once; a link ending after the write is `service_uncertain`. A settling link is awaited for at most half the deadline, so a worker's start never reads a running sandbox as finished.
-- `people::shared_services` names no service: plugins declare their people methods and bounds.
 
 ## Behavior to preserve
 
 ### People
 
 - A person is a Vendetta under the admin's account: user units `vendetta-person-{schedule,notify}@NAME`, folder `people/NAME`. Nothing needs root. `update` rewrites its own config tables and keeps the rest. `vendetta person NAME` sets `VENDETTA_PERSON` (`vendetta_protocol::PERSON_ENV`) for the worker and its plugins: a harness plugin never writes the real harness configs under it.
-- Their agents run only in their sandbox projects, in the admin's rootless Podman as the image's user, named `vendetta.NAME.PROJECT`, labelled theirs, within `[people]` limits. Every host launch, session, host project file, and host plugin of theirs is refused (`contained`).
+- Their agents run only in their sandbox projects, in the admin's rootless Podman as the image's user, labelled theirs, within `[people]` limits. Every host launch, session, host project file, and host plugin of theirs is refused (`contained`).
 - Workers link over one socket per caller, `links/SERVER/CALLER.sock`: the socket names the caller, never a uid or what it claims.
 - A sandbox sees only its own clone, volumes, and target sockets: never a link or control socket, nor another person's.
 - Their Chats is their `chats` sandbox project (`CHATS_SANDBOX`), listed as Chats; their Master is the agent in its `master` folder there, marked `master`; chats go in `chats/YYYY-MM-DD-ID`. A launch with no project and no cwd, or naming Chats, starts a chat. The Master starts only in its folder, once, while on. Chats is never shared and is not one of their slots. Nothing treats a chat as the Master.
@@ -30,9 +28,9 @@ People under the admin's account (`people::person`, `people::members`), shares (
 
 ### Group chats
 
-- The host's worker answers a person's `person_group_*` (`peers/groups.rs`) as whoever the link's socket names, read from the registry at each call; what a call says of its author counts for nothing. On the person's side only the plugin `app` may ask (`refuse_log`). Any failure is said in one of `group_people::said`'s fixed sentences.
-- What a person sees of a group is `protocol::rpc::group_people`, put together field by field in `group-host`'s `person.rs`, never from the owner's `GroupChat`. "Not in it" and "no such group" are said in the same words.
-- News of a group reaches a person's link as the topic `groups` alone, without the group or what is new (`peers/serve.rs`): their app then reads `person_groups`. While that fails it asks again after 2 s, up to every 60 s.
+- The host's worker answers a person's `person_group_*` (`peers/groups.rs`) as whoever the link's socket names, never as the call says. On the person's side only the plugin `app` may ask (`refuse_log`). Any failure is said in one of `group_people::said`'s fixed sentences.
+- What a person sees of a group is put together field by field (`group-host`'s `person.rs`), never from the owner's `GroupChat`. "Not in it" and "no such group" are said in the same words.
+- News of a group reaches a person's link as the topic `groups` alone, without the group or what is new; their app then reads `person_groups`.
 - A person's app keeps none of a group they left or were taken out of: its log `group:ID` ends with it (`plugins/app/src/app_server/host_groups.rs`).
 
 ### Sharing

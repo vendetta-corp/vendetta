@@ -169,7 +169,8 @@ Everything else Claude asks still reaches you.
 - Each harness is a plugin that ships with Vendetta; `[plugins.harness-NAME] enabled =
   false` turns one off.
 - Apart from the workspace trust above, provider safety checks and approvals still need
-  you; Vendetta never answers them.
+  you; Vendetta never answers them. A file you attach for a Claude without a terminal needs
+  none: that agent may read it.
 
 ## Claude Code
 

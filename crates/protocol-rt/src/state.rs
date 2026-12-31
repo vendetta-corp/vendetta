@@ -95,6 +95,20 @@ pub fn notifications_directory() -> PathBuf {
     state_directory().join("notifications")
 }
 
+/// Where the worker keeps the files that messages gave its agents.
+pub fn agent_files() -> PathBuf {
+    vendetta_protocol::media_folder(&notifications_directory().join("worker-files.json"))
+}
+
+/// What the names of those begin with that are for the agent of conversation `session` of
+/// `harness`, and no other's do: by it a harness knows what its agent may read.
+pub fn agent_files_prefix(harness: &str, session: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("{harness}:{session}").as_bytes());
+    let digest: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+    format!("{digest}-")
+}
+
 /// Vendetta's state root and, where there is one, the runtime folder's
 /// `vendetta`, each made this user's and 0700: created so when missing, and
 /// one of this user's that others can open is closed again. The worker runs

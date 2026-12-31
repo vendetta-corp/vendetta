@@ -153,6 +153,13 @@ fn answer(kept: &mut Kept, method: &str, params: &Value) -> Reply {
             let path = format!("/staged/{}", file["extension"].as_str().unwrap());
             json!({"id": "", "upload": "u", "path": whole.then_some(path)})
         }
+        "group_mute" => {
+            let mut groups = kept.groups.iter_mut();
+            let group = groups.find(|group| group["id"] == params["group"]);
+            let group = group.unwrap();
+            group["muted"] = params["muted"].clone();
+            group.clone()
+        }
         "group_send" => json!({"n": 9}),
         _ if method.starts_with("group_") => group("Any"),
         _ => json!({}),
@@ -161,6 +168,11 @@ fn answer(kept: &mut Kept, method: &str, params: &Value) -> Reply {
 
 impl Desk {
     fn new(groups: Vec<Value>, rows: Vec<Value>) -> Self {
+        unsafe {
+            std::env::set_var("VENDETTA_TEST_GROUPS_AGAIN_MS", "100");
+            std::env::set_var("VENDETTA_TEST_GROUP_REST_MS", "300");
+            std::env::set_var("VENDETTA_TEST_LIVE_LOG_AGAIN_MS", "200");
+        }
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("control.sock");
         let keeper = Arc::new(Mutex::new(Kept {
@@ -389,6 +401,12 @@ fn the_owner_makes_changes_and_deletes_a_group() {
             json!({"name": "Store"}),
         ),
         (
+            "mute",
+            json!({"muted": true}),
+            "group_mute",
+            json!({"muted": true}),
+        ),
+        (
             "group_rename_member",
             json!({"no": 1, "name": "Eve"}),
             "group_rename",
@@ -530,16 +548,25 @@ fn is_kept(socket: &mut Client, id: &str) {
     assert_eq!(failed, (&json!(id), &json!("starting")));
 }
 
-/// The worker restarts under the first and is back before the second.
+/// Sends both: the first is refused, and the second does not go before it. The groups can't be back
+/// between the two, as no list arrives.
+fn are_kept(desk: &Desk, socket: &mut Client, sends: [&Value; 2]) {
+    let _held = desk.lists.lock().unwrap();
+    for send in sends {
+        write(socket, send.clone());
+    }
+    for send in sends {
+        is_kept(socket, send["client_id"].as_str().unwrap());
+    }
+}
+
+/// The worker restarts under the first, and is back once both wait.
 #[test]
 fn a_message_behind_one_that_got_no_answer_is_not_saved_before_it() {
     let desk = Desk::new(vec![group("Shop")], rows());
     let (topic, mut socket) = desk.opened();
     desk.keeper.lock().unwrap().once = Some(("group_send", String::new()));
-    write(&mut socket, hi(&topic, "a"));
-    write(&mut socket, hi(&topic, "b"));
-    is_kept(&mut socket, "a");
-    is_kept(&mut socket, "b");
+    are_kept(&desk, &mut socket, [&hi(&topic, "a"), &hi(&topic, "b")]);
     assert_eq!(desk.taken(), ["a"], "only its first went");
     desk.away(false);
     for id in ["a", "b"] {
@@ -578,10 +605,7 @@ fn a_message_the_group_could_not_save_goes_again_before_the_next() {
         desk.away(false);
         let refusal = format!("{trouble}: The group can't be used now");
         desk.keeper.lock().unwrap().once = Some(("group_send", refusal.clone()));
-        write(&mut socket, hi(&topic, "a"));
-        write(&mut socket, hi(&topic, "b"));
-        is_kept(&mut socket, "a");
-        is_kept(&mut socket, "b");
+        are_kept(&desk, &mut socket, [&hi(&topic, "a"), &hi(&topic, "b")]);
         assert_eq!(desk.taken(), ["a"], "{trouble}");
         desk.away(false);
         // As the device does, after its rest.
@@ -641,10 +665,7 @@ fn a_message_waits_until_the_coordinator_answers_again() {
         let (topic, mut socket) = desk.opened();
         desk.away(false);
         desk.keeper.lock().unwrap().once = Some(("group_send", refusal.into()));
-        write(&mut socket, hi(&topic, "a"));
-        write(&mut socket, hi(&topic, "b"));
-        is_kept(&mut socket, "a");
-        is_kept(&mut socket, "b");
+        are_kept(&desk, &mut socket, [&hi(&topic, "a"), &hi(&topic, "b")]);
         assert_eq!(desk.taken(), ["a"], "{refusal}");
         goes(&mut socket, &hi(&topic, "a"));
         goes(&mut socket, &hi(&topic, "b"));
@@ -739,7 +760,13 @@ fn a_list_without_the_coordinators_groups_drops_none_of_them() {
     let mut own = group("Own");
     own["id"] = json!("00000000000000a2");
     own["out_of_use"] = json!("joining");
-    desk.fixture.hub.lock().mute_group(&topic, true).unwrap();
+    let muted = || {
+        let mut shop = group("Shop");
+        shop["muted"] = json!(true);
+        shop
+    };
+    desk.change(|kept| kept.groups = vec![muted()]);
+    desk.chat("not muted", |chat| chat["muted"] == true);
     let lists = || desk.worker.called("chat_log").len();
     let before = lists();
     desk.change(|kept| {
@@ -763,7 +790,7 @@ fn a_list_without_the_coordinators_groups_drops_none_of_them() {
 
     desk.change(|kept| {
         kept.partial = false;
-        kept.groups = vec![group("Shop")];
+        kept.groups = vec![muted()];
         kept.log = (coordinator, false);
         kept.rows = rows();
     });
@@ -911,10 +938,7 @@ fn a_reply_waits_while_the_log_is_busy() {
     reply["reply_to"] = json!("g.102");
     let busy = "log_busy: The message log is busy; try again in a moment";
     desk.keeper.lock().unwrap().once = Some(("chat_log_row", busy.into()));
-    write(&mut socket, reply.clone());
-    write(&mut socket, hi(&topic, "b"));
-    is_kept(&mut socket, "a");
-    is_kept(&mut socket, "b");
+    are_kept(&desk, &mut socket, [&reply, &hi(&topic, "b")]);
     goes(&mut socket, &reply);
     goes(&mut socket, &hi(&topic, "b"));
     assert_eq!(desk.taken(), ["a", "b"]);
@@ -1140,4 +1164,43 @@ fn what_people_write_in_a_group_is_theirs_and_unread() {
     let origin = |at: usize| rows[at]["message"]["origin"].clone();
     assert_eq!(origin(2), json!({"kind": "person", "name": "Ana"}));
     assert_eq!((origin(0), origin(1)), (Value::Null, Value::Null));
+}
+
+/// The project of its agents is shared, or no longer: the group's own chat hears of it at once.
+#[test]
+fn a_group_says_who_else_reads_its_agents_chats_while_they_do() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let read_by = |is: Value| {
+        desk.chat("others", |chat| chat["group_chat"]["read_by"] == is);
+    };
+    read_by(Value::Null);
+    let shared = |names: &[&str]| {
+        let shares = names.iter().map(|name| vendetta_app_wire::ShareTo {
+            id: format!("s-{name}"),
+            name: (*name).into(),
+        });
+        desk.fixture.hub.lock().set_chats(vec![BoundChat {
+            topic: desk.agent.clone(),
+            conversation_key: agent_key(),
+            shares: shares.collect(),
+            ..Default::default()
+        }]);
+    };
+    let (topic, mut socket) = desk.opened();
+    shared(&["Cleo", "Ana"]);
+    let told = loop {
+        let event = next(&mut socket);
+        if event["type"] == "topic" && event["topic"]["id"] == topic {
+            break event["topic"]["group_chat"]["read_by"].clone();
+        }
+    };
+    assert_eq!(told, json!(["Ana", "Cleo"]));
+    read_by(told);
+    // One that left the group is asked nothing more there.
+    desk.change(|kept| kept.groups[0]["members"][0]["left"] = json!(true));
+    read_by(Value::Null);
+    desk.change(|kept| kept.groups = vec![group("Shop")]);
+    read_by(json!(["Ana", "Cleo"]));
+    shared(&[]);
+    read_by(Value::Null);
 }

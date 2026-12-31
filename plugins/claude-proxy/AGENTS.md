@@ -8,26 +8,23 @@
 - Sockets and the HTTP relay are `crates/socket-proxy`'s (`listen.rs`, `http.rs`), shared with
   the git proxy (`plugins/git-proxy/AGENTS.md`). `codex/` and `agy/` serve `codex.sock` and
   `agy.sock`; `login_proxy.rs` is both's connection loop.
-- `claude_proxy`: every target and its login source.
-- `people::login_bridge`: the worker's loopback port for its host's Codex and agy agents.
 - Coordinators: `docs/dev/coordinator-proxies.md`.
 
 ## Behavior to preserve
 
 ### Claude login
 
-- The login never leaves `vendetta-claude-proxy`: it reads only the access token and expiry
-  from Claude's credentials file or Mac keychain item, keeps them in memory, never writes
-  either, never logs a header value or body, and sends the token only to the API. Of the
-  answers' headers it keeps the plan's limits (`limits.rs`), a window until an answer states it anew,
-  and all only while `.claude.json` names the same account and
-  organization (their ids are all that is read there).
+- The login never leaves `vendetta-claude-proxy`: it reads only the access token and expiry from
+  Claude's credentials file or Mac keychain item, keeps them in memory, never writes either, never
+  logs a header value or body, and sends the token only to the API. Of the answers' headers it keeps
+  the plan's limits (`limits.rs`), only while `.claude.json` names the same account and organization
+  (their ids are all that is read there).
 - Each target has its own socket in a private folder, served into that sandbox alone
   (`/run/vendetta-link/claude`), accepting only this account (`SO_PEERCRED`), connections
   limited per target and per person. It forwards only `forward::ALLOWED`.
-- Only Claude refreshes the login: one minimal `claude -p` (`token::REFRESH_ARGS`; `claude
-  auth status` no longer refreshes), once a minute while due, not once per expiry: Claude may
-  keep a token minutes from expiry.
+- Only Claude refreshes the login: one minimal `claude -p` (`token::REFRESH_ARGS`; `claude auth
+  status` no longer refreshes), once a minute while due: Claude may keep a token minutes from
+  expiry.
 - Syncing: only once the owner syncs the `claude` credential (`vendetta secret sync add
   claude`, off by default) do the access token and expiry leave the plugin, as a C13 sealed
   version only, never plaintext on a link, in a log, or a file other than Claude's own. Only

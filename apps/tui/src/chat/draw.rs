@@ -629,8 +629,8 @@ impl ChatView {
         ])]
     }
 
-    /// Over the message box of a group, before a message goes: that it waits here, or that it
-    /// asks nobody.
+    /// Over the message box of a group, before a message goes: that it waits here, who else
+    /// reads it, or that it asks nobody.
     fn group_says(&self, topic: &Topic, view: &vendetta_kit::group::GroupView) -> Option<String> {
         use vendetta_kit::group;
         let written =
@@ -649,7 +649,8 @@ impl ChatView {
         let nobody = (written && !view.closed && !self.composer.mention_open())
             .then(nobody)
             .flatten();
-        let says: Vec<String> = view.note.clone().into_iter().chain(nobody).collect();
+        let says = [view.note.clone(), view.read_by.clone(), nobody];
+        let says: Vec<String> = says.into_iter().flatten().collect();
         (!says.is_empty()).then(|| says.join(" "))
     }
 

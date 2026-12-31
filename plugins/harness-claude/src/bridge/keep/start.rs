@@ -1,8 +1,9 @@
 //! Starting a headless Claude: its arguments and environment, and what is said when it can't run.
 
+use super::ID;
 use super::turns::dashed;
 use anyhow::{Context, Result, ensure};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::process::Command;
 use vendetta_keeper::{keep, nonce, valid_session};
 
@@ -23,10 +24,44 @@ const TALK: &[&str] = &[
     // `stdio` is undocumented: `tests/claude_headless.py` watches it.
     "--permission-prompt-tool",
     "stdio",
-    // Our Mod alone stays out: the keeper is its helper here.
-    "--settings",
-    r#"{"enabledPlugins":{"vendetta@skills-dir":false}}"#,
 ];
+
+/// The settings of a Claude in the conversation `session`. Our Mod alone stays out: the keeper is
+/// its helper here. What the owner attached for this conversation is read unasked, by the names the
+/// worker gives those files: Claude takes a rule for a path only as it is asked for and with its
+/// links resolved, so the folder stands there both ways.
+fn settings(session: &str) -> Value {
+    let folder = vendetta_protocol_rt::agent_files();
+    let real = folder
+        .parent()
+        .and_then(|parent| parent.canonicalize().ok());
+    let real = real
+        .zip(folder.file_name())
+        .map(|(parent, name)| parent.join(name));
+    let prefix = vendetta_protocol_rt::agent_files_prefix(ID, session);
+    let mut rules: Vec<String> = [Some(folder), real]
+        .into_iter()
+        .flatten()
+        .filter_map(|folder| Some(format!("Read(/{}/{prefix}*)", literal(folder.to_str()?))))
+        .collect();
+    rules.dedup();
+    json!({
+        "enabledPlugins": {"vendetta@skills-dir": false},
+        "permissions": {"allow": rules},
+    })
+}
+
+/// `path` as a rule's pattern that matches it alone.
+fn literal(path: &str) -> String {
+    let mut pattern = String::new();
+    for c in path.chars() {
+        if matches!(c, '\\' | '*' | '?' | '[' | ']' | '!' | '#') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern
+}
 
 /// Of the session that started the worker, never this one's.
 const NOT_ITS_OWN: &[&str] = &[
@@ -121,6 +156,8 @@ impl keep::Launch for Launch {
         command
             .args(&self.arguments)
             .args(TALK)
+            .arg("--settings")
+            .arg(settings(&self.session).to_string())
             .env(
                 "CLAUDE_AGENT_SDK_CLIENT_APP",
                 concat!("vendetta/", env!("CARGO_PKG_VERSION")),

@@ -71,6 +71,7 @@ pub const CALLS: &[(&str, For)] = &[
     ("group_interrupt", For::Owners),
     ("group_list", For::Owners),
     ("group_log", For::Owners),
+    ("group_mute", For::Owners),
     ("group_people", For::Owners),
     ("group_remove", For::Owners),
     ("group_rename", For::Owners),

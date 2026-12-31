@@ -237,6 +237,11 @@ impl<H: Home> Groups<H> {
         })
     }
 
+    /// Mutes the group for the owner, or no more.
+    pub fn mute(&self, id: &str, muted: bool) -> Result<GroupChat> {
+        self.change(id, |keeper, step| keeper.mute(step, muted))
+    }
+
     /// The number of the message that its app sent as `client_id`, where it is saved already.
     pub fn sent(&self, id: &str, client_id: &str) -> Result<Option<i64>> {
         self.act(|it, state| {

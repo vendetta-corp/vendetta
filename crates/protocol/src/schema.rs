@@ -122,6 +122,7 @@ pub fn typed_methods() -> Vec<Typed> {
         typed::<rpc::groups::GroupRead>(),
         typed::<rpc::group_chats::GroupRemove>(),
         typed::<rpc::group_chats::GroupRename>(),
+        typed::<rpc::group_chats::GroupMute>(),
         typed::<rpc::group_chats::GroupSend>(),
         typed::<rpc::groups::GroupStop>(),
         typed::<rpc::groups::GroupTurn>(),

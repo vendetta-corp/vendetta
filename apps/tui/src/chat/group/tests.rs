@@ -766,3 +766,12 @@ fn a_person_changes_nothing_of_anothers_group_and_may_leave_it() {
         [("group_leave".into(), json!({"topic": GROUP}))]
     );
 }
+
+#[test]
+fn a_group_says_over_its_box_who_else_reads_what_it_asks() {
+    let says = "Ana can read these agents' own chats, and what is asked of them here.";
+    let mut view = opened(two("idle", json!([]), json!({"read_by": ["Ana"]})));
+    assert!(screen(&mut view).contains(says));
+    let mut view = opened(two("idle", json!([]), json!({})));
+    assert!(!screen(&mut view).contains("can read"));
+}
