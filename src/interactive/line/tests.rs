@@ -342,6 +342,26 @@ fn ctrl_c_read_with_what_came_before_it_goes_on() {
     }
 }
 
+/// Over a slow link the rest of a paste comes a while after a Ctrl+C in it.
+#[test]
+fn a_paste_that_stalls_after_a_ctrl_c_of_its_own_answers_nothing() {
+    let mut terminal = Terminal::new("one", 80, 24, &[]);
+    terminal.until_asked(1);
+    terminal.send(b"\x1b[200~a\xff");
+    terminal.until_shown("Ctrl+C goes on");
+    terminal.send(b"b\x03");
+    terminal.until_read();
+    // The stall itself, well over what a single key waits.
+    std::thread::sleep(Duration::from_millis(200));
+    terminal.send(b"c\r\x1b[201~");
+    terminal.until_read();
+    terminal.send("\x03");
+    terminal.until_asked(2);
+    terminal.send("\r");
+    terminal.until_asked(3);
+    assert_eq!(terminal.answers(), ["None", r#"Some("one")"#]);
+}
+
 #[test]
 fn ctrl_z_does_nothing() {
     let mut terminal = Terminal::new("one", 80, 24, &[]);
