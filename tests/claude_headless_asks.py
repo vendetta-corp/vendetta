@@ -18,6 +18,8 @@ A program in the owner's terminal stands in for the chooser.
   CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1 it runs, for a sub-agent too. A question still
   asks, and so does the removal with a mod that asks as Claude did, and where the project has an ask
   rule for Bash. The removal names files that never existed, behind a command that fails.
+- Tools denied in `args` that have no say in removals change none of that: a loop, a `$(…)` and a `bash -c`
+  remove the test's own files unasked. With Bash among them it asks.
 
 Run after the itest build: python3 tests/claude_headless_asks.py"""
 import contextlib
@@ -67,6 +69,12 @@ CALLS = {
                          'run_in_background': False}),
     'CHECKED': removal('checked'),
     'UNCHECKED': removal('unchecked'),
+    'LOOP': ('Bash', {'command': 'D="$PWD/owned-pictures"; for a in one two; do rm -f "$D/$a.png"; done',
+                      'description': 'Owned fixture'}),
+    'NAMED': ('Bash', {'command': 'rm -rf "$(echo "$PWD/owned-pictures/three.png")"', 'description': 'Owned fixture'}),
+    'SCRIPT': ('Bash', {'command': 'bash -c \'D="$PWD/owned-pictures"; for a in four; do rm -f "$D/$a.png"; done\'',
+                        'description': 'Owned fixture'}),
+    'DENIED': removal('denied'),
     'RULED': removal('ruled'),
     'MODDED': removal('modded'),
     'BESIDE': ('AskUserQuestion', QUESTIONS),
@@ -148,7 +156,8 @@ def reply(text, request):
         PLAN_FILES.append(path)
         return anthropic_model.tool(f'toolu_owned_{word}_{results}', 'ExitPlanMode', {})
     if word in CALLS and not results:
-        return anthropic_model.tool(f'toolu_owned_{word}', *CALLS[word])
+        # A word may come again, and Claude drops the result of a call whose id it has seen.
+        return anthropic_model.tool(f'toolu_owned_{word}_{at}', *CALLS[word])
     return f'SYNTHETIC REPLY {word}'
 
 
@@ -402,7 +411,26 @@ def main():
             approve(False)
             wait(lambda: agent('idle'), now)
             assert removed() == [], removed()
-            restarts(f'{bypass}env = {{ {VARIABLE} = "1" }}\n')
+            for word in ('LOOP', 'NAMED', 'SCRIPT'):
+                send(f'WORD {word}')
+                assert approval()['reason'], approval()
+                approve(False)
+                wait(lambda: agent('idle'), now)
+            # As the owner may have it: these tools have no say in removals.
+            others = 'Workflow,CronCreate,ScheduleWakeup,ReportFindings'
+
+            def without(tools):
+                return bypass.replace(']', f', "--disallowedTools={tools}"]') + f'env = {{ {VARIABLE} = "1" }}\n'
+
+            restarts(without(others))
+            pictures = project / 'owned-pictures'
+            pictures.mkdir()
+            for name in ('one', 'two', 'three', 'four', 'five'):
+                (pictures / f'{name}.png').touch()
+            for word in ('LOOP', 'NAMED', 'SCRIPT'):
+                send(f'WORD {word}')
+                ended(word)
+            assert [one.name for one in pictures.iterdir()] == ['five.png'], list(pictures.iterdir())
             send('WORD UNCHECKED')
             ended('UNCHECKED')
             send('WORD DELEGATED')
@@ -421,15 +449,19 @@ def main():
             approve(True)
             ended('MODDED')
             shutil.rmtree(mod)
+            restarts(without(f'{others},Bash(owned-other:*)'))
+            send('WORD DENIED')
+            approve(True)
+            ended('DENIED')
             saved['permissions']['ask'] = ['Bash(owned-other:*)']
             (project / '.claude' / 'settings.local.json').write_text(json.dumps(saved))
             restarts(f'{bypass}env = {{ {VARIABLE} = "1" }}\n')
             send('WORD RULED')
             approve(True)
             ended('RULED')
-            assert removed() == ['unchecked', 'sub-agent', 'modded', 'ruled'], removed()
-            print('PASS removals run unasked with the variable alone; a question, a mod and an ask rule still ask',
-                  flush=True)
+            assert removed() == ['unchecked', 'sub-agent', 'modded', 'denied', 'ruled'], removed()
+            print('PASS removals run unasked with the variable alone; '
+                  'a question, a mod, Bash denied in args and an ask rule still ask', flush=True)
     finally:
         for claude in kept[:1]:
             with contextlib.suppress(ProcessLookupError):

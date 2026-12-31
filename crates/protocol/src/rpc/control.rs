@@ -307,7 +307,7 @@ pub struct HarnessLimits {
 
 request!(HarnessLimits = "harness_limits" => LimitsHere);
 
-/// Numbers and reset times, nothing of the login.
+/// Numbers and reset times, and of the login its email.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LimitsHere {
     /// This worker's name; empty without a coordinator.
@@ -317,6 +317,9 @@ pub struct LimitsHere {
     /// here or knows none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<Vec<crate::relayed::Limit>>,
+    /// The email of the login they are of, where the harness knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     /// The other workers that answered and run the harness.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workers: Vec<WorkerLimits>,
@@ -327,6 +330,8 @@ pub struct WorkerLimits {
     pub id: String,
     pub name: String,
     pub limits: Vec<crate::relayed::Limit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
 }
 
 /// The harness's answer to the request, as the harness protocol defines it

@@ -377,7 +377,7 @@ impl Plugin for Agy {
         let listed = |id: &str| {
             MODELS
                 .get()
-                .is_some_and(|(text, _)| models(&text).iter().any(|model| model.id == id))
+                .is_some_and(|read| models(&read.text).iter().any(|model| model.id == id))
         };
         choice_arguments(model, effort, listed)
     }
@@ -403,7 +403,7 @@ impl Plugin for Agy {
         }
         MODELS
             .get()
-            .map(|(text, _)| models(&text))
+            .map(|read| models(&read.text))
             .unwrap_or_default()
     }
 
@@ -430,11 +430,12 @@ impl Plugin for Agy {
         live: &vendetta_harness::wire::LiveLimits,
     ) -> vendetta_harness::wire::AccountLimits {
         let mut merged = live.current.clone();
-        if let Some((text, at)) = usage::QUOTA.get() {
+        if let Some(read) = usage::QUOTA.get() {
             let now = chrono::Utc::now().timestamp_millis();
-            let limits = usage::limits(&text, at, now);
+            let limits = usage::limits(&read.text, read.at, now);
             if !limits.is_empty() {
                 merged.limits = limits;
+                merged.email = read.email;
             }
         }
         merged
