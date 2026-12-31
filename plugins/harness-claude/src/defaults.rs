@@ -368,6 +368,7 @@ mod tests {
                     ..ModelsRequest::default()
                 },
                 configured: self.configured.iter().map(|&set| set.to_owned()).collect(),
+                starting: false,
                 folders: self
                     .folder
                     .iter()

@@ -116,6 +116,7 @@ mod tests {
                 ..Default::default()
             },
             configured: configured.iter().map(|&value| value.to_owned()).collect(),
+            starting: false,
             folders: folders
                 .iter()
                 .map(|folder| folder.to_str().unwrap().to_owned())
