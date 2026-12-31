@@ -6,8 +6,8 @@ it, and people of the host: [Group chats: people](groups-people.md).
 ## What a group is
 
 - **Members:** up to 8 agents of the owner's. Each keeps its own chat and answers from all it knows, which the sheet that adds
-  it says. One cannot join when its harness keeps no message log, it is the Master, another person shares it with the owner, or it is of
-  another place; the picker shows it greyed out with the reason.
+  it says. One cannot join when its harness keeps no message log, another person shares it with the owner, or it is of another place;
+  the picker shows it greyed out with the reason.
 - **Who answers:** only an agent that is addressed, by `@Name` or by a reply to one of its messages. A message that names nobody asks nobody.
 - **What an agent reads:** nothing until it is asked. Its turn then carries what was said since its last one: the newest 20
   messages, 32 KiB in all, and how many were left out. A new member and one whose chat was cleared get the same.
@@ -53,8 +53,8 @@ waiting message: the inbox would look for an agent to give it to.
 - **Checks:** the log's daily one. The hourly comparison and the copier pass over groups.
 - **Delete** goes to the keeper, never through `delete_agent`.
 
-**Apps:** the coordinator's shows every group; a joined computer's, those with an agent or person of that computer. Its worker passes the app's `group_*` calls and
-reads on over its link, and the coordinator checks them. `fleet_key` is of the group's id alone, so what is read on one app is read on the other.
+**Apps:** the owner's show every group, at the coordinator as at each computer of theirs that joined it. A joined computer's worker passes the app's `group_*` calls
+and reads on over its link, and the coordinator checks them. `fleet_key` is of the group's id alone, so what is read on one app is read on the other.
 
 | Row | Source | `data` |
 |---|---|---|
@@ -79,6 +79,9 @@ A joined computer keeps no group. Its own go over at each link, one by one, unti
 2. The memberships, all on this computer, take the coordinator for their keeper.
 3. The file is noted as handed over, then sent. One the coordinator has, or has deleted since, is not taken again.
 4. The computer deletes its rows and file.
+
+Until 3 the coordinator lacks the group, so its `group_kept` cannot name it. The computer adds to that list the groups whose file here is not noted as handed
+over: they keep their memberships, whoever is their keeper. From 3 on the list alone counts, and is asked for anew.
 
 Turns keep their ids, so the inbox gives each once. A computer that leaves before 3 has the group back, and the coordinator drops its rows; after 3, only to read and delete.
 
@@ -187,7 +190,7 @@ Fix the server side first.
 | A person a member's project is shared with | that member's own chat, the group's prompts in it included. The group says so in one line while it is true |
 | A member | its prompts |
 | The keeper, so the coordinator | all words of its groups, to find names and write prompts; of a member's chat, the final replies of its own turns and how they stand |
-| A joined computer | groups with an agent or person of its own, for its app or that person |
+| A computer of the owner's that joined | every group, for the owner's app; for a person of its own, the groups they are in, as they may see them |
 | Agents, plugins but the app, hosts Vendetta made | nothing, by any `group_*` method |
 
 Deleting a member's chat leaves its replies in the group; deleting the group deletes them there.
@@ -242,13 +245,13 @@ One row, one test. **M** member's side, **K** keeper, **A** app and clients.
 | 42 | A reply attaches a path of its computer; a sandbox's names one of the host's | The file of where it ran, or none | the log's own files | M |
 | 43 | A member asks or needs approval while only Telegram or Discord is at hand | Alerts there in its own chat, once | alerts as today | A |
 | 44 | The switch is off | No method makes a group, no client shows one | `features.groups` | K, A |
-| 45 | Joining breaks off at each step, a turn waiting, one running; the group is deleted at the coordinator in between | Goes on at the next link; no row doubled, no turn given twice; stays deleted | log source, inbox request | K, each step |
+| 45 | Joining breaks off at each step, a turn waiting, one running; `group_kept` comes between 2 and 3; the group is deleted at the coordinator in between | Goes on at the next link; no row doubled, no turn given twice; its memberships stay; stays deleted | log source, inbox request, the file here | K, each step |
 | 46 | It leaves again halfway | Has the group back, or only to read: never two that run it | `handed over` | K |
 | 47 | A computer leaves or is removed during turns; joins again, or another | Its members and people have left, waiting turns cancelled; the groups stay | `group_kept`, registry | M, K |
 | 48 | The owner writes while the keeper is away, at each kind of app; the answer is lost; a day passes | Held, then sent in order, one row each | held messages, `send:ID` | A |
 | 49 | Coordinator restarts, or hands over to a new build, at each step of a turn | The new one opens log and groups once the old let go; read on, each thing once | the log's lock; `taken` | K |
 | 50 | Apps at the coordinator and at a joined computer write, stop and read at once | One order, one row each, the same shown and read on both | one keeper, `fleet_key` | K, A |
-| 51 | A joined computer asks for a group with nobody of its own, or a worker's copy; an agent, another plugin or a made host asks | Refused | coordinator policy | K |
+| 51 | A joined computer asks for a worker's copy, or for a person what they may not see; an agent, another plugin or a made host asks | Refused | coordinator policy | K |
 
 ## Code of the two earlier branches
 
