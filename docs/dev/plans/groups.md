@@ -29,6 +29,7 @@ it, and people of the host: [Group chats: people](groups-people.md).
 A member's name is its title when it joined, shown and editable where it is added. It does not follow the agent's title. `@` takes the name, also in
 quotes, ignoring case, longest first; not in code, a web address or a word, and never the writer's own. Equal names get a number;
 `owner` and `Vendetta` are taken. Names are resolved once, as the message is written down: a later rename changes no ask.
+The name of one that left asks nobody until another member has it, and a group's `@` menu leaves out every chat and task whose name reads as a member's.
 
 ### One place
 
