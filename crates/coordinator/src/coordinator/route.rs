@@ -382,8 +382,8 @@ impl Router {
             (Some(key), None, false) => {
                 let (id, _) =
                     worker_identity(key).with_context(|| format!("Not a worker's key: {key}"))?;
-                // A group's calls over a link are the coordinator's own word.
-                let own = ["hello", "proxy_call"].contains(&method)
+                // A group's calls, and what a move asks, are the coordinator's own word there.
+                let own = ["hello", "proxy_call", "chat_stands", "chat_takes"].contains(&method)
                     || method.starts_with("fleet_")
                     || vendetta_protocol::rpc::groups::CALLS.contains(&method);
                 (id.to_owned(), !own)
@@ -915,6 +915,29 @@ mod tests {
         }
         assert!(!may(None) && !may(Some("another")));
         assert!(may(Some("cut off")), "it may have run: asked again still");
+    }
+
+    /// It asks both itself, over the link; a message that waited is handed on by the chat's computer.
+    #[test]
+    fn what_a_move_asks_is_the_coordinators_own_question() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open(
+            dir.path().join("workers.json"),
+            vendetta_protocol::BuildInfo::default(),
+            Box::new(|_| {}),
+        );
+        let router = Router::new(Arc::new(registry.unwrap()));
+        let named = |method: &str| {
+            let chat = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "chat");
+            let key = vendetta_protocol::worker_key("00112233aabbccdd", &chat).unwrap();
+            let call = json!({"key": key, "method": method, "params": {"agent": key}});
+            router.named(&serde_json::from_value(call).unwrap(), None)
+        };
+        for method in ["chat_stands", "chat_takes"] {
+            let refused = format!("{:#}", named(method).unwrap_err());
+            assert!(refused.starts_with("Not a call for the one"), "{refused}");
+        }
+        assert_eq!(named("take_waiting").unwrap(), "00112233aabbccdd");
     }
 
     #[test]
