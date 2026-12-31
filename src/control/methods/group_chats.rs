@@ -46,6 +46,12 @@ fn asked<T: DeserializeOwned>(
             && control.person.is_none(),
         "owner_only: {name} is for the owner on this computer and their app"
     );
+    ensure!(
+        !group_keeper::is_starting(),
+        "{}: {}",
+        vendetta_protocol::WORKER_STARTING,
+        Refusal::Starting
+    );
     let groups =
         group_keeper::kept().context("group_off: Group chats are switched off on this computer")?;
     ensure!(

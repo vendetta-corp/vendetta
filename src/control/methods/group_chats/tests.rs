@@ -120,6 +120,18 @@ fn a_worker_that_keeps_no_groups_says_why() {
     all_refused("joined", desk.owner(), "group_elsewhere");
 }
 
+/// The socket answers before the keeper runs.
+#[test]
+fn a_worker_whose_keeper_does_not_run_yet_says_that_it_is_starting() {
+    let desk = Desk::new("group-starting");
+    let _entered = desk.instance.enter();
+    group_keeper::begin();
+    all_refused("starting", desk.owner(), "worker_starting: ");
+    desk.keeps();
+    let listed = desk.owner().call("group_list", json!({})).unwrap();
+    assert_eq!(listed, json!({"groups": []}));
+}
+
 #[test]
 fn a_group_is_not_deleted_as_an_agent() {
     let desk = Desk::new("group-delete-agent");
