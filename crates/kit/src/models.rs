@@ -85,16 +85,6 @@ impl AgentState {
         self.needs_attention() || self == AgentState::Limited
     }
 
-    /// What the list counts a chat in this state as. What a group's member asks waits in that
-    /// member's own chat and counts there, so the group itself is at work.
-    pub fn counted(self, group_chat: bool) -> AgentState {
-        if group_chat && self.needs_attention() {
-            AgentState::Running
-        } else {
-            self
-        }
-    }
-
     /// Its own turn has ended, so what waits for one may go: idle, or idle
     /// while its team works.
     pub fn turn_ended(self) -> bool {
@@ -280,6 +270,25 @@ pub struct Topic {
 }
 
 impl Topic {
+    /// What the list, the projects and "next needing you" count it as. A question or approval in a
+    /// group counts once: in the chats of the members that wait, so the group is at work, or in the
+    /// group itself while one of them has no chat here.
+    pub fn counted(&self) -> AgentState {
+        let Some(group) = (self.group_chat.as_ref()).filter(|_| self.state.needs_attention())
+        else {
+            return self.state;
+        };
+        let mut waiting = (group.members.iter()).filter(|member| {
+            !member.left && matches!(member.waits_for.as_deref(), Some("question" | "approval"))
+        });
+        let is_seen = |member: &wire::GroupMember| member.topic.is_some();
+        if waiting.clone().next().is_some() && waiting.all(is_seen) {
+            AgentState::Running
+        } else {
+            self.state
+        }
+    }
+
     /// What it says of its deletion that waits.
     pub fn deletion_note(&self) -> Option<crate::deletion::Note> {
         let deletion = self.deletion.as_ref()?;

@@ -77,20 +77,31 @@ test("@ leaves out the chats and tasks that would read as one of the group's age
   expect(names().filter((name) => /^(Release|Renew)/.test(name!))).toEqual(["Release", "Renew"]);
 });
 
-test("a question in a group is one stop of what needs the owner: its agent's own chat", async () => {
+test("a question in a group needs the owner once: in its agent's own chat, or in the group while that has none here", async () => {
   const { store } = await openGroup("question");
   await waitFor(() => expect(store.state.topics.t2?.state).toBe("question"));
   const { stepWaiting } = await import("./shortcuts");
+  const { sectionsNow } = await import("../model/sections");
+  const needs = () => sectionsNow("state", store.view).sections.sections.find((section) => section.kind === "needs_you")?.rows.map((row) => row.topic);
   const open = () => (store.route.kind === "topic" ? store.route.topic : undefined);
-  const stops: (string | undefined)[] = [];
-  do {
-    const from = open();
-    stepWaiting(true);
-    await waitFor(() => expect(open()).not.toBe(from));
-    stops.push(open());
-  } while (stops.indexOf(stops.at(-1)) === stops.length - 1);
+  const walk = async () => {
+    const stops: (string | undefined)[] = [];
+    do {
+      const from = open();
+      stepWaiting(true);
+      await waitFor(() => expect(open()).not.toBe(from));
+      stops.push(open());
+    } while (stops.indexOf(stops.at(-1)) === stops.length - 1);
+    return stops;
+  };
+  expect(needs()).not.toContain("group-question");
+  const stops = await walk();
   expect(stops).toEqual(expect.arrayContaining(["t2", "t3"]));
   expect(stops).not.toContain("group-question");
+  // Its agent's chat is on another computer, which this app does not list.
+  await mock(`/groups?topic=group-question&member=${encodeURIComponent('{"no":1,"topic":null}')}`);
+  await waitFor(() => expect(needs()?.filter((topic) => topic === "group-question")).toHaveLength(1));
+  expect(await walk()).toContain("group-question");
 });
 
 test("while its keeper is away what is written waits here, and goes by itself after", async () => {
@@ -169,7 +180,7 @@ test("New chat makes a group of the agents picked, by the names typed", async ()
   expect(strip()).toBeNull();
 });
 
-test("Enter in Find an agent makes no group, and one asked for again is the same only with the same content", async () => {
+test("Enter in Find an agent makes no group, and one asked for again is the same only with the same choices", async () => {
   const { user } = await openApp("#/", { before: async () => void (await mock("/groups"), await mock("/fail?request=agents.group_create&message=No answer")) });
   const making = await newGroup(user);
   await user.click(all(".group-picker button:not(:disabled)")[0]);
@@ -188,6 +199,15 @@ test("Enter in Find an agent makes no group, and one asked for again is the same
   expect(await press("One", 2)).toBe(first);
   expect(await press("Two", 3)).not.toBe(first);
   expect(await press("One", 4)).toBe(first);
+  // An agent's title that changes by itself is no other choice; a name typed for it is.
+  const { agents } = agentsSent("group_create")[3] as { agents: { topic: string; name: string }[] };
+  const called = making.getByRole("textbox", { name: /^What the group calls/ });
+  await mock(`/retitle?topic=${agents[0].topic}&title=Elsewhere`);
+  await waitFor(() => expect(called).toHaveValue("Elsewhere"));
+  expect(await press("One", 5)).toBe(first);
+  expect(agentsSent("group_create")[4]).toMatchObject({ agents: [{ name: "Elsewhere" }] });
+  await user.type(called, " too");
+  expect(await press("One", 6)).not.toBe(first);
 });
 
 test("turning New chat to a group ends a voice note being recorded, unsent", async () => {
