@@ -261,6 +261,35 @@ pub struct LaunchModel {
     /// Set when only that source of its login has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<LoginSource>,
+    /// The efforts it takes, lowest first, where they are not all its
+    /// harness's; empty for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub efforts: Option<Vec<String>>,
+}
+
+/// What an agent runs with when nobody picks a model or an effort. What its
+/// harness doesn't say is absent.
+#[typeshare]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct StartDefault {
+    /// The project folder whose own settings make it differ; absent: anywhere else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// The login it starts on; absent: its harness's `default_login`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<AgentLogin>,
+    /// The model, by its id in the harness's list when that has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// That model's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The effort of a model `efforts` doesn't have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// The effort each model starts at, by its id.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub efforts: std::collections::HashMap<String, String>,
 }
 
 /// `agents set_choice`: the model and effort a chat's running agent was
@@ -469,4 +498,11 @@ pub struct LaunchOptions {
     /// offered there.
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub headless: std::collections::HashMap<String, std::collections::HashMap<String, bool>>,
+    /// Per place, as `headless`, per harness, what an agent there runs with
+    /// when nobody picks: for each login and project folder that makes it
+    /// differ. Absent for a place or harness: not known (yet); an entry
+    /// without a model: its harness doesn't say.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub defaults:
+        std::collections::HashMap<String, std::collections::HashMap<String, Vec<StartDefault>>>,
 }

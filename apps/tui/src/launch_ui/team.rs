@@ -24,8 +24,8 @@ pub struct TeamDialog {
     pub(super) provider: String,
     /// The provider's team model; empty leaves it to the config.
     pub(super) model: String,
-    /// Its team effort, 1-based; 0 leaves it to the config.
-    pub(super) effort: usize,
+    /// Its team effort; empty leaves it to the config.
+    pub(super) effort: String,
     pub(super) field: usize,
     /// Each provider's choice, as `team` or the last save gave them; `None`
     /// until the worker answers.
@@ -59,7 +59,7 @@ impl TeamDialog {
             project,
             provider: crate::launch_options::default_provider(),
             model: String::new(),
-            effort: 0,
+            effort: String::new(),
             field: 0,
             choices: None,
             loading: None,
@@ -87,9 +87,19 @@ impl TeamDialog {
         &self.provider
     }
 
+    /// What runs where it chooses nothing, and the efforts beside its model.
+    fn offer(&self) -> KitLaunchOffer {
+        crate::launch_options::team_offer(self.provider(), &self.model, &self.project)
+    }
+
+    /// The effort chosen, where its model takes it.
+    fn chosen_effort(&self, offer: &KitLaunchOffer) -> Option<&String> {
+        Some(&self.effort).filter(|effort| offer.efforts.contains(effort))
+    }
+
     pub(super) fn inputs(&self) -> Vec<TeamInput> {
         let mut inputs = vec![TeamInput::Provider, TeamInput::Model];
-        if !crate::harnesses::efforts(self.provider()).is_empty() {
+        if !self.offer().efforts.is_empty() {
             inputs.push(TeamInput::Effort);
         }
         inputs
@@ -109,8 +119,8 @@ impl TeamDialog {
     /// The fields from the selected provider's choice.
     pub(super) fn prefill(&mut self) {
         let choice = &self.choices.as_ref().unwrap_or(&serde_json::Value::Null)[&self.provider];
-        let model = choice["model"].as_str().unwrap_or_default().to_owned();
-        let effort = effort_index(&self.provider, choice["effort"].as_str());
+        let part = |name: &str| choice[name].as_str().unwrap_or_default().to_owned();
+        let (model, effort) = (part("model"), part("effort"));
         self.model = model;
         self.effort = effort;
     }
@@ -123,25 +133,31 @@ impl TeamDialog {
         if let Some(model) = checked_model(&self.model)? {
             value["model"] = model.into();
         }
-        if let Some(effort) = effort_name(provider, self.effort) {
-            value["effort"] = effort.into();
+        if let Some(effort) = self.chosen_effort(&self.offer()) {
+            value["effort"] = effort.as_str().into();
         }
         Ok(value)
     }
 
     /// What a provider's agents run on, as a saved choice says.
     pub(super) fn described(&self, provider: &str, choice: &serde_json::Value) -> String {
-        let fallback = crate::launch_options::team(provider, &self.project);
-        let part = |name: &str, fallback: Option<&str>| {
-            choice[name]
-                .as_str()
-                .map_or_else(|| team_default(fallback).to_lowercase(), str::to_owned)
+        let model = choice["model"].as_str().unwrap_or_default();
+        let offer = crate::launch_options::team_offer(provider, model, &self.project);
+        let default = offer.default;
+        let part = |name: &str, id: Option<&String>, label: &str| {
+            choice[name].as_str().map_or_else(
+                || team_default(id, label).replacen("Default", "default", 1),
+                str::to_owned,
+            )
         };
-        let mut text = format!("model {}", part("model", fallback.model.as_deref()));
-        if !crate::harnesses::efforts(provider).is_empty() {
+        let mut text = format!(
+            "model {}",
+            part("model", default.model.as_ref(), &default.model_label)
+        );
+        if !offer.efforts.is_empty() {
             text.push_str(&format!(
                 ", effort {}",
-                part("effort", fallback.effort.as_deref())
+                part("effort", default.effort.as_ref(), &default.effort_label)
             ));
         }
         text
@@ -236,15 +252,17 @@ impl TeamDialog {
                         self.prefill();
                     }
                     TeamInput::Model => {
-                        self.model = cycled_model(
-                            &crate::launch_options::models(self.provider()),
+                        self.model = cycled_pick(
+                            ids(&crate::launch_options::models(self.provider())),
+                            None,
                             &self.model,
                             backwards,
                         );
                     }
                     TeamInput::Effort => {
-                        let count = crate::harnesses::efforts(self.provider()).len() + 1;
-                        self.effort = cycled(self.effort, count, backwards);
+                        let offer = self.offer();
+                        let current = self.chosen_effort(&offer).cloned().unwrap_or_default();
+                        self.effort = cycled_pick(&offer.efforts, None, &current, backwards);
                     }
                 }
                 self.error.clear();
@@ -263,17 +281,20 @@ impl TeamDialog {
 
     pub fn draw(&self, frame: &mut Frame, keys: &Keys) {
         let provider = self.provider();
-        let fallback = crate::launch_options::team(provider, &self.project);
+        let offer = self.offer();
+        let default = &offer.default;
         let inputs = self.inputs();
         let loaded = self.choices.is_some();
         let editing = loaded && self.saving.is_none();
         let focused = editing.then(|| self.field.min(inputs.len() - 1));
-        let model = default_model(
-            fallback.model.as_deref(),
+        let model = or_type(
+            team_default(default.model.as_ref(), &default.model_label),
             focused.is_some_and(|index| inputs[index] == TeamInput::Model),
         );
-        let effort = effort_name(provider, self.effort)
-            .unwrap_or_else(|| team_default(fallback.effort.as_deref()));
+        let effort = self
+            .chosen_effort(&offer)
+            .cloned()
+            .unwrap_or_else(|| team_default(default.effort.as_ref(), &default.effort_label));
         let provider_name = crate::harnesses::name(provider);
         let model_name = crate::launch_options::model_name(provider, &self.model);
         let mut fields = vec![dialog::Field::fixed("Manager", &self.name)];

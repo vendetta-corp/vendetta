@@ -383,6 +383,43 @@ public struct LaunchChoices: Equatable, Sendable {
     }
 }
 
+/// A model's or an effort's menu: what it offers, the one that runs marked, and that one in words.
+public struct LaunchMenu: Equatable, Sendable {
+    public struct Item: Equatable, Hashable, Sendable {
+        /// Nil picks nothing: a team's Default, or words for what is not known or not listed.
+        public var id: String?
+        public var name: String
+    }
+    public var items: [Item]
+    public var selected: String?
+    public var value: String
+
+    /// `picked` is the owner's own; else what runs is `start`, in words `label`. A `team`'s Default stays
+    /// a choice of its own, which follows its settings.
+    private init(_ listed: [Item], picked: Item?, start: String?, label: String, team: Bool) {
+        let known = listed.contains { $0.id == start }
+        let unpicked = team ? LaunchPick.defaultLabel(start == nil ? nil : label) : known ? nil : label
+        items = (unpicked.map { [Item(id: nil, name: $0)] } ?? []) + listed
+        if let picked, !listed.contains(where: { $0.id == picked.id }) { items.append(picked) }
+        selected = picked?.id ?? (unpicked == nil ? start : nil)
+        value = picked?.name ?? unpicked ?? label
+    }
+
+    /// The models of `choices`, and one typed or listed before.
+    public static func models(_ choices: LaunchChoices, picked: String?, start: KitStartDefault, team: Bool = false) -> LaunchMenu {
+        LaunchMenu(
+            choices.models.map { Item(id: $0.id, name: $0.name) }, picked: picked.map { Item(id: $0, name: choices.name($0)) },
+            start: start.model, label: start.modelLabel, team: team)
+    }
+
+    /// The efforts of the model that runs, lowest first.
+    public static func efforts(_ efforts: [String], picked: String?, start: KitStartDefault, team: Bool = false) -> LaunchMenu {
+        LaunchMenu(
+            efforts.map { Item(id: $0, name: $0) }, picked: picked.map { Item(id: $0, name: $0) },
+            start: start.effort, label: start.effortLabel, team: team)
+    }
+}
+
 /// The harnesses a snapshot, welcome, or `harnesses` event lists, leaving out
 /// any it cannot read.
 public func harnesses(_ value: JSON) -> [WireHarness] {
@@ -402,13 +439,17 @@ public enum KnownHarnesses {
     public static var current: [WireHarness] {
         get { lock.withLock { list } }
         set {
-            let json = (try? JSONEncoder().encode(newValue)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+            let json = json(newValue)
             lock.withLock { (list, text, names) = (newValue, json, [:]) }
         }
     }
 
     /// The list as the kit's bindings take it.
     static var json: String { lock.withLock { text } }
+
+    static func json(_ list: [WireHarness]) -> String {
+        (try? JSONEncoder().encode(list)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+    }
 
     /// A harness's declared name; an id no harness has, as itself.
     public static func name(_ id: String) -> String {
@@ -442,9 +483,6 @@ public struct LaunchOptions: Equatable, Sendable {
     public var providers: [LaunchChoices]
     /// How long an ephemeral conversation stays idle before it goes.
     public var ephemeralAfterMs: Int64
-    /// Per project, by provider, the team model and effort its workflows set
-    /// where they differ from each provider's `team`.
-    public var projectTeams: [String: [String: WireLaunchChoice]]
     /// Per place, per provider that can run headless there, whether headless is the default.
     public var headless: [String: [String: Bool]]
 
@@ -453,12 +491,11 @@ public struct LaunchOptions: Equatable, Sendable {
 
     public init(
         defaultProvider: String, providers: [LaunchChoices], ephemeralAfterMs: Int64 = 30 * 60_000,
-        projectTeams: [String: [String: WireLaunchChoice]] = [:], headless: [String: [String: Bool]] = [:], json: String = "{}"
+        headless: [String: [String: Bool]] = [:], json: String = "{}"
     ) {
         self.defaultProvider = defaultProvider
         self.providers = providers
         self.ephemeralAfterMs = ephemeralAfterMs
-        self.projectTeams = projectTeams
         self.headless = headless
         self.json = json
     }
@@ -467,7 +504,7 @@ public struct LaunchOptions: Equatable, Sendable {
         guard let wire = try? value.decode(WireLaunchOptions.self) else { return nil }
         let providers = wire.providers.map { LaunchChoices(provider: $0.provider, models: $0.models, team: $0.team) }
         self.init(defaultProvider: wire.default_provider, providers: providers, ephemeralAfterMs: wire.ephemeral_after_ms,
-                  projectTeams: wire.project_teams ?? [:], headless: wire.headless ?? [:], json: value.serialized())
+                  headless: wire.headless ?? [:], json: value.serialized())
         self = with(harnesses: harnesses)
     }
 
@@ -497,10 +534,16 @@ public struct LaunchOptions: Equatable, Sendable {
         return map?[provider] != nil
     }
 
-    /// What a manager's agents of `choices`' provider run on in `project`
-    /// when its team chose nothing: that project's workflows' team settings.
-    public func team(_ choices: LaunchChoices, in project: String?) -> WireLaunchChoice {
-        project.flatMap { projectTeams[$0]?[choices.provider] } ?? choices.team
+    /// What `provider` offers beside `model`, on the app's `own` computer; for a manager's `team`, in the
+    /// project it names, empty for none.
+    public func offer(_ provider: String, model: String? = nil, team: String? = nil, own: String?) -> KitLaunchOffer {
+        launchOffer(options: json, harnesses: KnownHarnesses.json, provider: provider, model: model, team: team, own: own)
+    }
+
+    /// Whether these are worth asking again now `before` became the known harnesses: one that only now
+    /// runs had not said what it starts with.
+    public func missesDefaults(before: [WireHarness], own: String?) -> Bool {
+        launchDefaultsMissing(options: json, before: KnownHarnesses.json(before), harnesses: KnownHarnesses.json, own: own)
     }
 
     /// Each provider's choices as `harnesses` now say.
@@ -627,11 +670,11 @@ public struct TeamChoices: Equatable, Sendable {
 
     /// What a provider's agents run on, in words: each chosen part, else the
     /// fallback's marked as the default, else the provider's own.
-    public func summary(_ provider: String, fallback: WireLaunchChoice?) -> String {
+    public func summary(_ provider: String, fallback: KitStartDefault?) -> String {
         let pick = self[provider]
         return launchTeamSummary(
             pick: KitLaunchPick(model: pick.model, effort: pick.effort),
-            fallback: KitLaunchPick(model: fallback?.model, effort: fallback?.effort))
+            fallback: KitLaunchPick(model: fallback?.model == nil ? nil : fallback?.modelLabel, effort: fallback?.effort))
     }
 }
 

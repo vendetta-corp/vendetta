@@ -998,6 +998,40 @@ fn a_launch_with_a_picked_model_leaves_the_configured_one_out() {
 }
 
 #[test]
+fn what_stays_beside_a_pick_fits_it() {
+    vendetta_layers_testing::serve();
+    let beside = |configured: &[&str], own: &str| {
+        let policy = crate::agents::harnesses::LaunchPolicy {
+            arguments: strings(configured),
+            environment: Vec::new(),
+        };
+        let policy = policy.beside("fixture", &strings(&[own])).unwrap();
+        policy.arguments
+    };
+    // A configured model may name an effort: the one picked is what starts.
+    let effort = "--thinking=low";
+    assert_eq!(
+        beside(&["--skip", "--model=big@high"], effort),
+        ["--model=big", "--skip"]
+    );
+    assert_eq!(
+        beside(
+            &["--model", "big@high", "--thinking=high", "--skip"],
+            effort
+        ),
+        ["--model=big", "--skip"]
+    );
+    assert_eq!(beside(&["--model=big"], effort), ["--model=big"]);
+    // A configured effort goes where the model picked takes none.
+    let configured = ["--thinking=high", "--skip"];
+    assert_eq!(beside(&configured, "--model=solo"), ["--skip"]);
+    assert_eq!(beside(&configured, "--model=big"), configured);
+    // Nothing picked leaves all as it is.
+    let configured = ["--model=big@high", "--skip"];
+    assert_eq!(beside(&configured, "--tools="), configured);
+}
+
+#[test]
 fn a_launch_readies_the_harness_its_command_runs() {
     vendetta_layers_testing::serve();
     assert_eq!(

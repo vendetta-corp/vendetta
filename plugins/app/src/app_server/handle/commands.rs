@@ -610,10 +610,13 @@ pub(in super::super) fn spawn_call(
             } else if method == "launch_options" {
                 let mut options = serde_json::from_value::<wire::LaunchOptions>(value)
                     .context("Invalid launch options")?;
-                if let Some(own) = worker.hub.lock().own_worker()
-                    && let Some(host) = options.headless.remove("host")
-                {
-                    options.headless.insert(own.name.clone(), host);
+                if let Some(own) = worker.hub.lock().own_worker() {
+                    if let Some(host) = options.headless.remove("host") {
+                        options.headless.insert(own.name.clone(), host);
+                    }
+                    if let Some(host) = options.defaults.remove("host") {
+                        options.defaults.insert(own.name.clone(), host);
+                    }
                 }
                 value = json!(options);
             } else if method == "agent_commands" {

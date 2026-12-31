@@ -407,6 +407,7 @@ pub fn rechoose(
         let configured = crate::agents::harnesses::policy(provider)?.arguments;
         let flags = ChoiceFlags::of(provider)?;
         let own = saved.own(&configured, &flags, &[]);
+        let own = flags.clone().fitting(provider, own, &chosen)?;
         saved.own = Some(rechosen(&own, &chosen, flags));
         save_launch_value(&path, &saved)?;
         changed = true;

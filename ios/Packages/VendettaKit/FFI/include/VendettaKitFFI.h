@@ -1886,6 +1886,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_launch_choice_summary(RustBuffer model, R
 RustBuffer uniffi_vendetta_kit_fn_func_launch_default_label(RustBuffer fallback, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_DEFAULTS_MISSING
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_DEFAULTS_MISSING
+int8_t uniffi_vendetta_kit_fn_func_launch_defaults_missing(RustBuffer options, RustBuffer before, RustBuffer harnesses, RustBuffer own, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_DELETION_OUTCOME
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_DELETION_OUTCOME
 RustBuffer uniffi_vendetta_kit_fn_func_launch_deletion_outcome(RustBuffer deleted, RustBuffer waiting, RustBuffer stayed, RustCallStatus *_Nonnull out_status
@@ -1899,6 +1904,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_launch_deletion_words(RustBuffer titles, 
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_MODEL_PROBLEM
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_MODEL_PROBLEM
 RustBuffer uniffi_vendetta_kit_fn_func_launch_model_problem(RustBuffer typed, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_OFFER
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_OFFER
+RustBuffer uniffi_vendetta_kit_fn_func_launch_offer(RustBuffer options, RustBuffer harnesses, RustBuffer provider, RustBuffer model, RustBuffer team, RustBuffer own, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_PLACE_TITLE
@@ -3806,6 +3816,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_launch_default_label(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LAUNCH_DEFAULTS_MISSING
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LAUNCH_DEFAULTS_MISSING
+uint16_t uniffi_vendetta_kit_checksum_func_launch_defaults_missing(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LAUNCH_DELETION_OUTCOME
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LAUNCH_DELETION_OUTCOME
 uint16_t uniffi_vendetta_kit_checksum_func_launch_deletion_outcome(void
@@ -3821,6 +3837,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_launch_deletion_words(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LAUNCH_MODEL_PROBLEM
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LAUNCH_MODEL_PROBLEM
 uint16_t uniffi_vendetta_kit_checksum_func_launch_model_problem(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LAUNCH_OFFER
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LAUNCH_OFFER
+uint16_t uniffi_vendetta_kit_checksum_func_launch_offer(void
     
 );
 #endif

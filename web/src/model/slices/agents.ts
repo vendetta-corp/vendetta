@@ -31,7 +31,7 @@ export const MANAGER_TIMEOUT = 210;
 const unnotified = (value: Record<string, unknown>): string | undefined => (value.notified === false ? (str(value.notice_error) ?? "it did not take the message") : undefined);
 
 /** A new agent as the form gives it. */
-type NewAgentArgs = { project?: string; cwd?: string; project_id?: string; place?: string; placement?: "headless" | "tmux" | "terminal"; provider?: string; model?: string; effort?: string; login?: Login; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote; inTeam?: string; opens?: () => boolean };
+type NewAgentArgs = { project?: string; cwd?: string; project_id?: string; place?: string; placement?: "headless" | "tmux" | "terminal"; provider?: string; model?: string; effort?: string; shown?: Wire.LaunchChoice; login?: Login; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote; inTeam?: string; opens?: () => boolean };
 
 export class AgentsSlice {
   /** The toast after an `agents` action, in the kit's words (`agent_toasts`). */
@@ -139,6 +139,14 @@ export class AgentsSlice {
       if (this.route.kind === "project" && this.route.project === project.name) this.show({ kind: "project", project: args.name }, true);
     }
     return true;
+  }
+
+  /** The app's own computer by name, once its worker says one. */
+  ownWorkerName(this: AppStore): string | undefined {
+    const own = this.pairedWorker;
+    // Until its worker says its name, the server lists it by its id.
+    const name = this.workerList.find((w) => w.id === own)?.name;
+    return name && name !== own ? name : undefined;
   }
 
   /** Reads the providers' models and efforts a new agent can take; a request still out is not repeated. */
@@ -261,6 +269,7 @@ export class AgentsSlice {
     if (args.provider) payload.provider = args.provider;
     if (args.model) payload.model = args.model;
     if (args.effort) payload.effort = args.effort;
+    if (args.shown) payload.shown = args.shown;
     if (args.login) payload.login = args.login;
     // Its first message, a manager's request: photos and files with the text as their caption, or a voice note alone.
     const prompt = args.prompt?.trim();

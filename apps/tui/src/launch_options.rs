@@ -1,24 +1,21 @@
 //! What new agents can run with, as the worker's `launch_options` says: the
-//! provider preselected, each provider's suggested models, what a manager's
-//! agents run with, and whether agents start in a terminal window of their own.
-//! Efforts are the harness's (`crate::harnesses`); each harness's logins and what
+//! provider preselected, each provider's suggested models, what an agent and a
+//! manager's team run with where nothing is picked, and whether agents start in a terminal window of their own.
+//! Each harness's logins and what
 //! placement denies on each place, too. The chooser keeps the last it read.
 use std::sync::RwLock;
 use vendetta_app_wire::{LaunchModel, LaunchOptions, LoginProvider};
 use vendetta_kit::logins::KitLoginEntry;
 use vendetta_kit::new_agent::{KitNewAgent, NewAgentAsk};
+use vendetta_kit::start_defaults::KitLaunchOffer;
 use vendetta_protocol::HarnessInfo;
-use vendetta_protocol::rpc::launch::Choice;
 
 #[derive(Clone)]
 struct Options {
     default_provider: String,
-    providers: Vec<(String, Vec<LaunchModel>, Choice)>,
+    providers: Vec<(String, Vec<LaunchModel>)>,
     /// The options as read, for the kit's form.
     launch: Option<LaunchOptions>,
-    /// Per project, by provider, the team model and effort its workflows set
-    /// where they differ from each provider's.
-    project_teams: std::collections::HashMap<String, std::collections::HashMap<String, Choice>>,
     window: bool,
     terminal: String,
 }
@@ -59,35 +56,12 @@ fn set(launch: &LaunchOptions, window: bool, terminal: String) {
     let providers = launch
         .providers
         .iter()
-        .map(|listed| {
-            let team = Choice {
-                model: listed.team.model.clone(),
-                effort: listed.team.effort.clone(),
-            };
-            (listed.provider.clone(), listed.models.clone(), team)
-        })
+        .map(|listed| (listed.provider.clone(), listed.models.clone()))
         .collect();
     *stored = Some(Options {
         default_provider: launch.default_provider.clone(),
         providers,
         launch: Some(launch.clone()),
-        project_teams: launch
-            .project_teams
-            .iter()
-            .map(|(project, providers)| {
-                let providers = providers
-                    .iter()
-                    .map(|(provider, choice)| {
-                        let choice = Choice {
-                            model: choice.model.clone(),
-                            effort: choice.effort.clone(),
-                        };
-                        (provider.clone(), choice)
-                    })
-                    .collect();
-                (project.clone(), providers)
-            })
-            .collect(),
         window,
         terminal,
     });
@@ -108,7 +82,6 @@ fn with<R>(read: impl FnOnce(&Options) -> R) -> R {
             default_provider: String::new(),
             providers: Vec::new(),
             launch: None,
-            project_teams: Default::default(),
             window: false,
             terminal: vendetta_terminal::TMUX.to_owned(),
         }),
@@ -133,8 +106,8 @@ pub(crate) fn models(provider: &str) -> Vec<LaunchModel> {
         options
             .providers
             .iter()
-            .find(|(listed, ..)| listed == provider)
-            .map(|(_, models, _)| models.clone())
+            .find(|(listed, _)| listed == provider)
+            .map(|(_, models)| models.clone())
             .unwrap_or_default()
     })
 }
@@ -147,24 +120,28 @@ pub(crate) fn model_name(provider: &str, id: &str) -> Option<String> {
         .map(|model| model.name)
 }
 
-/// What a manager's agents of `provider` in `project` run with when its
-/// team chose nothing: that project's workflows' team settings.
-pub(crate) fn team(provider: &str, project: &str) -> Choice {
+/// What a manager's team in `project` offers of `provider` beside `model`,
+/// empty for none chosen, and what it runs on where it chose nothing.
+pub(crate) fn team_offer(provider: &str, model: &str, project: &str) -> KitLaunchOffer {
+    offer(provider, model, Some(project))
+}
+
+/// The efforts a running agent of `provider` on `model` can switch to.
+pub(crate) fn efforts(provider: &str, model: &str) -> Vec<String> {
+    offer(provider, model, None).efforts
+}
+
+fn offer(provider: &str, model: &str, team: Option<&str>) -> KitLaunchOffer {
+    let harnesses = harnesses();
+    let model = Some(model).filter(|model| !model.is_empty());
     with(|options| {
-        if let Some(choice) = options
-            .project_teams
-            .get(project)
-            .and_then(|providers| providers.get(provider))
-        {
-            return choice.clone();
-        }
-        options
-            .providers
-            .iter()
-            .find(|(listed, ..)| listed == provider)
-            .map(|(.., team)| team.clone())
-            .unwrap_or_default()
+        let launch = options.launch.as_ref();
+        vendetta_kit::start_defaults::offer(launch, &harnesses, provider, model, team, None)
     })
+}
+
+fn harnesses() -> Vec<vendetta_app_wire::Harness> {
+    crate::harnesses::with(|listed| listed.iter().map(HarnessInfo::wire).collect())
 }
 
 /// The terminal a launch with no place to follow goes to (`[launch] terminal`).
@@ -219,8 +196,7 @@ pub(crate) type Pick = vendetta_app_wire::AgentLogin;
 
 /// The new agent's form for `ask`, as the kit decides it for every client.
 pub(crate) fn form(ask: &NewAgentAsk) -> KitNewAgent {
-    let harnesses: Vec<_> =
-        crate::harnesses::with(|listed| listed.iter().map(HarnessInfo::wire).collect());
+    let harnesses = harnesses();
     with(|options| vendetta_kit::new_agent::new_agent(ask, options.launch.as_ref(), &harnesses))
 }
 
@@ -295,8 +271,10 @@ pub(crate) mod tests {
         if let Some(placement) = wire.get("placement") {
             options["placement"] = placement.clone();
         }
-        if let Some(headless) = wire.get("headless") {
-            options["headless"] = headless.clone();
+        for field in ["headless", "defaults"] {
+            if let Some(value) = wire.get(field) {
+                options[field] = value.clone();
+            }
         }
         set(options);
     }

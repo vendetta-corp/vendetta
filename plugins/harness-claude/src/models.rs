@@ -85,7 +85,7 @@ pub fn offered(request: &ModelsRequest) -> Vec<Model> {
 }
 
 /// What gives Claude another login than its account's.
-const OTHER_LOGINS: [&str; 6] = [
+pub(crate) const OTHER_LOGINS: [&str; 6] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_BASE_URL",
@@ -142,7 +142,7 @@ fn sign_in_with(request: &ModelsRequest, inherited: impl Fn(&str) -> bool) -> Si
 
 /// Where the models of the login an agent starts on are listed.
 #[derive(Clone, Debug, PartialEq)]
-enum List {
+pub(crate) enum List {
     /// A proxied login's, asked for on `socket` and kept in `kept`.
     Shared { socket: PathBuf, kept: PathBuf },
     /// The login of Claude's configuration folder `config`.
@@ -161,7 +161,7 @@ struct Kept {
 }
 
 impl List {
-    fn of(request: &ModelsRequest, state: &Path) -> Option<Self> {
+    pub(crate) fn of(request: &ModelsRequest, state: &Path) -> Option<Self> {
         if let Some(socket) = request.variable("ANTHROPIC_UNIX_SOCKET") {
             return Some(Self::Shared {
                 socket: socket.into(),
@@ -178,7 +178,7 @@ impl List {
         })
     }
 
-    fn models(&self) -> Vec<Model> {
+    pub(crate) fn models(&self) -> Vec<Model> {
         match self {
             // Nothing of this host's own Claude account, which is another's.
             Self::Shared { .. } => self.kept().map_or_else(aliases, |kept| {
@@ -338,6 +338,7 @@ fn model(id: String, name: String) -> Model {
         name,
         login: None,
         source: None,
+        efforts: None,
     }
 }
 
@@ -347,7 +348,7 @@ fn aliases() -> Vec<Model> {
         .to_vec()
 }
 
-fn organization(account: &Value) -> Option<String> {
+pub(crate) fn organization(account: &Value) -> Option<String> {
     label(&account["oauthAccount"]["organizationUuid"])
 }
 
@@ -380,7 +381,7 @@ fn cached(config: &Path) -> Vec<Model> {
 /// An extra model's name: its base model's, else the first part of the
 /// server's description ("Fable 5.2 · Most capable…"), else its label; a
 /// 1M-context form says so.
-fn extra_name(id: &str, option: &Value, listed: &[Model]) -> String {
+pub(crate) fn extra_name(id: &str, option: &Value, listed: &[Model]) -> String {
     let lower = id.to_ascii_lowercase();
     let base = lower.strip_suffix("[1m]");
     let name = listed
@@ -402,7 +403,7 @@ fn extra_name(id: &str, option: &Value, listed: &[Model]) -> String {
 }
 
 /// The newest catalog Claude Code fetched for `organization`.
-fn newest_catalog(config: &Path, organization: &str) -> Option<Value> {
+pub(crate) fn newest_catalog(config: &Path, organization: &str) -> Option<Value> {
     let prefix = format!("{organization}-");
     fs::read_dir(config.join("cache/model-catalog"))
         .ok()?

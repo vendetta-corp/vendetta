@@ -117,6 +117,7 @@ pub enum Request {
     },
     Models(ModelsRequest),
     SignIn(ModelsRequest),
+    StartDefaults(DefaultsRequest),
     CheckProfile {
         profile: Profile,
     },
@@ -184,6 +185,7 @@ impl Request {
             Self::Resume { .. } => "resume",
             Self::LiveCommands { .. } => "live_commands",
             Self::Models(_) => "models",
+            Self::StartDefaults(_) => "start_defaults",
             Self::SignIn(_) => "sign_in",
             Self::CheckProfile { .. } => "check_profile",
             Self::Prepare { .. } => "prepare",
@@ -254,6 +256,8 @@ impl Request {
             | Self::SignIn(_)
             | Self::CheckProfile { .. }
             | Self::Prepare { .. } => limits(64 * KIB, 256 * KIB, 5),
+            // Of every project folder.
+            Self::StartDefaults(_) => limits(MIB, MIB, 5),
             // Past the renewal it waits for.
             Self::Models(_) => Limits {
                 deadline: crate::listing::RENEWAL + Duration::from_secs(5),
@@ -503,6 +507,7 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
         Request::Resume { target } => json(harness.resume(&target)?),
         Request::LiveCommands { choice } => json(harness.live_commands(&choice)?),
         Request::Models(request) => json(harness.models(&request)?),
+        Request::StartDefaults(request) => json(harness.start_defaults(&request)?),
         Request::SignIn(request) => json(harness.sign_in(&request)?),
         Request::CheckProfile { profile } => json(harness.check_profile(&profile)?),
         Request::Prepare { cwd } => json(harness.prepare(&cwd)?),
@@ -807,6 +812,12 @@ macro_rules! by_requests {
         }
         fn models(&self, request: &ModelsRequest) -> Result<Vec<crate::wire::OfferedModel>> {
             self.call(&Request::Models(request.clone()))
+        }
+        fn start_defaults(
+            &self,
+            request: &DefaultsRequest,
+        ) -> Result<Vec<crate::wire::StartDefault>> {
+            self.call(&Request::StartDefaults(request.clone()))
         }
         fn sign_in(&self, request: &ModelsRequest) -> Result<crate::wire::SignIn> {
             self.call(&Request::SignIn(request.clone()))

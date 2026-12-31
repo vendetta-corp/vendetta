@@ -126,13 +126,13 @@ shot alert-timer
 START = {"CAPTURE_NO_KEYBOARD": "1", "MUX_NEW_AGENT": "atlas-api"}
 shot("new-agent", "dev", """
 until new-chat-provider
-until Default model
+until new-chat-model
 wait 6
 shot new-agent
 """, env=dict(START, MUX_NEW_AGENT_DRAFT="Add_pagination_to_/v2/invoices,_50_a_page,_newest_first."))
 shot("new-manager", "dev", """
 until new-chat-kind
-until Default model
+until new-chat-model
 tapid new-chat-kind
 tapat Manager
 until new-chat-team-model

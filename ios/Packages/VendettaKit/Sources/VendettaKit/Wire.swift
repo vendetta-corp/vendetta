@@ -3354,12 +3354,16 @@ public struct WireLaunchModel: Codable, Equatable, Sendable {
 	public let login: WireLoginProvider?
 	/// Set when only that source of its login has it.
 	public let source: WireLoginSource?
+	/// The efforts it takes, lowest first, where they are not all its
+	/// harness's; empty for none.
+	public let efforts: [String]?
 
-	public init(id: String, name: String, login: WireLoginProvider?, source: WireLoginSource?) {
+	public init(id: String, name: String, login: WireLoginProvider?, source: WireLoginSource?, efforts: [String]?) {
 		self.id = id
 		self.name = name
 		self.login = login
 		self.source = source
+		self.efforts = efforts
 	}
 }
 
@@ -3383,6 +3387,32 @@ public struct WireLaunchProvider: Codable, Equatable, Sendable {
 		self.team = team
 		self.logins = logins
 		self.default_login = default_login
+	}
+}
+
+/// What an agent runs with when nobody picks a model or an effort. What its
+/// harness doesn't say is absent.
+public struct WireStartDefault: Codable, Equatable, Sendable {
+	/// The project folder whose own settings make it differ; absent: anywhere else.
+	public let folder: String?
+	/// The login it starts on; absent: its harness's `default_login`.
+	public let login: WireAgentLogin?
+	/// The model, by its id in the harness's list when that has it.
+	public let model: String?
+	/// That model's name.
+	public let name: String?
+	/// The effort of a model `efforts` doesn't have.
+	public let effort: String?
+	/// The effort each model starts at, by its id.
+	public let efforts: [String: String]?
+
+	public init(folder: String?, login: WireAgentLogin?, model: String?, name: String?, effort: String?, efforts: [String: String]?) {
+		self.folder = folder
+		self.login = login
+		self.model = model
+		self.name = name
+		self.effort = effort
+		self.efforts = efforts
 	}
 }
 
@@ -3564,14 +3594,20 @@ public struct WireLaunchOptions: Codable, Equatable, Sendable {
 	/// regular is (`false`). Absent for a place or harness: headless is not
 	/// offered there.
 	public let headless: [String: [String: Bool]]?
+	/// Per place, as `headless`, per harness, what an agent there runs with
+	/// when nobody picks: for each login and project folder that makes it
+	/// differ. Absent for a place or harness: not known (yet); an entry
+	/// without a model: its harness doesn't say.
+	public let defaults: [String: [String: [WireStartDefault]]]?
 
-	public init(default_provider: String, ephemeral_after_ms: Int64, providers: [WireLaunchProvider], project_teams: [String: [String: WireLaunchChoice]]?, placement: [String: [String: WirePlacementVerdict]]?, headless: [String: [String: Bool]]?) {
+	public init(default_provider: String, ephemeral_after_ms: Int64, providers: [WireLaunchProvider], project_teams: [String: [String: WireLaunchChoice]]?, placement: [String: [String: WirePlacementVerdict]]?, headless: [String: [String: Bool]]?, defaults: [String: [String: [WireStartDefault]]]?) {
 		self.default_provider = default_provider
 		self.ephemeral_after_ms = ephemeral_after_ms
 		self.providers = providers
 		self.project_teams = project_teams
 		self.placement = placement
 		self.headless = headless
+		self.defaults = defaults
 	}
 }
 

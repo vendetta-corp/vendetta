@@ -133,7 +133,9 @@ impl Choices {
         let Some(command) = asked.command else {
             return Settled::Opening(result);
         };
-        let running = self.running().map(|running| running.model);
+        let running = self
+            .running()
+            .map(|running| joined_choice(&running.model, running.effort.as_deref()));
         if let Some(switch) = &mut desk.snapshot().switch
             && switch.id == command
         {
@@ -180,7 +182,7 @@ impl Choices {
     fn running(&self) -> Option<Running> {
         let model = self.model.as_deref()?;
         Some(Running {
-            model: joined_choice(model, self.effort.as_deref()),
+            model: model.to_owned(),
             effort: self.effort.clone(),
         })
     }
