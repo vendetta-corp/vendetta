@@ -55,6 +55,9 @@ pub const PLUGIN_SECRET_REFERENCES: &str = "plugin_secret_references";
 /// `secret_confirmed {reference}`: a coordinator's plugin's reference, as its
 /// Master's worker confirmed it.
 pub const SECRET_CONFIRMED: &str = "secret_confirmed";
+/// `secret_approvals_confirmed {off}`: whether the owner confirmed that a
+/// coordinator's plugins show approval cards again.
+pub const SECRET_APPROVALS_CONFIRMED: &str = "secret_approvals_confirmed";
 pub const SECRET_CALLER: &str = "secret_caller";
 pub const SECRET_FILL: &str = "secret_fill";
 /// `secret_ask {label, ...}`: a value only the owner has now, such as a 2FA
@@ -492,6 +495,22 @@ pub struct SecretConfirmedArgs {
 #[serde(deny_unknown_fields)]
 pub struct SecretConfirmedAnswer {
     pub confirmed: bool,
+}
+
+/// `secret_approvals_confirmed {off}`: from a coordinator, every plugin of
+/// its own whose cards were off and are on in `coordinator.toml` again, by its
+/// name there, with the id of that off. The worker has the owner confirm each,
+/// in place of any it was told before, and answers which they did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalsConfirmedArgs {
+    pub off: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalsConfirmedAnswer {
+    pub confirmed: Vec<String>,
 }
 
 /// `urls {vault, item}`, by the ids `describe` gave.

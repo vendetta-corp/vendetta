@@ -75,6 +75,9 @@ Rules:
   plugins in `coordinator.toml`, names only, never values (tables handed on to the coordinator's
   computer's worker are read by that worker alone). The rest's worker reads them as its own, for
   `coordinator-NAME` alone. The coordinator never reads a vault.
+- A plugin of the coordinator's whose `secret_approvals = false` is taken away shows cards again only
+  once the owner confirmed it on the rest's worker (`approvals.rs`); that worker being away, or a file
+  that can't be read, leaves it off.
 - No app shows or changes `config.toml` or the shared layer: `[[shared]]` is edited in
   `coordinator.toml`, and a fleet install is confirmed from a terminal (`plugin-install.md`).
 - Failover: a link that drops, flaps or hangs never ends the app (`Kept`). Its connections that use

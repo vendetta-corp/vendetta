@@ -491,7 +491,8 @@ const ANY_PLUGIN: &str = "
     sandbox_fetch sandbox_project_create sandbox_project_finish sandbox_project_remove_plan
     sandbox_projects sandbox_runtimes sandbox_start sandbox_stats sandbox_stop
     sandbox_update sandboxes_update_all save_page_state schedule_history schedule_remove
-    schedule_snapshot schedule_sync schedule_upsert scheduler_status screen secret_ask
+    schedule_snapshot schedule_sync schedule_upsert scheduler_status screen
+    secret_approvals_confirmed secret_ask
     secret_audit secret_caller secret_config secret_confirm secret_confirmed secret_decide
     secret_fill secret_grants secret_policy secret_policy_confirm secret_policy_set
     secret_request secret_requests secret_reveal secret_revoke secret_run secret_save

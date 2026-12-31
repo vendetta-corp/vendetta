@@ -192,6 +192,8 @@ pub struct Coordinator {
     /// What its plugins declared they read and the owner confirmed
     /// (`plugin_secrets.rs`).
     pub plugin_secrets: super::plugin_secrets::State,
+    /// Which of its plugins show approval cards.
+    pub approvals: super::approvals::Approvals,
     /// The plugins it runs: those that need no worker at once, the relayed ones once a worker links.
     pub plugins_supervisor: Mutex<Vec<vendetta_plugins::Supervisor>>,
     pub suspended_pipes: Mutex<HashMap<(String, String), SuspendedPipeEntry>>,
@@ -405,6 +407,10 @@ fn serve_with(join_own: Option<super::own_worker::JoinOwn>) -> Result<()> {
             config.placement.clone(),
         ),
         plugin_secrets: super::plugin_secrets::State::open(&state)?,
+        approvals: super::approvals::Approvals::open(
+            &state,
+            vendetta_secrets::policy::coordinator_approvals_off(&coordinator_plugins),
+        )?,
         plugins_supervisor: Mutex::new(Vec::new()),
         suspended_pipes: Mutex::new(HashMap::new()),
         pipe_ready: Condvar::new(),

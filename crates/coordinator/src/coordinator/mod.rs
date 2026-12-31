@@ -8,6 +8,7 @@
 
 mod agents;
 pub(crate) mod app;
+pub mod approvals;
 pub mod auto;
 pub mod client;
 mod clients;

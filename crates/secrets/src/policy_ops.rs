@@ -8,6 +8,7 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use std::{
+    collections::BTreeMap,
     sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
@@ -145,6 +146,43 @@ impl Secrets {
         })
     }
 
+    /// `secret_approvals_confirmed`: the coordinator's plugins in `off` stay
+    /// off until the owner confirms they show cards again, each with the id of
+    /// its off, so a yes to an earlier one is none to this. They replace those
+    /// told before. Which of them the owner confirmed.
+    pub(crate) fn coordinator_approvals_confirmed(
+        &self,
+        off: BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        let named = |name: &str| format!("{COORDINATOR_PLUGIN}{name}");
+        let told: BTreeMap<String, String> = (off.iter())
+            .map(|(name, id)| (named(name), id.clone()))
+            .collect();
+        let (confirmed, changed) = self.with_store(|store| {
+            let changed = store.confirmed.coordinator_off != told;
+            if changed {
+                let known = std::mem::replace(&mut store.confirmed.coordinator_off, told.clone());
+                let approvals = &mut store.confirmed.policy.approvals;
+                approvals.retain(|name, _| {
+                    !name.starts_with(COORDINATOR_PLUGIN) || told.contains_key(name)
+                });
+                for (name, id) in &told {
+                    if known.get(name) != Some(id) {
+                        approvals.insert(name.clone(), false);
+                    }
+                }
+                store.save_confirmed()?;
+            }
+            let on = |name: &&String| policy::approvals_on(&store.confirmed.policy, &named(name));
+            Ok((off.keys().filter(on).cloned().collect(), changed))
+        })?;
+        if changed {
+            self.changed(&[Changed::Policy]);
+            self.check_pending();
+        }
+        Ok(confirmed)
+    }
+
     pub(crate) fn effective(&self) -> Result<Policy> {
         Ok(self.policy_view()?.effective)
     }
@@ -239,8 +277,14 @@ impl Secrets {
             }
         }
         if !was_alerted {
+            // The coordinator's app shows no card while its own wait.
+            let coordinators_app = format!("{COORDINATOR_PLUGIN}app");
             let in_an_app = self.owner_agents().is_ok_and(|agents| agents.in_an_app())
-                && self.approvals_on("app").unwrap_or(false);
+                && self.effective().is_ok_and(|policy| {
+                    ["app", &coordinators_app]
+                        .iter()
+                        .all(|app| policy::approvals_on(&policy, app))
+                });
             if !in_an_app {
                 let tell = self.tell.lock().unwrap().clone();
                 let delivered = if let Some(tell) = tell {
@@ -386,6 +430,7 @@ impl Secrets {
                 policy: current.policy.clone(),
                 references,
                 providers,
+                coordinator_off: store.confirmed.coordinator_off.clone(),
             };
             store.save_confirmed()?;
             if store.pending.alerted.is_some() || store.pending.denied.is_some() {
@@ -407,6 +452,9 @@ impl Secrets {
         current
             .references
             .retain(|found| !found.plugin.starts_with(COORDINATOR_PLUGIN));
+        // Its plugins' cards are off as the coordinator tells
+        // (`coordinator_approvals_confirmed`), never by this config.
+        (current.policy.approvals).retain(|name, _| !name.starts_with(COORDINATOR_PLUGIN));
         if let Some(coordinator) = &*self.coordinator.lock().unwrap() {
             current.references.extend(coordinator.iter().cloned());
         }

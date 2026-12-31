@@ -213,6 +213,9 @@ pub fn typed_methods() -> Vec<Typed> {
         pair::<s::PluginSecretReadArgs, s::ConfigSecretAnswer>(s::PLUGIN_SECRET_READ),
         pair::<s::PluginSecretReferencesArgs, s::DoneAnswer>(s::PLUGIN_SECRET_REFERENCES),
         pair::<s::SecretConfirmedArgs, s::SecretConfirmedAnswer>(s::SECRET_CONFIRMED),
+        pair::<s::ApprovalsConfirmedArgs, s::ApprovalsConfirmedAnswer>(
+            s::SECRET_APPROVALS_CONFIRMED,
+        ),
         pair::<NoArguments, s::CallerAnswer>(s::SECRET_CALLER),
         pair::<s::SecretFillArgs, s::SecretFillAnswer>(s::SECRET_FILL),
         pair::<s::SecretAskArgs, s::SecretAskAnswer>(s::SECRET_ASK),

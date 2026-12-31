@@ -322,6 +322,9 @@ pub(super) fn answered(
     method: &str,
     params: &Value,
 ) -> Option<Result<Value>> {
+    if let Err(refused) = super::approvals::allow(coordinator, plugin, method) {
+        return Some(Err(refused));
+    }
     match method {
         // A reference a provider of the coordinator's serves is read here.
         vendetta_protocol::secrets::SECRET_CONFIG => {
@@ -492,8 +495,21 @@ pub fn worker_call(
 ) -> Result<Value> {
     let (worker, link) =
         pick(coordinator).context("coordinator_unreachable: no worker is linked; try again")?;
-    let mut channel = Channel::new(&link, &worker)?;
-    channel.ask("hello", relay_hello(coordinator, plugin, true), within)?;
+    let hello = relay_hello(coordinator, plugin, true);
+    secret_call(&link, &worker, hello, method, params, within)
+}
+
+/// [`worker_call`] of `worker`, on `link`, after `hello`.
+pub(super) fn secret_call(
+    link: &Arc<super::link::Link>,
+    worker: &str,
+    hello: Value,
+    method: &str,
+    params: Value,
+    within: Duration,
+) -> Result<Value> {
+    let mut channel = Channel::new(link, worker)?;
+    channel.ask("hello", hello, within)?;
     channel.ask(method, params, within)
 }
 

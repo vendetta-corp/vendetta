@@ -2430,6 +2430,13 @@ connects to its socket and declares `secrets-SCHEME` with `set_services`, `servi
 (from a relayed `coordinator-NAME` plugin only), `{confirmed}`, and keeps the hashes of what was
 confirmed in `secrets-confirmed.json`. A coordinator's `local://` is never served to agents.
 
+A coordinator's plugin whose table says `secret_approvals = false` has its `secret_requests`,
+`secret_decide` and `secret_policy_confirm` refused `owner_only`, and once the table no longer says so,
+until the owner confirms it. The coordinator keeps each such off with an id in
+`secret-approvals-off.json` and tells the Master's worker `secret_approvals_confirmed {off: {PLUGIN: ID}}`
+(from a `coordinator-NAME` plugin only), all that wait each time; the worker lists them in `config_pending` as
+`coordinator-PLUGIN` and answers `{confirmed: [PLUGIN]}`. A yes counts for that id alone.
+
 ### Sandboxes and people
 
 Inside a sandbox, the worker hands each `secret_*` call of its agents' to the host as a
@@ -3099,7 +3106,7 @@ own config's: each is read only once the owner confirms it (`secret_policy_confi
 the card of an agent's `secret_confirm`), and only by `coordinator-NAME`. A worker's
 own `[plugins.coordinator-NAME]` table names none. The coordinator's other plugins (its
 proxies) send `secret_config` to the coordinator, which asks the same worker over a
-`relay:NAME` channel served for `secret_config` and `secret_confirmed` alone; for a relayed
+`relay:NAME` channel served for `secret_config`, `secret_confirmed` and `secret_approvals_confirmed` alone; for a relayed
 plugin its hello says `secrets: true`, so the plugin's live connection is left alone.
 
 A linked worker tells the coordinator its own paired devices at link and on every
