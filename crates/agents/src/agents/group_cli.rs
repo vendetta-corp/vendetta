@@ -10,6 +10,7 @@ use vendetta_protocol::{
     logged_key,
     rpc::{Request, chat_log::*, group_chats::*},
 };
+use vendetta_protocol_rt::{Uncertain, may_have_run};
 
 const LONG_ABOUT: &str = "\
 Group chats: several agents in one chat with the owner. A message goes to the
@@ -148,10 +149,9 @@ pub fn clap(outputs: bool) -> clap::Command {
 
 /// Prints the JSON reply. Exits 1 on a refusal, 2 when the outcome is uncertain.
 pub fn command(group: Group) -> Result<()> {
-    finish(
-        vendetta_protocol_rt::worker("cli")
-            .and_then(|client| run(&|method, params| client.call(method, params), group.command)),
-    )
+    // Each on a connection of its own: what lost one is asked again on another.
+    let call = |method: &str, params| vendetta_protocol_rt::worker("cli")?.call(method, params);
+    finish(run(&call, group.command))
 }
 
 /// How a method is asked for.
@@ -223,7 +223,23 @@ pub fn run(call: Call, command: Command) -> Result<Value> {
         }
         Command::Delete { group } => (GroupDelete::METHOD, json!({"group": named(&group)?.id})),
     };
-    call(method, params)
+    change(call, method, params)
+}
+
+/// Asks for a change. One whose answer is lost may be done: what has an id of its own is asked for
+/// once more by it, and what stays without an answer is uncertain, as
+/// [`vendetta_protocol_rt::ask_once`] has it.
+fn change(call: Call, method: &str, params: Value) -> Result<Value> {
+    let is_lost =
+        |error: &anyhow::Error| may_have_run(error) || error.to_string().starts_with("group_away:");
+    let has_id = matches!(method, GroupSend::METHOD | GroupCreate::METHOD);
+    match call(method, params.clone()) {
+        Err(error) if is_lost(&error) && has_id => call(method, params).map_err(|again| {
+            Uncertain(format!("{error:#}; asked again under its id: {again:#}")).into()
+        }),
+        Err(error) if is_lost(&error) => Err(Uncertain(format!("{error:#}")).into()),
+        answer => answer,
+    }
 }
 
 fn is_same(a: &str, b: &str) -> bool {
@@ -269,8 +285,10 @@ fn member(group: &GroupChat, name: &str) -> Result<u32> {
 
 fn read(call: Call, group: &GroupChat, before: Option<i64>, limit: Option<usize>) -> Result<Value> {
     let logs = ask(call, &ChatLog { people: false })?.computers;
-    // Whoever keeps the group has its log: the coordinator, or this worker.
-    let is_coordinators = logs.iter().any(|log| log.worker == COORDINATOR);
+    // Whoever keeps the group has its log: the coordinator, or this worker, also of one that is
+    // still on its way there.
+    let is_coordinators = group.out_of_use != Some(OutOfUse::Joining)
+        && logs.iter().any(|log| log.worker == COORDINATOR);
     let worker = if is_coordinators { COORDINATOR } else { "" }.to_owned();
     let mut answer =
         json!({"group": group.id, "title": group.title, "messages": [], "more": false});
@@ -403,6 +421,59 @@ mod tests {
             let error = asked(line).unwrap_err().to_string();
             assert!(error.contains(says), "{line}: {error}");
         }
+    }
+
+    #[test]
+    fn what_lost_its_answer_is_asked_once_more_by_its_id_and_then_uncertain() {
+        let away = "group_away: The coordinator is out of reach";
+        // What `line` asks for while the first `lost` calls get no answer, and how it ends.
+        let asked = |line: &str, lost: usize, why: &dyn Fn() -> anyhow::Error| {
+            let words = std::iter::once("group").chain(line.split(' '));
+            let parsed = <Group as clap::Parser>::try_parse_from(words).unwrap();
+            let asked = RefCell::new(Vec::new());
+            let call = |method: &str, params: Value| {
+                if method == GroupList::METHOD {
+                    return Ok(json!({"groups": [group("a", "Launch")]}));
+                }
+                asked.borrow_mut().push(params);
+                if asked.borrow().len() <= lost {
+                    return Err(why());
+                }
+                Ok(json!({"done": true}))
+            };
+            let ended = run(&call, parsed.command);
+            (asked.into_inner(), ended)
+        };
+        let is_away = || anyhow::anyhow!(away);
+        let is_cut = || Uncertain("lost".into()).into();
+        for (line, id) in [("send a go", "client_id"), ("make New claude:x", "group")] {
+            for why in [&is_away as &dyn Fn() -> anyhow::Error, &is_cut] {
+                let (calls, ended) = asked(line, 1, why);
+                assert_eq!(ended.unwrap(), json!({"done": true}), "{line}");
+                assert_eq!(calls.len(), 2, "{line}");
+                assert!(
+                    calls[0][id].is_string() && calls[0] == calls[1],
+                    "{calls:?}"
+                );
+                let (calls, ended) = asked(line, 9, why);
+                assert_eq!(calls.len(), 2, "{line}");
+                assert!(
+                    vendetta_protocol_rt::uncertain(&ended.unwrap_err()),
+                    "{line}"
+                );
+            }
+            // A refusal is one, and not asked again.
+            let (calls, ended) = asked(line, 9, &|| anyhow::anyhow!("group_full: 8 agents"));
+            assert_eq!(calls.len(), 1, "{line}");
+            assert!(
+                !vendetta_protocol_rt::uncertain(&ended.unwrap_err()),
+                "{line}"
+            );
+        }
+        // The others have no id to ask again by.
+        let (calls, ended) = asked("rename a Site", 9, &is_away);
+        assert_eq!(calls.len(), 1);
+        assert!(vendetta_protocol_rt::uncertain(&ended.unwrap_err()));
     }
 
     #[test]
