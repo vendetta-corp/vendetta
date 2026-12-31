@@ -369,10 +369,6 @@ pub enum InputBlockReason {
     /// Send now stopped the turn just after it took the message, which may
     /// have no answer.
     ReadAndStopped,
-    /// Send now found the message still waiting, but the running turn already
-    /// took an earlier one: it goes when that turn ends; nothing was
-    /// interrupted.
-    AfterTurn,
     /// Another key sequence is already being typed into the agent's pane.
     Busy,
     /// The agent's terminal may show another conversation than the one listed.
@@ -445,9 +441,6 @@ impl InputBlockReason {
             }
             Self::ReadAndStopped => {
                 "The agent had just read this message when its turn was stopped, so it may go unanswered. Send it again if you still need an answer."
-            }
-            Self::AfterTurn => {
-                "This turn already took an earlier message; this one goes when it ends."
             }
             Self::TerminalOnly => {
                 "This command opens a panel in the agent's terminal; run it there."

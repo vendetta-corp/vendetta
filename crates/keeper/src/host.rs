@@ -262,7 +262,6 @@ impl<H: Harness> Host<H> {
                     Settlement::Busy => "typing",
                     Settlement::Taken => "taken",
                     Settlement::ReadAndStopped => "read_and_stopped",
-                    Settlement::AfterTurn => "after_turn",
                     _ => "uncertain",
                 });
                 // Its own dialog: it ran.
@@ -276,7 +275,6 @@ impl<H: Harness> Host<H> {
                         | Settlement::Busy
                         | Settlement::Invalid
                         | Settlement::Taken
-                        | Settlement::AfterTurn
                 ));
             }
             // Plain text only, bounded; the worker shows it in the chat.

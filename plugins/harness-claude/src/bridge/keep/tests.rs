@@ -3991,7 +3991,7 @@ fn a_message_waits_in_a_turn_and_is_taken_back_only_until_it_is_read() {
 }
 
 #[test]
-fn send_now_ends_a_turn_only_for_a_message_that_waits_and_that_took_no_other() {
+fn send_now_ends_a_turn_only_for_a_message_that_waits_whatever_it_took_before() {
     let now = || json!({"op": "interrupt", "held": true, "prompt": MESSAGE});
     let (mut keeper, _folder) = keeper();
     in_a_turn(&mut keeper);
@@ -4009,7 +4009,7 @@ fn send_now_ends_a_turn_only_for_a_message_that_waits_and_that_took_no_other() {
     lifecycle(&mut keeper, "started");
     let worker = ask(&mut keeper, now());
     assert!(answered(worker).unwrap().contains("taken"));
-    // One that comes after it waits for that turn's end.
+    // One that comes after it ends the turn that took it.
     let other = "3".repeat(32);
     let _worker = ask(
         &mut keeper,
@@ -4020,19 +4020,10 @@ fn send_now_ends_a_turn_only_for_a_message_that_waits_and_that_took_no_other() {
         &mut keeper,
         json!({"op": "interrupt", "held": true, "prompt": other}),
     );
-    assert!(answered(worker).unwrap().contains("after_turn"));
-    assert!(keeper.desk.out.is_empty());
-    // A plain interrupt always goes, and the next turn has taken none.
-    let _worker = ask(&mut keeper, json!({"op": "interrupt"}));
-    answers(&mut keeper, "interrupt", json!({"still_queued": []}));
-    keeper.heard(&json!({"type": "result", "num_turns": 1, "result": ""}));
-    in_a_turn(&mut keeper);
-    keeper.desk.out.clear();
-    let _worker = ask(
-        &mut keeper,
-        json!({"op": "interrupt", "held": true, "prompt": other}),
-    );
     assert_eq!(keeper.desk.out[0]["request"]["subtype"], "interrupt");
+    let queued = "33333333-3333-3333-3333-333333333333";
+    answers(&mut keeper, "interrupt", json!({"still_queued": [queued]}));
+    assert!(answered(worker).unwrap().contains("\"ok\":true"));
 }
 
 /// A command that Claude carries out by itself, given at rest, and what it answers.

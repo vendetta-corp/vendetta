@@ -302,9 +302,17 @@ def main():
             answered('JOIN')
             assert rpc.call('cancel_prompt', {'prompt': joins['prompt']})['cancelled'] is False
             assert not any('WORD UNSENT' in row for row in said()), said()
-            send('WORD HELD')
+            # Send now ends a turn that took a message before, for the one that waits alone.
+            (go / 'STEPS').unlink(missing_ok=True)
+            send('WORD STEPS')
             wait(lambda: agent('running'), now)
+            taken = send('WORD HELD', 'running')
+            (go / 'STEPS').touch()
+            wait(lambda: any(row.endswith('WORD HELD') for row in said()), now)
             urgent = send('WORD URGENT', 'running')
+            assert urgent.get('delivery') == 'waiting', urgent
+            late = rpc.call('interrupt_agent', {'id': agent()['id'], 'held': taken['prompt']})
+            assert late['interrupt_sent'] is False and late['reason'] == 'taken', late
             sent = rpc.call('interrupt_agent', {'id': agent()['id'], 'held': urgent['prompt']})
             assert sent['interrupt_sent'] is True, sent
             answered('URGENT')
