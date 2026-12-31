@@ -863,7 +863,7 @@ fn all_of_a_chat_goes_along_and_its_old_keys_lead_there() {
     assert!(listed(&desk.a).is_empty() && listed(&desk.b).is_empty());
 }
 
-/// Says `request` to the chat at `worker`, with a file of that computer's: its path.
+/// Says `request` to the chat at `worker`, with a file of that computer's: its path as it waits.
 fn says_with_a_file(worker: &Worker, request: &str) -> String {
     let file = worker.0.run(|| {
         use std::os::unix::fs::DirBuilderExt;
@@ -883,7 +883,7 @@ fn says_with_a_file(worker: &Worker, request: &str) -> String {
             "files": [file]}),
     );
     assert_eq!(sent["delivery"], "waiting", "{sent}");
-    file
+    waits_with_its_file(worker, request)
 }
 
 /// How the message `request` stands at `worker`.

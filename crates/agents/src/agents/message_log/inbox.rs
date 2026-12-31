@@ -377,12 +377,26 @@ fn accept_as(
     }
 }
 
+/// Whether the files of a message to `key` are there for [`accept`]: a try that ended before it was
+/// saved, or that another connection still saves, has given them their names already.
+pub fn has_files(key: &super::Key, kept: &Kept) -> bool {
+    match is_named(kept) {
+        true => staged::are_there(&staged::folder(), (&key.0, &key.1), &kept.files),
+        false => attached::are_kept(&kept.files),
+    }
+}
+
+/// Whether the files of a message get its agent's names.
+fn is_named(kept: &Kept) -> bool {
+    kept.owners || kept.group.is_some()
+}
+
 /// Gives the files of a message that its agent may read unasked, as the owner attached them, or a
 /// group that they have the agent in, that agent's names, in what it says too. They keep their own
 /// where its text would be too long to be given.
 fn name_files(key: &super::Key, text: &str, kept: &Kept) -> (staged::Named, (String, Kept)) {
     let as_it_was = (text.to_owned(), kept.clone());
-    if !kept.owners && kept.group.is_none() {
+    if !is_named(kept) {
         return (Default::default(), as_it_was);
     }
     let mut kept = kept.clone();

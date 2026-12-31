@@ -474,12 +474,16 @@ fn save(
         starts,
     } = match whom(control, &kept) {
         Ok(Some(whom)) => whom,
-        Ok(None) => return Ok(None),
+        Ok(None) if attached::are_kept(&kept.files) => return Ok(None),
+        Ok(None) => return Ok(Some(refused(&args.id, InputBlockReason::FilesGone))),
         Err(error) => {
             let reason = error.downcast::<InputBlockReason>()?;
             return Ok(Some(refused(&args.id, reason)));
         }
     };
+    if !inbox::has_files(&key, &kept) {
+        return Ok(Some(refused(&args.id, InputBlockReason::FilesGone)));
+    }
     homes::ensure_takes(&conversation)?;
     // Updates that wait for a manager go together, in one turn.
     if args.request.is_none()
@@ -621,9 +625,6 @@ fn written(
     };
     if !takes {
         return Ok(Err(InputBlockReason::Unavailable));
-    }
-    if !attached::are_kept(&args.files) {
-        return Ok(Err(InputBlockReason::FilesGone));
     }
     let kept = Kept {
         origin,
@@ -786,6 +787,7 @@ pub(in crate::control::methods) fn save_first(
     let waits = if waits { STARTS } else { Duration::ZERO };
     kept.starts_by = Some(chrono::Utc::now().timestamp_millis() + waits.as_millis() as i64);
     let key = (provider.to_owned(), session.to_owned());
+    ensure!(inbox::has_files(&key, &kept), InputBlockReason::FilesGone);
     let message = inbox::accept(&key, chat, &text, &kept).map_err(failed)?;
     show(control, &message);
     Ok(true)
@@ -2754,6 +2756,72 @@ pub(super) mod tests {
             assert!(taken.text.ends_with(&taken.kept.files[0]));
             assert_eq!(std::fs::read(&taken.kept.files[0]).unwrap(), b"notes");
         }
+    }
+
+    /// A try moved the files and ended before its row was there, or still writes it.
+    #[test]
+    fn a_message_sent_again_finds_the_files_its_first_try_moved() {
+        use vendetta_agents::agents::staged;
+        let desk = Desk::new("again-with-file");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        owner.saved_owners = Some(true);
+        let now = std::time::SystemTime::now();
+        let moved = || {
+            let args = vendetta_protocol::rpc::people::StageAgentFile {
+                size: 5,
+                extension: "txt".into(),
+                data: "bm90ZXM=".into(),
+                ..Default::default()
+            };
+            let staged = staged::stage(&staged::folder(), &args, "7:11", now).unwrap();
+            let path = staged.path.unwrap().to_str().unwrap().to_owned();
+            let mut files = [path.clone()];
+            drop(staged::name_for(
+                &staged::folder(),
+                (BRIDGED, CHAT),
+                &mut files,
+                now,
+            ));
+            assert!(!std::path::Path::new(&path).exists());
+            let [is] = files;
+            (path, is)
+        };
+
+        let (was, is) = moved();
+        let text = format!("See {was}");
+        let first = (&*text, &[][..], std::slice::from_ref(&was));
+        assert!(save_first(&mut owner, BRIDGED, (CHAT, CHAT), first, true).unwrap());
+        let saved = inbox::find(CHAT).unwrap().unwrap();
+        assert_eq!(saved.text, format!("See {is}"));
+        assert_eq!(saved.kept.files, [is]);
+
+        let mut sends = |request: &str, file: &str| {
+            let args = json!({"id": "agent-1", "text": format!("See {file}"), "request": request,
+                "files": [file]});
+            let args: SendMessage = serde_json::from_value(args).unwrap();
+            let whom = |_: &mut Control, _: &Kept| {
+                Ok(Some(Whom {
+                    key: (BRIDGED.into(), CHAT.into()),
+                    conversation: vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT),
+                    process: String::new(),
+                    ended: true,
+                    starts: false,
+                }))
+            };
+            let sent = super::save(&mut owner, "send_message", &args, (true, false), None, whom);
+            sent.unwrap().unwrap()
+        };
+        let (was, is) = moved();
+        assert!(sends("again", &was).submitted);
+        let saved = inbox::find("again").unwrap().unwrap();
+        assert_eq!(saved.text, format!("See {is}"));
+        std::fs::remove_file(&is).unwrap();
+        let sent = sends("gone", &was);
+        assert!(matches!(
+            sent.reason,
+            Some(SendRefusal::Blocked(InputBlockReason::FilesGone))
+        ));
     }
 
     #[test]

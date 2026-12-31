@@ -273,24 +273,56 @@ impl Named {
     }
 }
 
+/// Where [`name_for`] moves the file `was` to: the same each time.
+fn named_for(folder: &Path, prefix: &str, was: &Path) -> Option<PathBuf> {
+    let name = was.file_name()?.to_str()?;
+    Some(folder.join(format!("{prefix}{name}")))
+}
+
+fn is_kept(path: &Path) -> bool {
+    (path.to_str()).is_some_and(|path| attached::are_kept(&[path.to_owned()]))
+}
+
+/// Whether `was` went to `is` for a try of its message that ended before that was saved, or is
+/// being saved.
+fn went(was: &Path, is: &Path) -> bool {
+    fs::symlink_metadata(was).is_err() && is_kept(is)
+}
+
+/// Whether each of `files` is there for a message to the conversation `key`, or went to its agent's
+/// name in an earlier try.
+pub fn are_there(folder: &Path, key: (&str, &str), files: &[String]) -> bool {
+    let prefix = vendetta_protocol_rt::agent_files_prefix(key.0, key.1);
+    let is_there = |file: &String| {
+        let was = Path::new(file);
+        is_kept(was) || named_for(folder, &prefix, was).is_some_and(|is| went(was, &is))
+    };
+    attached::are_kept(files) || files.len() <= MAX_ATTACHED && files.iter().all(is_there)
+}
+
 /// Moves the `files` of a message to `folder` under names of the agent of the conversation `key`: by
 /// those alone its harness lets it read them unasked. One that can't be moved stays as it is, and
-/// its agent asks.
+/// its agent asks; one that an earlier try moved is named as it is now.
 pub fn name_for(folder: &Path, key: (&str, &str), files: &mut [String], now: SystemTime) -> Named {
     let prefix = vendetta_protocol_rt::agent_files_prefix(key.0, key.1);
     let uploads = UPLOADS.lock().unwrap();
     let mut named = Vec::new();
     for file in files {
         let was = PathBuf::from(&*file);
-        let Some(name) = was.file_name().and_then(|name| name.to_str()) else {
+        let Some(is) = named_for(folder, &prefix, &was) else {
             continue;
         };
         let inside = was.parent() == Some(folder);
-        if inside && name.starts_with(&prefix) || !attached::are_kept(std::slice::from_ref(file)) {
+        let name = was.file_name().and_then(|name| name.to_str());
+        let has_its = inside && name.is_some_and(|name| name.starts_with(&prefix));
+        let went = went(&was, &is);
+        if has_its || !went && !is_kept(&was) {
             continue;
         }
-        let is = folder.join(format!("{prefix}{name}"));
         let moved = (|| -> Result<()> {
+            if went {
+                return Ok(());
+            }
             if !inside {
                 let size = fs::symlink_metadata(&was)?.len();
                 make_room(folder, size, &uploads, now)?;
@@ -563,6 +595,17 @@ mod tests {
         let names = files.clone();
         name_for(&folder, key, &mut files, now).undo();
         assert_eq!(files, names);
+        named.undo();
+        assert!(staged.exists() && photo.exists() && another.exists());
+        // A try that ended before its message was saved: the next one finds them.
+        drop(name_for(&folder, key, &mut before.clone()[..3], now));
+        assert!(!staged.exists() && are_there(&folder, key, &before[..3]));
+        assert!(!are_there(&folder, ("claude", "two"), &before[..3]));
+        assert!(!are_there(&folder, key, &before));
+        let mut again = before.clone();
+        let named = name_for(&folder, key, &mut again, now);
+        assert_eq!(again, names);
+        assert_eq!(named.text(&says(&before)), says(&names));
         named.undo();
         assert!(staged.exists() && photo.exists() && another.exists());
         // No other conversation's begin so, one whose id begins alike neither.
