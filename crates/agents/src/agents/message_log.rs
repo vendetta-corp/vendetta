@@ -687,7 +687,9 @@ impl Keeper {
             self.idle = true;
             return Ok(self.next_look.min(self.next_list).duration_since(now));
         }
-        Ok((now.elapsed() * REST).min(LONGEST_REST))
+        Ok(vendetta_protocol::scaled(
+            (now.elapsed() * REST).min(LONGEST_REST),
+        ))
     }
 
     /// The first of the queue is read as far as it goes for now.

@@ -513,7 +513,7 @@ fn schedules_fire_once_on_their_target_and_a_claim_waits_out_the_coordinator() {
 
 /// A one-time schedule `id`, due in three seconds, for `agent`'s conversation.
 fn once_for(worker: &Worker, id: &str, agent: &crate::world::Agent) {
-    let at = chrono::DateTime::from_timestamp(chrono::Utc::now().timestamp() + 3, 0).unwrap();
+    let at = chrono::DateTime::from_timestamp(chrono::Utc::now().timestamp() + 2, 0).unwrap();
     worker.call(
         "create_schedule",
         json!({"id": id, "at": at.to_rfc3339(), "provider": "fixture",
