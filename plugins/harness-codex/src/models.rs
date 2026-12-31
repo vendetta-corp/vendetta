@@ -42,7 +42,8 @@ pub(crate) fn offered(request: &ModelsRequest) -> Vec<String> {
     if request.renewed && vendetta_harness::real_home::owners_own() {
         KEEPER.renew(&cache);
     }
-    listed(&cache.home)
+    let listed = listed(&cache.home).into_iter();
+    listed.map(|model| model.slug).collect()
 }
 
 /// Whether a Codex started as `request` says has a login: a token it is given, or
@@ -147,9 +148,17 @@ fn expiry_ms(token: &Value) -> Option<i64> {
     claims["exp"].as_i64()?.checked_mul(1000)
 }
 
+/// One model Codex's picker lists.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Listed {
+    pub(crate) slug: String,
+    /// The effort it runs at when none is set.
+    pub(crate) effort: Option<String>,
+}
+
 /// What Codex's `/model` picker lists for its home `home`: the cached models
-/// it shows, by priority.
-pub(crate) fn listed(home: &Path) -> Vec<String> {
+/// it shows, by priority, the first being its default.
+pub(crate) fn listed(home: &Path) -> Vec<Listed> {
     let Some(cache) = read_json(&home.join("models_cache.json"), CACHE_BYTES) else {
         return Vec::new();
     };
@@ -161,12 +170,15 @@ pub(crate) fn listed(home: &Path) -> Vec<String> {
         .filter_map(|model| {
             Some((
                 model["priority"].as_i64().unwrap_or(i64::MAX),
-                label(&model["slug"])?,
+                Listed {
+                    slug: label(&model["slug"])?,
+                    effort: label(&model["default_reasoning_level"]),
+                },
             ))
         })
         .collect();
     listed.sort_by_key(|(priority, _)| *priority);
-    listed.into_iter().map(|(_, slug)| slug).collect()
+    listed.into_iter().map(|(_, listed)| listed).collect()
 }
 
 #[cfg(test)]
@@ -198,7 +210,11 @@ mod tests {
                 {"visibility": "list", "priority": 1},
             ]}),
         );
-        assert_eq!(listed(home), ["gpt-astra", "gpt-luna"]);
+        assert_eq!(slugs(home), ["gpt-astra", "gpt-luna"]);
+    }
+
+    fn slugs(home: &Path) -> Vec<String> {
+        listed(home).into_iter().map(|model| model.slug).collect()
     }
 
     /// A ChatGPT login whose access token has `minutes` left, none of it real.
@@ -359,14 +375,14 @@ mod tests {
         // Offline it prints what it shipped with, and leaves the cache.
         run("exit 1");
         assert!(cached.renew().is_err());
-        assert_eq!(listed(&home), ["gpt-old"]);
+        assert_eq!(slugs(&home), ["gpt-old"]);
 
         run(&format!(
             "echo \"$@ $CODEX_REFRESH_TOKEN_URL_OVERRIDE\" > '{0}/args'; mv '{0}/next.json' \"$CODEX_HOME/models_cache.json\"",
             directory.display()
         ));
         Keeper::new().renew(&cached);
-        assert_eq!(listed(&home), ["gpt-new"]);
+        assert_eq!(slugs(&home), ["gpt-new"]);
         assert!(cached.stale_ms().unwrap() > now_ms());
         assert_eq!(
             fs::read_to_string(directory.join("args")).unwrap(),

@@ -220,6 +220,14 @@ pub trait Harness: Send + Sync {
     ) -> Result<Vec<crate::wire::OfferedModel>> {
         unsupported("models")
     }
+    /// What an agent started as `_request` says runs with when nobody picks,
+    /// at once: outside any project, then in each folder where it differs.
+    fn start_defaults(
+        &self,
+        _request: &crate::wire::DefaultsRequest,
+    ) -> Result<Vec<crate::wire::StartDefault>> {
+        unsupported("start_defaults")
+    }
     /// Whether an agent started as `_request` says has a login.
     fn sign_in(&self, _request: &crate::wire::ModelsRequest) -> Result<crate::wire::SignIn> {
         unsupported("sign_in")

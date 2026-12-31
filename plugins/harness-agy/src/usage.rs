@@ -2,7 +2,10 @@
 //! responses, and the account's quota from `agy usage --json`, read in the
 //! background every few minutes.
 
-use crate::cached::Cached;
+use crate::{
+    cached::{self, Cached},
+    split_choice,
+};
 use serde_json::Value;
 use std::{path::Path, time::Duration};
 use vendetta_harness::{
@@ -11,7 +14,10 @@ use vendetta_harness::{
 };
 
 /// agy's quota, read at most this often.
-pub(crate) static QUOTA: Cached = Cached::new(&["usage", "--json"], Duration::from_secs(300));
+pub(crate) static QUOTA: Cached = Cached::new(
+    || cached::run(&["usage", "--json"]),
+    Duration::from_secs(300),
+);
 
 #[derive(Default)]
 pub struct Usage {
@@ -59,12 +65,18 @@ impl UsageRecords for Usage {
     }
 
     fn info(&self, complete: bool, _transcript: &Path) -> Info {
+        let offered = crate::models(&crate::read(&crate::MODELS));
         Info {
             as_of_ms: self.at,
-            model: self
-                .model
-                .as_deref()
-                .map(|id| vendetta_harness::usage::model(id, Some("google".into()))),
+            model: self.model.as_deref().map(|tag| {
+                let (id, effort) = split_choice(tag);
+                let mut model = vendetta_harness::usage::model(id, Some("google".into()));
+                if let Some(listed) = offered.iter().find(|listed| listed.id == id) {
+                    model.name.clone_from(&listed.name);
+                }
+                model.effort = effort.map(str::to_owned);
+                model
+            }),
             context: self.context,
             session: complete.then(|| self.totals.session(self.responses, None)),
             limits: QUOTA
@@ -153,6 +165,11 @@ mod tests {
         assert_eq!(usage.totals.cache_read, 13580);
         assert_eq!(usage.context.as_ref().unwrap().used, 2150 + 13580 + 211);
         assert_eq!(usage.model.as_deref(), Some("gemini-4-hydrogen-high"));
+        let model = usage.info(false, Path::new("")).model.unwrap();
+        assert_eq!(
+            (&*model.id, model.effort.as_deref()),
+            ("gemini-4-hydrogen", Some("high"))
+        );
     }
 
     #[test]

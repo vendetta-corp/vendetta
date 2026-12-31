@@ -191,13 +191,82 @@ fn a_stop_hooks_links_notice_sends_the_final_back() {
     assert!(!Agy.is_links_continuation(&start));
 }
 
+const LISTED: &str = "Fetching available models...\n\
+    gemini-4-neon-high\tGemini Neon (High)\ngemini-4-neon-xhigh\tGemini Neon (XHigh)\n\
+    gemini-4-neon-low\tGemini Neon (Low)\ngemini-4-carbon-medium\tGemini Carbon (Medium)\n\
+    gemini-4-carbon-low\tGemini Carbon (Low)\n\
+    gemini-pro-orchestrator-neon\tOrchestrator (Neon)\nbad id\tx\n";
+
 #[test]
-fn models_are_its_listed_ids_and_names() {
-    let text = "Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\nbad id\tx\n";
-    let models = models(text);
-    assert_eq!(models.len(), 2);
-    assert_eq!(models[0].id, "gemini-4-hydrogen-high");
-    assert_eq!(models[1].name, "Gemini 4 Hydrogen (Low)");
+fn a_model_is_listed_once_with_the_efforts_it_has() {
+    let models = models(LISTED);
+    let listed: Vec<_> = models
+        .iter()
+        .map(|model| (&*model.id, &*model.name, model.efforts.clone().unwrap()))
+        .collect();
+    let efforts = |names: &[&str]| vendetta_harness::owned(names);
+    assert_eq!(
+        listed,
+        [
+            (
+                "gemini-4-neon",
+                "Gemini Neon",
+                efforts(&["low", "high", "xhigh"])
+            ),
+            (
+                "gemini-4-carbon",
+                "Gemini Carbon",
+                efforts(&["low", "medium"])
+            ),
+            // What its name ends in is no effort.
+            (
+                "gemini-pro-orchestrator-neon",
+                "Orchestrator (Neon)",
+                efforts(&[])
+            ),
+        ]
+    );
+}
+
+#[test]
+fn it_starts_on_its_own_model_at_that_models_effort() {
+    let start = r#"{"command": {"data": {"id": "gemini-4-neon-high", "label": "Gemini Neon (High)", "effort": "high"}}}"#;
+    let efforts = r#"{"gemini-4-neon": "medium", "gemini-4-carbon": "medium"}"#;
+    let shown = |configured: &[&str], listed: &str, start: &str| {
+        let request = DefaultsRequest {
+            configured: vendetta_harness::owned(configured),
+            ..DefaultsRequest::default()
+        };
+        let default = crate::start_default(&request, listed, start, efforts);
+        let effort = default.effort_on(None).map(str::to_owned);
+        assert!(default.effort_on(Some("gemini-4-carbon")).is_some());
+        (default.model, default.name, effort)
+    };
+    let some = |model: &str, name: &str, effort: Option<&str>| {
+        (
+            Some(model.to_owned()),
+            Some(name.to_owned()),
+            effort.map(str::to_owned),
+        )
+    };
+    let neon = |effort| some("gemini-4-neon", "Gemini Neon", Some(effort));
+    assert_eq!(shown(&[], LISTED, start), neon("high"));
+    // Not listed yet, it goes by the name `/model` gives.
+    assert_eq!(shown(&[], "", start), neon("high"));
+    assert_eq!(shown(&["--effort", "low"], LISTED, start), neon("low"));
+    assert_eq!(
+        shown(&["--model=gemini-4-carbon"], LISTED, start),
+        some("gemini-4-carbon", "Gemini Carbon", Some("medium"))
+    );
+    assert_eq!(
+        shown(&["--model=gemini-4-neon-xhigh"], LISTED, start),
+        neon("xhigh")
+    );
+    assert_eq!(
+        shown(&["--model=gemini-pro-orchestrator-neon"], LISTED, start),
+        some("gemini-pro-orchestrator-neon", "Orchestrator (Neon)", None)
+    );
+    assert_eq!(shown(&[], LISTED, ""), (None, None, None));
 }
 
 #[test]
@@ -296,29 +365,40 @@ fn settings_schema_is_current() {
 }
 
 #[test]
-fn a_model_naming_its_effort_takes_no_effort_flag() {
-    let listed = |id: &str| ["gemini-4-neon-medium", "gemini-4-neon-high"].contains(&id);
-    let args = |model, effort| crate::choice_arguments(model, effort, listed);
-    // The effort picks the listed id at that effort.
+fn a_model_and_an_effort_are_flags_of_their_own() {
+    let listed = models(LISTED);
+    let args = |model, effort| {
+        crate::choice_arguments(model, effort, &listed, r#"{"gemini-4-neon": "high"}"#)
+            .map_err(|error| error.to_string())
+    };
+    let flags = |names: &[&str]| Ok(vendetta_harness::owned(names));
+    let neon = |effort: &str| {
+        Ok(vec![
+            "--model=gemini-4-neon".into(),
+            format!("--effort={effort}"),
+        ])
+    };
+    assert_eq!(args(Some("gemini-4-neon"), Some("low")), neon("low"));
+    // Alone, it starts at its own effort.
+    assert_eq!(args(Some("gemini-4-neon"), None), neon("high"));
+    // An id that names its effort is that model at it, unless another is asked for.
+    assert_eq!(args(Some("gemini-4-neon-xhigh"), None), neon("xhigh"));
+    assert_eq!(args(Some("gemini-4-neon-xhigh"), Some("low")), neon("low"));
+    assert_eq!(args(None, Some("low")), flags(&["--effort=low"]));
+    let orchestrator = Some("gemini-pro-orchestrator-neon");
     assert_eq!(
-        args(Some("gemini-4-neon-medium"), Some("high")),
-        ["--model=gemini-4-neon-high"]
+        args(orchestrator, None),
+        flags(&["--model=gemini-pro-orchestrator-neon"])
     );
-    // One not listed keeps the model asked for, still without --effort.
+    // No pair goes to agy that it doesn't list.
     assert_eq!(
-        args(Some("gemini-4-neon-medium"), Some("max")),
-        ["--model=gemini-4-neon-medium"]
+        args(orchestrator, Some("low")),
+        Err("Orchestrator (Neon) takes no effort".into())
     );
     assert_eq!(
-        args(Some("gemini-4-neon-medium"), None),
-        ["--model=gemini-4-neon-medium"]
+        args(Some("gemini-4-carbon"), Some("xhigh")),
+        Err("Gemini Carbon's effort is one of low, medium".into())
     );
-    // A model whose id names no effort takes the flag.
-    assert_eq!(
-        args(Some("gemini-pro-orchestrator"), Some("high")),
-        ["--model=gemini-pro-orchestrator", "--effort=high"]
-    );
-    assert_eq!(args(None, Some("low")), ["--effort=low"]);
 }
 
 #[test]

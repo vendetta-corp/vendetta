@@ -92,7 +92,7 @@ impl keep::Launch for Launch {
                 ),
             }
         }
-        // A model that names its effort is one choice, as agy's own list has it.
+        // A model may name its effort, as agy's own list has it.
         if let Some(model) = launch.model.take() {
             let (model, effort) = split_choice(&model);
             launch.effort = effort.map(str::to_owned).or(launch.effort);
