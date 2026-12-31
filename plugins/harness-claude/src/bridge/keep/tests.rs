@@ -4026,6 +4026,49 @@ fn send_now_ends_a_turn_only_for_a_message_that_waits_whatever_it_took_before() 
     assert!(answered(worker).unwrap().contains("\"ok\":true"));
 }
 
+#[test]
+fn a_stop_that_names_its_turn_ends_no_other() {
+    let ends = |keeper: &mut Keeper, turn: &str| {
+        keeper.desk.out.clear();
+        let worker = ask(keeper, json!({"op": "interrupt", "turn": turn}));
+        let asked = keeper.desk.out.pop();
+        let is_asked = asked.is_some_and(|asked| asked["request"]["subtype"] == "interrupt");
+        assert_ne!(
+            is_asked,
+            answered(worker).is_some_and(|said| said.contains("other_turn"))
+        );
+        is_asked
+    };
+    let begins = |keeper: &mut Keeper, id: &str| {
+        let _worker = ask(keeper, json!({"op": "submit", "id": id, "text": "words"}));
+        let uuid = turns::dashed(id);
+        keeper
+            .heard(&json!({"type": "command_lifecycle", "command_uuid": uuid, "state": "started"}));
+    };
+    let other = "3".repeat(32);
+    let (mut keeper, _folder) = keeper();
+    in_a_turn(&mut keeper);
+    begins(&mut keeper, MESSAGE);
+    // Another runs, and the next keeper knows that too.
+    assert!(!ends(&mut keeper, &other) && ends(&mut keeper, MESSAGE));
+    let (mut keeper, _folder) = next(&keeper, HashSet::new(), "running", Value::Null);
+    assert!(!ends(&mut keeper, &other) && ends(&mut keeper, MESSAGE));
+    // It took a second message: it is neither's alone.
+    begins(&mut keeper, &other);
+    assert!(!ends(&mut keeper, &other) && !ends(&mut keeper, MESSAGE));
+    // It is over, and what Claude has waiting may begin at any moment.
+    keeper.heard(&json!({"type": "result", "num_turns": 1, "result": ""}));
+    let third = "4".repeat(32);
+    begins(&mut keeper, &third);
+    assert!(!ends(&mut keeper, &other) && ends(&mut keeper, &third));
+    keeper.heard(&json!({"type": "result", "num_turns": 1, "result": ""}));
+    let _worker = ask(
+        &mut keeper,
+        json!({"op": "submit", "id": "5".repeat(32), "text": "words"}),
+    );
+    assert!(!ends(&mut keeper, &third));
+}
+
 /// A command that Claude carries out by itself, given at rest, and what it answers.
 fn command(keeper: &mut Keeper, text: &str, said: &str) -> String {
     let worker = submit(keeper, text);

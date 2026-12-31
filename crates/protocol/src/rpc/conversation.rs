@@ -129,6 +129,11 @@ pub struct InterruptAgent {
     /// (`taken`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held: Option<String>,
+    /// Only the turn that this message alone began, by the id its harness has
+    /// it under: `not_running` while another runs. A harness that can't tell
+    /// ends the turn that runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<String>,
 }
 
 request!(InterruptAgent = "interrupt_agent" => Interrupted);

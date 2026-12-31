@@ -528,6 +528,46 @@ fn a_stop_ends_its_own_turn_for_good_and_no_other() {
     assert_eq!(team.agent("api").interrupts(), 1, "the owner's goes on");
 }
 
+/// A stop names its turn to a harness that knows its messages: what was typed there since goes on.
+#[test]
+fn a_stop_names_its_turn_to_the_harness() {
+    // SAFETY: before this test's process has any other thread.
+    unsafe { std::env::set_var(vendetta_layers_testing::fixture::SAVES_MESSAGES, "1") };
+    let team = team(&["api"]);
+    let key = team.key["api"].clone();
+    let api = team.agent("api");
+    ask(&team.worker, &joins(&key, "g", 1));
+    let runs = turn(&key, ("g", 1), 1, "Go");
+    ask(&team.worker, &runs);
+    wait("the turn arrives", || taken(api).contains(&runs.text));
+    let file = |name: &str| api.dir.join(format!("{name}-{}", api.pid));
+    let id = std::fs::read_to_string(file("last-id")).unwrap();
+    // Its record comes after the session's first line.
+    let rows = json!([{"id": id, "row": "u1", "part": 0}]);
+    std::fs::write(file("rows"), rows.to_string()).unwrap();
+    team.worker.prompt_record(api, &runs.text);
+    team.run("api");
+    reads(&team.worker, &runs, "it runs", |read| {
+        read.state == TurnState::Running
+    });
+    std::fs::write(api.dir.join("typed-over"), "").unwrap();
+    let stop = GroupStop {
+        agent: key.clone(),
+        group: "g".into(),
+        no: 1,
+        turn: runs.turn.clone(),
+        only_waiting: false,
+    };
+    // The keeper asks again.
+    let error = format!("{:#}", try_ask(&team.worker, &stop).unwrap_err());
+    assert!(error.contains("does not run any more"), "{error}");
+    assert_eq!(api.interrupts(), 0);
+    std::fs::remove_file(api.dir.join("typed-over")).unwrap();
+    assert_eq!(stops(&team.worker, &runs, false), StopState::Given);
+    let ended = std::fs::read_to_string(api.dir.join(format!("interrupts-{}.log", api.pid)));
+    assert_eq!(ended.unwrap().trim(), id);
+}
+
 /// A stop of a turn that its harness took and has not begun: what runs is the owner's.
 #[test]
 fn a_stop_takes_back_a_turn_that_has_not_begun_and_ends_nothing_else() {

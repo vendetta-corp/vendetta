@@ -683,6 +683,7 @@ fn interrupt_needs_a_running_turn_without_a_question() {
             op: Operation::Interrupt {
                 held,
                 prompt: None,
+                turn: None,
                 approval,
             },
         };
@@ -706,6 +707,7 @@ fn interrupt_needs_a_running_turn_without_a_question() {
         Operation::Interrupt {
             held: true,
             prompt: None,
+            turn: None,
             approval: false
         }
     ));
@@ -717,6 +719,7 @@ fn interrupt_needs_a_running_turn_without_a_question() {
         op: Operation::Interrupt {
             held: true,
             prompt: Some(prompt.into()),
+            turn: None,
             approval: false,
         },
     };
@@ -724,6 +727,20 @@ fn interrupt_needs_a_running_turn_without_a_question() {
         host.operation(named, &mut host.response()).unwrap(),
         Some(json!({"op":"interrupt","held":true,"prompt":prompt}))
     );
+    // One that names its turn leaves it to who runs that.
+    let of = |turn: &str, held: bool| {
+        let request =
+            json!({"v":1,"identity":host.identity,"op":"interrupt","turn":turn,"held":held});
+        host.operation(
+            serde_json::from_value(request).unwrap(),
+            &mut host.response(),
+        )
+    };
+    assert_eq!(
+        of(prompt, false).unwrap(),
+        Some(json!({"op":"interrupt","turn":prompt}))
+    );
+    assert!(of(prompt, true).is_err() && of("turn", false).is_err());
     host.snapshot.as_mut().unwrap().state = State::Input;
     assert!(interrupt(&host).is_err(), "a question is open");
     // One that waits on an approval ends only where the owner says so, never for Send now.

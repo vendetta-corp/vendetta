@@ -61,6 +61,10 @@ pub(super) struct Turns {
     in_turn: bool,
     /// The last turn has its result, no failure, and Claude began no other since.
     done: bool,
+    /// The messages the turn that runs, or ran last, began with or took since.
+    has: Vec<String>,
+    /// That turn has its result: the next message begins another.
+    over: bool,
     /// The messages whose words the next one's row begins with.
     merged: Vec<String>,
     /// The conversation has a name, or one is on its way.
@@ -136,7 +140,8 @@ impl Turns {
             .collect();
         let now = self.now.as_deref().and_then(slash);
         let now = now.map(|slash| json!({"id": slash.id, "sets": slash.noted()}));
-        json!({"messages": messages, "now": now, "named": self.named})
+        json!({"messages": messages, "now": now, "named": self.named,
+            "has": self.has, "over": self.over})
     }
 
     fn asked_back(&self, id: &str) -> bool {
@@ -154,8 +159,17 @@ impl Turns {
         self.unread().iter().any(|id| !self.unsure.contains(id))
     }
 
+    /// Whether what `command` names is not what runs: that began with it alone, or goes on after it,
+    /// and nothing that Claude has may begin another by now.
+    pub(super) fn is_other(&self, command: &Value, runs: bool) -> bool {
+        let is = |turn| self.has == [turn] && !(self.over && (!runs || !self.unread().is_empty()));
+        command["turn"].as_str().is_some_and(|turn| !is(turn))
+    }
+
     pub(super) fn restore(&mut self, desk: &mut Desk, noted: &Value) {
         self.named = noted["named"] == true;
+        self.has = serde_json::from_value(noted["has"].clone()).unwrap_or_default();
+        self.over = noted["over"] == true;
         if let Some(id) = noted["now"]["id"].as_str() {
             self.given.note(id.to_owned(), Delivery::Read);
             let slash = Slash::restored(id.to_owned(), &noted["now"]["sets"]);
@@ -174,6 +188,7 @@ impl Turns {
                 self.slashes.push(slash);
             }
             if self.in_transcript(&id) {
+                self.has(&id);
                 self.read(desk, id);
             } else if message["back"] == true {
                 let _ = self.ask_back(desk, id, true);
@@ -209,6 +224,14 @@ impl Turns {
         self.unsure.retain(|unsure| *unsure != id);
         self.given.became(&id, now);
         desk.host.report(id, now);
+    }
+
+    /// The turn that runs has the message `id`.
+    fn has(&mut self, id: &str) {
+        if std::mem::take(&mut self.over) {
+            self.has.clear();
+        }
+        self.has.push(id.to_owned());
     }
 
     fn in_transcript(&self, id: &str) -> bool {
@@ -296,7 +319,7 @@ impl Turns {
                 self.began(desk, id);
             }
             "result" => {
-                self.in_turn = false;
+                (self.in_turn, self.over) = (false, true);
                 self.done = line["is_error"] != true;
                 if self.now.is_some() && line["num_turns"] == 0 {
                     return self.answered(desk, line["result"].as_str().unwrap_or_default());
@@ -499,6 +522,7 @@ impl Turns {
         {
             return;
         }
+        self.has(&id);
         self.read(desk, id.clone());
         self.done = false;
         if let Some(at) = self.slashes.iter().position(|slash| slash.id == id) {

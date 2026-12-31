@@ -166,7 +166,7 @@ coordinator passes on no such call of another worker, and agents, plugins, the a
 - `group_read` answers about the turn it names and nothing else: no other row, title or count of that chat.
 - `group_turn` for a conversation that the member no longer has gives nothing unless its turn is known: `unknown`, with the present `conversation`.
 - `group_stop` cancels a turn that waits, also one that has not arrived, and that for good. With `only_waiting`, which the keeper asks
-  with to write a turn anew, one that was given goes on. Without, one that runs is interrupted only while the last message of the chat is the group's and nothing else went in with it, and one its harness still holds is withdrawn, or is an error until it has begun: the keeper asks again. At a question it stays, and waits for the owner.
+  with to write a turn anew, one that was given goes on. Without, one that runs is interrupted only while the last message of the chat is the group's and nothing else went in with it, by its name where its harness knows its messages, so that what was typed there since goes on, and one its harness still holds is withdrawn, or is an error until it has begun: the keeper asks again. At a question it stays, and waits for the owner.
 - **After a move** the worker looks for a turn in the chat's transcript first, and only then in its own inbox: one that was given elsewhere is that one, also where
   an older row here says `moved`. Until its log has read the whole transcript as it came, it answers an error for a turn it did not find, never `unknown` or
   `cancelled`. The keeper closes a given turn at `unknown`, and gives one again that was not.

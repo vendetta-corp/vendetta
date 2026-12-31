@@ -1218,7 +1218,9 @@ with `unread: true`, for an agent whose terminal could not be read.
 
 `interrupt_agent` ends a running turn, and is refused with `input_blocked_reason` `approval` while
 an approval is open. `approval: true`, the owner's alone, ends that turn too, the approval
-unanswered; only an agent whose approvals can be answered natively takes it.
+unanswered; only an agent whose approvals can be answered natively takes it. `turn` names the
+turn to end by the id its harness was given that message under: `not_running` where another runs, or
+one that took a second message. A harness that can't tell ends the turn that runs.
 
 Schedule tools that change one schedule (`update_schedule`, `delete_schedule`,
 `enable_schedule`, `disable_schedule`, `run_schedule`) take an optional

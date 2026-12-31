@@ -261,6 +261,7 @@ impl<H: Harness> Host<H> {
                     Settlement::Stopped => "stopped",
                     Settlement::Busy => "typing",
                     Settlement::Taken => "taken",
+                    Settlement::OtherTurn => "other_turn",
                     Settlement::ReadAndStopped => "read_and_stopped",
                     _ => "uncertain",
                 });
@@ -275,6 +276,7 @@ impl<H: Harness> Host<H> {
                         | Settlement::Busy
                         | Settlement::Invalid
                         | Settlement::Taken
+                        | Settlement::OtherTurn
                 ));
             }
             // Plain text only, bounded; the worker shows it in the chat.
@@ -971,6 +973,7 @@ impl<H: Harness> Host<H> {
             Operation::Interrupt {
                 held,
                 prompt,
+                turn,
                 approval,
             } => {
                 // The harness repeats these guards and aborts only the main loop's turn.
@@ -985,6 +988,7 @@ impl<H: Harness> Host<H> {
                     "Interrupt unavailable"
                 );
                 ensure!(prompt.is_none() || held, "Only Send now names its prompt");
+                ensure!(turn.is_none() || !held, "Send now names no turn");
                 let mut command = json!({"op":"interrupt"});
                 if held {
                     command["held"] = json!(true);
@@ -998,6 +1002,10 @@ impl<H: Harness> Host<H> {
                         "Invalid prompt id"
                     );
                     command["prompt"] = json!(prompt);
+                }
+                if let Some(turn) = turn {
+                    ensure!(command_id(&turn), "Invalid turn id");
+                    command["turn"] = json!(turn);
                 }
                 Ok(Some(command))
             }

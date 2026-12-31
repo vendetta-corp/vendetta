@@ -5,6 +5,7 @@
 use super::{
     Key,
     copier::lock,
+    given::attempt_of,
     inbox::{self, Kept, kept_in, log},
 };
 use crate::agents::group_members::{self, Membership};
@@ -171,9 +172,22 @@ fn came(log: &Log, prompt: &Row, turn: &str, have: &[String]) -> Result<Came, Er
 /// Whether a turn is this message's: not of one that never went, nor of what Vendetta itself says to
 /// have the agent go on.
 fn begins(row: &Row) -> bool {
-    let goes_on = [Own::UsageLimit.origin(), Own::Moved.origin()];
+    went(row) && !goes_on(row)
+}
+
+fn went(row: &Row) -> bool {
     !matches!(row.state, Some(State::Cancelled | State::Refused))
-        && !prompt_lines::read(&row.text).is_some_and(|origin| goes_on.contains(&origin))
+}
+
+fn goes_on(row: &Row) -> bool {
+    let ours = [Own::UsageLimit.origin(), Own::Moved.origin()];
+    prompt_lines::read(&row.text).is_some_and(|origin| ours.contains(&origin))
+}
+
+/// The id a harness has the message of `row` under: none of one it was not given by Vendetta.
+fn given_as(row: &Row) -> Option<String> {
+    let id = attempt_of(row.data.as_deref()).or_else(|| row.request.clone())?;
+    (id.len() == 32).then_some(id)
 }
 
 /// Whether `row` came after what was said at `n` had its answer. A command such as `/model` is taken
@@ -313,7 +327,7 @@ fn groups_prompt(conversation: &str, updated_ms: i64) -> Option<Row> {
     let its = |member: &&Membership| member.conversation == conversation;
     let mut its = groups.members.iter().filter(its).peekable();
     its.peek()?;
-    let row = last_until(conversation, updated_ms).ok()??;
+    let row = last_until(conversation, updated_ms).ok()??.row;
     let is_its = match of_group(&row)? {
         Some(of) => its.any(|member| member.group == of.group && member.no == of.no),
         None => true,
@@ -334,10 +348,18 @@ fn ended_quiet(conversation: &str, updated_ms: i64, limit: Duration) -> bool {
         && is_quiet(conversation, updated_ms)
 }
 
+/// What was said last.
+pub struct Last {
+    row: Row,
+    /// The id its harness has that under, or what Vendetta said since to have it go on. None where
+    /// that is not known.
+    pub id: Option<String>,
+}
+
 /// The last message the agent in `conversation` was given by `until_ms`. One without a place in the
 /// transcript counts only while the log has not read all of that: its harness may hold it until the
 /// turn that runs is over.
-fn last_until(conversation: &str, until_ms: i64) -> Result<Option<Row>, Error> {
+fn last_until(conversation: &str, until_ms: i64) -> Result<Option<Last>, Error> {
     let Some((harness, session)) = logged_identity(conversation) else {
         return Ok(None);
     };
@@ -360,12 +382,20 @@ fn last_until(conversation: &str, until_ms: i64) -> Result<Option<Row>, Error> {
             rows.insert(before.unwrap_or(rows.len()), row);
         }
     }
-    rows.retain(|row| !row.erased && begins(row) && at(row) <= until_ms);
+    rows.retain(|row| !row.erased && went(row) && at(row) <= until_ms);
+    let is_command = |row: &Row| {
+        let data = row.data.as_deref().unwrap_or_default();
+        serde_json::from_str::<Value>(data).is_ok_and(|data| data["command"] == true)
+    };
+    let newest = rows.iter().find(|row| !is_command(row));
+    let ours = newest.filter(|row| goes_on(row)).map(given_as);
+    rows.retain(begins);
     let mut rows = rows.into_iter().peekable();
     while let Some(row) = rows.next() {
         let before = rows.peek().and_then(|before| before.n);
         if before.is_none_or(|n| is_after(&log, &row, n).unwrap_or(true)) {
-            return Ok(Some(row));
+            let id = ours.unwrap_or_else(|| given_as(&row));
+            return Ok(Some(Last { row, id }));
         }
     }
     Ok(None)
@@ -373,8 +403,14 @@ fn last_until(conversation: &str, until_ms: i64) -> Result<Option<Row>, Error> {
 
 /// Whether `turn`, and nothing else, was said last to the agent in `conversation`, which has begun it.
 pub fn is_last(conversation: &str, turn: &str) -> Result<bool, Error> {
+    Ok(last(conversation, turn)?.is_some())
+}
+
+/// As [`is_last`], with the id its harness has what it runs on under.
+pub fn last(conversation: &str, turn: &str) -> Result<Option<Last>, Error> {
     let last = last_until(conversation, i64::MAX)?;
-    Ok(last.is_some_and(|row| row.n.is_some() && group_prompt::is_whole(turn, &row.text)))
+    let is_its = |row: &Row| row.n.is_some() && group_prompt::is_whole(turn, &row.text);
+    Ok(last.filter(|last| is_its(&last.row)))
 }
 
 /// Whether `row` is the prompt of a group's turn and nothing more, and whose that is while its row

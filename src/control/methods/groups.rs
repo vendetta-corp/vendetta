@@ -622,19 +622,28 @@ impl Control {
             turns::is_read_within(&read.conversation, limit),
             "The log has not read what this agent was told last"
         );
-        if !turns::is_last(&read.conversation, turn)? {
+        let Some(last) = turns::last(&read.conversation, turn)? else {
             // What runs is another's, and this one may still come after it.
             let found = turns::find(turn, &read.conversation, &[])?;
             ensure!(found.is_none_or(|found| found.begun), NOT_BEGUN);
             return Ok(());
+        };
+        // Named to its harness, which knows of what was typed there since.
+        let mut ends = json!({"id": agent["id"], "approval": true});
+        if let Some(id) = last.id {
+            ends["turn"] = json!(id);
         }
-        let ends = json!({"id": agent["id"], "approval": true});
         let ended: Interrupted = serde_json::from_value(self.call_local("interrupt_agent", ends)?)?;
+        // Looked at again, once the log has what came: not of one that rests, as at a limit.
+        let ran = agent["state"] == "running" || agent["state"] == "approval";
         ensure!(
             ended.interrupt_sent
-                || read.state != TurnState::Given
-                || ended.reason != Some(InputBlockReason::NotRunning),
-            NOT_BEGUN
+                || ended.reason != Some(InputBlockReason::NotRunning)
+                || (!ran && read.state != TurnState::Given),
+            match read.state {
+                TurnState::Given => NOT_BEGUN,
+                _ => "This turn does not run any more, or another runs in its place",
+            }
         );
         Ok(())
     }
