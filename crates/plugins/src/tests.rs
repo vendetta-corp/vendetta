@@ -901,6 +901,54 @@ fn a_plugin_changed_while_it_waits_to_restart_runs_the_new_table() {
 }
 
 #[test]
+fn a_plugins_table_is_known_from_its_start_to_its_end() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runs, go) = (directory.path().join("runs"), directory.path().join("go"));
+    // It ends only once told, however it is stopped.
+    let script = format!(
+        "trap \"\" TERM; echo run >> {}; until [ -e {} ]; do sleep 0.05; done",
+        runs.display(),
+        go.display()
+    );
+    let parsed = |setting: u32| {
+        let text = format!(
+            "[plugins.one]\ncommand = ['/bin/sh', '-c', '{script}']\nsetting = {setting}\n"
+        );
+        (load(&text).unwrap(), text.parse::<toml::Table>().unwrap())
+    };
+    let settings = || -> Vec<i64> {
+        let tables = crate::started::tables("one");
+        let setting = |table: &toml::Value| table["setting"].as_integer().unwrap();
+        (tables
+            .iter()
+            .map(|table| setting((**table).as_ref().unwrap())))
+        .collect()
+    };
+    let (config, raw) = parsed(1);
+    let mut supervisor = Supervisor::start(
+        &config,
+        &raw,
+        &directory.path().join("control.sock"),
+        None,
+        &Supervision::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    wait_for("plugin did not start", || runs.exists());
+    assert_eq!(settings(), [1]);
+
+    // Changed: the old process still runs, the new one is next.
+    let (config, raw) = parsed(2);
+    supervisor.apply(&config, &raw, false);
+    assert_eq!(settings(), [1, 2]);
+    fs::write(&go, "").unwrap();
+    wait_for("the old table was kept", || settings() == [2]);
+
+    drop(supervisor);
+    assert!(settings().is_empty());
+}
+
+#[test]
 fn a_replaced_executable_keeps_its_directory() {
     assert!(sibling("vendetta-app").unwrap().is_absolute());
 }

@@ -28,6 +28,17 @@ struct Fixture {
     fails: Arc<Mutex<Option<anyhow::Error>>>,
     given: Arc<Mutex<Given>>,
     admin: Arc<Mutex<Vec<String>>>,
+    config: Arc<Mutex<String>>,
+    started: Arc<Mutex<Started>>,
+}
+
+/// What the stand-in's plugins run, as their supervisor holds it.
+#[derive(Default)]
+pub(crate) struct Started {
+    /// The config last read: each plugin restarts with it at once.
+    config: Option<policy::FromConfig>,
+    /// The commands of a plugin that has not ended yet.
+    pub(crate) old: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// Other providers beside the first, by scheme: what each says of itself.
@@ -74,6 +85,14 @@ fn items() -> Vec<Item> {
 impl Providers for Fixture {
     fn served(&self) -> Vec<(String, String)> {
         self.served.lock().unwrap().clone()
+    }
+    fn started(&self, _: &str, plugin: &str) -> Vec<Vec<String>> {
+        let mut started = self.started.lock().unwrap();
+        if let Ok(read) = policy::parse_config(&self.config.lock().unwrap()) {
+            started.config = Some(read);
+        }
+        let new = started.config.iter().map(|read| read.command(plugin));
+        new.chain(started.old.get(plugin).cloned()).collect()
     }
     fn given(&self, agent: &AgentRef) -> Given {
         let given = self.given.lock().unwrap();
@@ -237,6 +256,7 @@ pub(crate) struct Setup {
     /// The schemes the admin's provider serves.
     pub(crate) admin: Arc<Mutex<Vec<String>>>,
     pub(crate) config: Arc<Mutex<String>>,
+    pub(crate) started: Arc<Mutex<Started>>,
     pub(crate) alerts: Arc<Mutex<Vec<String>>>,
     pub(crate) notices: Arc<Mutex<Vec<(String, String)>>>,
     pub(crate) dir: tempfile::TempDir,
@@ -246,6 +266,7 @@ impl Setup {
     /// The worker started anew on the same state directory and config.
     pub(crate) fn restart(&mut self) {
         let config = self.config.clone();
+        *self.started.lock().unwrap() = Started::default();
         let secrets = Secrets::new(
             self.dir.path().join("secrets"),
             Box::new(Fixture {
@@ -258,6 +279,8 @@ impl Setup {
                 unwritable: self.unwritable.clone(),
                 given: self.given.clone(),
                 admin: self.admin.clone(),
+                config: self.config.clone(),
+                started: self.started.clone(),
             }),
             Box::new(move || policy::parse_config(&config.lock().unwrap())),
         );
@@ -295,6 +318,7 @@ pub(crate) fn unconfirmed() -> Setup {
     let given = Arc::<Mutex<Given>>::default();
     let admin = Arc::<Mutex<Vec<String>>>::default();
     let config = Arc::new(Mutex::new(CONFIG.to_owned()));
+    let started = Arc::<Mutex<Started>>::default();
     let alerts = Arc::new(Mutex::new(Vec::new()));
     let read = {
         let config = config.clone();
@@ -312,6 +336,8 @@ pub(crate) fn unconfirmed() -> Setup {
             unwritable: unwritable.clone(),
             given: given.clone(),
             admin: admin.clone(),
+            config: config.clone(),
+            started: started.clone(),
         }),
         read,
     );
@@ -336,6 +362,7 @@ pub(crate) fn unconfirmed() -> Setup {
         given,
         admin,
         config,
+        started,
         alerts,
         notices,
         dir,
@@ -2474,6 +2501,8 @@ fn pending_secrets_card_is_raised_and_alerted_once_across_restarts() {
                 unwritable: setup.unwritable.clone(),
                 given: setup.given.clone(),
                 admin: setup.admin.clone(),
+                config: config.clone(),
+                started: setup.started.clone(),
             }),
             Box::new(move || policy::parse_config(&cfg.lock().unwrap())),
         );

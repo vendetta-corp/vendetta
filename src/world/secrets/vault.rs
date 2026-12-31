@@ -191,6 +191,8 @@ pub(crate) struct Vault {
     connection: u64,
     scheme: String,
     held: Shared,
+    /// Started with its table as the config had it, for as long as it serves.
+    _started: std::sync::Arc<vendetta_plugins::started::Started>,
 }
 
 impl Vault {
@@ -227,6 +229,10 @@ impl Vault {
             service.clone(),
             (connection, scheme.to_owned(), held.clone()),
         );
+        let config = std::fs::read_to_string(vendetta_people::secrets::config_path());
+        let config: toml::Table = config.unwrap_or_default().parse().unwrap_or_default();
+        let table = config.get("plugins").and_then(|all| all.get(plugin));
+        let started = vendetta_plugins::started::with(plugin, table.cloned());
         vendetta_plugins::services::set(connection, plugin, &[declared]).unwrap();
         vendetta_plugins::services::install(Box::new(|event| {
             if let Event::ServiceCall { call, service } = event {
@@ -240,6 +246,7 @@ impl Vault {
             connection,
             scheme: scheme.to_owned(),
             held,
+            _started: started,
         }
     }
 

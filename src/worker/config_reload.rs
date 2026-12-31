@@ -761,8 +761,10 @@ mod tests {
             "icons = 1",
             "[plugins.hud\n",
             "[schedules]\nkeep_finished = \"x\"",
+            "[secrets]\nyolo = 1",
         ] {
             std::fs::write(&path, invalid).unwrap();
+            // Not even a worker's start goes on from it.
             assert!(Loaded::read(&path).is_err(), "{invalid}");
         }
         std::fs::write(

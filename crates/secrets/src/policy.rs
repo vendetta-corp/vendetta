@@ -100,6 +100,13 @@ const PROGRAM_SETTINGS: &[(&str, &[&str])] = &[
     ("pass_cli", &["pass-cli", "~/.local/bin/pass-cli"]),
 ];
 
+/// What plugin `name` runs with `table` as its `[plugins.NAME]`: its `command` and the
+/// programs it sets besides, empty for Vendetta's own as shipped.
+pub fn command(name: &str, table: Option<&toml::Value>) -> Vec<String> {
+    let plugins = table.map(|table| (name.to_owned(), table.clone()));
+    plugin_tables(&plugins.into_iter().collect(), "").command(name)
+}
+
 /// Each coordinator plugin's command as [`coordinator_references`] binds it.
 pub fn coordinator_commands(plugins: &toml::Table) -> BTreeMap<String, Vec<String>> {
     plugin_tables(plugins, "coordinator-").commands

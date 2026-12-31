@@ -15,6 +15,7 @@ mod config;
 mod demand;
 mod manifest;
 pub mod services;
+pub mod started;
 mod supervision;
 mod supervisor;
 pub mod ui;

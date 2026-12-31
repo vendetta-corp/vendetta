@@ -218,6 +218,25 @@ fn sharing_asks_no_provider_before_the_owner_trusts_it() {
     assert!(catalog::available().passwords);
 }
 
+/// The command a provider was started with decides, in the worker's own registry too.
+#[test]
+fn a_provider_serves_on_as_started_while_the_config_cant_be_read() {
+    use vendetta_people::people::sharing::catalog;
+    let world = World::new();
+    let vault = Vault::serve();
+    world.trust();
+    assert!(catalog::vaults(SCHEME).is_some());
+    std::fs::write(vendetta_people::secrets::config_path(), "[secrets\n").unwrap();
+    assert!(catalog::vaults(SCHEME).is_some());
+    let asked = vault.calls("").len();
+    let table = toml::toml! { command = ["/opt/other"] };
+    let other = vendetta_plugins::started::with(super::vault::PLUGIN, Some(table.into()));
+    assert!(catalog::vaults(SCHEME).is_none());
+    assert_eq!(vault.calls("").len(), asked);
+    drop(other);
+    assert!(catalog::vaults(SCHEME).is_some());
+}
+
 #[test]
 fn a_fill_reads_for_a_live_agent_on_its_items_site_alone() {
     const GITHUB: &str = "test://Agents/GitHub PAT";
