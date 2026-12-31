@@ -523,6 +523,11 @@ def whom_it_asks(w):
     again = w.say(f'{SAID}-d', re=w.told_by('Bo'))
     w.stand(again, Bo='answered')
     w.hears('Bo', again, 'a', 'b', 'c', 'd')
+    # In a member's own chat only what it said there is unread: its first reply, and no answer to the group.
+    for name in ('Ada', 'Bo'):
+        line = lambda: w.device.lines[w.agents[name]]
+        w.device.wait(lambda: line()['preview'] == w.replies(name)[-1], lambda: f'{name} ends with {line()}')
+        assert line()['unread'] == 1, line()
 
 
 def they_ask_each_other(w):
@@ -560,6 +565,9 @@ def stop_ends_the_groups(w):
     w.model.until('own').set()
     w.own('Bo', f'ALONE HEARD {SAID}-own')
     assert not w.replies('Ada', row) and not w.replies('Bo', row), w.why()
+    # What Ada was at saying, for a last look at the end.
+    [prompt] = [one for one in w.model.turns.values() if f'{SAID}-stopped' in one]
+    w.stopped = f"Ada HEARD {' '.join(dict.fromkeys(WORD.findall(prompt)))}"
     after = w.say(f'@Ada @Bo {SAID}-goes DOES nothing')
     w.stand(after, Ada='answered', Bo='answered')
 
@@ -754,7 +762,15 @@ def one_alert_a_reply(w):
 
 def the_switch(w):
     w.rests()
+    runs = w.say(f'@Ada {SAID}-runs DOES hold switch')
+    w.stand(runs, Ada='given')
+    w.device.wait(lambda: 'switch' in w.model.held, lambda: f'Ada does not begin{w.why()}')
+    waits = w.say(f'@Ada {SAID}-queued')
+    w.stand(waits, Ada='waiting')
     before = w.said()
+
+    def asked(word):
+        return len([one for one in w.model.turns.values() if f'{SAID}-{word}' in one])
     for on in (False, True):
         w.fleet.switch(on)
         w.fleet.stop()
@@ -762,8 +778,17 @@ def the_switch(w):
         for device in (w.device, w.phone):
             device.wait(lambda: device.linked and on == any(topic.get('group_chat') for topic in device.topics.values()),
                         lambda: f'Groups are to be {on}: {[one for one in device.topics.values()]}{w.why()}')
+        if not on:
+            # The turn that ran ends, and what waited for that stays: the next Ada hears is the owner alone.
+            w.model.until('switch').set()
+            w.device.write(w.agents['Ada'], f'{SAID}-meanwhile')
+            w.own('Ada', f'ALONE HEARD {SAID}-meanwhile')
+            assert asked('queued') == 0, w.model.turns
     w.device.wait(lambda: w.chat() and not w.chat().get('away'), w.why)
-    assert w.said() == before, (before, w.said())
+    w.stand(runs, Ada='answered')
+    w.stand(waits, Ada='answered')
+    assert w.said()[:len(before)] == before, (before, w.said())
+    assert len(w.replies('Ada', runs)) == 2 and (asked('runs'), asked('queued')) == (1, 1), w.why()
     row = w.say(f'@Ada {SAID}-on')
     w.stand(row, Ada='answered')
 
@@ -860,6 +885,7 @@ def main():
                     continue
                 step(w)
                 print(f'PASS {says} ({time.monotonic() - began:.0f} s)', flush=True)
+            assert w.stopped not in w.replies('Ada') if hasattr(w, 'stopped') else True, f'Said after Stop{w.why()}'
             nobody_else_has_the_words(w)
             print("PASS no file of Vendetta's but the message log has a word said", flush=True)
             if options.hold:
