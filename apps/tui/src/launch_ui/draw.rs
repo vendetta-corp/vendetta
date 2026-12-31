@@ -45,11 +45,13 @@ impl Dialog {
                 None => format!("{checkout} {at}"),
             }
         });
-        let effort =
-            effort_name(&self.provider, self.effort).unwrap_or_else(|| "Default".to_owned());
-        let fallback = crate::launch_options::team(&self.provider, self.project.trim());
-        let team_effort = effort_name(&self.provider, self.team_effort)
-            .unwrap_or_else(|| team_default(fallback.effort.as_deref()));
+        let started = self.started();
+        let effort = started.pick.effort.unwrap_or(started.default.effort_label);
+        let team = &started.team_default;
+        let team_effort = started
+            .team
+            .effort
+            .unwrap_or_else(|| team_default(team.effort.as_ref(), &team.effort_label));
         let provider = crate::harnesses::name(&self.provider);
         let form = self.form();
         let view = form.place.as_ref();
@@ -87,10 +89,18 @@ impl Dialog {
         let editing = !self.confirming() && !self.dispatched;
         let inputs = self.inputs();
         let focused = editing.then(|| self.field.min(inputs.len() - 1));
-        let team_model = default_model(
-            fallback.model.as_deref(),
-            focused.is_some_and(|index| inputs[index] == Input::TeamModel),
+        let on = |input| focused.is_some_and(|index| inputs[index] == input);
+        let team_model = or_type(
+            team_default(team.model.as_ref(), &team.model_label),
+            on(Input::TeamModel),
         );
+        let unpicked = match self.profile_model() {
+            Some(model) => {
+                crate::launch_options::model_name(&self.provider, &model).unwrap_or(model)
+            }
+            None => started.default.model_label.clone(),
+        };
+        let unpicked = or_type(unpicked, on(Input::Model));
         // A suggested model shows by its name; a typed one as typed.
         let model_name = crate::launch_options::model_name(&self.provider, &self.model);
         let team_model_name = crate::launch_options::model_name(&self.provider, &self.team_model);
@@ -140,12 +150,7 @@ impl Dialog {
                     None => dialog::Field::text("Folder", &self.cwd).path(),
                 },
                 Input::Profile => dialog::Field::choice("Profile", profile),
-                Input::Model if self.model.is_empty() && focused != Some(index) => {
-                    dialog::Field::choice("Model", "Default")
-                }
-                Input::Model if self.model.is_empty() => {
-                    dialog::Field::choice("Model", "Default · or type one")
-                }
+                Input::Model if self.model.is_empty() => dialog::Field::choice("Model", &unpicked),
                 Input::Model if model_name.is_some() => {
                     dialog::Field::choice("Model", model_name.as_deref().unwrap_or_default())
                 }

@@ -33,12 +33,24 @@ const inSandbox = (project: LaunchProject | undefined) => !!project && !project.
 
 /** The app's own computer by name, once its worker says one. */
 export function useOwnName(): string | undefined {
-  return useApp((s) => {
-    const own = s.pairedWorker;
-    // Until its worker says its name, the server lists it by its id.
-    const name = s.workerList.find((w) => w.id === own)?.name;
-    return name && name !== own ? name : undefined;
-  });
+  return useApp((s) => s.ownWorkerName());
+}
+
+const NONE_CHOSEN = {};
+
+/** What a manager's team chose, by harness, once read. */
+function useTeamChosen(manager: string | undefined): Record<string, Wire.LaunchChoice> | undefined {
+  const [chosen, setChosen] = useState<Record<string, Wire.LaunchChoice>>();
+  const online = useApp((s) => s.link.kind === "online");
+  useEffect(() => {
+    if (!manager || !online) return;
+    let alive = true;
+    void store.teamChoices(manager).then((read) => alive && "choices" in read && setChosen(read.choices));
+    return () => {
+      alive = false;
+    };
+  }, [manager, online]);
+  return chosen;
 }
 
 /** What the owner picked in a form but its project, for the form that takes its place. */
@@ -53,7 +65,7 @@ export interface NewAgentPicks {
  * A new agent's form for `project`. A place picked belongs to its project: another starts on its own default. The harness
  * is remembered between forms; a login, model, effort and team belong to the harness they were picked for.
  */
-export function useNewAgent({ project, manager, place: startOn, back }: { project?: LaunchProject; manager: boolean; /** The place picked to begin with, in the project named. */ place?: { project: string; place: string }; /** What an earlier form had picked. */ back?: NewAgentPicks }) {
+export function useNewAgent({ project, manager, inTeam, place: startOn, back }: { project?: LaunchProject; manager: boolean; /** The manager whose team it joins. */ inTeam?: string; /** The place picked to begin with, in the project named. */ place?: { project: string; place: string }; /** What an earlier form had picked. */ back?: NewAgentPicks }) {
   const options = useApp((s) => s.launchOptions);
   const harnesses = useApp((s) => s.harnesses);
   const own = useOwnName();
@@ -65,6 +77,7 @@ export function useNewAgent({ project, manager, place: startOn, back }: { projec
   const [provider, setProvider] = useState(() => back?.provider ?? readLocal(PROVIDER, ""));
   const [picks, setPicks] = useState<NewAgentPicks["picks"]>(back?.picks ?? { harness: "", choice: { model: "", effort: "" }, team: { model: "", effort: "" } });
   const [headless, setHeadless] = useState<boolean | undefined>(back?.headless);
+  const chosen = useTeamChosen(inTeam);
   const mine = placed && placed.project === key ? placed : undefined;
   const listed = mine && project && placesOf(project).find((p) => p.place === mine.place);
   // Kept as last listed: once it is gone, it reads as it did.
@@ -83,9 +96,10 @@ export function useNewAgent({ project, manager, place: startOn, back }: { projec
     }
   }, [key]);
 
+  const joined = inTeam ? (chosen ?? NONE_CHOSEN) : undefined;
   const ask: Ask = useMemo(
-    () => ({ project: asked, sandbox, place: mine?.place, seen: mine?.seen, runName: mine?.runName, runWorkers, provider, pickedFor: picks.harness, login: picks.login, pick: wire(picks.choice), team: wire(picks.team), manager, headless, own }),
-    [asked, sandbox, mine?.place, mine?.seen, mine?.runName, runWorkers, provider, picks, manager, headless, own],
+    () => ({ project: asked, sandbox, place: mine?.place, seen: mine?.seen, runName: mine?.runName, runWorkers, provider, pickedFor: picks.harness, login: picks.login, pick: wire(picks.choice), team: wire(picks.team), manager, inTeam: joined, headless, own }),
+    [asked, sandbox, mine?.place, mine?.seen, mine?.runName, runWorkers, provider, picks, manager, joined, headless, own],
   );
   const form = useMemo(() => newAgentForm(ask, options, harnesses), [ask, options, harnesses]);
   /** The picks as the form keeps them, which a new one joins. */

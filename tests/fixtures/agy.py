@@ -569,6 +569,11 @@ def main():
         for model, name in MODELS.items():
             for effort in EFFORTS:
                 print(f'{model}-{effort}\t{name} ({effort.title()})')
+    elif arguments[-4:] == ['-p', '/model', '--output-format', 'json']:
+        model = arguments[1] if arguments[0] == '--model' else 'gemini-4-neon'
+        effort = 'high' if model == 'gemini-4-neon' else 'medium'
+        print(json.dumps({'command': {'data': {
+            'id': f'{model}-{effort}', 'label': f'{MODELS[model]} ({effort.title()})', 'effort': effort}}}))
     elif not arguments or arguments[0].startswith('-'):
         named = [value for name, value in zip(arguments, arguments[1:]) if name == '--conversation']
         talk = Conversation(home, named[0] if named else str(uuid.uuid4()))

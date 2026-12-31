@@ -3044,6 +3044,56 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(MockSocket.lastCreate?["model"].string, "opus")
     }
 
+    /// An untouched start names what the form showed as `shown`. A harness that only now runs says what it
+    /// starts with, so the options are asked again.
+    func testANewAgentShowsWhatItStartsWithAndAsksAgainOnceAHarnessRuns() async throws {
+        let options = MockSocket.launchOptions
+        addTeardownBlock { @MainActor in
+            MockSocket.launchOptions = options
+            MockSocket.created = []
+            MockSocket.lastCreate = nil
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced && model.launchOptions != nil }
+        await model.refreshProjects()
+        var form = NewAgentForm(opened: "vendetta")
+        form.know(model.newAgentKnown)
+        XCTAssertEqual(form.models(try XCTUnwrap(form.choices)).value, "Opus 5.5")
+        XCTAssertEqual(form.efforts()?.value, "medium")
+        _ = await model.startAgent(form.create)
+        XCTAssertNil(MockSocket.lastCreate?["model"].string)
+        XCTAssertEqual(MockSocket.lastCreate?["shown"], ["model": "claude-opus-5-5", "effort": "medium"])
+
+        form.pick(provider: "codex")
+        XCTAssertEqual(form.models(try XCTUnwrap(form.choices)).value, "Chosen by Codex")
+        func list(codexRuns: Bool) -> JSON {
+            .array((MockSocket.harnesses.array ?? []).map { harness in
+                guard harness["id"].string == "codex", case .object(var fields) = harness else { return harness }
+                fields["running"] = .bool(codexRuns)
+                return .object(fields)
+            })
+        }
+        let socket = try XCTUnwrap((model.factory as? MockServer)?.live)
+        socket.push(["type": "harnesses", "harnesses": list(codexRuns: false)])
+        let stopped = await wait { model.harnesses.harness("codex")?.running == false }
+        XCTAssertTrue(stopped)
+        guard case .object(var said) = options, case .object(var places)? = said["defaults"], case .object(var host)? = places["host"] else {
+            return XCTFail("no defaults")
+        }
+        host["codex"] = [["model": "gpt-5.5", "name": "GPT-5.5", "effort": "low"]]
+        places["host"] = .object(host)
+        said["defaults"] = .object(places)
+        MockSocket.launchOptions = .object(said)
+        socket.push(["type": "harnesses", "harnesses": list(codexRuns: true)])
+        let told = await wait {
+            form.know(model.newAgentKnown)
+            return form.choices.map { form.models($0).value } == "GPT-5.5"
+        }
+        XCTAssertTrue(told, form.choices.map { form.models($0).value } ?? "")
+        XCTAssertEqual(form.efforts()?.value, "low")
+    }
+
     /// On a place with placement rules the form grays what it refuses and
     /// preselects its default login; a start sends the login picked, and one
     /// the place refuses starts nothing, with why.

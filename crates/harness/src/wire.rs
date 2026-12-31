@@ -3,10 +3,13 @@
 //! change to any of them is a change to [`crate::CONTRACT`].
 
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 pub use vendetta_protocol::relayed::{
     Command, ContextUse, Credits, HistoryEntry, Info, Limit, Message, Model, OfferedModel, Session,
-    ToolCall,
+    StartDefault, ToolCall,
 };
 use vendetta_protocol::{MessageImage, ProgressContent, ProviderId};
 
@@ -761,6 +764,70 @@ pub struct ModelsRequest {
     pub renewed: bool,
 }
 
+/// What a harness is asked for its agents' [`StartDefault`]s with.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DefaultsRequest {
+    /// How the agent runs; `renewed` is never set.
+    pub agent: ModelsRequest,
+    /// The owner's own arguments for its launches, which may name a model or
+    /// an effort.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub configured: Vec<String>,
+    /// The project folders asked about, absolute.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
+    /// A start asks: only what surely starts now is said, and what the owner
+    /// was shown is named for the rest.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub starting: bool,
+}
+
+impl DefaultsRequest {
+    /// What `of` says outside any project, then of each folder where it differs.
+    pub fn answered(&self, of: impl Fn(Option<&Path>) -> StartDefault) -> Vec<StartDefault> {
+        let anywhere = of(None);
+        let mut answers = vec![anywhere.clone()];
+        for folder in &self.folders {
+            let there = of(Some(Path::new(folder)));
+            if there != anywhere {
+                answers.push(StartDefault {
+                    folder: Some(folder.clone()),
+                    ..there
+                });
+            }
+        }
+        answers
+    }
+
+    /// The value the last of the configured arguments gives flag `names`, as
+    /// `--name value`, `--name=value`, `-n value` or `-nvalue`.
+    pub fn flag<'a>(&'a self, names: &'a [&'a str]) -> Option<&'a str> {
+        self.flags(names).last()
+    }
+
+    /// Every value they give it, in order.
+    pub fn flags<'a>(&'a self, names: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
+        let next = self.configured.iter().skip(1).map(Some).chain([None]);
+        self.configured
+            .iter()
+            .zip(next)
+            .filter_map(move |(argument, next)| {
+                names.iter().find_map(|name| {
+                    let rest = argument.strip_prefix(name)?;
+                    if rest.is_empty() {
+                        return next.map(String::as_str);
+                    }
+                    match rest.strip_prefix('=') {
+                        Some(value) => Some(value),
+                        None => (!name.starts_with("--")).then_some(rest),
+                    }
+                })
+            })
+            .filter(|value| !value.is_empty())
+    }
+}
+
 /// Whether a harness has a login.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1184,4 +1251,55 @@ pub struct ImportDone {
 pub enum Imported {
     Done(ImportDone),
     List(ImportList),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_configured_flag_is_read_in_every_form_the_last_one_winning() {
+        let request = |arguments: &[&str]| DefaultsRequest {
+            configured: crate::owned(arguments),
+            ..DefaultsRequest::default()
+        };
+        let model = |arguments: &[&str]| {
+            let request = request(arguments);
+            request.flag(&["--model", "-m"]).map(str::to_owned)
+        };
+        for form in [
+            &["--model", "big"][..],
+            &["--model=big"],
+            &["-m", "big"],
+            &["-mbig"],
+            &["-m=big"],
+            &["--model=small", "--yes", "--model", "big"],
+        ] {
+            assert_eq!(model(form).as_deref(), Some("big"), "{form:?}");
+        }
+        for form in [&["--models=big"][..], &["--model"], &["--yes"], &[]] {
+            assert_eq!(model(form), None, "{form:?}");
+        }
+    }
+
+    #[test]
+    fn a_folder_is_answered_only_where_it_differs() {
+        let request = DefaultsRequest {
+            folders: crate::owned(&["/same", "/other"]),
+            ..DefaultsRequest::default()
+        };
+        let starts_on = |model: &str| StartDefault {
+            model: Some(model.into()),
+            ..StartDefault::default()
+        };
+        let answers = request.answered(|folder| {
+            let other = folder == Some(Path::new("/other"));
+            starts_on(if other { "small" } else { "big" })
+        });
+        let other = StartDefault {
+            folder: Some("/other".into()),
+            ..starts_on("small")
+        };
+        assert_eq!(answers, [starts_on("big"), other]);
+    }
 }

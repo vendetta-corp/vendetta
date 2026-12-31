@@ -2255,6 +2255,11 @@ export interface LaunchModel {
 	login?: LoginProvider;
 	/** Set when only that source of its login has it. */
 	source?: LoginSource;
+	/**
+	 * The efforts it takes, lowest first, where they are not all its
+	 * harness's; empty for none.
+	 */
+	efforts?: string[];
 }
 
 /**
@@ -2274,6 +2279,25 @@ export interface LaunchProvider {
 	logins?: LaunchLogin[];
 	/** The login a start naming none takes, placement aside. */
 	default_login?: AgentLogin;
+}
+
+/**
+ * What an agent runs with when nobody picks a model or an effort. What its
+ * harness doesn't say is absent.
+ */
+export interface StartDefault {
+	/** The project folder whose own settings make it differ; absent: anywhere else. */
+	folder?: string;
+	/** The login it starts on; absent: its harness's `default_login`. */
+	login?: AgentLogin;
+	/** The model, by its id in the harness's list when that has it. */
+	model?: string;
+	/** That model's name. */
+	name?: string;
+	/** The effort of a model `efforts` doesn't have. */
+	effort?: string;
+	/** The effort each model starts at, by its id. */
+	efforts?: Record<string, string>;
 }
 
 /**
@@ -2408,6 +2432,13 @@ export interface LaunchOptions {
 	 * offered there.
 	 */
 	headless?: Record<string, Record<string, boolean>>;
+	/**
+	 * Per place, as `headless`, per harness, what an agent there runs with
+	 * when nobody picks: for each login and project folder that makes it
+	 * differ. Absent for a place or harness: not known (yet); an entry
+	 * without a model: its harness doesn't say.
+	 */
+	defaults?: Record<string, Record<string, StartDefault[]>>;
 }
 
 /** One message of an overview peek, as one plain paragraph. */

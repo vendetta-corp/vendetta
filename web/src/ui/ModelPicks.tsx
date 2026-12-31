@@ -1,10 +1,11 @@
 // What a running agent runs on, its model and effort, each changed where it is shown.
 import { useEffect, useState } from "react";
-import { choiceOffered, choicePossible, modelProblem, providerChoices } from "../kit/launch";
+import { choiceOffered, choicePossible, launchOffer, modelProblem, providerChoices } from "../kit/launch";
 import { unreachableWorker } from "../kit/models";
 import type { AgentInfo } from "../kit/usage";
 import { store, useApp } from "../model/store";
 import { Button, Spinner } from "./common";
+import { useOwnName } from "./newAgentForm";
 
 /** The model choice that reveals a field for typing any other model. */
 const OTHER_MODEL = "\u0000other";
@@ -29,6 +30,9 @@ export function ModelPicks({ topic, info, reread }: { topic: string; info: Agent
   useEffect(() => {
     void store.refreshLaunchOptions();
   }, []);
+  const options = useApp((s) => s.launchOptions);
+  const harnesses = useApp((s) => s.harnesses);
+  const own = useOwnName();
   const { model } = info;
   const name = model?.name || model?.id;
   const choices = offered ? known : reading ? { models: [], efforts: model?.effort ? [model.effort] : [] } : undefined;
@@ -53,6 +57,8 @@ export function ModelPicks({ topic, info, reread }: { topic: string; info: Agent
   };
   // Its records name a model by its full id, a provider's list often by a short one.
   const listed = choices.models.find((m) => m.id === model?.id) ?? choices.models.find((m) => m.name === name);
+  const running = listed?.id ?? model?.id;
+  const efforts = known && running ? launchOffer(options, harnesses, known.provider, { model: running, own }).efforts : choices.efforts;
   const problem = modelProblem(typed);
   return (
     <span className="model-picks" aria-busy={sending || reading || undefined}>
@@ -76,11 +82,11 @@ export function ModelPicks({ topic, info, reread }: { topic: string; info: Agent
         ))}
         <option value={OTHER_MODEL}>Other…</option>
       </select>
-      {choices.efforts.length > 0 && (
+      {efforts.length > 0 && (
         <select className="model-picks__effort" aria-label="Switch effort" title={away} value={model?.effort ?? ""} disabled={sending || still} onChange={(e) => e.target.value && void send({ model: "", effort: e.target.value })}>
-          {!model?.effort && <option value="">Default effort</option>}
-          {model?.effort && !choices.efforts.includes(model.effort) && <option value={model.effort}>{model.effort}</option>}
-          {choices.efforts.map((effort) => (
+          {!model?.effort && <option value="">Effort</option>}
+          {model?.effort && !efforts.includes(model.effort) && <option value={model.effort}>{model.effort}</option>}
+          {efforts.map((effort) => (
             <option key={effort} value={effort}>
               {effort}
             </option>

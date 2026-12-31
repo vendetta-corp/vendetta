@@ -569,10 +569,15 @@ extension AppModel {
         if let latest = events.last(where: { ["snapshot", "welcome", "harnesses"].contains($0["type"].string ?? "") }) {
             let listed = VendettaKit.harnesses(latest["harnesses"])
             if listed != harnesses {
+                let before = harnesses
                 harnesses = listed
                 KnownHarnesses.current = listed
                 refreshCards()
                 launchOptions = launchOptions?.with(harnesses: harnesses)
+                // One that only now runs says what it starts with.
+                if latest["type"] == "harnesses", launchOptions?.missesDefaults(before: before, own: ownWorkerName) == true {
+                    Task { await refreshLaunchOptions() }
+                }
                 reworded = true
                 warmRows()
             }

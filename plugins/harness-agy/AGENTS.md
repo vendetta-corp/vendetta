@@ -80,8 +80,11 @@
 - The reply under way is only in the conversation's own database (`src/live.rs`), in agy's own
   format: read only while a read waits, never written, and what doesn't fit is no text, never an error.
 - A command (`/model`, `/effort`) shows its name, agy's answer under it: "Invalid …" makes it
-  an error with agy's words, never `changed`. A model id naming its effort
-  (`gemini-4-neon-medium`) takes no `--effort`.
+  an error with agy's words, never `changed`. Typed in a terminal, `/model` also
+  becomes the owner's own default in agy: never type one to try it out.
+- `agy models` and the transcript name the effort in the id (`gemini-4-neon-medium`); `split_choice` and
+  `joined_choice` (`src/lib.rs`) alone turn one form into the other. Everything else has a model and its
+  effort apart, as agy's flags do.
 
 ## Without a terminal
 
@@ -105,7 +108,6 @@
   gives no sign of one it makes by itself.
 - **Always allow** stands only where its text quotes all it allows, agy's warning under it.
 - A plan is a file and the turn ends: approving or changing it sends the next prompt.
-- Model ids map both ways in `choices.rs` alone: `agy models` names the effort in the id, ACP apart.
 - The hooks run here too and give the note and workflows; the keeper alone speaks for the state.
 
 ## Validation

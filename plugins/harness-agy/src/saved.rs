@@ -5,7 +5,12 @@
 //! copy is made by SQLite's own backup, once nothing was written for [`QUIET`] or no agy has the
 //! conversation open. The database itself is only ever read.
 
-use crate::{TRANSCRIPT, cached::Cached, index, keep::start};
+use crate::{
+    TRANSCRIPT,
+    cached::{self, Cached},
+    index,
+    keep::start,
+};
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{
     Connection, OpenFlags,
@@ -40,8 +45,8 @@ const COPIES: &str = "transcripts/agy";
 
 /// The one that writes them is asked for with every look at a chat, the one that is to read them
 /// once a chat comes, often just after an update.
-static WRITES: Cached = Cached::new(&["--version"], Duration::from_secs(600));
-static READS: Cached = Cached::new(&["--version"], Duration::from_secs(5));
+static WRITES: Cached = Cached::new(|| cached::run(&["--version"]), Duration::from_secs(600));
+static READS: Cached = Cached::new(|| cached::run(&["--version"]), Duration::from_secs(5));
 
 /// The version of the agy here; empty when it can't be told.
 fn version(of: &'static Cached) -> String {

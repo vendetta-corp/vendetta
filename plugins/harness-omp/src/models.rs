@@ -13,7 +13,7 @@ use std::{
 use vendetta_harness::{
     listing::{self, Keeper, Listing, millis, now_ms},
     probe,
-    wire::{ModelsRequest, OfferedModel},
+    wire::{DefaultsRequest, ModelsRequest, OfferedModel, StartDefault},
 };
 use vendetta_protocol::{LoginProvider, rpc::ui::LoginSource};
 
@@ -45,6 +45,23 @@ pub(crate) fn offered(request: &ModelsRequest) -> Vec<OfferedModel> {
         KEEPER.renew(&list);
     }
     offered_models(&list.path)
+}
+
+/// What omp starts with, as far as the owner's arguments name it: omp says of no
+/// login what a session starts on.
+pub(crate) fn start_default(request: &DefaultsRequest) -> StartDefault {
+    let model = request.flag(&["--model"]).map(str::to_owned);
+    let name = model.as_ref().map(|id| {
+        let listed = offered_models(&path());
+        let known = listed.into_iter().find(|model| model.id == *id);
+        known.map_or_else(|| id.clone(), |model| model.name)
+    });
+    StartDefault {
+        model,
+        name,
+        effort: request.flag(&["--thinking"]).map(str::to_owned),
+        ..StartDefault::default()
+    }
 }
 
 /// Where the extension writes the lists.
@@ -189,6 +206,7 @@ fn offered_models(path: &Path) -> Vec<OfferedModel> {
                 [only] => Some(*only),
                 _ => None,
             },
+            efforts: None,
         }));
     }
     offered.truncate(512);

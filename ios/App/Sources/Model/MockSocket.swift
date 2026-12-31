@@ -434,6 +434,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         "headless": [
             "host": ["claude": false],
         ],
+        // Only Claude says what it starts with.
+        "defaults": [
+            "host": ["claude": [[
+                "model": "claude-opus-5-5", "effort": "high", "efforts": ["claude-opus-5-5": "medium", "claude-fable-5-2": "high"],
+            ]]],
+        ],
     ]
     /// Where each agent the create action started takes its logins.
     nonisolated(unsafe) static var createdLogins: [String: JSON] = [:]

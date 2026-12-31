@@ -1,6 +1,6 @@
 // A new agent's form through the kit (`crates/kit/src/new_agent.rs`): what it shows, refuses and sends for what
 // was picked, and each project's row. Every decision is the kit's; here is only its reading.
-import type { LaunchOptions, LaunchProject, Login, RowLogin } from "./launch";
+import type { LaunchOptions, LaunchProject, Login, RowLogin, StartWith } from "./launch";
 import { type PlaceView, placesOf, runWords } from "./places";
 import * as kit from "./rust";
 import type * as Wire from "./wire";
@@ -25,6 +25,8 @@ export interface Ask {
   pick: Wire.LaunchChoice;
   team: Wire.LaunchChoice;
   manager: boolean;
+  /** It joins a manager's team, which chose these by harness. */
+  inTeam?: Record<string, Wire.LaunchChoice>;
   /** The owner's choice of headless (`true` = Headless, `false` = Regular); undefined takes the default. */
   headless?: boolean;
   /** The app's own computer by name. */
@@ -49,6 +51,8 @@ export interface LaunchArgs {
   model?: string;
   effort?: string;
   login?: Login;
+  /** The defaults shown for the parts left out. */
+  shown?: Wire.LaunchChoice;
   team?: Record<string, Wire.LaunchChoice>;
   placement?: "headless" | "tmux" | "terminal";
 }
@@ -72,6 +76,11 @@ export interface NewAgentForm {
   models: number[];
   pick: { model: string | null; effort: string | null };
   team: { model: string | null; effort: string | null };
+  /** What it starts with for what is not picked, and the efforts of the model it starts with. */
+  default: StartWith;
+  efforts: string[];
+  team_default: StartWith;
+  team_efforts: string[];
   headless: { headless: boolean; note: string } | null;
   note: string;
   notes: string[];
@@ -104,7 +113,7 @@ function json(value: object | undefined): string {
 
 const projectOf = (p: LaunchProject, sandbox: boolean) => ({ name: p.name, cwd: p.cwd, record: p.id, group: p.group, by: p.by, default_place: p.defaultPlace ?? "", places: placesOf(p), runs: runWords(p.runs), chats: !!p.chats, sandbox, gone: !!p.gone, unshared: !!p.unshared });
 const askOf = (ask: Ask) =>
-  JSON.stringify({ project: ask.project && projectOf(ask.project, !!ask.sandbox), place: ask.place, seen: ask.seen, run_name: ask.runName, run_workers: ask.runWorkers, provider: ask.provider, picked_for: ask.pickedFor, login: ask.login, pick: ask.pick, team: ask.team, manager: ask.manager, headless: ask.headless, own: ask.own });
+  JSON.stringify({ project: ask.project && projectOf(ask.project, !!ask.sandbox), place: ask.place, seen: ask.seen, run_name: ask.runName, run_workers: ask.runWorkers, provider: ask.provider, picked_for: ask.pickedFor, login: ask.login, pick: ask.pick, team: ask.team, manager: ask.manager, in_team: ask.inTeam, headless: ask.headless, own: ask.own });
 
 export function newAgentForm(ask: Ask, options: LaunchOptions | undefined, harnesses: Wire.Harness[]): NewAgentForm {
   const form = JSON.parse(kit.newAgentForm(askOf(ask), json(options), json(harnesses))) as Omit<NewAgentForm, "create"> & { create: string };

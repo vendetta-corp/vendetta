@@ -425,6 +425,10 @@ pub struct OfferedModel {
     /// Set when only that source of its login has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<crate::rpc::ui::LoginSource>,
+    /// The efforts it takes, lowest first, where they are not all its
+    /// harness's; empty for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub efforts: Option<Vec<String>>,
 }
 
 impl OfferedModel {
@@ -436,7 +440,44 @@ impl OfferedModel {
             id,
             login: None,
             source: None,
+            efforts: None,
         }
+    }
+}
+
+/// What an agent starts with when nobody picks a model or an effort. What the
+/// harness doesn't say is absent.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StartDefault {
+    /// The project folder whose own settings make it differ; absent: anywhere else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// The login it starts on; absent: its harness's `default_login`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<crate::rpc::ui::AgentLogin>,
+    /// The model, by its id in the harness's list when that has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// That model's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The effort of a model `efforts` doesn't have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// The effort each model starts at, by its id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub efforts: std::collections::BTreeMap<String, String>,
+}
+
+impl StartDefault {
+    /// The effort an agent starts at on `picked`, else on the default model.
+    pub fn effort_on(&self, picked: Option<&str>) -> Option<&str> {
+        picked
+            .or(self.model.as_deref())
+            .and_then(|model| self.efforts.get(model))
+            .or(self.effort.as_ref())
+            .map(String::as_str)
     }
 }
 

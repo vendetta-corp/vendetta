@@ -51,7 +51,7 @@ for (const size of [
       await user.paste(" issues");
       await waitFor(() => expect(chat().getByRole("button", { name: "Send to Master" })).toBeEnabled());
       // The menus show what it runs on, once that was read.
-      await waitFor(() => expect(within(chat().getByRole("group", { name: "Agent" })).getAllByRole("button").map((b) => b.textContent)).toEqual([expect.stringMatching(/Claude/), expect.stringMatching(/^Claude on this computer$/), "Default model", "Default effort"]));
+      await waitFor(() => expect(within(chat().getByRole("group", { name: "Agent" })).getAllByRole("button").map((b) => b.textContent)).toEqual([expect.stringMatching(/Claude/), expect.stringMatching(/^Claude on this computer$/), "Opus 5.5", "medium"]));
       await user.click(chat().getByRole("button", { name: "Start the agent in dot" }));
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "New agent" })).toBeNull());
       // happy-dom has no bold editing command: whether Ctrl+B made it bold is the browser's (e2e/rich-composer).
@@ -99,7 +99,7 @@ test("opened from a project, it starts there; a manager takes the text as its re
   // A manager's request starts a manager: To Master is for an agent's message.
   expect(chat().queryByRole("button", { name: "Send to Master" })).toBeNull();
   // Its model and effort, and beside them its team's, once what it can start with was read.
-  expect(await within(chat().getByRole("group", { name: "Agent" })).findByRole("button", { name: "Model: Default model" })).toBeInTheDocument();
+  expect(await within(chat().getByRole("group", { name: "Agent" })).findByRole("button", { name: "Model: Opus 5.5" })).toBeInTheDocument();
   expect(within(chat().getByRole("group", { name: "Its team" })).getByRole("button", { name: /^Team model: / })).toBeInTheDocument();
   // Shift+Enter is a new line; Enter starts it, as Enter sends in a chat.
   await user.click(request);

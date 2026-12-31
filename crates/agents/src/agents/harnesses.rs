@@ -148,7 +148,7 @@ fn models_request(harness: &Harness, provider: &str) -> ModelsRequest {
 }
 
 /// [`models_request`], of an agent that starts on `logins`.
-fn request_with(
+pub(super) fn request_with(
     harness: &Harness,
     provider: &str,
     logins: &vendetta_base::logins::Logins,
@@ -293,7 +293,8 @@ impl LaunchPolicy {
     pub(super) fn beside(mut self, provider: &str, own: &[String]) -> Result<Self> {
         if !own.is_empty() && !self.arguments.is_empty() {
             let flags = crate::agents::launch::flags::ChoiceFlags::of(provider)?;
-            self.arguments = flags.beside(&self.arguments, own);
+            let configured = flags.clone().fitting(provider, self.arguments, own)?;
+            self.arguments = flags.beside(&configured, own);
         }
         Ok(self)
     }
@@ -486,7 +487,7 @@ fn executable_file(path: &Path) -> bool {
         .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
-fn settings() -> &'static Settings {
+pub(super) fn settings() -> &'static Settings {
     CONFIGURATION.get().unwrap_or(&DEFAULTS)
 }
 
@@ -545,6 +546,66 @@ pub fn arguments(provider: &str, choice: &Choice) -> Result<Vec<String>> {
             ..LaunchRequest::default()
         })?
         .arguments)
+}
+
+/// Whether `provider` starts `model` at `effort`: false only where it takes
+/// each and refuses the two together.
+pub(super) fn takes(provider: &str, model: &str, effort: &str) -> bool {
+    let taken = |model: Option<&str>, effort: Option<&str>| {
+        let choice = Choice {
+            model: model.map(str::to_owned),
+            effort: effort.map(str::to_owned),
+        };
+        arguments(provider, &choice).is_ok()
+    };
+    taken(Some(model), Some(effort)) || !(taken(Some(model), None) && taken(None, Some(effort)))
+}
+
+/// Whether `model`, as `provider` lists it or else starts it, takes `effort`.
+fn fits(provider: &str, model: &str, effort: &str) -> bool {
+    let listed = settings()
+        .harness(provider)
+        .map(|harness| offered(&harness, provider))
+        .unwrap_or_default();
+    let own = listed.into_iter().find(|listed| listed.id == model);
+    match own.and_then(|listed| listed.efforts) {
+        Some(efforts) => efforts.iter().any(|own| own == effort),
+        None => takes(provider, model, effort),
+    }
+}
+
+/// The first model and the first effort that `layers` name, what the create
+/// names first. An effort from above the model holds over one the model's id
+/// names. An inherited one the model doesn't take is left out; the create's
+/// own stays, for the harness to refuse.
+pub fn joined(provider: &str, layers: &[Choice]) -> Choice {
+    let first = |part: fn(&Choice) -> &Option<String>| {
+        let mut named = layers.iter().enumerate();
+        named.find_map(|(at, layer)| Some((at, part(layer).clone()?)))
+    };
+    let model = first(|layer| &layer.model);
+    let effort = first(|layer| &layer.effort);
+    let (Some((of, model)), Some((from, effort))) = (&model, &effort) else {
+        return Choice {
+            model: model.map(|(_, model)| model),
+            effort: effort.map(|(_, effort)| effort),
+        };
+    };
+    let choice = |model: &str, effort: Option<&String>| Choice {
+        model: Some(model.to_owned()),
+        effort: effort.cloned(),
+    };
+    if (*of, *from) == (0, 0) || fits(provider, model, effort) {
+        return choice(model, Some(effort));
+    }
+    let apart = (from < of)
+        .then(|| crate::agents::launch::flags::model_apart(provider, model).ok()?)
+        .flatten()
+        .filter(|apart| apart != model && fits(provider, apart, effort));
+    match apart {
+        Some(apart) => choice(&apart, Some(effort)),
+        None => choice(model, (*from == 0).then_some(effort)),
+    }
 }
 
 /// The provider's own commands that move a running agent to `choice`'s
@@ -722,28 +783,23 @@ fn first_on(
         .map(|model| model.id.clone())
 }
 
-/// What an agent its manager creates in `project` runs with, each part on
-/// its own: what the create names, else the manager's team's for the
-/// provider, else the workflows' that apply there (every project's alone
+/// What an agent its manager creates in `project` runs with, [`joined`]:
+/// what the create and its role name, `chosen`, else the manager's team's for
+/// the provider, else the workflows' that apply there (every project's alone
 /// with no project).
 pub fn team_choice(
     provider: &str,
-    chosen: Choice,
+    chosen: &[Choice],
     manager: Option<&Choice>,
     project: Option<&str>,
 ) -> Choice {
-    let manager = manager.cloned().unwrap_or_default();
     let settings = crate::agents::above::above().team_settings(project.unwrap_or_default());
-    Choice {
-        model: chosen
-            .model
-            .or(manager.model)
-            .or_else(|| settings.models.get(provider).map(|o| o.value.clone())),
-        effort: chosen
-            .effort
-            .or(manager.effort)
-            .or_else(|| settings.efforts.get(provider).map(|o| o.value.clone())),
-    }
+    let workflows = Choice {
+        model: settings.models.get(provider).map(|o| o.value.clone()),
+        effort: settings.efforts.get(provider).map(|o| o.value.clone()),
+    };
+    let manager = manager.cloned().unwrap_or_default();
+    joined(provider, &[chosen, &[manager, workflows]].concat())
 }
 
 /// Whether `[harnesses.PROVIDER]` defaults new launches of `provider` to headless
@@ -809,6 +865,13 @@ pub fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices> {
             })
         })
         .collect();
+    let defaults: BTreeMap<_, _> = providers
+        .iter()
+        .filter_map(|listed| {
+            let known = crate::agents::start_defaults::known(&listed.provider, &listed.logins)?;
+            Some((listed.provider.clone(), known))
+        })
+        .collect();
     let project_teams = crate::agents::above::above()
         .scoped_projects()
         .into_iter()
@@ -847,6 +910,7 @@ pub fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices> {
         ephemeral_after_ms: crate::agents::auto_delete::ephemeral_after_ms(),
         providers,
         headless,
+        defaults: BTreeMap::from([(vendetta_protocol::rpc::projects::HOST.to_owned(), defaults)]),
         ..LaunchChoices::default()
     })
 }
@@ -947,6 +1011,7 @@ mod tests {
             name: id.into(),
             login: Some(login),
             source,
+            efforts: None,
         };
         let models = [
             model("anthropic/opus", Claude, Some(LoginSource::Own)),

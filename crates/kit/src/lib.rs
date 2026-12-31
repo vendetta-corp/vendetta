@@ -82,6 +82,7 @@ pub mod sharing;
 pub mod snooze;
 pub mod speakable;
 pub mod start;
+pub mod start_defaults;
 pub mod stop;
 pub mod stream;
 pub mod subtitles;

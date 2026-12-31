@@ -101,7 +101,7 @@ for (const size of [
       await expect(field.locator("b, strong")).toHaveText("open");
       await expect(toMaster).toBeEnabled();
       // The menus show what it runs on.
-      await expect(screen(page).getByRole("group", { name: "Agent" }).getByRole("button")).toHaveText([/Claude/, /^Claude on this computer$/, "Default model", "Default effort"]);
+      await expect(screen(page).getByRole("group", { name: "Agent" }).getByRole("button")).toHaveText([/Claude/, /^Claude on this computer$/, "Opus 5.5", "medium"]);
       await shot(page, `new-chat-typed-${size.name}`);
       // The menus never sit under To Master and Send.
       const menus = (await screen(page).locator(".new-chat__choices").boundingBox())!;

@@ -12,7 +12,7 @@ use std::{
 const RUN_LIMIT: Duration = Duration::from_secs(20);
 
 pub struct Cached {
-    arguments: &'static [&'static str],
+    read: fn() -> Option<String>,
     every: Duration,
     state: Mutex<State>,
     ended: Condvar,
@@ -50,9 +50,9 @@ struct State {
 }
 
 impl Cached {
-    pub const fn new(arguments: &'static [&'static str], every: Duration) -> Self {
+    pub const fn new(read: fn() -> Option<String>, every: Duration) -> Self {
         Self {
-            arguments,
+            read,
             every,
             state: Mutex::new(State {
                 output: None,
@@ -94,7 +94,7 @@ impl Cached {
             let spawned = std::thread::Builder::new()
                 .name("agy-read".into())
                 .spawn(move || {
-                    let output = Output::of(|| run(self.arguments), email);
+                    let output = Output::of(self.read, email);
                     let mut state = self
                         .state
                         .lock()
@@ -169,7 +169,7 @@ fn email_in(home: &std::path::Path, state: &std::path::Path) -> Option<String> {
 }
 
 /// `agy ARGUMENTS`'s standard output when it succeeds within the limit.
-fn run(arguments: &[&str]) -> Option<String> {
+pub(crate) fn run(arguments: &[&str]) -> Option<String> {
     let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     let mut command = Command::new("agy");
     command
