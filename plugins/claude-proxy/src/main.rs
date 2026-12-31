@@ -750,6 +750,7 @@ fn report(
             "limits": limits.all(),
             "account": account,
             "organization": organization,
+            "email": login.email(),
             // The Codex and Antigravity logins (#298, #299), served beside it: never a token.
             "codex": codex,
             "agy": agy,

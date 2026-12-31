@@ -534,6 +534,9 @@ pub struct ClaudeSource {
     pub account: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub organization: Option<String>,
+    /// The account's email, told where they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     /// The Codex login the same proxy serves to the same targets (#298).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex: Option<ProxyLogin>,

@@ -87,7 +87,7 @@ pub fn merge_limits(limits: &mut Vec<LimitWindow>, readings: Vec<LimitWindow>) {
 }
 
 /// Reads non-secret `.claude.json` usage cache from standard config locations.
-/// Never reads `.credentials.json` or `emailAddress`.
+/// Never reads `.credentials.json`.
 pub fn read_claude_local(
     home: Option<&Path>,
     config_dir: Option<&Path>,
@@ -173,6 +173,9 @@ pub fn parse_claude_json(value: &Value, now_ms: i64) -> Option<ClaudeAccount> {
         plan,
         harnesses: vec!["Claude Code".into()],
         account_key,
+        email: account["emailAddress"]
+            .as_str()
+            .and_then(|email| one_line(email, 254)),
         limits,
     })
 }
