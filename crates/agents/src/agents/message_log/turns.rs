@@ -315,7 +315,7 @@ fn runs_quiet(conversation: &str, updated_ms: i64) -> bool {
         return false;
     };
     // Asked first: what the log reads after that is only more.
-    is_read_within(conversation, Duration::ZERO) && is_quiet(conversation, updated_ms)
+    is_read_until(conversation, updated_ms, Duration::ZERO) && is_quiet(conversation, updated_ms)
         || is_unanswered(&prompt).unwrap_or(false)
 }
 
@@ -351,7 +351,8 @@ fn groups_prompt(conversation: &str, updated_ms: i64) -> Option<Row> {
 }
 
 /// As [`is_quiet`], of a turn that has just ended, once the log has read it: what the owner typed in
-/// its terminal may not be there before. Where that takes too long it is not.
+/// its terminal, or an app sent into its sandbox, may not be there before. Where that takes too long
+/// it is not.
 pub fn was_quiet(conversation: &str, updated_ms: i64) -> bool {
     let limit = vendetta_protocol::timer("GROUP_QUIET_READS", QUIET_READS);
     ended_quiet(conversation, updated_ms, limit)
@@ -372,7 +373,7 @@ pub fn is_reply_quiet(conversation: &str, at_ms: i64) -> Option<bool> {
 
 fn ended_quiet(conversation: &str, updated_ms: i64, limit: Duration) -> bool {
     is_quiet(conversation, updated_ms)
-        && is_read_within(conversation, limit)
+        && is_read_until(conversation, updated_ms, limit)
         && is_quiet(conversation, updated_ms)
 }
 
@@ -480,14 +481,28 @@ pub fn is_read(conversation: &str) -> bool {
 
 /// As [`is_read`], once the log was asked to read it now, which takes up to `limit`.
 pub fn is_read_within(conversation: &str, limit: Duration) -> bool {
-    if is_read(conversation) {
+    comes_within(conversation, limit, || is_read(conversation))
+}
+
+/// As [`is_read_within`], and all that was said by `at_ms` is among it: of a sandbox's transcript
+/// the log has a copy, which comes behind.
+fn is_read_until(conversation: &str, at_ms: i64, limit: Duration) -> bool {
+    let is_whole = || {
+        vendetta_protocol::sandbox_identity(conversation).is_none()
+            || super::sandboxes::has_until(conversation, at_ms)
+    };
+    comes_within(conversation, limit, || is_whole() && is_read(conversation))
+}
+
+fn comes_within(conversation: &str, limit: Duration, is_here: impl Fn() -> bool) -> bool {
+    if is_here() {
         return true;
     }
     if let Some((harness, session)) = logged_identity(conversation) {
         super::said(harness, session);
     }
     let started = Instant::now();
-    while !is_read(conversation) {
+    while !is_here() {
         if started.elapsed() >= limit {
             return false;
         }

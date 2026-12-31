@@ -182,6 +182,8 @@ struct Copy {
     live: bool,
     /// As it was listed when it was last copied to its end.
     done: Option<(i64, bool)>,
+    /// All that was said by then is here, however it went on since.
+    until_ms: i64,
     /// It takes no more.
     full: bool,
     /// Another than of the one before its chat was deleted.
@@ -297,6 +299,7 @@ impl Store {
             };
             let mut copy = Copy {
                 done: note.ended.then_some((note.updated_ms, false)),
+                until_ms: if note.ended { note.updated_ms } else { 0 },
                 folder,
                 note,
                 files: Vec::new(),
@@ -338,6 +341,7 @@ impl Store {
                 files: Vec::new(),
                 live: found.live,
                 done: None,
+                until_ms: 0,
                 full: false,
                 number: self.number(),
             };
@@ -401,6 +405,15 @@ pub(super) fn is_whole(conversation: &str) -> bool {
         Ok(copy.is_some_and(|copy| copy.done.is_some_and(|(_, live)| !live && !copy.live)))
     });
     whole.unwrap_or(false)
+}
+
+/// Whether all that was said in `conversation` by `at_ms` is here.
+pub(super) fn has_until(conversation: &str, at_ms: i64) -> bool {
+    let has = with(|store| {
+        let copy = store.copies.get(conversation);
+        Ok(copy.is_some_and(|copy| copy.until_ms >= at_ms))
+    });
+    has.unwrap_or(false)
 }
 
 /// Which sandbox of its name the copy of `conversation` is of, or was until its chat was deleted, as
@@ -586,6 +599,7 @@ pub fn take(found: &Found, asked: &Asked, part: &TranscriptBytes) -> Result<Took
             return Ok(Took::More);
         }
         copy.done = Some((found.updated_ms, found.live));
+        copy.until_ms = copy.until_ms.max(found.updated_ms);
         Ok(Took::All)
     })?;
     Ok(took)
@@ -712,6 +726,7 @@ pub(super) fn delete(conversation: &str) -> io::Result<()> {
             files: Vec::new(),
             live: false,
             done: None,
+            until_ms: 0,
             full: false,
             number: store.number(),
         };
