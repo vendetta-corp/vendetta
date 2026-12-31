@@ -255,6 +255,29 @@ impl Group {
         turns.find(|turn| turn.member == no && turn.is.is_open())
     }
 
+    /// Whether nothing of the group runs or waits to: what is held waits for the owner alone.
+    pub fn is_at_rest(&self) -> bool {
+        self.turns.iter().all(|turn| !turn.is.is_open())
+            && self.asks.iter().all(|ask| ask.state != AskState::Waiting)
+    }
+
+    /// Whether something is still to come of what was asked of a member, or of its membership.
+    pub fn waits_on(&self, no: No) -> bool {
+        self.open_turn(no).is_some()
+            || self
+                .member(no)
+                .is_some_and(|member| matches!(member.is, MemberIs::Joining | MemberIs::Leaving))
+            || (self.asks.iter()).any(|ask| ask.member == no && ask.state == AskState::Waiting)
+    }
+
+    /// Whether what happens to a member can matter to the group: it waits on it, or more may come of
+    /// a turn that is over.
+    pub fn follows(&self, no: No) -> bool {
+        self.waits_on(no)
+            || self.is_agent(no)
+                && (self.turns.iter()).any(|turn| turn.member == no && !turn.closed)
+    }
+
     pub fn ask(&self, row: i64, member: No) -> Option<&Ask> {
         let mut asks = self.asks.iter();
         asks.find(|ask| ask.row == row && ask.member == member)
@@ -265,7 +288,8 @@ impl Group {
         asks.find(|ask| ask.row == row && ask.member == member)
     }
 
-    pub(crate) fn asks_in<'a>(&'a self, turn: &'a str) -> impl Iterator<Item = &'a Ask> {
+    /// The asks that a turn has.
+    pub fn asks_in<'a>(&'a self, turn: &'a str) -> impl Iterator<Item = &'a Ask> {
         self.asks
             .iter()
             .filter(move |ask| ask.state == AskState::InTurn && ask.turn.as_deref() == Some(turn))

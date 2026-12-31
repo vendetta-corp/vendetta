@@ -1,0 +1,85 @@
+//! Why a call of the owner's was not done. The code before the colon is the wire's.
+
+use std::fmt;
+use vendetta_groups::{NoMember, Refused};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// The request itself is wrong: what of it.
+    Invalid(&'static str),
+    None,
+    /// It is out of use: a damaged file, or a log that can't be read.
+    Unusable,
+    Deleted,
+    Failed,
+    NoRoom,
+    TooLong,
+    Full,
+    AlreadyIn,
+    OtherPlace,
+    NotIn,
+    NotNow,
+    /// This agent can be no member, and why.
+    NoMember(String, NoMember),
+    /// Its worker can't say now whether this agent can be a member.
+    Unreachable(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
+        out.write_str(match self {
+            Self::Invalid(what) => return write!(out, "group_invalid: {what}"),
+            Self::None => "group_none: There is no such group here",
+            Self::Unusable => {
+                "group_unusable: This group can't be used: its file or the message log can't be read"
+            }
+            Self::Deleted => "group_deleted: This group was deleted",
+            Self::Failed => "group_failed: That could not be saved. Try again",
+            Self::NoRoom => "group_no_room: The disk is almost full: nothing new is kept",
+            Self::TooLong => "group_too_long: The message is too long for a group",
+            Self::Full => "group_full: A group has at most 8 agents",
+            Self::AlreadyIn => "group_already_in: This agent is in the group already",
+            Self::OtherPlace => {
+                "group_other_place: Agents in a sandbox share a group only with others of that sandbox"
+            }
+            Self::NotIn => "group_not_in: This agent is not in the group",
+            Self::NotNow => "group_not_now: There is nothing to change about that message now",
+            Self::NoMember(agent, why) => {
+                let why = match why {
+                    NoMember::Shared => "shared: Another person shares it",
+                    NoMember::Gone => "gone: Its chat is not there",
+                    NoMember::NoTranscripts => "no_transcripts: Its messages are not kept",
+                    NoMember::Place => "place: It works in another place",
+                    NoMember::Computer => "computer: Its computer left",
+                    NoMember::AlreadyIn => "already_in: It is in the group already",
+                };
+                return write!(out, "group_no_member: {agent}: {why}");
+            }
+            Self::Unreachable(agent) => {
+                return write!(out, "group_unreachable: {agent} can't be asked now");
+            }
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<Refused> for Error {
+    fn from(why: Refused) -> Self {
+        match why {
+            Refused::Failed => Self::Failed,
+            Refused::TooLong => Self::TooLong,
+            Refused::Full => Self::Full,
+            Refused::AlreadyIn => Self::AlreadyIn,
+            Refused::OtherPlace => Self::OtherPlace,
+            Refused::NotIn => Self::NotIn,
+            Refused::NotNow => Self::NotNow,
+        }
+    }
+}
+
+impl From<vendetta_groups::Failed> for Error {
+    fn from(_: vendetta_groups::Failed) -> Self {
+        Self::Failed
+    }
+}

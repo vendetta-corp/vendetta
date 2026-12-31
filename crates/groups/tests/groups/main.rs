@@ -6,5 +6,6 @@ mod desk;
 mod members;
 mod prompts;
 mod random;
+mod rest;
 mod saved;
 mod workers;

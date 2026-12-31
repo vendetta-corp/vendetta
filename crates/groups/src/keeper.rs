@@ -100,10 +100,14 @@ struct LiveTurn {
     flight: Option<u64>,
     /// What a turn that waits waits for.
     waits: Option<TurnWait>,
+    /// What holds it up, also while it runs, and until when a limit does.
+    held_up: Option<(TurnWait, Option<i64>)>,
     /// How it stands was asked since the last look.
     asked: bool,
     /// So was the stop of one that is stopped.
     stop_asked: bool,
+    /// Its worker has that stop. Whether the turn goes on nevertheless is read before the next.
+    stop_heard: bool,
     have: Vec<String>,
 }
 
@@ -162,9 +166,10 @@ impl Keeper {
         &self.group
     }
 
-    /// What a member's open turn waits for, as its worker said last.
-    pub fn waits_for(&self, turn: &str) -> Option<TurnWait> {
-        self.live.turns.get(turn)?.waits
+    /// What a member's open turn waits for, before it is given or while it runs, as its worker said
+    /// last; and until when, where that is a limit whose end is known.
+    pub fn waits_for(&self, turn: &str) -> Option<(TurnWait, Option<i64>)> {
+        self.live.turns.get(turn)?.held_up
     }
 
     /// Writes down a message of the owner's and gives its number. It is saved then, whatever
@@ -372,17 +377,6 @@ impl Keeper {
         })
     }
 
-    /// Has everyone leave a group that the host just deleted.
-    pub fn deleted(mut self, host: &mut impl Host) {
-        for member in &mut self.group.members {
-            if member.is != MemberIs::Left {
-                member.is = MemberIs::Leaving;
-            }
-        }
-        self.live = Live::default();
-        self.calls(host);
-    }
-
     /// What came of a call. One that is asked after no more says nothing.
     pub fn answered(
         &mut self,
@@ -425,6 +419,7 @@ impl Keeper {
             let turn = self.live.turns.entry(turn.clone()).or_default();
             turn.asked = false;
             turn.stop_asked = false;
+            turn.stop_heard = false;
         }
     }
 
@@ -490,6 +485,7 @@ impl Keeper {
                     && let Some(turn) = self.live.turns.get_mut(turn)
                 {
                     turn.asked = false;
+                    turn.stop_heard = turn.stop_asked;
                 }
                 Ok(())
             }
@@ -633,6 +629,7 @@ impl Keeper {
         }
         let live = self.live.turns.entry(id.clone()).or_default();
         let exited = live.waits == Some(TurnWait::Exited);
+        live.held_up = read.waits_for.map(|waits| (waits, read.resets_ms));
         live.waits =
             (read.state == TurnState::Waiting).then(|| read.waits_for.unwrap_or(TurnWait::Working));
         if flight.gives && read.state == TurnState::Unknown && of_now && !went_on {
@@ -787,7 +784,7 @@ impl Keeper {
                 let recalled = group.asks_in(&turn.id).any(|ask| ask.dropped)
                     // Made for the conversation before: what this one read is told by a new one.
                     || turn.upto < member.cleared_n
-                    || match self.waits_for(&turn.id) {
+                    || match self.live.turns.get(&turn.id).and_then(|live| live.waits) {
                         Some(TurnWait::Cleared) => true,
                         Some(TurnWait::Exited) => !group.starts(&turn.id),
                         _ => false,
@@ -960,8 +957,10 @@ impl LiveTurn {
     /// What is to be asked of a turn now.
     fn wants(&self, turn: &Turn) -> Option<Want> {
         let open = turn.is.is_open();
-        // The owner's Stop waits for no other answer.
-        if open && turn.stopped && !self.stop_asked {
+        // The owner's Stop waits for no other answer. One that was heard is made again only when a
+        // read says that the turn is still open: a stop may use up what tells that it is over.
+        let still_open = self.asked && self.flight.is_none();
+        if open && turn.stopped && !self.stop_asked && (!self.stop_heard || still_open) {
             return Some(Want::Stop {
                 only_waiting: false,
             });
