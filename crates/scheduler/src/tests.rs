@@ -1572,6 +1572,83 @@ fn overdue_one_off_catches_up_once_after_restart() {
     assert_eq!(restarted.state().unwrap().history.len(), 1);
 }
 
+/// [`Fake`], which says that a run came to its dispatch.
+struct Telling(std::sync::Mutex<std::sync::mpsc::Sender<String>>);
+
+impl Agents for Telling {
+    fn knows_harness(&self, provider: &str) -> bool {
+        Fake.knows_harness(provider)
+    }
+    fn capabilities(&self, provider: &str) -> Capabilities {
+        Fake.capabilities(provider)
+    }
+    fn while_starting(
+        &self,
+        provider: &str,
+        attempt: &mut dyn FnMut() -> Result<Capabilities>,
+    ) -> Result<Capabilities> {
+        Fake.while_starting(provider, attempt)
+    }
+    fn default_provider(&self) -> Result<String> {
+        Fake.default_provider()
+    }
+    fn session_file_of(&self, provider: &str, session_id: &str) -> Option<String> {
+        Fake.session_file_of(provider, session_id)
+    }
+    fn conversation_deleted(&self, provider: &str, session_id: &str) -> Result<bool> {
+        Fake.conversation_deleted(provider, session_id)
+    }
+    fn reusable(
+        &self,
+        schedule: &Schedule,
+        session_id: &str,
+        hint: Option<&Path>,
+    ) -> Result<Option<PathBuf>> {
+        Fake.reusable(schedule, session_id, hint)
+    }
+    fn dispatch(
+        &self,
+        _socket: &Path,
+        schedule: &Schedule,
+        _beat: &dyn Fn(),
+    ) -> Result<serde_json::Value> {
+        self.0.lock().unwrap().send(schedule.id.clone())?;
+        Ok(serde_json::json!({}))
+    }
+    fn resolve_socket(&self, socket: Option<PathBuf>) -> Result<PathBuf> {
+        Fake.resolve_socket(socket)
+    }
+    fn config_path(&self) -> Option<PathBuf> {
+        None
+    }
+    fn keep_finished(&self) -> Result<usize> {
+        Ok(20)
+    }
+}
+
+/// A run waits for the worker itself. A scheduler that waited for it before its first look
+/// would skip the cron minutes of that wait.
+#[test]
+fn a_starting_scheduler_looks_at_what_is_due_while_no_worker_answers() {
+    let (_root, paths, _) = one_off("2026-09-27T12:34:45Z");
+    let dir = paths.dir.clone();
+    let (told, runs) = std::sync::mpsc::channel();
+    let scheduler = vendetta_instance::spawn(move || {
+        crate::worker::run(
+            &Telling(std::sync::Mutex::new(told)),
+            &paths,
+            Path::new("absent.sock"),
+            Some("mine".into()),
+        )
+    });
+    let ran = runs.recv_timeout(Duration::from_secs(20));
+    let paths = Paths::at(dir).unwrap();
+    paths.save("stop.json", &"mine").unwrap();
+    assert_eq!(ran.unwrap(), "test");
+    scheduler.join().unwrap().unwrap();
+    assert_eq!(paths.state().unwrap().history.len(), 1);
+}
+
 #[test]
 fn timestamp_validation_rejects_ambiguity_fraction_and_past_changes() {
     assert_eq!(
