@@ -2062,7 +2062,7 @@ run = "python3 tests/worker_stop_panes.py"
 tier = "nightly"
 paths = ["crates/tmux/src/lib.rs", "crates/tmux/src/managed.rs", "crates/instance/src/lib.rs", "scripts/deploy/host.sh", "tests/worker_stop_panes.py"]
 before = ["itest"]
-note = "Needs systemd's user manager; skipped without. tmux gives panes scopes of their own from 3.8 on."
+note = "Needs systemd's user manager; skipped without. Where tmux gives panes no scope of their own (built without systemd), the test makes one as tmux does."
 
 [[test]]
 run = "python3 tests/resources.py"

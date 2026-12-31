@@ -77,26 +77,43 @@ def main():
                                   capture_output=True, text=True, timeout=10).stdout.strip()
 
         def shell_pane():
-            """A pane whose process is a plain one, in the scope tmux gave it."""
+            """A pane whose process is a plain one, in a scope that is part of its server's unit:
+            tmux's own, or, from a tmux built without systemd, one made as tmux makes it."""
+            home = scope_of(int(tmux('display', '-p', '#{pid}')))
             pid = int(tmux('new-window', '-d', '-P', '-F', '#{pane_pid}', 'exec sleep 900'))
+            if scope_of(pid) == home:
+                made = f'{NAME}-pane-{pid}.scope'
+                slice_ = os.environ.get('VENDETTA_TEST_SLICE')
+                pid = int(tmux('new-window', '-d', '-P', '-F', '#{pane_pid}', ' '.join([
+                    'exec systemd-run --user --scope --quiet --collect', f'--unit={made}',
+                    f'--property=PartOf={home}', *([f'--slice={slice_}'] if slice_ else []), 'sleep 900'])))
+                wait_for(lambda: scope_of(pid) == made, 'The pane got no scope')
             part_of = show(scope_of(pid), 'PartOf').get('PartOf', '')
-            print(f'     the pane is in {scope_of(pid)}, part of {part_of or "nothing"}')
+            assert part_of == home, f'The pane is in {scope_of(pid)}, part of {part_of or "nothing"}, not of {home}'
+            print(f'     the pane is in {scope_of(pid)}, part of {part_of}')
             return pid
 
         def goes_on(pane, unit, stop):
-            server = int(tmux('display', '-p', '#{pid}'))
+            server, scope = int(tmux('display', '-p', '#{pid}')), scope_of(pane)
             subprocess.run(stop, check=True, timeout=60)
             wait_for(lambda: stopped(unit), f'{unit} did not stop')
             assert alive(server), f'Stopping {unit} ended the tmux server'
             # The stop is done, and with it every stop it brought about: systemctl waits for its own alone.
-            wait_for(lambda: not subprocess.run(['systemctl', '--user', 'list-jobs', '--no-legend', 'tmux-spawn-*'],
+            wait_for(lambda: not subprocess.run(['systemctl', '--user', 'list-jobs', '--no-legend', scope],
                                                 capture_output=True, text=True, timeout=10).stdout.strip(),
                      'A stop of a pane\'s scope went on')
             assert alive(pane), f'Stopping {unit} ended a shell pane'
 
+        def serving():
+            """The worker's tmux terminal answers; an earlier one's socket file may still lie there."""
+            try:
+                return Terminal(owned_worker.terminal_socket(env)).call('sessions') is not None
+            except (OSError, RuntimeError, ValueError):
+                return False
+
         def start_worker(unit):
             service(unit, env, [BINARY, '--socket', socket, '--config', config, 'notify', 'run'], log)
-            wait_for(lambda: owned_worker.terminal_socket(env).exists(),
+            wait_for(serving,
                      lambda: 'The worker did not start:\n' + log.read_text(errors='replace')[-3000:], timeout=60)
 
         def for_a_session():

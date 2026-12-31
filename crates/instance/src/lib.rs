@@ -322,6 +322,8 @@ fn scope(command: Command, name: &str, properties: &[String]) -> Command {
         .args(["--user", "--scope", "--quiet", "--collect"])
         .args(properties)
         .arg(format!("--unit={unit}"))
+        // Else it is the whole command line.
+        .arg(format!("--description={unit}"))
         .arg("--")
         .arg(command.get_program())
         .args(command.get_args());
