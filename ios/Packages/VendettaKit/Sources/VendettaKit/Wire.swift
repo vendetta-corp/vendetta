@@ -2153,14 +2153,17 @@ public struct WireTopicGroup: Codable, Equatable, Sendable {
 	/// Who keeps the group can't be reached: a message waits on the device, and nothing else can
 	/// be done with it.
 	public let away: Bool?
+	/// Why it is away for longer, as a sentence: it can't go to the coordinator.
+	public let rests: String?
 	/// Why nothing can be done with it but deleting it, as a sentence.
 	public let out_of_use: String?
 
-	public init(members: [WireGroupMember]?, asks: [WireGroupAsk]?, sandbox: String?, away: Bool?, out_of_use: String?) {
+	public init(members: [WireGroupMember]?, asks: [WireGroupAsk]?, sandbox: String?, away: Bool?, rests: String?, out_of_use: String?) {
 		self.members = members
 		self.asks = asks
 		self.sandbox = sandbox
 		self.away = away
+		self.rests = rests
 		self.out_of_use = out_of_use
 	}
 }

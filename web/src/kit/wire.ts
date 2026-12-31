@@ -1360,6 +1360,8 @@ export interface TopicGroup {
 	 * be done with it.
 	 */
 	away?: boolean;
+	/** Why it is away for longer, as a sentence: it can't go to the coordinator. */
+	rests?: string;
 	/** Why nothing can be done with it but deleting it, as a sentence. */
 	out_of_use?: string;
 }

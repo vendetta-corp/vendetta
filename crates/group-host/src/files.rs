@@ -10,9 +10,9 @@ use vendetta_protocol::{
     group_prompt::MAX_PROMPT,
     rpc::{
         Request,
-        group_chats::{HARNESS, MAX_FILES},
+        group_chats::{GROUP_PIECE, HARNESS, MAX_FILES},
         groups::GroupFile,
-        people::{MAX_STAGED_PIECE, StageAgentFile, StagedAgentFile},
+        people::{StageAgentFile, StagedAgentFile},
     },
 };
 
@@ -112,11 +112,11 @@ impl<H: Home> Groups<H> {
     ) -> Result<String, String> {
         let extension = vendetta_media::file::extension(media_type);
         let mut upload = None;
-        for (at, data) in bytes.chunks(MAX_STAGED_PIECE).enumerate() {
+        for (at, data) in bytes.chunks(GROUP_PIECE).enumerate() {
             let asked = piece(StageAgentFile {
                 id: String::new(),
                 upload: upload.take(),
-                offset: (at * MAX_STAGED_PIECE) as u64,
+                offset: (at * GROUP_PIECE) as u64,
                 size: bytes.len() as u64,
                 data: STANDARD.encode(data),
                 video: matches!(extension, "mp4" | "mov"),

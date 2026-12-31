@@ -20,9 +20,9 @@ use vendetta_groups::Group;
 use vendetta_message_log::File;
 use vendetta_protocol::rpc::{
     Request,
-    group_chats::{GroupAttach, GroupChat, is_group_id},
+    group_chats::{GROUP_PIECE, GroupAttach, GroupChat, is_group_id},
     group_joining::*,
-    people::{MAX_STAGED_PIECE, StageAgentFile, StagedAgentFile},
+    people::{StageAgentFile, StagedAgentFile},
 };
 
 /// How often one is tried that the coordinator does not take.
@@ -38,8 +38,6 @@ pub trait Joined {
     /// The id by which the coordinator knows this worker, while it is linked.
     fn reached(&self) -> Option<String>;
     fn ask(&self, method: &'static str, params: Value) -> Result<Value, String>;
-    /// Whether it knows people in groups.
-    fn takes_people(&self) -> bool;
     /// Has the memberships of `group` be kept by the coordinator that knows this worker as
     /// `worker`; an error once it left that one.
     fn hand_members(&self, group: &str, worker: &str) -> Result<(), String>;
@@ -55,12 +53,14 @@ enum Why {
     Failed,
     /// It can't go now, and what the owner is told of that.
     Rests(&'static str),
+    /// The coordinator keeps a group of its id already.
+    There,
 }
 
 /// What is still here of a group.
 enum Here {
-    /// Its file, with its title, when it was made, and whether it has or had people.
-    Kept(String, i64, bool),
+    /// Its title, when it was made, and its file.
+    Kept(String, i64, Value),
     /// The file, noted as handed over.
     Noted(PathBuf),
     Gone,
@@ -123,7 +123,13 @@ impl<J: Joined> Bringer<J> {
                 }
                 Why::Rests(why) => {
                     later = true;
+                    groups.is_there(&id, None);
                     groups.tell_rests(&worker, &id, why);
+                }
+                Why::There => {
+                    later = true;
+                    groups.is_there(&id, Some(&worker));
+                    groups.tell_rests(&worker, &id, "the coordinator has this group already");
                 }
             }
         }
@@ -141,29 +147,31 @@ impl<J: Joined> Bringer<J> {
 
     fn bring<H: Home>(&self, groups: &Groups<H>, worker: &str, id: &str) -> Result<(), Why> {
         let note = loop {
-            let (title, created_ms) = match groups.here(worker, id)? {
-                // One of before that would refuse the file, once nothing of it runs here any more.
-                Here::Kept(_, _, true) if !self.joined.takes_people() => {
-                    return Err(Why::Rests("the coordinator needs an update"));
-                }
-                Here::Kept(title, created_ms, _) => (title, created_ms),
-                Here::Noted(note) => break note,
-                Here::Gone => return Ok(()),
-            };
+            let here = groups.here(worker, id);
+            let (title, created_ms, file) =
+                match here.map_err(|why| self.unread(worker, id, why))? {
+                    Here::Kept(title, created_ms, file) => (title, created_ms, file),
+                    Here::Noted(note) => break note,
+                    Here::Gone => return Ok(()),
+                };
             let next = GroupBring {
                 worker: worker.to_owned(),
                 group: id.to_owned(),
                 title,
                 created_ms,
+                file: Some(file),
                 rows: Vec::new(),
             };
             let has = self.bring_rows(groups, next)?;
             let handed = self.joined.hand_members(id, worker);
             handed.map_err(|_| Why::Failed)?;
-            if let Handed::Noted = groups.hand(worker, id, has)? {
+            if let Handed::Noted = groups.hand(worker, id, has, &self.joined)? {
                 break groups.note_of(id, worker);
             }
         };
+        // The coordinator has it only once no crash can undo that note.
+        let noted = std::fs::File::open(&groups.folder).and_then(|folder| folder.sync_all());
+        noted.map_err(|_| Why::Failed)?;
         let file = vendetta_safe_fs::read_regular_bytes(&note, crate::MAX_FILE);
         let file = file.map_err(|_| Why::Failed)?;
         let taken: GroupTaken = self.asks(
@@ -172,7 +180,7 @@ impl<J: Joined> Bringer<J> {
                 worker: worker.to_owned(),
                 group: id.to_owned(),
                 file: serde_json::from_slice(&file)
-                    .map_err(|_| Why::Rests("its file is damaged"))?,
+                    .map_err(|_| self.unread(worker, id, Why::Rests("its file is damaged")))?,
             },
         )?;
         if taken.deleted {
@@ -181,26 +189,39 @@ impl<J: Joined> Bringer<J> {
         groups.went_over(id)
     }
 
-    /// Brings the rows that the coordinator lacks, and gives the last one it has; None when it
-    /// takes no more.
-    fn bring_rows<H: Home>(
-        &self,
-        groups: &Groups<H>,
-        mut next: GroupBring,
-    ) -> Result<Option<i64>, Why> {
-        // How far it is, and whether it has room, before anything is sent.
+    /// Why a group rests that can't be read here: the coordinator may keep the one of its id, and
+    /// calls for that are not this one's.
+    fn unread(&self, worker: &str, id: &str, why: Why) -> Why {
+        if !matches!(why, Why::Rests(_)) {
+            return why;
+        }
+        let asked = GroupBring {
+            worker: worker.to_owned(),
+            group: id.to_owned(),
+            ..GroupBring::default()
+        };
+        match self.asks::<GroupBrought>(GROUP_BRING, &asked) {
+            // What it can't take now, or deleted, is no news of one that can't go anyway.
+            Ok(_) | Err(Why::Rests(_)) => why,
+            Err(unknown) => unknown,
+        }
+    }
+
+    /// Brings the rows that the coordinator lacks, and gives the last one it has.
+    fn bring_rows<H: Home>(&self, groups: &Groups<H>, mut next: GroupBring) -> Result<i64, Why> {
+        // How far it is, and whether it can take the group, before anything is sent.
         let mut stands: GroupBrought = self.asks(GROUP_BRING, &next)?;
-        while !stands.over {
+        next.file = None;
+        loop {
             next.rows = self.rows(groups, &next.group, stands.n)?;
             let Some(last) = next.rows.last().map(|row| row.n) else {
-                return Ok(Some(stands.n));
+                return Ok(stands.n);
             };
             stands = self.asks(GROUP_BRING, &next)?;
-            if !stands.over && stands.n < last {
+            if stands.n < last {
                 return Err(Why::Failed);
             }
         }
-        Ok(None)
     }
 
     /// The rows after `n`, their files uploaded: up to one that has files, or as many as a call
@@ -253,11 +274,11 @@ impl<J: Joined> Bringer<J> {
     fn upload(&self, file: &File, bytes: &[u8]) -> Result<BroughtFile, Why> {
         let extension = vendetta_media::file::extension(&file.media_type);
         let mut upload = None;
-        for (at, data) in bytes.chunks(MAX_STAGED_PIECE).enumerate() {
+        for (at, data) in bytes.chunks(GROUP_PIECE).enumerate() {
             let piece = StageAgentFile {
                 id: String::new(),
                 upload: upload.take(),
-                offset: (at * MAX_STAGED_PIECE) as u64,
+                offset: (at * GROUP_PIECE) as u64,
                 size: bytes.len() as u64,
                 data: STANDARD.encode(data),
                 video: matches!(extension, "mp4" | "mov"),
@@ -286,6 +307,8 @@ impl<J: Joined> Bringer<J> {
             let is = |code: &str| said.contains(code);
             match () {
                 () if is("group_away:") => Why::Waits,
+                () if is("group_there:") => Why::There,
+                () if is("group_deleted:") => Why::Rests("it was deleted there"),
                 () if is("group_no_room:") => Why::Rests("the coordinator's disk is almost full"),
                 () if is("needs an update") => Why::Rests("the coordinator needs an update"),
                 () if is("group_off:") => {
@@ -318,18 +341,20 @@ impl<H: Home> Groups<H> {
     }
 
     /// The groups that are here still while this worker is joined as `worker`: they can only be
-    /// read until the coordinator has them.
+    /// read until the coordinator has them. One that it has already is its own, not the copy here.
     pub fn on_their_way(&self, worker: &str) -> Result<Vec<GroupChat>, Error> {
         let state = self.state();
         if !state.read {
             return Err(Error::Failed);
         }
-        let here = state.groups.values().filter(|slot| slot.goes(worker));
+        let here = state.groups.values();
+        let here = here.filter(|slot| slot.goes(worker) && slot.there.as_deref() != Some(worker));
         let shown = here.map(|slot| {
             let mut group = slot.shown.clone();
             if matches!(group.out_of_use, None | Some(OutOfUse::HandedOver)) {
                 group.out_of_use = Some(OutOfUse::Joining);
             }
+            group.rests = slot.rests.clone();
             group
         });
         Ok(shown.collect())
@@ -344,12 +369,8 @@ impl<H: Home> Groups<H> {
             Some(slot) => match (&slot.keeper, slot.out_of_use) {
                 (Some(keeper), None) if in_use => {
                     let group = keeper.group();
-                    let has_people = !group.people.is_empty();
-                    Ok(Here::Kept(
-                        group.title.clone(),
-                        group.created_ms,
-                        has_people,
-                    ))
+                    let file = serde_json::from_slice(&group.file()).map_err(|_| Why::Failed);
+                    file.map(|file| Here::Kept(group.title.clone(), group.created_ms, file))
                 }
                 // Not compared: the log is not open yet, or failed.
                 _ if slot.chat.is_none() => Err(Why::Waits),
@@ -366,12 +387,14 @@ impl<H: Home> Groups<H> {
 
     /// Notes the group's file as handed over to the coordinator, which has its rows up to `has`:
     /// from now on nothing of the group runs here, whatever comes.
-    fn hand(&self, worker: &str, id: &str, has: Option<i64>) -> Result<Handed, Why> {
+    fn hand(&self, worker: &str, id: &str, has: i64, joined: &impl Joined) -> Result<Handed, Why> {
         let mut state = self.state();
         let handed = (|| {
             // What was asked before this worker joined is taken in first.
             let runs = state.lines.values().any(|line| line.running > 0);
-            if self.home.keeps() || runs || self.open().is_about(id) {
+            // It may have left since, or joined another.
+            let is_joined = joined.reached().as_deref() == Some(worker);
+            if !is_joined || runs || self.open().is_about(id) {
                 return Err(Why::Waits);
             }
             if !self.is_in_use(&mut state, id) {
@@ -381,19 +404,17 @@ impl<H: Home> Groups<H> {
             let chat = slot.chat.as_deref().unwrap_or_default();
             let log = self.home.log().ok_or(Why::Waits)?;
             let last = last_row(&lock(&log), chat).map_err(|_| Why::Failed)?;
-            if has.is_some_and(|has| has < last) {
+            if has < last {
                 return Ok(Handed::More);
             }
-            let renamed = std::fs::rename(self.file(id), self.note_of(id, worker))
-                .and_then(|()| std::fs::File::open(&self.folder)?.sync_all());
-            if let Err(error) = renamed {
+            let noted = std::fs::rename(self.file(id), self.note_of(id, worker));
+            // It may be renamed for all that.
+            if let Err(error) = noted
+                && self.file(id).exists()
+            {
+                // The group stays as it is: were it another now, that would be told, and tried at
+                // once.
                 eprintln!("Group {id} could not be noted as handed over: {error}");
-                // It may be renamed for all that.
-                let slot = match self.file(id).exists() {
-                    true => self.read_group(id, Instant::now()),
-                    false => self.over(id, worker.to_owned()),
-                };
-                state.groups.insert(id.to_owned(), slot);
                 return Err(Why::Failed);
             }
             let noted = self.over(id, worker.to_owned());
@@ -420,23 +441,41 @@ impl<H: Home> Groups<H> {
         deleted.map(drop).map_err(|_| Why::Failed)
     }
 
-    /// Tells the owner, once while this worker is joined as `worker`, that a group stays here.
+    /// Notes by which id the coordinator knows this worker that keeps a group of this id, if any.
+    fn is_there(&self, id: &str, worker: Option<&str>) {
+        let mut state = self.state();
+        if let Some(slot) = state.groups.get_mut(id)
+            && slot.there.as_deref() != worker
+        {
+            slot.there = worker.map(str::to_owned);
+            state.changed = true;
+        }
+        self.done(state);
+    }
+
+    /// Shows why a group stays here, and tells the owner once while this worker is joined as
+    /// `worker`.
     fn tell_rests(&self, worker: &str, id: &str, why: &str) {
+        let text = format!("It can't go to the coordinator: {why}. It rests on this computer.");
+        let mut state = self.state();
+        let Some(slot) = state.groups.get_mut(id) else {
+            return;
+        };
+        let title = slot.view(id).title;
+        if slot.rests.as_ref() != Some(&text) {
+            slot.rests = Some(text.clone());
+            state.changed = true;
+        }
+        self.done(state);
         let told = self.told(id);
         if std::fs::read(&told).is_ok_and(|told| told == worker.as_bytes()) {
             return;
         }
-        let title = {
-            let state = self.state();
-            let slot = state.groups.get(id);
-            slot.map(|slot| slot.view(id).title).unwrap_or_default()
-        };
         if let Err(error) = vendetta_safe_fs::write_private(&told, worker.as_bytes()) {
             // Told each time instead, it would never end.
             eprintln!("Group {id} can't go to the coordinator: {why}. Not told: {error}");
             return;
         }
-        let text = format!("It can't go to the coordinator: {why}. It rests on this computer.");
         self.home.alert(Alert {
             group: id.to_owned(),
             title,
