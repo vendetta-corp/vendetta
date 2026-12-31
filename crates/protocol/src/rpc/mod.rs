@@ -14,6 +14,7 @@ pub mod deletions;
 pub mod desktop;
 pub mod group_chats;
 pub mod group_joining;
+pub mod group_people;
 pub mod groups;
 pub mod harnesses;
 pub mod homes;

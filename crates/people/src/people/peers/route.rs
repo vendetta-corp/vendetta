@@ -21,7 +21,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vendetta_protocol::rpc::people as wire;
+use vendetta_protocol::rpc::{group_people::PERSONS, people as wire};
 use vendetta_protocol::{Event, peer_identity, peer_key, sandbox_identity};
 use vendetta_protocol_rt::deadline;
 
@@ -115,6 +115,13 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         "teams" => return teams(control, args).map(Some),
         "chat_people" | "person_notes" | "add_person_note" => {
             return person_notes(control, name, args).map(Some);
+        }
+        name if PERSONS.contains(&name) => {
+            ensure!(
+                control.supervised_caller(),
+                "owner_only: {name} is for Vendetta's apps, not agents"
+            );
+            return super::groups::ask(name, args).map(Some);
         }
         // Refused by the key alone, so also before people start or with none.
         "team" | "assign_agents" | "release_agents" | "set_managers" | "delete_agent"

@@ -352,6 +352,7 @@ pub(crate) fn run(
                 scans: server.scans(),
                 publish: server.publisher(),
                 tell: server.owner_group_alert(),
+                people: Box::new(vendetta_people::people::peers::groups::all),
             };
             let watch = server.agent_watcher();
             group_keeper::start(here, move || watch())?;

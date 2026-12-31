@@ -7,7 +7,7 @@ use super::{
     served::bridge,
     *,
 };
-use crate::world::sandbox::Host;
+use crate::world::{people, sandbox::Host};
 use vendetta_agents::agents::group_cli::{Command, run};
 use vendetta_protocol::{
     Event, Topic, logged_key,
@@ -16,6 +16,7 @@ use vendetta_protocol::{
         chat_log::COORDINATOR,
         coordinator::{GROUP_LOG, GROUPS_PROTOCOL},
         group_chats::{AskIs, GroupChat, GroupChats, HARNESS, OWNERS, OutOfUse},
+        group_people::{GROUP_FOR_PERSON, GROUP_PEOPLE},
     },
     worker_key,
 };
@@ -466,6 +467,16 @@ fn agents_other_plugins_and_made_hosts_ask_for_no_group_and_hear_of_none() {
             "provisioned_host",
         );
     }
+    // Nor does it speak for people, or have any.
+    let bob = json!({"name": "bob", "created_ms": 1});
+    let asks = json!({"person": bob, "method": "person_groups", "params": {}});
+    let has = json!({"people": [bob], "as_of_ms": 1});
+    for (method, params) in [(GROUP_FOR_PERSON, asks), (GROUP_PEOPLE, has)] {
+        let plugin = webhooks.call(method, params.clone());
+        refused("another plugin", plugin, "is not served");
+        let answer = of_lab.call(method, params);
+        refused("a made host", answer, "provisioned_host");
+    }
     // An owner's computer reads the groups over its link, and no other computer's log.
     let asked = |worker: &str| json!({"method": "chat_log_chats", "params": {"worker": worker}});
     let groups = link.call(GROUP_LOG, asked(COORDINATOR)).unwrap();
@@ -708,6 +719,105 @@ fn a_computer_that_joins_brings_its_group_along_while_a_turn_runs() {
         },
     );
     assert_eq!(keeper.said(), all);
+}
+
+/// A person of a computer that joined: the coordinator keeps the group, and that computer says
+/// who they are.
+#[test]
+fn a_person_of_a_joined_computer_writes_through_it_and_leaves_with_it() {
+    timers(QUICK);
+    timers(&[("PEER_RELOAD", "200")]);
+    let mut keeper = Keeper::start("");
+    let mut a = Place::alone("a");
+    people::registry(&a.worker.state(), &[("ana", "Ana"), ("bob", "Bob")]);
+    let mut ana = people::Linked::to_admin(&a.worker.0, "ana", "ana");
+    let mut bob = people::Linked::to_admin(&a.worker.0, "bob", "bob");
+    // Of a group she was in before it joined.
+    let members = json!([{"agent": a.own, "name": "api"}]);
+    let new = json!({"group": GROUP, "title": "Launch", "agents": members});
+    a.does("group_create", new);
+    a.does("group_add_person", json!({"group": GROUP, "person": "ana"}));
+    a.id = a.worker.join(&keeper.coordinator, "a");
+    keeper.serves();
+    let mut ask = |method: &str, params: Value| ana.call(method, params);
+    wait(
+        || "the coordinator's group has her".into(),
+        || {
+            let listed: Value = keeper.ask("group_list", json!({})).ok()?;
+            let person = &listed["groups"][0]["people"][0];
+            (person["person"] == "ana" && person["worker"] == *a.id).then_some(())
+        },
+    );
+    let write = |id: &str, text: &str| json!({"group": GROUP, "client_id": id, "text": text});
+    let first = wait(
+        || "she writes through her computer".into(),
+        || {
+            let sent = ask("person_group_send", write("first", "@api How far?")).ok()?;
+            sent["n"].as_i64()
+        },
+    );
+    a.works(1, "The person \"Ana\" asks you; the owner has not.");
+    keeper.asked((first, 1), AskIs::Given);
+    let of_bob = bob.call("person_groups", json!({})).unwrap();
+    assert_eq!(of_bob, json!({"groups": []}));
+
+    // Its link goes: she is told, and what she sends again is once there, in order.
+    keeper.coordinator.cut();
+    wait(
+        || "she is told that it is away".into(),
+        || {
+            let answer = ask("person_group_send", write("second", "And then?"));
+            let error = answer.err()?;
+            error.starts_with("group_away:").then_some(())
+        },
+    );
+    keeper.coordinator.restore();
+    keeper.restart(&[], || a.answers("NEARLY"));
+    for (id, text) in [("second", "And then?"), ("third", "Thanks")] {
+        wait(
+            || format!("{id} is sent"),
+            || ask("person_group_send", write(id, text)).ok(),
+        );
+    }
+    ask("person_group_send", write("second", "And then?")).unwrap();
+    keeper.asked((first, 1), AskIs::Answered);
+    let mut said = keeper.said();
+    // The reply came while the coordinator was away: before or after what she wrote.
+    let reply = said.iter().position(|one| *one == own(1, "NEARLY"));
+    said.remove(reply.expect("the reply"));
+    let hers = [
+        own(2, "@api How far?"),
+        own(2, "And then?"),
+        own(2, "Thanks"),
+    ];
+    assert_eq!(said, hers);
+
+    // Removed from that computer, she is in the group no more.
+    people::registry(&a.worker.state(), &[("bob", "Bob")]);
+    let left = |no: usize| {
+        wait(
+            || format!("person {no} is out"),
+            || keeper.group().people.get(no)?.left.then_some(()),
+        );
+    };
+    left(0);
+    // As are all of them once it leaves.
+    let add = json!({"group": GROUP, "person": "bob", "worker": a.id});
+    keeper.does("group_add_person", add);
+    wait(
+        || "bob is in it".into(),
+        || {
+            let groups = bob.call("person_groups", json!({})).ok()?;
+            groups["groups"][0]["you"].as_u64()
+        },
+    );
+    a.worker.0.leave_coordinator().unwrap();
+    left(1);
+    let of_bob = wait(
+        || "his computer keeps its own groups".into(),
+        || bob.call("person_groups", json!({})).ok(),
+    );
+    assert_eq!(of_bob, json!({"groups": []}));
 }
 
 #[test]

@@ -338,11 +338,10 @@ fn said(group: &GroupChat, row: &LogRow) -> Option<Value> {
     if let Some(notice) = data.notice() {
         return Some(json!({"n": row.n, "at_ms": row.at_ms, "notice": notice}));
     }
-    let name = |no: u32| match no {
-        0 => "owner",
-        _ => (group.members.iter().find(|member| member.no == no))
-            .map_or("", |member| member.name.as_str()),
-    };
+    let members = group.members.iter().map(|one| (one.no, one.name.as_str()));
+    let people = group.people.iter().map(|one| (one.no, one.name.as_str()));
+    let names: Vec<_> = members.chain(people).chain([(0, "owner")]).collect();
+    let name = |no: u32| (names.iter().find(|one| one.0 == no)).map_or("", |one| one.1);
     let from = data.from?;
     let to: Vec<&str> = data.to.iter().map(|no| name(*no)).collect();
     let mut said = json!({"n": row.n, "at_ms": row.at_ms, "from": from, "name": name(from),

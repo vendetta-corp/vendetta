@@ -40,6 +40,8 @@ struct Road<'a> {
     steps: RefCell<Vec<&'static str>>,
     cut: Cell<bool>,
     files: RefCell<HashMap<String, Vec<u8>>>,
+    /// The coordinator is of before there were people in groups.
+    is_older: bool,
     /// What the coordinator answers instead.
     refuses: Option<&'static str>,
 }
@@ -119,6 +121,10 @@ impl Joined for &Road<'_> {
         self.step(method, || self.answer(method, params))
     }
 
+    fn takes_people(&self) -> bool {
+        !self.is_older
+    }
+
     fn hand_members(&self, _: &str, worker: &str) -> Result<(), String> {
         self.step("members", || {
             self.pair.worker.shared.0.lock().unwrap().keeper = Some(worker.into());
@@ -178,6 +184,7 @@ impl Pair {
             steps: RefCell::default(),
             cut: Cell::new(false),
             files: RefCell::default(),
+            is_older: false,
             refuses: None,
         }
     }
@@ -415,6 +422,83 @@ fn a_worker_that_leaves_halfway_has_its_group_back_or_only_to_read() {
             assert!(pair.files().is_empty(), "{at}");
         }
     }
+}
+
+/// They are the joining worker's still, and nobody else's of the same name.
+#[test]
+fn people_go_along_with_all_they_may_read_and_all_they_asked() {
+    for stop in Pair::stops().into_iter().map(Some).chain([None]) {
+        let pair = Pair::new();
+        let here = {
+            let mut world = pair.worker.shared.0.lock().unwrap();
+            world.elsewhere = false;
+            world.people.insert("ana".into(), 5_000);
+            drop(world);
+            pair.worker.person("", "ana", 5_000)
+        };
+        pair.worker
+            .ask(|groups| groups.add_person(ID, ("", "ana"), None, false))
+            .unwrap();
+        let asks = |life: &Life, who| {
+            life.ask(|groups| groups.person_send(who, ID, life.message("hers", "@Api and me?")))
+        };
+        let n = asks(&pair.worker, &here).unwrap();
+        pair.worker.asked("Api", 2);
+        pair.worker.until_group(|group| {
+            let mut asks = group.asks.iter();
+            asks.any(|ask| ask.row == n && ask.state == AskIs::Given)
+        });
+        let before = pair.worker.ask(|groups| groups.person_groups(&here));
+        pair.worker.shared.0.lock().unwrap().elsewhere = true;
+        pair.links(stop);
+        pair.links(None);
+
+        let there = pair.coordinator.person(WORKER, "ana", 5_000);
+        let after = pair.coordinator.ask(|groups| groups.person_groups(&there));
+        assert_eq!(after, before, "{stop:?}");
+        assert_eq!(after.unwrap().groups[0].asks.len(), 1);
+        assert_eq!(asks(&pair.coordinator, &there), Ok(n), "sent again");
+        for other in [
+            here,
+            pair.coordinator.person("00000000000000b2", "ana", 5_000),
+            pair.coordinator.person(WORKER, "ana", 9_000),
+        ] {
+            let groups = pair.coordinator.ask(|groups| groups.person_groups(&other));
+            assert!(groups.unwrap().groups.is_empty(), "{other:?}");
+        }
+        let person = pair.coordinator.group().people[0].clone();
+        assert_eq!((&*person.worker, &*person.person), (WORKER, "ana"));
+        // The worker goes, and its people with it.
+        pair.has_left();
+        pair.coordinator.until_group(|group| group.people[0].left);
+    }
+}
+
+#[test]
+fn a_group_with_people_rests_until_the_coordinator_knows_people() {
+    let pair = Pair::new();
+    {
+        let mut world = pair.worker.shared.0.lock().unwrap();
+        world.elsewhere = false;
+        world.people.insert("ana".into(), 5_000);
+    }
+    pair.worker
+        .ask(|groups| groups.add_person(ID, ("", "ana"), None, false))
+        .unwrap();
+    pair.worker.shared.0.lock().unwrap().elsewhere = true;
+    let mut road = pair.road(None);
+    road.is_older = true;
+    let pass = || Bringer::new(&road).pass(&pair.worker.groups);
+    assert_eq!(
+        pair.worker.instance.run(pass),
+        Some(Duration::from_secs(600))
+    );
+    assert!(road.steps.borrow().is_empty(), "nothing was brought");
+    let told = "It can't go to the coordinator: the coordinator needs an update. \
+                It rests on this computer.";
+    assert!(pair.worker.alerts().iter().any(|alert| alert == told));
+    pair.links(None);
+    assert_eq!(pair.coordinator.group().people.len(), 1);
 }
 
 #[test]

@@ -1567,6 +1567,8 @@ only these, with the caller's shares applied:
 - `leave_share {id}`;
 - `chat_people`, `person_notes`, and `add_person_note` for a conversation shared with it
   ([Notes between people](#notes-between-people)), the note written as the caller;
+- `person_groups` and the methods with it, for the [group chats](#people-in-group-chats) the caller is in, answered by the
+  admin alone;
 - from the admin only: `directory {people}` (to people), `projects {}` (project names
   and sandbox states, never chats), `pair {}` (a pairing code of this person's app),
   `jobs {}`, and the
@@ -2527,8 +2529,9 @@ where the coordinator keeps it: its `conversation` is the conversation key of th
 | `group_list {}` | `{groups: [GROUP]}`, every group kept here. |
 | `group_create {group, title, agents: [{agent, name?}]}` | Makes a group of 1 to 8 agents, by their conversation or process keys, in the place of the first: all outside sandboxes, or all in one. `group` is its new id, 16 random lowercase hex digits; asked again it is the same group. Nothing is made when one of them can't be a member. A `name` left out is the agent's title. |
 | `group_delete {group}` | Deletes the group and all that was said in it. Its members keep their own chats. |
-| `group_add {group, agent, name?}`, `group_remove {group, no}` | Adds an agent, or takes member `no` out. What it said stays. |
-| `group_rename {group, no?, name}` | Renames a member, or without `no` the group. |
+| `group_add {group, agent, name?}`, `group_remove {group, no}` | Adds an agent, or takes member or person `no` out. What it said stays. |
+| `group_add_person {group, person, worker?, name?, all?}` | Adds a person of the host, `person` as `list_people` names them, so that they read and write in the group ([People in group chats](#people-in-group-chats)): what is said from then on, with `all` everything. `worker` is whose person they are; left out, the worker that is asked, or for the coordinator's own app the one whose people it lists. A `name` left out is their display name. |
+| `group_rename {group, no?, name}` | Renames a member or a person, or without `no` the group. |
 | `group_attach {file}` | Writes a piece of a file for a message to come: `file` and the answer are those of `stage_agent_file`, with an empty `id`. |
 | `group_send {group, client_id, text, re?, files?}` | Writes the owner's message: `{n}`, its number in the group's chat, once it is saved. It asks the members it names as `@NAME` and whose message it answers (`re`, that message's number); with neither it asks nobody. `client_id` is 1 to 64 letters, digits, `-`, or `_`; sent again it is the same message. `files` are up to 20 paths `group_attach` answered, 256 MB together. |
 | `group_interrupt {group, no?}` | Stop: cancels what waits and ends what runs, of all or of one member. |
@@ -2536,22 +2539,51 @@ where the coordinator keeps it: its `conversation` is the conversation key of th
 | `group_cancel_ask {group, row, no}` | Takes back what waits or is held. |
 
 All but `group_list`, `group_delete`, `group_attach`, and `group_send` answer the group as it is now, a `GROUP`: `{id, title, created_ms,
-place?, out_of_use?, members, asks}`. `out_of_use` is `damaged` or `newer` (its file), `log` (the message log can't be
+place?, out_of_use?, members, people?, asks}`. `out_of_use` is `damaged` or `newer` (its file), `log` (the message log can't be
 read, or lacks what was said), or `handed_over` (the worker left the coordinator just as it handed the group over): it can
 only be deleted. While it is `joining` (on its way to the coordinator) it can only be read. A member is `{no, name, agent, harness, left?, busy?, waits_for?,
-resets_ms?}`; the owner is number 0. An ask is `{row, from, member, state, why?, again?}`, one member asked by one message:
-`waiting`, `held` (an agent's, until the owner lets it be answered), `given`, `answered`, `own_chat` (in its own chat
+resets_ms?}`; the owner is number 0. A person is `{no, name, person, worker?, left?}`. An ask is `{row, from, member, state, why?, again?}`, one member asked by one message:
+`waiting`, `held` (an agent's or a person's, until the owner lets it be answered), `given`, `answered`, `own_chat` (in its own chat
 alone), `unanswered`, `cancelled`, or `may_have_arrived`; with `again` it can be asked again.
 
-The owner is alerted, with the target `{kind: "group", name: ID}`, when a member replies to them or names them, when an ask
-is held, and by the last reply once nothing else runs. A member's own question or approval alerts as it does without a
+The owner is alerted, with the target `{kind: "group", name: ID}`, when a member or a person replies to them or names them, when an ask
+is held, when a person stops what the owner had asked, and by the last reply once nothing else runs. A member's own question or approval alerts as it does without a
 group.
 
 Refusals: `group_none`, `group_invalid`, `group_unusable`, `group_deleted`, `group_failed` (nothing was saved),
 `group_no_room` (the disk is almost full), `group_too_long`, `group_files`, `group_full`, `group_already_in`,
 `group_other_place`, `group_not_in`, `group_no_message` (the one that `re` names), `group_not_now`,
 `group_no_member` (with `group_member`'s reason, or `off` where groups are switched off and `older` where the computer needs an
-update), and `group_unreachable`.
+update), `group_unreachable`, `group_no_person` (that worker has no such person, or can have none), and `group_people_full`
+(32 people).
+
+### People in group chats
+
+People of the host read and write in the groups the owner added them to. Their worker's app calls these there; it asks
+over its link to the admin's worker, which says who they are by the socket the link came over and its registry, never by
+the call, and asks the coordinator when joined to one. Any other plugin or caller there, and anyone else, is refused `owner_only`. One removed and made again under the
+same name is another person.
+
+| Method | Notes |
+|---|---|
+| `person_groups {}` | `{groups: [{id, title, you, members: [{no, name, state}], people: [{no, name}], asks?, first, last}], partial?}`: the groups they are in, as number `you`. A member `rests`, `waits`, `works`, or `waits_for_owner`. `first` is the first row they may read and `last` the newest. `asks` are their own, `{row, member, state, why?, again?}`: `why` is `owner`, `you`, `stopped`, `left`, or `failed`. `partial`: some group can't be read now and may be theirs. |
+| `person_group_read {group, before?, after?, limit?}` | A page of at most 100 rows: `{rows, first, last, more?}`, each `{n, at_ms, kind, from, name?, text?, cut?, to_you?, re?, re_earlier?, files?, linked?}`, `kind` `message`, `reply`, `joined`, `left`, or `own_chat`. `to_you`: it names them, or answers a message or an ask of theirs. `re_earlier`: it answers a row from before they came. `linked` counts the files an agent linked in a reply, which stay with the owner. What is for the owner alone leaves a gap in the numbers. |
+| `person_group_file {group, n, file, offset?}` | A piece, at most 4 MiB, of a picture of row `n`, `file` its place among the row's `files` (`{media_type, size, picture?}`): `{media_type, size, data}`, `data` in base64. Any other file is only named by its type and size. |
+| `person_group_send {group, client_id, text, re?, files?, again?}` | Writes their message as `group_send` does the owner's: `{n}`. `files` are up to 20 `{extension, data}` in base64, 8 MiB together. With `again {row, no}` instead it writes nothing: member `no` is asked once more what their message `row` asked. |
+| `person_group_stop {group, no?, row?}` | Stop, as `group_interrupt`. With `row` it only takes back what that message of theirs asks member `no`, while it waits or is held. |
+| `person_group_leave {group}` | They leave; done also when they are not in it. |
+
+A person has 20 asks until the owner writes again, one for each member a message asks and each `again`; what is over that
+is `held`. They can write 10 messages a minute (`group_too_fast`), while at most 8 of theirs wait and 8 more are held (`group_too_many`), each
+with 8 MiB of files (`group_too_large`). What they ask starts an agent that has exited, but none the owner paused. Every
+refusal is one of `group_none` (also for a group they are not in), `group_invalid`, `group_deleted`, `group_no_room`,
+`group_too_long`, `group_no_message`, `group_not_now`, `group_not_in`, `group_too_fast`, `group_too_many`,
+`group_too_large`, `group_off`, `group_away` (to be sent again: the same `client_id` is the same message), and
+`group_failed`, in fixed words.
+
+A joined worker passes such a call on as `group_for_person {person: {name, created_ms}, method, params}`, and tells the
+coordinator all its people with `group_people {people, as_of_ms}` at each link and change, and again after `group_failed`: who is not among them is out of
+every group. Both are from link protocol 22 and for the owner's workers alone, each for its own people. The keeper asks a worker who a person is with `group_person {person}`: `{name, display_name, created_ms}`.
 
 ## Group members
 
@@ -2565,7 +2597,7 @@ created_ms}`, one sandbox until it is made anew.
 | Method | Notes |
 |---|---|
 | `group_member {agent, join?}` | Whether the agent, by its conversation or process key, can be a member: `{ok, place?, name?, harness?, conversation?, asks_first?, shared_with?}`, `asks_first` when it asks the owner before it acts and `shared_with` the people who read its own chat; else `{ok: false, reason}`, `shared` (another person's), `gone`, `no_transcripts`, or `place` (not the group's). `join: {group, no, place}` makes it member `no` of that group, a number that no other agent gets; asked again it is the same member, and the answer has its conversation of now, also for one from before a `/clear`, and an agent that is in the group already under another number stays that: `{ok: false, is, conversation, place}`, `is` its number. A member is kept, not deleted once idle. |
-| `group_turn {agent, group, no, turn, text, files?, starts?}` | Gives member `no` the prompt `text` as the turn `turn`, 16 new random lowercase hex digits. It is saved before the answer, and once under that id: asked again it answers how that turn stands, as `group_read` does. It is given when the agent is idle and nothing else waits for it. With `starts` it starts an agent that has exited; else it waits for one. When the member has another conversation than `agent` now, a turn not known here is not taken: `unknown`, with the present `conversation`. While the message log has not read the whole transcript of a chat that came from another computer, or of any after the log was made anew, a turn not found is an error, not `unknown`: the same goes for `group_read` and `group_stop`. `files` are the paths `group_file` answered for it, each named in `text`; when one is not there any more the call is an error, and nothing is taken. |
+| `group_turn {agent, group, no, turn, text, files?, starts?, unless_paused?}` | Gives member `no` the prompt `text` as the turn `turn`, 16 new random lowercase hex digits. It is saved before the answer, and once under that id: asked again it answers how that turn stands, as `group_read` does. It is given when the agent is idle and nothing else waits for it. With `starts` it starts an agent that has exited, with `unless_paused` none that the owner paused; else it waits for one. When the member has another conversation than `agent` now, a turn not known here is not taken: `unknown`, with the present `conversation`. While the message log has not read the whole transcript of a chat that came from another computer, or of any after the log was made anew, a turn not found is an error, not `unknown`: the same goes for `group_read` and `group_stop`. `files` are the paths `group_file` answered for it, each named in `text`; when one is not there any more the call is an error, and nothing is taken. |
 | `group_file {agent, group, no, turn, file}` | Writes a piece of a file for a turn that is to come: `file` and the answer are those of `stage_agent_file`. It is that turn's alone: no other takes it. Refused `sandbox_unsupported` for a member in a sandbox. |
 | `group_read {agent, group, no, turn, have?}` | How that turn stands, and its final replies but for those named in `have`: `{state, why?, waits_for?, resets_ms?, conversation, replies?: [{part, at_ms, text, cut?, files?}], more?, own_chat?, closed?}`. |
 | `group_stop {agent, group, no, turn, only_waiting?}` | Takes a turn back for good: `{state}`, `cancelled` when it was not given and never will be, also when it comes only later, or `given`. One that was given is interrupted, unless `only_waiting`, and only while nothing else was said to its agent since. One its harness holds until the turn that runs is over is taken back; where the harness gives none back, the call is an error until the turn has begun. |
@@ -2592,7 +2624,7 @@ conversation its agent left is not given. A chat that goes to another computer i
 
 A worker that kept groups itself brings them to the coordinator it joins, one by one, each time it links until none is left.
 It makes these calls over its link (from link protocol 21), the owner's workers alone, and each can be made again. Until a group
-is over nothing of it runs: that worker's `group_list` has it as `joining`, the coordinator's lacks it, and any other call for it
+is over nothing of it runs, and its people come along as that worker's: that worker's `group_list` has it as `joining`, the coordinator's lacks it, and any other call for it
 there is `group_failed`, to be made again later.
 
 | Method | Notes |
@@ -2600,7 +2632,7 @@ there is `group_failed`, to be made again later.
 | `group_bring {worker, group, title, created_ms, rows}` | Adds the next rows of the group's chat, each `{n, source, kind, at_ms, text, data?, files?: [{path, media_type}]}` with its number and its files' paths from `group_attach`: `{n, over}`, the last row the coordinator has, and whether it keeps the group already or it was deleted there. `rows` may be empty, to ask that. |
 | `group_hand_over {worker, group, file}` | Gives the group's file, once all rows are there: from then on the coordinator keeps the group. `{deleted}`, true when it was deleted there: the worker then deletes its own too. |
 
-One that can't go (the coordinator's disk is almost full, its group chats are switched off, it needs an update, or the group's
+One that can't go (the coordinator's disk is almost full, its group chats are switched off, it needs an update, as one before link protocol 22 does for a group with people, or the group's
 file is damaged) rests on its worker, whose owner is alerted once, and is tried again.
 
 ### The group's prompt
@@ -2861,7 +2893,7 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-A link speaks link protocol 6 to 21 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
+A link speaks link protocol 6 to 22 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
 that range is refused. The coordinator works with workers over 12 alone (`WORKERS_PROTOCOL`): one that
 speaks an older one is linked for its update.
 

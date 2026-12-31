@@ -48,6 +48,7 @@ impl Desk {
             scans: Default::default(),
             publish: Box::new(|_| ()),
             tell: Box::new(|_| ()),
+            people: Box::new(|| Ok(Vec::new())),
         };
         group_keeper::start(here, || std::sync::mpsc::channel().1).unwrap();
     }
@@ -67,6 +68,7 @@ fn calls() -> Vec<(&'static str, Value)> {
         json!({"group": GROUP, "title": "Launch", "agents": [{"agent": "a"}]}),
         json!({"group": GROUP}),
         json!({"group": GROUP, "agent": "a"}),
+        json!({"group": GROUP, "person": "ana"}),
         json!({"group": GROUP, "no": 1}),
         json!({"group": GROUP, "name": "Launch"}),
         json!({"file": {"id": "", "offset": 0, "size": 1, "data": "YQ==", "extension": "txt"}}),

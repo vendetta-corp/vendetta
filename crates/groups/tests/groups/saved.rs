@@ -39,8 +39,8 @@ fn nothing_that_was_said_is_in_it_or_in_what_a_log_line_could_hold() {
 fn a_later_builds_file_is_left_and_a_damaged_one_says_only_where() {
     let desk = full();
     let file = String::from_utf8(desk.disk.file).unwrap();
-    let newer = file.replacen("\"version\":1", "\"version\":2,\"more\":1", 1);
-    assert_eq!(Group::read(newer.as_bytes()), Err(Unreadable::Newer(2)));
+    let newer = file.replacen("\"version\":1", "\"version\":3,\"more\":1", 1);
+    assert_eq!(Group::read(newer.as_bytes()), Err(Unreadable::Newer(3)));
     for damaged in [
         &file[..file.len() / 2],
         "",

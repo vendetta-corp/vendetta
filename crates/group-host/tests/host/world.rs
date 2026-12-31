@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
-use vendetta_group_host::{Alert, Groups, Home, Message, not_over_in};
+use vendetta_group_host::{Alert, Groups, Home, Message, PersonIs, not_over_in};
 use vendetta_instance::Instance;
 use vendetta_message_log::{Log, Room, Row};
 use vendetta_protocol::{
@@ -38,12 +38,15 @@ pub struct Turn {
     pub prompt: String,
     pub state: &'static str,
     pub reply: Option<String>,
+    pub waits_for: Option<&'static str>,
 }
 
 #[derive(Default)]
 pub struct World {
     pub log: Option<Arc<Mutex<Log>>>,
     pub agents: BTreeMap<String, Agent>,
+    /// The people here, and when each was made.
+    pub people: BTreeMap<String, i64>,
     /// The workers that left for good.
     pub left: BTreeSet<String>,
     /// The worker answers nothing.
@@ -108,6 +111,10 @@ impl Home for Desk {
 
     fn is_made(&self, line: &str) -> bool {
         line.starts_with("made")
+    }
+
+    fn has_people(&self, line: &str) -> bool {
+        !line.starts_with("made")
     }
 
     fn has_left(&self, line: &str) -> bool {
@@ -226,6 +233,13 @@ impl World {
             }
             return Ok(json!({}));
         }
+        if method == "group_person" {
+            let name = params["person"].as_str().unwrap();
+            let made = self.people.get(name);
+            let made = made.ok_or("group_no_person: no such person")?;
+            let shown = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
+            return Ok(json!({"name": name, "display_name": shown, "created_ms": made}));
+        }
         let key = params["agent"].as_str().unwrap();
         let agent = self.agents.get_mut(key).ok_or("no such agent")?;
         if method == "group_member" {
@@ -271,6 +285,7 @@ impl World {
                     prompt: params["text"].as_str().unwrap().into(),
                     state: "running",
                     reply: None,
+                    waits_for: None,
                 });
                 agent.turns.len() - 1
             }
@@ -290,7 +305,7 @@ impl World {
             .collect();
         Ok(json!({
             "state": turn.state, "conversation": key, "replies": replies,
-            "closed": turn.state == "over",
+            "closed": turn.state == "over", "waits_for": turn.waits_for,
         }))
     }
 
@@ -397,13 +412,26 @@ impl Life {
     }
 
     pub fn try_send(&self, id: &str, text: &str) -> Result<i64, vendetta_group_host::Error> {
-        let message = Message {
+        let message = self.message(id, text);
+        self.ask(|groups| groups.send(ID, message))
+    }
+
+    pub fn message(&self, id: &str, text: &str) -> Message {
+        Message {
             client_id: id.into(),
             text: text.into(),
             re: None,
             files: Vec::new(),
-        };
-        self.ask(|groups| groups.send(ID, message))
+        }
+    }
+
+    /// Who a person of this worker is.
+    pub fn person(&self, worker: &str, name: &str, created_ms: i64) -> PersonIs {
+        PersonIs {
+            worker: worker.into(),
+            name: name.into(),
+            created_ms,
+        }
     }
 
     pub fn until(&self, is: impl Fn(&World) -> bool) {

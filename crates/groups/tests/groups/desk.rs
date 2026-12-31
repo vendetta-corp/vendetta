@@ -165,11 +165,38 @@ impl Desk {
         self.sends += 1;
         self.disk.ms += 60_000;
         Send {
+            from: OWNER,
             id: format!("app-{}", self.sends),
             text: Words(text.into()),
             re: None,
             files: 0,
+            bytes: 0,
         }
+    }
+
+    /// Adds a person of this name, who reads from now on, or `all`.
+    pub fn person(&mut self, name: &str, all: bool) -> No {
+        let joining = JoiningPerson {
+            is: PersonIs {
+                worker: "home".into(),
+                name: name.to_lowercase(),
+                created_ms: 7,
+            },
+            name: name.into(),
+            all,
+        };
+        self.keeper.add_person(&mut self.disk, joining).unwrap()
+    }
+
+    /// The message of a person, and all that follows.
+    pub fn writes(&mut self, from: No, text: &str) -> Result<i64, Refused> {
+        let send = Send {
+            from,
+            ..self.message(text)
+        };
+        let n = self.keeper.send(&mut self.disk, &send);
+        self.settle();
+        n
     }
 
     /// Sends one, and does all that follows at once.

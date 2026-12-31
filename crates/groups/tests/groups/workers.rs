@@ -21,7 +21,7 @@ pub struct Got {
     /// The conversation it is for.
     pub chat: String,
     pub text: String,
-    pub starts: bool,
+    pub starts: Starts,
     pub state: TurnState,
     pub why: Option<TurnEnd>,
     pub replies: Vec<TurnReply>,
@@ -49,6 +49,8 @@ pub struct Agent {
     pub off: bool,
     pub shared: bool,
     pub deleted: bool,
+    /// The owner paused it as it exited.
+    pub paused: bool,
     /// Its worker's log has not read the transcript whole that came with the chat.
     pub reading: bool,
     /// Its worker takes no turn, and lets it leave no group.
@@ -73,6 +75,7 @@ impl Agent {
             off: false,
             shared: false,
             deleted: false,
+            paused: false,
             reading: false,
             refuses: false,
             members: [None; 2],
@@ -107,7 +110,7 @@ impl Agent {
     }
 
     /// Remembers a turn that is given to nobody yet.
-    fn takes(&mut self, call: &Call, turn: &str, text: &str, starts: bool, state: TurnState) {
+    fn takes(&mut self, call: &Call, turn: &str, text: &str, starts: Starts, state: TurnState) {
         self.turns.push(Got {
             id: turn.to_owned(),
             here: self.here,
@@ -195,7 +198,7 @@ impl Agent {
             What::Read { turn, have } => Answer::Turn(self.read(turn, have)),
             What::Stop { turn, only_waiting } => {
                 if self.got(turn).is_none() {
-                    self.takes(call, turn, "", false, TurnState::Cancelled);
+                    self.takes(call, turn, "", Starts::No, TurnState::Cancelled);
                 }
                 let at = self.got(turn).unwrap();
                 let got = &mut self.turns[at];
@@ -260,11 +263,15 @@ impl Agent {
         if self.deleted || self.is == Is::Busy || self.running().is_some() {
             return;
         }
-        let exited = self.is == Is::Exited;
+        let (exited, paused) = (self.is == Is::Exited, self.paused);
+        let started = |starts| match starts {
+            Starts::No => !exited,
+            Starts::UnlessPaused => !exited || !paused,
+            Starts::Always => true,
+        };
         let mut turns = self.turns.iter_mut();
-        let next = turns.find(|got| {
-            got.state == TurnState::Waiting && got.chat == chat && (got.starts || !exited)
-        });
+        let next = turns
+            .find(|got| got.state == TurnState::Waiting && got.chat == chat && started(got.starts));
         if let Some(got) = next {
             got.state = TurnState::Running;
             self.is = Is::Resting;

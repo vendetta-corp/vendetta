@@ -260,25 +260,12 @@ impl Worker {
     /// Has the scripted plugin call `method`, or with `None` end its
     /// connection and open another; once it is connected.
     pub(crate) fn plugin_call(&self, call: Option<(&str, Value)>) -> anyhow::Result<Value> {
-        let dir = self.agents_dir();
-        wait("the scripted plugin connects", || {
-            dir.join("plugin-ready").exists()
-        });
-        let answer = dir.join("plugin-called");
-        let _ = std::fs::remove_file(&answer);
-        let asked = match call {
-            Some((method, params)) => json!({"method": method, "params": params}),
-            None => json!({"close": true}),
-        };
-        let request = dir.join("plugin-call");
-        std::fs::write(request.with_extension("tmp"), asked.to_string()).unwrap();
-        std::fs::rename(request.with_extension("tmp"), request).unwrap();
-        wait("the scripted plugin answers", || answer.exists());
-        let answered: Value = serde_json::from_slice(&std::fs::read(&answer).unwrap()).unwrap();
-        match answered["error"].as_str() {
-            Some(error) => Err(anyhow::anyhow!("{error}")),
-            None => Ok(answered["result"].clone()),
-        }
+        plugin_call(&self.agents_dir(), call)
+    }
+
+    /// [`Self::plugin_call`] of [`scripted_app`].
+    pub(crate) fn app_call(&self, method: &str, params: Value) -> anyhow::Result<Value> {
+        plugin_call(&self.agents_dir().join("app"), Some((method, params)))
     }
 
     /// Waits until its notifications saw `agent` running, as the running
@@ -523,7 +510,11 @@ pub(crate) fn launcher(
     for (script, name, owner) in [
         ("launch-fixture", vendetta_layers_testing::fixture::ID, ""),
         ("launch-owner", "owner", " VENDETTA_WORLD_OWNER=1"),
-        ("launch-plugin", "plugin", " VENDETTA_WORLD_PLUGIN=scripted"),
+        (
+            "launch-plugin",
+            "plugin",
+            " VENDETTA_WORLD_PLUGIN=${VENDETTA_WORLD_PLUGIN:-scripted}",
+        ),
     ] {
         let program = super::own_program_named(&dir, name);
         let script = dir.join(script);
@@ -562,4 +553,37 @@ pub(crate) fn scripted_plugin(
         "[plugins.scripted]\ncommand = [{:?}]\n",
         launcher(instance, dir, false).with_file_name("launch-plugin")
     )
+}
+
+/// As [`scripted_plugin`], one named as the owner's app.
+pub(crate) fn scripted_app(
+    instance: &std::sync::Arc<vendetta_instance::Instance>,
+    dir: &Path,
+) -> String {
+    format!(
+        "[plugins.app]\ncommand = [\"env\", \"{AGENT_PLUGIN}=app\", {:?}]\n",
+        launcher(instance, dir, false).with_file_name("launch-plugin")
+    )
+}
+
+/// Has the scripted plugin whose files are in `dir` make a call, as [`Worker::plugin_call`] says.
+fn plugin_call(dir: &Path, call: Option<(&str, Value)>) -> anyhow::Result<Value> {
+    wait("the scripted plugin connects", || {
+        dir.join("plugin-ready").exists()
+    });
+    let answer = dir.join("plugin-called");
+    let _ = std::fs::remove_file(&answer);
+    let asked = match call {
+        Some((method, params)) => json!({"method": method, "params": params}),
+        None => json!({"close": true}),
+    };
+    let request = dir.join("plugin-call");
+    std::fs::write(request.with_extension("tmp"), asked.to_string()).unwrap();
+    std::fs::rename(request.with_extension("tmp"), request).unwrap();
+    wait("the scripted plugin answers", || answer.exists());
+    let answered: Value = serde_json::from_slice(&std::fs::read(&answer).unwrap()).unwrap();
+    match answered["error"].as_str() {
+        Some(error) => Err(anyhow::anyhow!("{error}")),
+        None => Ok(answered["result"].clone()),
+    }
 }

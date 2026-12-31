@@ -2,7 +2,7 @@
 //! what an answer says. Whatever is not understood is no answer: the call is made again later.
 
 use serde_json::Value;
-use vendetta_groups::{Answer, Call, NoMember, Place, TurnRead, TurnReply, What, Words};
+use vendetta_groups::{Answer, Call, NoMember, Place, Starts, TurnRead, TurnReply, What, Words};
 use vendetta_protocol::rpc::{Request, groups as wire};
 
 /// A place as the worker that runs the agent says it.
@@ -37,7 +37,8 @@ pub(crate) fn request(group: &str, call: &Call) -> (&'static str, Value) {
             files: (asks.prompt.entries.iter())
                 .flat_map(|entry| entry.files.iter().cloned())
                 .collect(),
-            starts: *starts,
+            starts: *starts != Starts::No,
+            unless_paused: *starts == Starts::UnlessPaused,
         }),
         What::Read { turn, have } => typed(&wire::GroupRead {
             agent,

@@ -438,6 +438,13 @@ pub fn closed_there(folder: &str, id: &str, claimed: i64, process: &str) -> Resu
     })
 }
 
+/// Whether the owner paused the declared agent whose conversation this is.
+pub fn is_paused(conversation: &str) -> Result<bool> {
+    let agents = store()?.agents;
+    let mut its = agents.iter().filter(|agent| agent.names(conversation));
+    Ok(its.any(|agent| agent.active() && agent.paused))
+}
+
 /// Its file lets it stop while idle: marked idle-stopped, so it is not
 /// started again until something needs it. Returns the bindings this
 /// marked, which `idle_unstop` takes back.

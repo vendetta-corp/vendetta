@@ -14,17 +14,25 @@ People of the host in a [group chat](groups.md). They read and write in it and s
 ## Calls
 
 `person_groups`, `person_group_read`, `person_group_file`, `person_group_send`, `person_group_stop`, `person_group_leave`. The worker with the person's link fills in who
-they are, from the link and never from the call, and passes it on to the keeper. Refused to anyone else, to agents and to hosts Vendetta made. The keeper knows a person by worker, name
+they are, from the link and never from the call, and passes it on to the keeper. Refused to anyone else, to agents and to hosts Vendetta made. `docs/protocol.md` has them. The keeper knows a person by worker, name
 and when they were created: one removed and made again under the same name is another.
 
-In the group's file: `people` `{no, worker, name, created_ms, from_n, asks, sent_ms, left?}`, at most 32.
+The owner's are `group_add_person`, and for a person as for a member `group_remove`, `group_rename` and `group_ask_again` (**Let it answer**).
+
+In the group's file: `people` `{no, is: {worker, name, created_ms}, name, from_n, asks, sent_ms, left?}`, at most 32: `is` who they are, `name` what the group calls them,
+`sent_ms` when their newest 10 messages came. A file with people is version 2, so that an older build leaves it alone.
+
+A joined worker tells the coordinator all its people at each link and change, and again until that is done; one that is missing is out of its groups. A worker that joins brings the people of its groups
+along: the coordinator takes them as that worker's, and its registry goes on saying who they are. A coordinator too old for people gets none of such a group: it rests on its
+worker and says that the coordinator needs an update. A worker that leaves takes its people out.
 
 ## What a person sees
 
 - Messages and final replies with their authors, and who came and went, from `from_n` on: the row after which they were added. The keeper applies it to pages, single rows,
   files, unread and what a reply quotes; a reply to an earlier row says "an earlier message". The owner can show all of it as they add someone.
 - Of a member that it waits, works or waits for the owner; never what it asks. Errors come from a short list, without name, path or computer. "Answered in its own chat" has no link.
-- Pictures of a reply; other files by name only.
+- Pictures of a message, by the row and their place in it. Of its other files the type and size; of the files an agent links in a reply how many: the log has no more of them.
+- Renames, `/clear` and stops are the owner's: they leave a gap in the numbers.
 - While the keeper is away: what their device has. What they write waits there and goes once, [as the owner's](groups.md#while-something-is-out-of-reach).
 
 The sheet that adds someone says: "Ana can read what is said here from now on and ask these agents, which answer from all they know. Approvals stay
@@ -33,15 +41,16 @@ yours." When the group has an agent outside a sandbox it adds: "These agents wor
 ## What a person's message does
 
 - `@Name` asks any member, also an exited one, which it starts. One the owner paused stays paused, and the ask waits.
+- A turn that only a person asks for says `unless_paused` to the member's worker, which knows who is paused.
 - The prompt says `From the person "Ana"` and quotes the words; the author is the link's, never the text's. A person's words are never the owner's: no command, no
   approval, no end of planning.
-- **How much:** 20 asks a person until the owner writes again, one for each agent addressed, Resend included; more are held for **Let it answer**. 10 messages a minute, 8 that wait, 8 MiB
-  of attachments. The owner's asks go first. A person's message never starts the count of the agents' 6 again.
+- **How much:** 20 asks a person until the owner writes again, one for each agent addressed, Resend included; more are held for **Let it answer**. 10 messages a minute, 8 that wait and 8 more held, 8 MiB
+  of attachments a message. The owner's asks go first. A person's message never starts the count of the agents' 6 again.
 - A message that addresses nobody is for the people alone. Agents read it only as part of what was said since their last turn.
 
 ## After removal
 
-The next call is refused. What waits of theirs is cancelled; a turn that runs ends in the group. Added again, they start anew. A person removed from
+The next call is refused. What waits or is held of theirs is cancelled; a turn that runs ends in the group. Added again, they start anew. A person removed from
 the host is out of every group.
 
 ## Failures

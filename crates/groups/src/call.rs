@@ -30,8 +30,7 @@ pub enum What {
     Turn {
         turn: String,
         asks: Asking,
-        /// Starts the agent if it has exited.
-        starts: bool,
+        starts: Starts,
     },
     Read {
         turn: String,
@@ -44,6 +43,15 @@ pub enum What {
         turn: String,
         only_waiting: bool,
     },
+}
+
+/// Whether a turn starts its agent if that has exited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Starts {
+    No,
+    /// Not one that the owner paused: only a person asks.
+    UnlessPaused,
+    Always,
 }
 
 /// A turn's prompt, not written yet: the member is given the files it asks about first, and only

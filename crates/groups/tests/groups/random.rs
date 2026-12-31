@@ -163,6 +163,7 @@ impl World {
             self.desk.disk.fails
         ));
         match act {
+            0..12 if self.dice.one_in(3) => self.person_writes(),
             0..12 => self.owner_writes(),
             12..45 => self.carries(),
             45..60 => self.agent_answers(at),
@@ -183,7 +184,7 @@ impl World {
             87 => self.cancels(),
             88 => {
                 let no = self.dice.one_in(2).then_some(no);
-                let _ = self.desk.keeper.stop(&mut self.desk.disk, no);
+                let _ = self.desk.keeper.stop(&mut self.desk.disk, OWNER, no);
             }
             79 => self.desk.agents[at].refuses ^= true,
             89..94 => {
@@ -199,7 +200,34 @@ impl World {
         self.holds();
     }
 
+    /// One of the group's people, who joins as they first write and now and then leaves.
+    fn person_writes(&mut self) {
+        let there = self.desk.group().people().next().map(|person| person.no);
+        let Some(from) = there else {
+            let joining = JoiningPerson {
+                is: PersonIs {
+                    worker: String::new(),
+                    name: "pia".into(),
+                    created_ms: 1,
+                },
+                name: "Pia".into(),
+                all: self.dice.one_in(2),
+            };
+            let _ = (self.desk.keeper).add_person(&mut self.desk.disk, joining);
+            return;
+        };
+        if self.dice.one_in(12) {
+            let _ = self.desk.keeper.remove(&mut self.desk.disk, from, None);
+            return;
+        }
+        self.writes(from);
+    }
+
     fn owner_writes(&mut self) {
+        self.writes(OWNER);
+    }
+
+    fn writes(&mut self, from: No) {
         // Their app shows the names as the log has them: any step takes that in, also one for nobody.
         let (keeper, disk) = (&mut self.desk.keeper, &mut self.desk.disk);
         if keeper.rename(disk, 0, "") != Err(Refused::NotIn) {
@@ -212,7 +240,10 @@ impl World {
         } else {
             self.text(&names, 3)
         };
-        let send = self.desk.message(&text);
+        let send = Send {
+            from,
+            ..self.desk.message(&text)
+        };
         // Its app sends it until it hears that it is written.
         for _ in 0..4 {
             if self.desk.keeper.send(&mut self.desk.disk, &send).is_ok() {
@@ -423,7 +454,10 @@ impl World {
         let ask = &asks[self.dice.below(asks.len())];
         let (row, no) = (ask.row, ask.member);
         let before = self.asked_again(row, no);
-        let _ = self.desk.keeper.ask_again(&mut self.desk.disk, row, no);
+        let _ = self
+            .desk
+            .keeper
+            .ask_again(&mut self.desk.disk, OWNER, row, no);
         // Also one that was saved, though it said that it was not.
         *self.again.entry((before, no)).or_default() += 1;
     }
@@ -437,7 +471,8 @@ impl World {
         if !asks.is_empty() {
             let ask = &asks[self.dice.below(asks.len())];
             let (row, no) = (ask.row, ask.member);
-            let _ = self.desk.keeper.cancel(&mut self.desk.disk, row, no);
+            let by = [OWNER, ask.from][self.dice.below(2)];
+            let _ = self.desk.keeper.cancel(&mut self.desk.disk, by, row, no);
         }
     }
 
@@ -483,8 +518,21 @@ impl World {
             to.sort_unstable();
             // Whoever left since the writer knew them is named in vain.
             named.retain(|no| to.contains(no) || group.is_agent(*no));
+            // A reply is to a person who asked its member, too.
+            let asked = |no: &No| {
+                let mut before = self.desk.disk.rows.iter().filter(|one| one.n < row.n);
+                row.data.turn.is_some()
+                    && group.person(*no).is_some()
+                    && before.any(|one| {
+                        one.data.from == Some(*no)
+                            && row
+                                .data
+                                .from
+                                .is_some_and(|from| one.data.to.contains(&from))
+                    })
+            };
             assert!(
-                to.iter().all(|no| named.contains(no)),
+                to.iter().all(|no| named.contains(no) || asked(no)),
                 "row {} asks a stranger",
                 row.n
             );
@@ -561,7 +609,8 @@ impl World {
         for ((word, no), times) in &self.asked {
             let row = rows.iter().find(|row| row.text.0.ends_with(word)).unwrap();
             let by_itself = !self.again.contains_key(&(word.clone(), *no));
-            if row.data.from != Some(OWNER) && by_itself {
+            let is_agents = |from| self.desk.group().member(from).is_some();
+            if row.data.from.is_some_and(is_agents) && by_itself {
                 let before = &rows[..row.n as usize];
                 let owners = before
                     .iter()
@@ -572,6 +621,8 @@ impl World {
         }
         assert!(since.values().all(|asks| *asks <= 6), "{since:?}");
         assert!(self.desk.group().agent_asks <= AGENT_ASKS);
+        let mut people = self.desk.group().people();
+        assert!(people.all(|person| person.asks <= PERSON_ASKS));
     }
 
     /// Everything works again, and all that is open comes to its end. Then a few things happen at
@@ -608,7 +659,7 @@ impl World {
                 (0..2, 0) => self.desk.agents[at].clears(),
                 (2..5, 0) | (4, 1) => self.moves(at),
                 (6.., 0) => self.is_another(at),
-                (5, 0) => drop(self.desk.keeper.stop(&mut self.desk.disk, None)),
+                (5, 0) => drop(self.desk.keeper.stop(&mut self.desk.disk, OWNER, None)),
                 _ => {}
             }
             self.notices();
