@@ -780,6 +780,7 @@ impl ChatView {
                 self.running_seen.remove(&topic.id);
             }
             view.agent = Some(topic.title.clone());
+            view.group = topic.group_chat.clone();
             view.cap = self.chat_width;
             view.graphics = self.images.enabled();
             view.images = self.images.blobs();

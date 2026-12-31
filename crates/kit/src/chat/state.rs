@@ -302,6 +302,11 @@ pub enum Effect {
         client_id: String,
         message: String,
     },
+    /// What waits in this chat goes again after a rest, and nothing of it before.
+    SendAgain {
+        topic: String,
+        after_ms: u32,
+    },
     /// A new agent message, live.
     Incoming {
         topic: Option<String>,

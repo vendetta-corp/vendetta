@@ -27,6 +27,8 @@ export type Effect =
   | { type: "toast"; text: string; warning?: true }
   | { type: "sendFailed"; clientId: string; message: string }
   | { type: "sent"; clientId: string; id: string }
+  /** What waits in this chat goes again after a rest, and nothing of it before. */
+  | { type: "sendAgain"; topic: string; afterMs: number }
   | { type: "incoming"; message: Message }
   /** A live message or edit first brought an agent's alert, as a timer that rang. */
   | { type: "alerted"; message: Message }
@@ -80,6 +82,9 @@ export function apply(state: ChatState, frame: unknown, text?: string): [ChatSta
         break;
       case "send_failed":
         effects.push({ type: "sendFailed", clientId: effect.clientId, message: effect.message });
+        break;
+      case "send_again":
+        effects.push({ type: "sendAgain", topic: effect.topic, afterMs: effect.afterMs });
         break;
       case "incoming":
       case "alerted": {

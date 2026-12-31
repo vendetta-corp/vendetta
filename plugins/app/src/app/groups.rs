@@ -22,14 +22,28 @@ pub(crate) struct GroupRecord {
     pub counted: Option<u64>,
 }
 
-#[derive(Default)]
 pub(crate) struct Groups {
     /// Who keeps the groups can't be reached.
     away: bool,
-    /// Counts the groups put and dropped by an owner's action: a list asked for before is older.
+    /// Counts the groups put and dropped by an owner's action, and the sends that found nobody: a
+    /// list asked for before is older.
     pub(crate) changes: u64,
     /// The newest reply looked at, by chat.
     replied: HashMap<String, u64>,
+    /// Until when a group that could not take a message takes none, by its id.
+    resting: HashMap<String, Instant>,
+}
+
+impl Default for Groups {
+    fn default() -> Self {
+        Self {
+            // Until they are first heard of.
+            away: true,
+            changes: 0,
+            replied: HashMap::new(),
+            resting: HashMap::new(),
+        }
+    }
 }
 
 /// How the groups stand with who keeps them.
@@ -78,6 +92,25 @@ impl State {
     /// Whether who keeps the groups can't be reached.
     pub(crate) fn groups_away(&self) -> bool {
         self.groups.away
+    }
+
+    pub(crate) fn rest_group(&mut self, group: String, rest: Duration) {
+        let now = Instant::now();
+        self.groups.resting.retain(|_, until| *until > now);
+        self.groups.resting.insert(group, now + rest);
+    }
+
+    pub(crate) fn group_rests(&self, group: &str) -> bool {
+        let until = self.groups.resting.get(group);
+        until.is_some_and(|until| *until > Instant::now())
+    }
+
+    /// Whether the group takes nothing any more, as it is or by this Vendetta.
+    pub(crate) fn group_is_lost(&self, group: &str) -> bool {
+        let mut topics = self.group_topics();
+        let found = topics.find(|(_, record)| record.chat.id == group);
+        let why = found.and_then(|(_, record)| record.chat.out_of_use);
+        matches!(why, Some(OutOfUse::Damaged | OutOfUse::Newer))
     }
 
     fn group_topics(&self) -> impl Iterator<Item = (&TopicMeta, &GroupRecord)> {

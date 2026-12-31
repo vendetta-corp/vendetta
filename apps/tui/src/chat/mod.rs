@@ -591,6 +591,7 @@ impl ChatView {
         self.model.sync_live_text(on_screen);
         self.model.ask_busy_tool_details_again();
         self.model.log_again();
+        changed.merge(self.model.send_rested());
         self.model.poll_moves(now_ms());
         if self.model.live_due() {
             self.generation += 1;

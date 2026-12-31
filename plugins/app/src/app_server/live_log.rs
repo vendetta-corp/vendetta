@@ -6,7 +6,7 @@ use crate::app::groups::{GroupRow, Uncounted};
 use crate::app::live_log::{KeptChat, RowRead, in_a_line};
 use crate::app::log_is_shared as is_shared;
 use crate::app_wire as wire;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     sync::{Arc, atomic::Ordering},
@@ -405,6 +405,18 @@ pub(super) fn row_read(shared: &Shared, mark: &wire::ReadMark) -> Option<RowRead
     })
 }
 
+/// Nobody answered for the row a message replies to.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct NotRead;
+
+impl std::fmt::Display for NotRead {
+    fn fmt(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
+        out.write_str(
+            "The message you reply to can't be read right now. Try again, or send without it.",
+        )
+    }
+}
+
 /// The row `key` of the kept `chat`, that a message replies to.
 pub(super) fn replied_to(
     shared: &Shared,
@@ -425,11 +437,7 @@ pub(super) fn replied_to(
     let limit = if people { QUOTED } else { super::CALL_TIMEOUT };
     let found = deadline::by(Instant::now() + limit, || log::call(shared, people, &asked));
     let found: rpc::OneLogRow = match found {
-        Err(error) if !error.is::<Answered>() && people => {
-            bail!(
-                "The message you reply to can't be read right now. Try again, or send without it."
-            )
-        }
+        Err(error) if !error.is::<Answered>() => return Err(error.context(NotRead)),
         found => found?,
     };
     let row = found.row.context(GONE)?;

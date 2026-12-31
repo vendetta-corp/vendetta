@@ -2510,8 +2510,8 @@ to its audit with `person`, their agent's key wrapped as theirs
 
 One chat of the owner with several of their agents. The worker keeps it with `[features] groups = true`, while it is joined
 to no coordinator. These calls are the owner's alone, at their terminal or in their app: anyone else is refused
-`owner_only`. Then `group_off` says that groups are switched off, and `group_elsewhere` that the worker is joined to a
-coordinator.
+`owner_only`. Then `worker_starting` says that the worker doesn't keep the groups yet, to ask again, `group_off` that
+they are switched off, and `group_elsewhere` that the worker is joined to a coordinator.
 
 What was said is read as any chat's of the [message log](#message-log), under harness `group`: its
 `conversation` is the conversation key of the group's id. A row's

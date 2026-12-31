@@ -297,6 +297,7 @@ quiet, members, asks, count and Stop. Dropped, as the inbox and the log do it: t
     members and asks, whom a message asks and who can join. No client draws one yet. Rows A 44 and 48.
   - **b.** Its screens: who wrote what, states, asks with their buttons, making and changing a group, a member's question and approval in the
     group. Rows A 41, 43 and 50, one test in the browser from making a group to a reply.
-- **5. iPhone.** Built on this commit before the merge. What waits for a group goes as `away` ends, as on the web.
+- **5. iPhone.** Built on this commit before the merge. What waits for a group goes as `away` ends, as on the web, and what the kit asks to
+  send again (`send_again`) after its rest.
 - **6. Terminal:** the chooser and `vendetta group`.
 - **7. Switch on:** `features.groups` by default, user docs, README, skill, pictures.

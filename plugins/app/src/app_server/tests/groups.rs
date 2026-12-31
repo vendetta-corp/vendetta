@@ -12,6 +12,8 @@ struct Kept {
     rows: Vec<Value>,
     /// Refuses every call for a group with this, or cuts it for an empty one.
     refuses: Option<String>,
+    /// The same for the next call of this method alone.
+    once: Option<(&'static str, String)>,
 }
 
 type Keeper = Arc<Mutex<Kept>>;
@@ -20,6 +22,9 @@ struct Desk {
     fixture: Fixture,
     worker: Arc<Worker>,
     keeper: Keeper,
+    /// While it is held no list arrives, as it was when it was asked for.
+    lists: Arc<Mutex<()>>,
+    control: std::path::PathBuf,
     /// The chat of the agent who can join.
     agent: String,
 }
@@ -54,12 +59,16 @@ fn from(no: u32, to: &[u32]) -> Value {
 }
 
 fn answer(kept: &mut Kept, method: &str, params: &Value) -> Reply {
-    if method.starts_with("group_")
-        && let Some(refusal) = &kept.refuses
-    {
+    let once = kept.once.take_if(|(of, _)| *of == method);
+    let refusal = once.map(|(_, refusal)| refusal);
+    let all = kept
+        .refuses
+        .clone()
+        .filter(|_| method.starts_with("group_"));
+    if let Some(refusal) = refusal.or(all) {
         return match refusal.as_str() {
             "" => Reply::Cut,
-            refusal => Reply::Err(refusal.to_owned()),
+            _ => Reply::Err(refusal),
         };
     }
     let rev = kept
@@ -120,10 +129,16 @@ impl Desk {
             groups,
             rows,
             refuses: None,
+            once: None,
         }));
-        let held = keeper.clone();
+        let lists = Arc::new(Mutex::new(()));
+        let (held, waits) = (keeper.clone(), lists.clone());
         let worker = Worker::serve(path.clone(), move |method, params| {
-            answer(&mut held.lock().unwrap(), method, params)
+            let reply = answer(&mut held.lock().unwrap(), method, params);
+            if method == "group_list" {
+                drop(waits.lock().unwrap());
+            }
+            reply
         });
         let fixture = fixture_in(Some(path.to_str().unwrap()), |options| Options {
             watch_worker: true,
@@ -149,6 +164,8 @@ impl Desk {
             fixture,
             worker,
             keeper,
+            lists,
+            control: path,
             agent,
         }
     }
@@ -192,6 +209,19 @@ impl Desk {
             chat["id"].as_str().unwrap().to_owned(),
             pair(&self.fixture).0,
         )
+    }
+
+    /// The messages the keeper was asked to take, by their ids.
+    fn taken(&self) -> Vec<String> {
+        let sends = self.worker.called("group_send").into_iter();
+        sends
+            .map(|send| send["client_id"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn away(&self, away: bool) {
+        let is = json!(away.then_some(true));
+        self.chat("not so", |chat| chat["group_chat"]["away"] == is);
     }
 
     fn last(&self, method: &str) -> Value {
@@ -417,6 +447,151 @@ fn with_its_keeper_away_a_group_stays_and_takes_nothing() {
     let failed = next_of(&mut socket, "send_failed");
     assert_eq!(failed["reason"], Value::Null);
     assert_eq!(failed["message"], "Those files are too large");
+}
+
+fn hi(topic: &str, id: &str) -> Value {
+    json!({"type": "send", "client_id": id, "topic": topic, "text": "Hi"})
+}
+
+/// The device keeps `id`, to send it again.
+fn is_kept(socket: &mut Client, id: &str) {
+    let failed = next_of(socket, "send_failed");
+    let failed = (&failed["client_id"], &failed["reason"]);
+    assert_eq!(failed, (&json!(id), &json!("starting")));
+}
+
+/// The worker restarts under the first and is back before the second.
+#[test]
+fn a_message_behind_one_that_got_no_answer_is_not_saved_before_it() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let (topic, mut socket) = desk.opened();
+    desk.keeper.lock().unwrap().once = Some(("group_send", String::new()));
+    write(&mut socket, hi(&topic, "a"));
+    write(&mut socket, hi(&topic, "b"));
+    is_kept(&mut socket, "a");
+    is_kept(&mut socket, "b");
+    assert_eq!(desk.taken(), ["a"], "only its first went");
+    desk.away(false);
+    for id in ["a", "b"] {
+        write(&mut socket, hi(&topic, id));
+        assert_eq!(next_of(&mut socket, "sent")["client_id"], id);
+    }
+    assert_eq!(desk.taken(), ["a", "a", "b"]);
+}
+
+/// The list was asked for before the send, and comes after it.
+#[test]
+fn a_list_from_before_a_send_found_nobody_does_not_say_the_groups_are_back() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let (topic, mut socket) = desk.opened();
+    desk.away(false);
+    let held = desk.lists.lock().unwrap();
+    let lists = || desk.worker.called("group_list").len();
+    let before = lists();
+    desk.worker.emit("groups");
+    wait_for("no list", || (lists() > before).then_some(()));
+    desk.keeper.lock().unwrap().once = Some(("group_send", String::new()));
+    write(&mut socket, hi(&topic, "a"));
+    is_kept(&mut socket, "a");
+    desk.away(true);
+    drop(held);
+    desk.away(false);
+    assert!(lists() > before + 1, "it was taken from the old list");
+}
+
+/// Its keeper is there and the log is not, for a moment.
+#[test]
+fn a_message_the_group_could_not_save_goes_again_before_the_next() {
+    for trouble in ["group_unusable", "group_failed"] {
+        let desk = Desk::new(vec![group("Shop")], rows());
+        let (topic, mut socket) = desk.opened();
+        desk.away(false);
+        let refusal = format!("{trouble}: The group can't be used now");
+        desk.keeper.lock().unwrap().once = Some(("group_send", refusal.clone()));
+        write(&mut socket, hi(&topic, "a"));
+        write(&mut socket, hi(&topic, "b"));
+        is_kept(&mut socket, "a");
+        is_kept(&mut socket, "b");
+        assert_eq!(desk.taken(), ["a"], "{trouble}");
+        desk.away(false);
+        // As the device does, after its rest.
+        wait_for("not taken", || {
+            write(&mut socket, hi(&topic, "a"));
+            loop {
+                match next(&mut socket)["type"].as_str() {
+                    Some("sent") => return Some(()),
+                    Some("send_failed") => return None,
+                    _ => {}
+                }
+            }
+        });
+        write(&mut socket, hi(&topic, "b"));
+        next_of(&mut socket, "sent");
+        assert_eq!(desk.taken(), ["a", "a", "b"], "{trouble}");
+
+        // One that never gets over it says so, and the message goes back to the owner.
+        desk.change(|kept| kept.groups[0]["out_of_use"] = json!("damaged"));
+        desk.chat("in use", |chat| {
+            chat["group_chat"]["out_of_use"].is_string()
+        });
+        desk.keeper.lock().unwrap().once = Some(("group_send", refusal));
+        write(&mut socket, hi(&topic, "c"));
+        let failed = next_of(&mut socket, "send_failed");
+        assert_eq!(failed["reason"], Value::Null, "{trouble}: {failed}");
+    }
+}
+
+/// The groups don't look away yet, and the worker's socket is gone already.
+#[test]
+fn a_reply_waits_as_any_message_does_when_nobody_can_be_asked_for_what_it_answers() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let (topic, mut socket) = desk.opened();
+    desk.away(false);
+    std::fs::rename(&desk.control, desk.control.with_extension("gone")).unwrap();
+    // The connection the rows are read on ends; the one with the news stays.
+    desk.keeper.lock().unwrap().once = Some(("chat_log_page", String::new()));
+    let page = json!({"type": "log", "request": "p", "action": "page",
+        "args": {"chat": "g", "limit": 9}});
+    write(&mut socket, page);
+    next_of(&mut socket, "log_result");
+    let mut reply = hi(&topic, "a");
+    reply["reply_to"] = json!("g.102");
+    write(&mut socket, reply);
+    is_kept(&mut socket, "a");
+}
+
+#[test]
+fn a_restarted_app_takes_nothing_for_a_group_before_it_heard_of_the_groups() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let (topic, _) = desk.opened();
+    let control = desk.control.to_str().unwrap();
+    // It follows no worker, as before the first answer.
+    let fixture = restarted(desk.fixture, Some(control));
+    let mut socket = pair(&fixture).0;
+    let group = fixture.hub.lock().snapshot_text("d", Default::default());
+    assert!(group.contains(r#""away":true"#), "{group}");
+    write(&mut socket, hi(&topic, "a"));
+    is_kept(&mut socket, "a");
+    assert!(desk.worker.called("group_send").is_empty());
+}
+
+#[test]
+fn news_of_the_groups_that_comes_at_once_reads_the_list_once() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    desk.away(false);
+    let lists = || desk.worker.called("group_list").len();
+    let held = desk.lists.lock().unwrap();
+    let before = lists();
+    desk.worker.emit("groups");
+    wait_for("no list", || (lists() > before).then_some(()));
+    for _ in 0..30 {
+        desk.worker.emit("groups");
+    }
+    drop(held);
+    desk.change(|kept| kept.groups[0]["title"] = json!("Store"));
+    desk.chat("not renamed", |chat| chat["title"] == "Store");
+    let read = lists() - before;
+    assert!(read < 10, "{read} lists");
 }
 
 #[test]

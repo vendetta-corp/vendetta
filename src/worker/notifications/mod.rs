@@ -39,6 +39,7 @@ use std::{
     time::{Duration, Instant},
 };
 use transitions::{Awaiting, Failure, Kept, RUNNING_REFRESH, Transitions};
+use vendetta_agents::agents::group_keeper;
 use vendetta_agents::agents::history::{self, Activity};
 use vendetta_agents::agents::relay::{Relay, Returned};
 use vendetta_base::worker_state::{Paths, WorkerState};
@@ -200,6 +201,11 @@ pub(crate) fn run(
         .next()
         .is_some();
     crate::control::server::begin_listing();
+    let keeps_groups = config.features.groups
+        && vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_none();
+    if keeps_groups {
+        group_keeper::begin();
+    }
     vendetta_agents::agents::message_log::begin();
     vendetta_agents::agents::homes::started();
     // The owner's open question is there for the first client that asks.
@@ -338,10 +344,7 @@ pub(crate) fn run(
         vendetta_agents::agents::annotations::publish_with(server.publisher());
         vendetta_agents::agents::pictures::publish_with(server.publisher());
         vendetta_agents::agents::message_log::publish_with(server.publisher());
-        if config.features.groups
-            && vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_none()
-        {
-            use vendetta_agents::agents::group_keeper;
+        if keeps_groups {
             let here = group_keeper::Here::new(
                 config.tmux_socket(),
                 server.scans(),

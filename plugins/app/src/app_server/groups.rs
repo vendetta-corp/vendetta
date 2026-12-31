@@ -9,14 +9,14 @@ use super::{
     live_log, log,
     projections::with_references,
 };
-use crate::app::{Attachment, AttachmentKind, groups::Listed, ledger::Outcome};
+use crate::app::{Attachment, AttachmentKind, State, groups::Listed, ledger::Outcome};
 use crate::app_wire as wire;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
-    sync::{Arc, atomic::Ordering},
+    sync::{Arc, MutexGuard, atomic::Ordering},
     thread,
     time::Duration,
 };
@@ -30,6 +30,11 @@ use vendetta_protocol_rt::{Answered, Client, unanswered};
 /// How soon groups that can't be reached are asked for again; `VENDETTA_TEST_GROUPS_AGAIN_MS` in a
 /// test.
 const AGAIN: Duration = Duration::from_secs(2);
+/// How long a group that could not take a message takes none, so that the next in the queue is not
+/// saved before it; less than a device lets it rest. `VENDETTA_TEST_GROUP_REST_MS` in a test.
+const REST: Duration = Duration::from_secs(1);
+/// The group has trouble of its own, and gets over it or says so (`out_of_use`).
+const TROUBLE: [&str; 2] = ["group_unusable", "group_failed"];
 /// What there is no group chat behind: the switch is off, or this Vendetta has none.
 const NONE_HERE: [&str; 4] = [
     "group_off",
@@ -37,6 +42,8 @@ const NONE_HERE: [&str; 4] = [
     "owner_only",
     "Unknown method",
 ];
+
+const AWAY: &str = "The groups can't be reached";
 
 pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
     thread::Builder::new()
@@ -56,6 +63,12 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
 
 /// Lists the groups, then waits for news of them. An error is that they can't be reached.
 fn follow(shared: &Shared, events: &mut Option<Client>) -> Result<()> {
+    let changes = {
+        let state = shared.hub.lock();
+        // A send that found nobody said so.
+        ensure!(events.is_none() || !state.groups_away(), AWAY);
+        state.groups.changes
+    };
     let news = match events {
         Some(events) => events,
         None => {
@@ -64,20 +77,21 @@ fn follow(shared: &Shared, events: &mut Option<Client>) -> Result<()> {
             events.insert(client)
         }
     };
-    list(shared)?;
+    list(shared, changes)?;
     while !shared.stop.load(Ordering::Acquire) {
         if news.next_event(Duration::from_secs(1))?.is_some() {
+            // One list tells all that is said by now.
+            news.drain_events()?;
             return Ok(());
         }
-        // A send that found nobody said so.
-        ensure!(!shared.hub.lock().groups_away(), "Not reached");
+        ensure!(!shared.hub.lock().groups_away(), AWAY);
     }
     Ok(())
 }
 
-fn list(shared: &Shared) -> Result<()> {
+/// Takes the list of the groups; `changes` as they were counted when it was found due.
+fn list(shared: &Shared, mut changes: u64) -> Result<()> {
     loop {
-        let changes = shared.hub.lock().groups.changes;
         let listed = match call(shared, &rpc::GroupList {}) {
             Ok(listed) => Listed::All(listed.groups),
             Err(error) => {
@@ -88,16 +102,23 @@ fn list(shared: &Shared) -> Result<()> {
                 Listed::Off
             }
         };
-        // The owner made or deleted one meanwhile: this may be from before.
-        if shared.hub.lock().groups.changes == changes {
-            take(shared, listed);
+        let state = shared.hub.lock();
+        if state.groups.changes == changes {
+            took(shared, state, listed);
             return Ok(());
         }
+        // This may be from before a send found nobody: what waits behind that one is refused first.
+        ensure!(!state.groups_away(), AWAY);
+        // Or from before the owner made or deleted a group.
+        changes = state.groups.changes;
     }
 }
 
 fn take(shared: &Shared, listed: Listed) {
-    let mut state = shared.hub.lock();
+    took(shared, shared.hub.lock(), listed);
+}
+
+fn took(shared: &Shared, mut state: MutexGuard<State>, listed: Listed) {
     if let Err(error) = state.groups_listed(listed) {
         eprintln!("app: the group chats could not be taken: {error:#}");
     }
@@ -344,7 +365,6 @@ fn answer(shared: &Shared, device: &str, client_id: String, sent: Result<()>) ->
     // The device keeps it, and sends it once the group says it is back.
     let (reason, message) = match error.is::<Refused>() {
         false => {
-            take(shared, Listed::Away);
             let starting = wire::Refusal::Starting;
             (Some(starting), starting.sentence().to_owned())
         }
@@ -361,7 +381,7 @@ fn answer(shared: &Shared, device: &str, client_id: String, sent: Result<()>) ->
     )
 }
 
-/// The message itself can't go, now or later. Any other failure is that nobody was reached.
+/// The message itself can't go, now or later. Any other failure is that it can't go yet.
 #[derive(Debug)]
 struct Refused(String);
 
@@ -380,14 +400,28 @@ fn said(
     client_id: &str,
     send: wire::SendRequest,
 ) -> Result<()> {
-    if let Some(Outcome::Sent { .. }) = shared.hub.lock().command(device, client_id) {
-        return Ok(());
+    {
+        let state = shared.hub.lock();
+        if let Some(Outcome::Sent { .. }) = state.command(device, client_id) {
+            return Ok(());
+        }
+        // What was refused before it goes first.
+        ensure!(!state.groups_away() && !state.group_rests(&group), AWAY);
     }
-    let refused = |error: anyhow::Error| match unanswered(&error) {
-        true => error,
-        false => Refused(format!("{error:#}")).into(),
+    let lost = |error: anyhow::Error| {
+        let mut state = shared.hub.lock();
+        // A list asked for before knows nothing of this.
+        state.groups.changes += 1;
+        took(shared, state, Listed::Away);
+        error
     };
-    let new = message(shared, device, group, client_id, send).map_err(refused)?;
+    let new = message(shared, device, group.clone(), client_id, send);
+    let new = new.map_err(
+        |error| match unanswered(&error) || error.is::<live_log::NotRead>() {
+            true => lost(error),
+            false => Refused(format!("{error:#}")).into(),
+        },
+    )?;
     let sent = call(shared, &new);
     // The log has its own copy; an answer that never came may still be reading these.
     if sent
@@ -398,11 +432,17 @@ fn said(
         forget(new.files.iter().map(PathBuf::from));
     }
     sent.map(drop).map_err(|error| {
-        let text = error.to_string();
-        match error.is::<Answered>() && !unanswered(&error) {
-            true => Refused(sentence(shared, &text).unwrap_or(text)).into(),
-            false => error,
+        if !error.is::<Answered>() || unanswered(&error) {
+            return lost(error);
         }
+        let text = error.to_string();
+        let trouble = TROUBLE.contains(&text.split(':').next().unwrap_or_default());
+        if trouble && !shared.hub.lock().group_is_lost(&group) {
+            let rest = vendetta_protocol::timer("GROUP_REST", REST);
+            shared.hub.lock().rest_group(group, rest);
+            return error;
+        }
+        Refused(sentence(shared, &text).unwrap_or(text)).into()
     })
 }
 

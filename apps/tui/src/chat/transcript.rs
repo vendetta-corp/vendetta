@@ -68,6 +68,8 @@ pub(crate) struct TranscriptView {
     pub compacting_ms: Option<i64>,
     /// The agent's name, above each of its replies.
     pub agent: Option<String>,
+    /// The group the chat is, which names who wrote each message.
+    pub group: Option<vendetta_app_wire::TopicGroup>,
     /// `[tui] chat_width`: the widest the text runs, centered past it; 0
     /// runs it the panel's width.
     pub cap: usize,
@@ -787,7 +789,10 @@ impl Drawing<'_> {
             self.all
                 .iter()
                 .find(|m| &m.id == target)
-                .map(|m| format!("{}: {}", row_look::sender_name(m), row_look::quote(m)))
+                .map(|m| {
+                    let from = row_look::sender_name(m, self.view.group.as_ref());
+                    format!("{from}: {}", row_look::quote(m))
+                })
                 .unwrap_or_else(|| "A message".to_owned())
         } else if let Some(item) = &message.progress_item {
             format!("Progress: {}", item.text)

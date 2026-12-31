@@ -180,6 +180,9 @@ pub fn json_of(e: Effect) -> Value {
         Effect::SendFailed { client_id, message } => {
             json!({ "kind": "send_failed", "clientId": client_id, "message": message })
         }
+        Effect::SendAgain { topic, after_ms } => {
+            json!({ "kind": "send_again", "topic": topic, "afterMs": after_ms })
+        }
         Effect::Incoming { topic, id } => json!({ "kind": "incoming", "topic": topic, "id": id }),
         Effect::Alerted { topic, id } => json!({ "kind": "alerted", "topic": topic, "id": id }),
         Effect::GetMessage { topic, id } => {
