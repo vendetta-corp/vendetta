@@ -161,6 +161,11 @@ fn answer(kept: &mut Kept, method: &str, params: &Value) -> Reply {
 
 impl Desk {
     fn new(groups: Vec<Value>, rows: Vec<Value>) -> Self {
+        unsafe {
+            std::env::set_var("VENDETTA_TEST_GROUPS_AGAIN_MS", "100");
+            std::env::set_var("VENDETTA_TEST_GROUP_REST_MS", "300");
+            std::env::set_var("VENDETTA_TEST_LIVE_LOG_AGAIN_MS", "200");
+        }
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("control.sock");
         let keeper = Arc::new(Mutex::new(Kept {
@@ -530,16 +535,25 @@ fn is_kept(socket: &mut Client, id: &str) {
     assert_eq!(failed, (&json!(id), &json!("starting")));
 }
 
+/// Sends both: the first is refused, and the second does not go before it. The groups can't be back
+/// between the two, as no list arrives.
+fn are_kept(desk: &Desk, socket: &mut Client, sends: [&Value; 2]) {
+    let _held = desk.lists.lock().unwrap();
+    for send in sends {
+        write(socket, send.clone());
+    }
+    for send in sends {
+        is_kept(socket, send["client_id"].as_str().unwrap());
+    }
+}
+
 /// The worker restarts under the first and is back before the second.
 #[test]
 fn a_message_behind_one_that_got_no_answer_is_not_saved_before_it() {
     let desk = Desk::new(vec![group("Shop")], rows());
     let (topic, mut socket) = desk.opened();
     desk.keeper.lock().unwrap().once = Some(("group_send", String::new()));
-    write(&mut socket, hi(&topic, "a"));
-    write(&mut socket, hi(&topic, "b"));
-    is_kept(&mut socket, "a");
-    is_kept(&mut socket, "b");
+    are_kept(&desk, &mut socket, [&hi(&topic, "a"), &hi(&topic, "b")]);
     assert_eq!(desk.taken(), ["a"], "only its first went");
     desk.away(false);
     for id in ["a", "b"] {
@@ -578,10 +592,7 @@ fn a_message_the_group_could_not_save_goes_again_before_the_next() {
         desk.away(false);
         let refusal = format!("{trouble}: The group can't be used now");
         desk.keeper.lock().unwrap().once = Some(("group_send", refusal.clone()));
-        write(&mut socket, hi(&topic, "a"));
-        write(&mut socket, hi(&topic, "b"));
-        is_kept(&mut socket, "a");
-        is_kept(&mut socket, "b");
+        are_kept(&desk, &mut socket, [&hi(&topic, "a"), &hi(&topic, "b")]);
         assert_eq!(desk.taken(), ["a"], "{trouble}");
         desk.away(false);
         // As the device does, after its rest.
@@ -641,10 +652,7 @@ fn a_message_waits_until_the_coordinator_answers_again() {
         let (topic, mut socket) = desk.opened();
         desk.away(false);
         desk.keeper.lock().unwrap().once = Some(("group_send", refusal.into()));
-        write(&mut socket, hi(&topic, "a"));
-        write(&mut socket, hi(&topic, "b"));
-        is_kept(&mut socket, "a");
-        is_kept(&mut socket, "b");
+        are_kept(&desk, &mut socket, [&hi(&topic, "a"), &hi(&topic, "b")]);
         assert_eq!(desk.taken(), ["a"], "{refusal}");
         goes(&mut socket, &hi(&topic, "a"));
         goes(&mut socket, &hi(&topic, "b"));
@@ -911,10 +919,7 @@ fn a_reply_waits_while_the_log_is_busy() {
     reply["reply_to"] = json!("g.102");
     let busy = "log_busy: The message log is busy; try again in a moment";
     desk.keeper.lock().unwrap().once = Some(("chat_log_row", busy.into()));
-    write(&mut socket, reply.clone());
-    write(&mut socket, hi(&topic, "b"));
-    is_kept(&mut socket, "a");
-    is_kept(&mut socket, "b");
+    are_kept(&desk, &mut socket, [&reply, &hi(&topic, "b")]);
     goes(&mut socket, &reply);
     goes(&mut socket, &hi(&topic, "b"));
     assert_eq!(desk.taken(), ["a", "b"]);

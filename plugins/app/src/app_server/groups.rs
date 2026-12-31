@@ -138,8 +138,9 @@ fn follow(
         rests(shared, Some(news), LONGEST);
         return Ok(());
     }
+    let look = vendetta_protocol::timer("GROUPS_AGAIN", AGAIN).min(Duration::from_secs(1));
     while !shared.stop.load(Ordering::Acquire) {
-        if news.next_event(Duration::from_secs(1))?.is_some() {
+        if news.next_event(look)?.is_some() {
             // One list tells all that is said by now.
             news.drain_events()?;
             return Ok(());
