@@ -158,6 +158,7 @@ fn team_with(toml: &str, names: &[&str]) -> Team {
             ("VENDETTA_TEST_INBOX_AGAIN_MS", "100"),
             ("VENDETTA_TEST_INBOX_RARELY_MS", "100"),
             ("VENDETTA_TEST_GROUP_SETTLE_MS", "500"),
+            ("VENDETTA_TEST_QUEUE_SETTLE_MS", "100"),
             ("VENDETTA_TEST_LIMIT_RESUME_CHECK_MS", "1000"),
             ("VENDETTA_TEST_LIMIT_RESUME_GRACE_MS", "20"),
         ],
@@ -873,6 +874,23 @@ fn a_reply_is_handed_over_once_its_agent_rests() {
         read.state == TurnState::Over
     });
     assert_eq!(texts(&over), ["GROUP_REPLY"]);
+}
+
+/// Nothing waited while the first ran, so nobody here saw it run.
+#[test]
+fn a_turn_after_one_that_is_over_does_not_wait_as_for_one_that_nobody_saw() {
+    let team = team(&["api"]);
+    let key = team.key["api"].clone();
+    ask(&team.worker, &joins(&key, "g", 1));
+    for n in 1..=2 {
+        let of = turn(&key, ("g", 1), n, "How far?");
+        ask(&team.worker, &of);
+        works(&team, "api", &of);
+        answers(&team, "api", "GROUP_REPLY");
+        reads(&team.worker, &of, "it is over", |read| {
+            read.state == TurnState::Over
+        });
+    }
 }
 
 #[test]

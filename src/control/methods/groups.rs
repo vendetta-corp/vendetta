@@ -5,7 +5,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::conversation::inbox as giving;
+use super::conversation::{inbox as giving, queue};
 use super::{Control, Method};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -347,6 +347,7 @@ fn came_of(
     read.own_chat = came.own_chat;
     if came.next || settled() {
         read.state = TurnState::Over;
+        queue::ended(conversation, turn);
         read.closed = came.next || left;
         read.why =
             came.end.or(
