@@ -9,13 +9,16 @@ use super::{
     given::{ATTEMPT, attempt_of, data_with, message_of},
     sandboxes,
 };
-use crate::agents::prompts::{Origin, Target};
+use crate::agents::{
+    prompts::{Origin, Target},
+    staged,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     sync::{Arc, Condvar, Mutex, PoisonError, Weak},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use vendetta_harness::Capabilities;
 use vendetta_message_log::{Chat, Content, Entry, Kind, Log, Message as Sent, Read, Row, Source};
@@ -362,13 +365,42 @@ fn accept_as(
     if is_never_taken(request) {
         return Err(Error::Settled(State::Cancelled));
     }
+    let (mut text, mut kept) = (text.to_owned(), kept.clone());
+    // The owner attached them, or a group that they have the agent in: it may read them.
+    let named = match kept.owners || kept.group.is_some() {
+        true => {
+            let (folder, key) = (staged::folder(), (&*key.0, &*key.1));
+            staged::name_for(&folder, key, &mut kept.files, SystemTime::now())
+        }
+        false => Default::default(),
+    };
+    for recording in &mut kept.recordings {
+        if let Some(before) = text.get(..recording.at) {
+            recording.at = named.text(before).len();
+        }
+    }
+    text = named.text(&text);
+    let taken = accept_new(&mut log, key, request, (text, kept), (before, back));
+    if taken.is_err() {
+        named.undo();
+    }
+    taken
+}
+
+/// [`accept_as`], once it is known to be a new one; `before` is its row where it was handed on.
+fn accept_new(
+    log: &mut Log,
+    key: &super::Key,
+    request: &str,
+    (text, mut kept): (String, Kept),
+    (before, back): (Option<Row>, bool),
+) -> Result<Message, Error> {
     let at_ms = chrono::Utc::now().timestamp_millis();
-    let chat = chat_in(&mut log, key, at_ms)?;
+    let chat = chat_in(log, key, at_ms)?;
     let origin = Some(&kept.origin).filter(|origin| super::part::another(origin));
-    let mut content = super::part::prompt(at_ms, text.to_owned(), origin.cloned());
-    let mut kept = kept.clone();
+    let mut content = super::part::prompt(at_ms, text, origin.cloned());
     if let Some(after_turn) = &mut kept.after_turn {
-        let queue = queue_of(&log, &chat)?;
+        let queue = queue_of(log, &chat)?;
         let last = queue.last().and_then(|last| last.kept.after_turn.as_ref());
         after_turn.place = last.map_or(0, |last| last.place + 1);
         // It stands or goes as those that wait; behind one alone that may have arrived it stands.
@@ -376,7 +408,7 @@ fn accept_as(
         // One that stood where it comes from goes on here only once its owner says so.
         let stood = back && after_turn.paused;
         if stood {
-            arrange(&mut log, &queue, true)?;
+            arrange(log, &queue, true)?;
         }
         after_turn.paused = stood
             || match waits {
@@ -402,7 +434,7 @@ fn accept_as(
         None => log.accept(&chat, &message)?,
     };
     attached::follow(State::Waiting, &kept.files);
-    read(&log, row)?.ok_or(Error::NoRow)
+    read(log, row)?.ok_or(Error::NoRow)
 }
 
 /// Has the turn `request` of a group never be taken, over a restart too. False when it came before.

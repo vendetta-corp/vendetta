@@ -3,7 +3,8 @@
 
 As the owner would, from a paired device alone: a group of a headless Claude and one in a terminal on one
 worker; whom a message asks and what each reads; agents that ask each other, held after 6, and Stop; a
-member's approval and question; a picture; the worker killed in a turn. Then the worker joins a coordinator
+member's approval and question; a picture, which a Claude without a terminal reads unasked, and the file
+beside it not; the worker killed in a turn. Then the worker joins a coordinator
 with the group, a member of a second worker comes in, and the coordinator goes away in a turn. A member
 ends, is cleared, moves and is deleted. Then what lists and pushes say, the switch off and on, and a person whom
 the owner adds and removes, by their link alone.
@@ -62,6 +63,7 @@ class Model:
         self.held = {}
         # The prompts of the groups' turns, by turn, and what came back of the tools called.
         self.turns, self.results = {}, {}
+        self.pictures = []
         self.asked = []
 
     def until(self, name):
@@ -90,7 +92,7 @@ class Model:
             asked = '\n'.join(said for head, said in zip(entries[::2], entries[1::2]) if ', to you' in head)
         heard = ' '.join(dict.fromkeys(WORD.findall(prompt)))
         said = f'{me} HEARD {heard}'
-        does = re.search(r'DOES (\w+) ?([\w-]*)', asked)
+        does = re.search(r'DOES (\w+) ?([\w.-]*)', asked)
         does, what = does.groups() if does else ('', '')
         call = f'toolu_{does}_{turn[1] if turn else uuid.uuid4().hex}'
         if results:
@@ -106,7 +108,12 @@ class Model:
             return anthropic_model.tool(call, 'AskUserQuestion', QUESTION)
         if does == 'look':
             path = re.search(r'"(/[^"]+\.png)"', prompt)
-            return anthropic_model.tool(call, 'Read', {'file_path': path[1]}) if path else f'{said} NO FILE'
+            if not path:
+                return f'{said} NO FILE'
+            self.pictures.append(Path(path[1]))
+            return anthropic_model.tool(call, 'Read', {'file_path': path[1]})
+        if does == 'beside':
+            return anthropic_model.tool(call, 'Read', {'file_path': str(self.pictures[-1].with_name(what))})
         return said
 
 
@@ -380,19 +387,20 @@ class World:
         self.device.wait(lambda: any((row.get('message') or {}).get('text') == text for row in self.device.rows(topic)),
                          lambda: f'{name} does not say {text} in its own chat{self.why()}')
 
-    def card(self, name, what):
-        """The open card of a member, which its group shows too: the group stands as that member does."""
+    def card(self, name, what, alone=False):
+        """The open card of a member, which its group shows too: the group stands as that member does. `alone`:
+        of its own chat's turn."""
         topic = self.agents[name]
         wanted = {'question': 'question', 'approval': 'buttons'}[what]
 
         def opened():
             cards = [one for one in self.device.messages.get(topic, {}).values() if one.get('buttons') and one.get(wanted)]
-            return cards and self.device.topics[self.group]['state'] == what and cards[-1]
+            return cards and self.device.topics[topic if alone else self.group]['state'] == what and cards[-1]
         return self.device.wait(opened, lambda: f'No {what} of {name}: {self.device.messages.get(topic)}{self.why()}')
 
-    def allow(self, name):
+    def allow(self, name, alone=False):
         """Allows what a member asks to do: the press that did."""
-        card = self.card(name, 'approval')
+        card = self.card(name, 'approval', alone)
         allow = next(button for line in card['buttons'] for button in line if button['data'].endswith(':allow'))
         press = {'type': 'press', 'topic': self.agents[name], 'message': card['id'], 'data': allow['data']}
         self.device.send(press)
@@ -589,16 +597,41 @@ def the_owner_decides_once(w):
     assert len(took) == 2 and all('Large' in result for result in took), took
 
 
+def attached():
+    return [{'kind': 'photo', 'mime': 'image/png', 'data': base64.b64encode(PICTURE).decode()}]
+
+
+def looks_alone(w, name, word):
+    """`name` reads a picture sent in its own chat, and nobody is asked."""
+    before = len(w.model.results['look'])
+    w.device.write(w.agents[name], f'{SAID}-{word} DOES look', attachments=attached())
+    w.own(name, f'ALONE HEARD {SAID}-{word}')
+    [took] = [json.dumps(result) for result in w.model.results['look'][before:]]
+    assert '"image"' in took, took
+
+
 def a_picture_comes_along(w):
+    # With no terminal Claude starts in the mode that asks before it opens a file outside its folder: not for one
+    # that was attached for it.
     for name in ('Ada', 'Bo'):
-        row = w.say(f'@{name} {SAID}-look DOES look', attachments=[
-            {'kind': 'photo', 'mime': 'image/png', 'data': base64.b64encode(PICTURE).decode()}])
-        # With no terminal Claude starts in the mode that asks before it opens a file outside its folder.
-        if name == 'Ada':
-            w.allow(name)
+        row = w.say(f'@{name} {SAID}-look DOES look', attachments=attached())
         w.stand(row, **{name: 'answered'})
     took = [json.dumps(result) for result in w.model.results['look']]
     assert len(took) == 2 and all('"image"' in result for result in took), took
+    w.rests()
+    looks_alone(w, 'Ada', 'sees')
+    # Started again by a message, it reads what comes with that.
+    w.device.does('stop', topic=w.agents['Ada'])
+    w.device.wait(lambda: w.device.topics[w.agents['Ada']]['state'] == 'exited', w.why)
+    looks_alone(w, 'Ada', 'resumed')
+    # A file beside it was not attached, and another agent's was not for this one.
+    folder = w.model.pictures[-1].parent
+    (folder / 'beside.png').write_bytes(PICTURE)
+    looks_alone(w, 'Bo', 'other')
+    for word, file in (('beside', 'beside.png'), ('others', w.model.pictures[-1].name)):
+        w.device.write(w.agents['Ada'], f'{SAID}-{word} DOES beside {file}')
+        w.device.send(w.allow('Ada', alone=True))
+        w.own('Ada', f'ALONE HEARD {SAID}-{word}')
 
 
 def the_worker_is_killed(w):
@@ -649,6 +682,9 @@ def it_joins_a_coordinator(w):
     both = w.say(f'@Ada @Cy {SAID}-three')
     w.hears('Ada', both, 'three', exactly=False)
     w.hears('Cy', both, 'joins', 'behind', 'three', exactly=False)
+    # Sent through the coordinator's app, a picture comes another way.
+    w.rests()
+    looks_alone(w, 'Cy', 'afar')
 
 
 def the_coordinator_goes_away(w):
@@ -848,7 +884,7 @@ STEPS = [
     ('agents ask each other 6 times, more is held until the owner lets it go', they_ask_each_other),
     ("Stop ends the group's turns and what waits, and not a private one", stop_ends_the_groups),
     ("an approval and questions are the member's own cards, each decided once", the_owner_decides_once),
-    ('a picture reaches the agent that is asked', a_picture_comes_along),
+    ('a picture reaches the agent that is asked, which reads that unasked and no other file', a_picture_comes_along),
     ('a killed worker goes on with what ran and what waited', the_worker_is_killed),
     ('a worker that joins brings its group along, and an agent of another comes in', it_joins_a_coordinator),
     ('while the coordinator is away turns go on and what is written waits, once', the_coordinator_goes_away),

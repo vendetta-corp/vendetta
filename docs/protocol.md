@@ -352,8 +352,9 @@ longer knows it. A full disk refuses it `disk_full`, nothing saved. What the age
 `files` are the absolute paths, on the agent's computer, of the files the text names (at most 20),
 each written for this message alone in a private media folder, as `stage_agent_file` does: they stay
 while the message waits and a day from when it is given, and go with one that is cancelled or
-refused, or whose chat is deleted. One no longer there refuses the message `files_gone`. A message
-with files can't be changed by `edit_prompt`. Where no log can be opened for two minutes, messages
+refused, or whose chat is deleted. In a message of the owner's the worker moves each to a name of the
+agent's own, in the text too: a Claude without a terminal reads those unasked. One no longer there
+refuses the message `files_gone`. A message with files can't be changed by `edit_prompt`. Where no log can be opened for two minutes, messages
 go as to an agent without `saves_messages`.
 `recordings` are the voice in a message whose words are still to come, for an agent `list_agents`
 gives with `saves_voice: true`: each `{id, at, quoted?}`, `id` the sender's own name of the recording, which stays

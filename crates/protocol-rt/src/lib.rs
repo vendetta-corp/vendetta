@@ -44,10 +44,10 @@ pub use open_files::raise_open_files;
 pub use retried::{RETRIED, ask_once, valid_request_id, with_request_id};
 pub use said::{agent_told_by, person_reads, print_error, table};
 pub use state::{
-    Atomic, StateCache, bind_private_socket, keep_state_private, launch_lock, load_json,
-    load_state, lock_state_file, notifications_directory, open_state_file, private_directory,
-    private_state_directory, read_state, records_directory, runtime_directory, socket_path,
-    state_directory, state_directory_of, write_atomic, write_private, write_state,
+    Atomic, StateCache, agent_files, agent_files_prefix, bind_private_socket, keep_state_private,
+    launch_lock, load_json, load_state, lock_state_file, notifications_directory, open_state_file,
+    private_directory, private_state_directory, read_state, records_directory, runtime_directory,
+    socket_path, state_directory, state_directory_of, write_atomic, write_private, write_state,
 };
 pub use supervised::{
     HANDOVER_ACK_ENV, LAST_ERROR_ENV, QUIET, control_socket, error_line, handover_ack, idle,

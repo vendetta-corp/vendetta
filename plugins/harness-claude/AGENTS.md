@@ -161,6 +161,8 @@ plan or other dialog, or close a panel.
 - The next keeper can't read a form again and shows it to be declined: note ids and the name a `/model` or `/effort` sets, never words. A card with Accept shows all that is asked.
 - Always allow sends only the rules its text tells whole.
 - Never set `CLAUDE_CODE_ENTRYPOINT`: it decides what an account may do.
+- What the owner attached for an agent, in its chat or a group, it reads unasked, by one `Read` rule
+  for the names the worker gives those files (`start.rs`): never a folder, nor another agent's.
 - Claude's `later` is for order behind a command only.
 - The keeper allows by itself only Claude's removal checks the owner turned off (`removals.rs`), told by
   the request's own reason: a new kind or wording goes to the owner until it was seen from real Claude.
