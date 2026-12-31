@@ -182,6 +182,52 @@ fn too_many_messages_too_many_that_wait_and_too_much_are_refused_each_by_name() 
 }
 
 #[test]
+fn what_is_held_keeps_nobody_from_asking_once_the_owner_wrote_and_is_bounded_itself() {
+    let mut desk = Desk::of(&["Ann"]);
+    let ana = desk.person("Ana", false);
+    let write = |desk: &mut Desk, text: &str| {
+        desk.disk.ms += 60_000;
+        desk.writes(ana, text)
+    };
+    for _ in 0..PERSON_ASKS {
+        write(&mut desk, "@Ann go").unwrap();
+        desk.reply(0, "Done.");
+    }
+    for _ in 0..PERSON_WAITING {
+        let n = write(&mut desk, "@Ann more").unwrap();
+        assert_eq!(desk.ask(n, ANN), AskState::Held);
+    }
+    desk.restart();
+    assert_eq!(write(&mut desk, "@Ann more"), Err(Refused::TooManyWait));
+    desk.send("To nobody.");
+    // With all of those held still they have their 20 again, and no more.
+    for _ in 0..PERSON_ASKS {
+        let n = write(&mut desk, "@Ann go").unwrap();
+        assert!(desk.group().ask(n, ANN).unwrap().turn.is_some());
+        desk.reply(0, "Done.");
+    }
+    assert_eq!(desk.group().held_of(ana), PERSON_WAITING);
+    assert_eq!(write(&mut desk, "@Ann more"), Err(Refused::TooManyWait));
+}
+
+#[test]
+fn a_reply_is_to_the_person_whose_ask_it_answers() {
+    let mut desk = Desk::of(&["Ann"]);
+    let ana = desk.person("Ana", false);
+    let bea = desk.person("Bea", false);
+    let to = |desk: &Desk| desk.disk.rows.last().unwrap().data.to.clone();
+    desk.writes(ana, "@Ann go").unwrap();
+    desk.reply(0, "Done.");
+    assert_eq!(to(&desk), [ana]);
+    desk.writes(ana, "@Ann go").unwrap();
+    desk.reply(0, "@Ana and @Bea, done.");
+    assert_eq!(to(&desk), [ana, bea]);
+    desk.send("@Ann mine");
+    desk.reply(0, "Done.");
+    assert!(to(&desk).is_empty());
+}
+
+#[test]
 fn one_message_sent_again_is_one_row_and_one_ask_over_a_crash() {
     for (fails, written) in [(0, false), (1, false), (2, false), (2, true), (4, false)] {
         let mut desk = Desk::of(&["Ann"]);
@@ -324,11 +370,11 @@ fn the_prompt_says_who_speaks_and_quotes_all_a_person_writes() {
 fn stop_is_for_members_and_stops_what_people_asked() {
     let mut desk = Desk::of(&["Ann"]);
     let ana = desk.person("Ana", false);
-    let stopped = desk.keeper.stop(&mut desk.disk, Some(ana));
+    let stopped = desk.keeper.stop(&mut desk.disk, OWNER, Some(ana));
     assert_eq!(stopped, Err(Refused::NotIn));
     desk.agents[0].is = Is::Busy;
     let n = desk.writes(ana, "@Ann go").unwrap();
-    desk.keeper.stop(&mut desk.disk, Some(ANN)).unwrap();
+    desk.keeper.stop(&mut desk.disk, OWNER, Some(ANN)).unwrap();
     desk.settle();
     assert_eq!(desk.ask(n, ANN), AskState::Cancelled(Cancelled::Stopped));
 }

@@ -352,7 +352,7 @@ fn one_removed_from_the_host_goes_from_every_group_and_one_added_meanwhile_stays
             created_ms: *created_ms,
         });
         let people: Vec<_> = people.collect();
-        life.ask(|groups| groups.people_are("", &people, as_of_ms));
+        assert!(life.ask(|groups| groups.people_are("", &people, as_of_ms)));
         life.group().people[0].left
     };
     assert!(!people(&[("ana", SINCE)], 90_000));
@@ -362,6 +362,87 @@ fn one_removed_from_the_host_goes_from_every_group_and_one_added_meanwhile_stays
     assert!(people(&[("ana", SINCE + 1_000)], 90_000));
     let read = read(&life, &ana, PersonGroupRead::default());
     assert_eq!(read, Err(Error::None));
+}
+
+#[test]
+fn a_removal_that_was_not_done_is_said_and_done_when_told_again() {
+    let (life, _) = with_ana();
+    let waits = life.message("hers", "@Api go");
+    let ana = life.person("", "ana", SINCE);
+    life.ask(|groups| groups.person_send(&ana, ID, waits))
+        .unwrap();
+    // The log isn't open yet.
+    let log = life.shared.0.lock().unwrap().log.take();
+    life.groups.log_opened();
+    let told = || life.ask(|groups| groups.people_are("", &[], 90_000));
+    assert!(!told());
+    assert!(!life.group().people[0].left);
+    life.shared.0.lock().unwrap().log = log;
+    life.groups.log_opened();
+    assert!(told());
+    assert!(life.group().people[0].left);
+}
+
+#[test]
+fn the_owner_is_told_who_stopped_what_they_had_asked() {
+    let (life, ana) = with_ana();
+    let stop = |no| {
+        let group = ID.into();
+        let row = None;
+        let stop = PersonGroupStop { group, no, row };
+        life.ask(|groups| groups.person_stop(&ana, &stop)).unwrap();
+    };
+    let told = || {
+        let mut alerts = life.alerts();
+        alerts.retain(|alert| alert.contains("stopped"));
+        alerts
+    };
+    // Her own is hers alone.
+    let hers = life.message("hers", "@Api go");
+    life.ask(|groups| groups.person_send(&ana, ID, hers))
+        .unwrap();
+    life.asked("Api", 2);
+    stop(Some(1));
+    life.until_group(|group| !group.members[0].busy);
+    assert!(told().is_empty());
+    life.try_send("mine", "@Web the SECRET").unwrap();
+    life.asked("Web", 1);
+    stop(Some(1));
+    assert!(told().is_empty());
+    stop(Some(2));
+    assert_eq!(told(), ["Ana stopped Web."]);
+    life.until_group(|group| !group.members[1].busy);
+    life.try_send("again", "@Web go").unwrap();
+    life.asked("Web", 2);
+    stop(None);
+    assert_eq!(told(), ["Ana stopped Web.", "Ana stopped the group."]);
+    // The group says it too, to its owner alone.
+    let notices: Vec<_> = life.rows().into_iter().filter_map(|row| row.data).collect();
+    assert_eq!(
+        notices
+            .iter()
+            .filter(|data| data.contains("\"by\":\"Ana\""))
+            .count(),
+        3
+    );
+    assert!(
+        all(&life, &ana)
+            .iter()
+            .all(|row| !row.text.contains("stopped"))
+    );
+}
+
+#[test]
+fn a_reply_to_their_own_ask_is_to_them() {
+    let (life, ana) = with_ana();
+    let hers = life.message("hers", "@Api go");
+    life.ask(|groups| groups.person_send(&ana, ID, hers))
+        .unwrap();
+    life.asked("Api", 2);
+    life.replies("Api", "Done.");
+    life.until_group(|group| !group.members[0].busy);
+    let last = all(&life, &ana).pop().unwrap();
+    assert!(last.kind == PersonRowKind::Reply && last.to_you);
 }
 
 #[test]

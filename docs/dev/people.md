@@ -30,7 +30,7 @@ People under the admin's account (`people::person`, `people::members`), shares (
 
 ### Group chats
 
-- The host's worker answers a person's `person_group_*` (`peers/groups.rs`) as whoever the link's socket names, read from the registry at each call; what a call says of its author counts for nothing. Any failure is said in one of `group_people::said`'s fixed sentences.
+- The host's worker answers a person's `person_group_*` (`peers/groups.rs`) as whoever the link's socket names, read from the registry at each call; what a call says of its author counts for nothing. On the person's side only the plugin `app` may ask (`refuse_log`). Any failure is said in one of `group_people::said`'s fixed sentences.
 - What a person sees of a group is `protocol::rpc::group_people`, put together field by field in `group-host`'s `person.rs`, never from the owner's `GroupChat`. "Not in it" and "no such group" are said in the same words.
 
 ### Sharing

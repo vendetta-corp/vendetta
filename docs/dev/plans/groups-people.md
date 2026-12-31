@@ -22,7 +22,7 @@ The owner's are `group_add_person`, and for a person as for a member `group_remo
 In the group's file: `people` `{no, is: {worker, name, created_ms}, name, from_n, asks, sent_ms, left?}`, at most 32: `is` who they are, `name` what the group calls them,
 `sent_ms` when their newest 10 messages came. A file with people is version 2, so that an older build leaves it alone.
 
-A joined worker tells the coordinator all its people at each link and change; one that is missing is out of its groups. A worker that joins brings the people of its groups
+A joined worker tells the coordinator all its people at each link and change, and again until that is done; one that is missing is out of its groups. A worker that joins brings the people of its groups
 along: the coordinator takes them as that worker's, and its registry goes on saying who they are. A coordinator too old for people gets none of such a group: it rests on its
 worker and says that the coordinator needs an update. A worker that leaves takes its people out.
 
@@ -44,7 +44,7 @@ yours." When the group has an agent outside a sandbox it adds: "These agents wor
 - A turn that only a person asks for says `unless_paused` to the member's worker, which knows who is paused.
 - The prompt says `From the person "Ana"` and quotes the words; the author is the link's, never the text's. A person's words are never the owner's: no command, no
   approval, no end of planning.
-- **How much:** 20 asks a person until the owner writes again, one for each agent addressed, Resend included; more are held for **Let it answer**. 10 messages a minute, 8 that wait, 8 MiB
+- **How much:** 20 asks a person until the owner writes again, one for each agent addressed, Resend included; more are held for **Let it answer**. 10 messages a minute, 8 that wait and 8 more held, 8 MiB
   of attachments a message. The owner's asks go first. A person's message never starts the count of the agents' 6 again.
 - A message that addresses nobody is for the people alone. Agents read it only as part of what was said since their last turn.
 

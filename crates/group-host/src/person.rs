@@ -152,7 +152,7 @@ impl<H: Home> Groups<H> {
         self.as_person(who, &asked.group, |keeper, step, by| {
             match (asked.row, asked.no) {
                 (Some(row), Some(no)) => keeper.cancel(step, by, row, no),
-                (_, no) => keeper.stop(step, no),
+                (_, no) => keeper.stop(step, by, no),
             }
         })
     }
@@ -167,23 +167,31 @@ impl<H: Home> Groups<H> {
     }
 
     /// The worker `line` has these people, as of `as_of_ms`: any other of it, made before that, is
-    /// in no group any more.
-    pub fn people_are(&self, line: &str, people: &[WorkersPerson], as_of_ms: i64) {
+    /// in no group any more. False when one may still be in a group: it is to be told again.
+    pub fn people_are(&self, line: &str, people: &[WorkersPerson], as_of_ms: i64) -> bool {
         let known: HashSet<(&str, i64)> = (people.iter())
             .map(|person| (person.name.as_str(), person.created_ms))
             .collect();
         let mut state = self.state();
-        self.take_out_people(&mut state, |person| {
+        if !state.read {
+            return false;
+        }
+        let all_out = self.take_out_people(&mut state, |person| {
             person.worker == line
                 // A second is as fine as the time is that a person was made.
                 && person.created_ms + 1000 <= as_of_ms
                 && !known.contains(&(person.name.as_str(), person.created_ms))
         });
         self.done(state);
+        all_out
     }
 
-    /// Takes the people out whom `which` names.
-    pub(crate) fn take_out_people(&self, state: &mut State, which: impl Fn(&PersonIs) -> bool) {
+    /// Takes the people out whom `which` names; false when that failed for one.
+    pub(crate) fn take_out_people(
+        &self,
+        state: &mut State,
+        which: impl Fn(&PersonIs) -> bool,
+    ) -> bool {
         let mut out = Vec::new();
         for (id, slot) in &state.groups {
             let group = slot.keeper.as_ref().map(Keeper::group);
@@ -191,12 +199,14 @@ impl<H: Home> Groups<H> {
             let people = people.filter(|person| which(&person.is));
             out.extend(people.map(|person| (id.clone(), person.no)));
         }
+        let mut all_out = true;
         for (id, no) in out {
-            // One that fails has no link any more to read by, and goes when it is told again.
-            let _ = self.step(state, &id, Vec::new(), |keeper, step| {
+            let went = self.step(state, &id, Vec::new(), |keeper, step| {
                 keeper.remove(step, no, None)
             });
+            all_out &= went.is_some_and(|went| went.is_ok());
         }
+        all_out
     }
 
     fn as_person(

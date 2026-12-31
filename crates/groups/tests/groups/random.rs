@@ -184,7 +184,7 @@ impl World {
             87 => self.cancels(),
             88 => {
                 let no = self.dice.one_in(2).then_some(no);
-                let _ = self.desk.keeper.stop(&mut self.desk.disk, no);
+                let _ = self.desk.keeper.stop(&mut self.desk.disk, OWNER, no);
             }
             79 => self.desk.agents[at].refuses ^= true,
             89..94 => {
@@ -518,8 +518,21 @@ impl World {
             to.sort_unstable();
             // Whoever left since the writer knew them is named in vain.
             named.retain(|no| to.contains(no) || group.is_agent(*no));
+            // A reply is to a person who asked its member, too.
+            let asked = |no: &No| {
+                let mut before = self.desk.disk.rows.iter().filter(|one| one.n < row.n);
+                row.data.turn.is_some()
+                    && group.person(*no).is_some()
+                    && before.any(|one| {
+                        one.data.from == Some(*no)
+                            && row
+                                .data
+                                .from
+                                .is_some_and(|from| one.data.to.contains(&from))
+                    })
+            };
             assert!(
-                to.iter().all(|no| named.contains(no)),
+                to.iter().all(|no| named.contains(no) || asked(no)),
                 "row {} asks a stranger",
                 row.n
             );
@@ -646,7 +659,7 @@ impl World {
                 (0..2, 0) => self.desk.agents[at].clears(),
                 (2..5, 0) | (4, 1) => self.moves(at),
                 (6.., 0) => self.is_another(at),
-                (5, 0) => drop(self.desk.keeper.stop(&mut self.desk.disk, None)),
+                (5, 0) => drop(self.desk.keeper.stop(&mut self.desk.disk, OWNER, None)),
                 _ => {}
             }
             self.notices();

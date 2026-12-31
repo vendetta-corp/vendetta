@@ -493,7 +493,10 @@ pub(super) fn call(
     if method == GROUP_PEOPLE {
         let now: WorkersPeople = serde_json::from_value(params)?;
         let groups = coordinator.groups.asked()?;
-        groups.people_are(id, &now.people, now.as_of_ms);
+        ensure!(
+            groups.people_are(id, &now.people, now.as_of_ms),
+            "group_failed: Someone who was removed may still be in a group. Tell it again"
+        );
         return Ok(json!({}));
     }
     ensure!(

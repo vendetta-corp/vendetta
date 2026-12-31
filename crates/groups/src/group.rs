@@ -304,15 +304,23 @@ impl Group {
         member.or_else(|| self.person(no).map(|person| person.name.as_str()))
     }
 
-    /// How many messages of `from` still wait to be given to somebody, or for the owner.
+    /// How many messages of `from` still wait to be given to somebody. What is held is not among
+    /// them: it waits for the owner.
     pub fn waiting_of(&self, from: No) -> usize {
         let is_made = |ask: &Ask| {
             let turn = ask.turn.as_deref().and_then(|turn| self.turn(turn));
             ask.state == AskState::InTurn && turn.is_some_and(|turn| turn.is == TurnIs::Made)
         };
         let asks = self.asks.iter().filter(|ask| ask.from == from);
-        let waiting = asks.filter(|ask| ask.is_waiting() || is_made(ask));
+        let waiting = asks.filter(|ask| ask.state == AskState::Waiting || is_made(ask));
         waiting.map(|ask| ask.row).collect::<HashSet<_>>().len()
+    }
+
+    /// How many messages of `from` are held for the owner.
+    pub fn held_of(&self, from: No) -> usize {
+        let asks = self.asks.iter().filter(|ask| ask.from == from);
+        let held = asks.filter(|ask| ask.state == AskState::Held);
+        held.map(|ask| ask.row).collect::<HashSet<_>>().len()
     }
 
     pub fn is_agent(&self, no: No) -> bool {
@@ -558,6 +566,17 @@ impl Group {
         let mut turns = self.turns.iter();
         asks.any(|ask| ask.is_waiting() && its(ask.member))
             || turns.any(|turn| !turn.closed && !turn.stopped && its(turn.member))
+    }
+
+    /// Whether a Stop ends something that the owner asked, or let be answered.
+    pub(crate) fn stops_owners(&self, no: Option<No>) -> bool {
+        self.asks.iter().any(|ask| {
+            let turn = ask.turn.as_deref().and_then(|turn| self.turn(turn));
+            let runs = turn.is_some_and(|turn| turn.is.is_open() && !turn.stopped);
+            ask.is_owners()
+                && no.is_none_or(|no| no == ask.member)
+                && (ask.state == AskState::Waiting || ask.state == AskState::InTurn && runs)
+        })
     }
 
     /// Takes in how a turn stands. `exited`: while it waited, its agent did not run.

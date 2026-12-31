@@ -12,8 +12,8 @@ use vendetta_protocol::rpc::{
     coordinator::{GROUP_LOG, GROUPS_PROTOCOL, JOINING_PROTOCOL, PEOPLE_PROTOCOL},
     group_chats::{GroupChats, GroupList},
     group_people::{
-        ForPerson, GROUP_FOR_PERSON, GROUP_PEOPLE, PersonGroupRead, PersonGroups, WorkersPeople,
-        WorkersPerson,
+        ForPerson, GROUP_FOR_PERSON, GROUP_PEOPLE, PersonGroupList, PersonGroupRead, PersonGroups,
+        WorkersPeople, WorkersPerson,
     },
     hosts::PROVISIONED_HOST,
 };
@@ -74,11 +74,22 @@ pub(super) fn for_person<H: Home>(
         method: method.to_owned(),
         params,
     })?;
-    let mut answer = ask(GROUP_FOR_PERSON, asked, within, PEOPLE_PROTOCOL)?;
-    if method == PersonGroups::METHOD && !own.is_empty() {
-        answer["partial"] = true.into();
+    let there = ask(GROUP_FOR_PERSON, asked, within, PEOPLE_PROTOCOL);
+    match method {
+        PersonGroups::METHOD if !own.is_empty() => with_own(there),
+        _ => there,
     }
-    Ok(answer)
+}
+
+/// Which groups of theirs the coordinator has, while some are still here: it knows nothing of those,
+/// also as it keeps none.
+fn with_own(there: Result<Value>) -> Result<Value> {
+    let mut all: PersonGroupList = match there {
+        Err(error) if error.to_string().starts_with("group_off:") => PersonGroupList::default(),
+        there => serde_json::from_value(there?)?,
+    };
+    all.partial = true;
+    Ok(serde_json::to_value(all)?)
 }
 
 /// Tells it all people of this worker.
@@ -174,6 +185,17 @@ mod tests {
         link.close();
         let error = asked(lease, "group_list", json!({}), READ).unwrap_err();
         assert!(error.to_string().starts_with("group_away: "), "{error}");
+    }
+
+    /// An older coordinator keeps no group with people: theirs rests here, and is not over.
+    #[test]
+    fn a_coordinator_without_groups_is_no_word_on_those_still_here() {
+        let off = with_own(Err(anyhow!("group_off: It needs an update"))).unwrap();
+        assert_eq!(off, json!({"groups": [], "partial": true}));
+        let some = json!({"groups": []});
+        assert_eq!(with_own(Ok(some)).unwrap()["partial"], true);
+        let away = with_own(Err(anyhow!("group_away: Out of reach"))).unwrap_err();
+        assert!(away.to_string().starts_with("group_away:"));
     }
 
     #[test]
