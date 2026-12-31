@@ -974,9 +974,11 @@ struct ChatsAsked: Equatable {
 
     var listing: Listing { chats.listing }
 
-    /// The agents that match, as the chat list orders them, but `left`.
-    func agents(exited: Bool = true, but left: Set<String> = []) -> [Topic] {
-        listing.tree(filter: query, exited: exited).sections.flatMap(\.topics).filter { !left.contains($0.id) && $0.groupChat == nil }
+    /// The agents that match, as the chat list orders them, but `left`; with `groups`, those that can be written in, too.
+    func agents(exited: Bool = true, but left: Set<String> = [], groups: Bool = false) -> [Topic] {
+        listing.tree(filter: query, exited: exited).sections.flatMap(\.topics).filter { topic in
+            !left.contains(topic.id) && (topic.groupChat.map { groups && $0.out_of_use == nil } ?? true)
+        }
     }
 }
 

@@ -56,7 +56,7 @@ struct MessageRow: View, Equatable {
     var body: some View {
         HStack(alignment: .bottom, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                if let writer = look.writer { WriterLine(writer: writer) }
+                if let writer = look.writer, look.kind != .origin { WriterLine(writer: writer) }
                 if owner, let page = message.page {
                     PageOrigin(title: page)
                 }
@@ -69,7 +69,7 @@ struct MessageRow: View, Equatable {
                 case .note: if let note = message.note { NoteCard(message: message, note: note, sizes: look.sizes) }
                 case .origin:
                     if let origin = message.origin {
-                        OriginCard(message: message, origin: origin, sizes: look.sizes, toggle: toggle ?? { model.toggleCollapsed(message.id) })
+                        OriginCard(message: message, origin: origin.of(look.writer), sizes: look.sizes, toggle: toggle ?? { model.toggleCollapsed(message.id) })
                     }
                 case .thinking: ThinkingNote(text: message.text)
                 case .timer: if let timer = message.timer { TimerCard(message: message, timer: timer) }
@@ -89,8 +89,8 @@ struct MessageRow: View, Equatable {
                     }
                 case .bubble: if !cardOnly { bubble.fixedSize(horizontal: false, vertical: true) }
                 }
-                if message.inGroup?.cut == true {
-                    Text(GroupWords.kit.cut).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                ForEach(look.marks, id: \.self) { mark in
+                    Text(mark).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !message.buttons.isEmpty && message.approval == nil && message.secret == nil {
@@ -442,6 +442,14 @@ struct ReceiptMark: View {
             Text(text).fixedSize()
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+extension WireOrigin {
+    /// In a group, by the name it has for who wrote it.
+    func of(_ writer: Writer?) -> WireOrigin {
+        guard let writer else { return self }
+        return WireOrigin(kind: kind, name: writer.name, topic: topic, via: via)
     }
 }
 

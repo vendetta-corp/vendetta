@@ -12,16 +12,26 @@ final class MockGroups: @unchecked Sendable {
     /// Starts anew; `showing` them, or off.
     static func reset(showing names: [String]? = nil) { shared = MockGroups(showing: names) }
 
-    struct Member { var no: Int, name: String, topic: String, left = false, busy = false, waitsFor: String? = nil, resetsMs: Double? = nil }
+    struct Member { var no: Int, name: String, topic: String?, left = false, busy = false, waitsFor: String? = nil, resetsMs: Double? = nil }
+    /// `person`: their name in the list of people, for the owner alone.
+    struct Person { var no: Int, name: String, person: String?, left = false }
     struct Ask { var row: Int, from: Int, member: Int, state: String, why: String? = nil, again = false }
     struct Group {
         var topic: String, title: String, chat: String
-        var members: [Member] = [], asks: [Ask] = []
+        /// The reader's number: 0 for the owner, who keeps it.
+        var you = 0
+        var members: [Member] = [], people: [Person] = [], asks: [Ask] = []
         var away = false, outOfUse: String?
+
+        var next: Int { (members.map(\.no) + people.map(\.no)).max().map { $0 + 1 } ?? 1 }
+        func name(_ no: Int) -> String { (members.map { ($0.no, $0.name) } + people.map { ($0.no, $0.name) }).first { $0.0 == no }?.1 ?? "" }
     }
 
+    /// Who else uses this Vendetta, as `group_people` lists them.
+    static let everyone = [("ana", "Ana"), ("bo", "Bo"), ("chris", "Chris")]
+
     /// The server's switch.
-    private(set) var on: Bool
+    let on: Bool
     private(set) var groups: [String: Group] = [:]
     /// What was asked of a group, in order.
     private(set) var actions: [JSON] = []
@@ -36,7 +46,8 @@ final class MockGroups: @unchecked Sendable {
     private let lock = NSRecursiveLock()
 
     init(showing names: [String]? = ProcessInfo.processInfo.environment["MUX_GROUP_CHATS"].map { $0.split(separator: ",").map(String.init) }) {
-        on = names != nil
+        // One another keeps is there with the switch off, too.
+        on = names.map { $0 != ["guest"] } ?? false
         self.names = names ?? []
     }
 
@@ -57,10 +68,8 @@ final class MockGroups: @unchecked Sendable {
         var chat: [String: JSON] = [
             "members": .array(group.members.map { member in
                 let open = group.asks.contains { $0.member == member.no && ["given", "waiting"].contains($0.state) }
-                var one: [String: JSON] = [
-                    "no": .number(Double(member.no)), "name": .string(member.name), "topic": .string(member.topic),
-                    "harness": .string(MockSocket.provider(member.topic)),
-                ]
+                var one: [String: JSON] = ["no": .number(Double(member.no)), "name": .string(member.name)]
+                if let topic = member.topic { one.merge(["topic": .string(topic), "harness": .string(MockSocket.provider(topic))]) { $1 } }
                 if member.left { one["left"] = true }
                 if open { one["busy"] = true }
                 if let waits = member.waitsFor { one["waits_for"] = .string(waits) }
@@ -77,6 +86,13 @@ final class MockGroups: @unchecked Sendable {
                 return .object(one)
             }),
         ]
+        chat["people"] = .array(group.people.map { person in
+            var one: [String: JSON] = ["no": .number(Double(person.no)), "name": .string(person.name)]
+            if let person = person.person { one["person"] = .string(person) }
+            if person.left { one["left"] = true }
+            return .object(one)
+        })
+        if group.you != 0 { chat["you"] = .number(Double(group.you)) }
         if group.away { chat["away"] = true }
         if let why = group.outOfUse { chat["out_of_use"] = .string(why) }
         return [
@@ -112,8 +128,14 @@ final class MockGroups: @unchecked Sendable {
     private func now(_ ago: Double) -> Double { (Date().timeIntervalSince1970 * 1000).rounded() - ago * 60_000 }
 
     private func join(_ topic: String, _ chat: String, _ name: String, _ ts: Double) {
-        let no = (groups[topic]?.members.count ?? 0) + 1
+        let no = groups[topic]?.next ?? 1
         groups[topic]?.members.append(Member(no: no, name: name, topic: chat))
+        notice(topic, "\(name) joined", ts)
+    }
+
+    private func invite(_ topic: String, _ person: String?, _ name: String, _ ts: Double) {
+        let no = groups[topic]?.next ?? 1
+        groups[topic]?.people.append(Person(no: no, name: name, person: person))
         notice(topic, "\(name) joined", ts)
     }
 
@@ -124,23 +146,26 @@ final class MockGroups: @unchecked Sendable {
 
     /// A message of member `by` (0: the owner), which asks those it names and, of the owner's, whose it answers.
     @discardableResult
-    private func write(_ topic: String, by: Int, _ text: String, to replied: String? = nil, cut: Bool = false, client: JSON = .null, files: Int = 0, ago: Double = 0)
+    private func write(_ topic: String, by: Int, _ text: String, to replied: String? = nil, cut: Bool = false, client: JSON = .null, files: Int = 0, ago: Double = 0,
+        marks: [String: JSON] = [:])
         -> (n: Int, to: [Int])
     {
         guard let group = groups[topic] else { return (0, []) }
         let said = text.lowercased(), answered = replied.flatMap { rows[$0] }
+        let agent = group.members.contains { $0.no == by }
         let to = group.members.filter {
-            !$0.left && $0.no != by && (said.contains("@\($0.name.lowercased())") || by == 0 && answered == $0.no)
+            !$0.left && $0.no != by && (said.contains("@\($0.name.lowercased())") || !agent && answered == $0.no)
         }.map(\.no)
         var message: [String: JSON] = [
-            "text": .string(text), "from": by == 0 ? "owner" : "agent", "format": by == 0 ? "plain" : "markdown",
+            "text": .string(text), "from": agent ? "agent" : "owner", "format": agent ? "markdown" : "plain",
         ]
+        if !agent, by != group.you { message["origin"] = ["kind": "person", "name": .string(by == 0 ? "The owner" : group.name(by))] }
         if let replied { message["reply_to"] = .string(replied) }
         if !client.isNull { message["client_id"] = client }
         var fields: [String: JSON] = [:]
         if files > 0 { fields["files"] = .array((0..<files).map { _ in ["hash": "ab12", "size": 70, "mime": "image/png"] }) }
-        let n = MockLog.shared.groupRow(group.chat, by == 0 ? "message" : "reply", now(ago), fields, message) { n in
-            var mark: [String: JSON] = ["n": .number(Double(n)), "by": .number(Double(by))]
+        let n = MockLog.shared.groupRow(group.chat, agent ? "reply" : "message", now(ago), fields, message) { n in
+            var mark = marks.merging(["n": .number(Double(n)), "by": .number(Double(by))]) { $1 }
             if !to.isEmpty { mark["to"] = .array(to.map { .number(Double($0)) }) }
             if cut { mark["cut"] = true }
             return .object(mark)
@@ -157,14 +182,13 @@ final class MockGroups: @unchecked Sendable {
 
     /// A frame about a group; false for any other.
     func handle(_ frame: JSON, _ socket: MockSocket) -> Bool {
-        guard on else { return false }
         let action = frame["action"].string ?? "", args = frame["args"]
         let topic = (frame["type"] == "send" ? frame["topic"] : args["topic"]).string ?? ""
         if frame["type"] == "send", let group = lock.withLock({ groups[topic] }) {
             send(frame, group, socket)
             return true
         }
-        guard frame["type"] == "agents", action == "group_create" || lock.withLock({ groups[topic] }) != nil, action != "mute" else { return false }
+        guard frame["type"] == "agents", action == "group_create" && on || lock.withLock({ groups[topic] }) != nil, action != "mute" else { return false }
         lock.withLock { actions.append(frame) }
         if action == "group_create" {
             let id = args["group"].string ?? "", made = "group-\(id)"
@@ -185,25 +209,41 @@ final class MockGroups: @unchecked Sendable {
             answer(frame, refused: "This group can't be reached now", socket)
             return true
         }
+        if action == "group_people" {
+            answer(frame, ["people": .array(Self.everyone.map { ["person": .string($0.0), "name": .string($0.1)] })], socket)
+            return true
+        }
+        if action == "group_leave" {
+            lock.withLock { groups[topic] = nil }
+            socket.event(["type": "topic_deleted", "topic": .string(topic)])
+            answer(frame, [:], socket)
+            return true
+        }
         let asked = { (ask: Ask) in ask.row == row && ask.member == no }
         change(topic) { group in
-            let named = group.members.first { $0.no == no }?.name ?? ""
+            let named = group.name(no)
             func each(_ which: (Ask) -> Bool, _ edit: (inout Ask) -> Void) { for at in group.asks.indices where which(group.asks[at]) { edit(&group.asks[at]) } }
             switch action {
             case "group_add":
                 let chat = args["agent"].string ?? "", name = socket.topicJSON(chat)?["title"].string ?? chat
-                group.members.append(Member(no: group.members.count + 1, name: name, topic: chat))
+                group.members.append(Member(no: group.next, name: name, topic: chat))
+                notice(topic, "\(name) joined", now(0))
+            case "group_add_person":
+                let person = args["person"].string ?? "", name = Self.everyone.first { $0.0 == person }?.1 ?? person
+                group.people.append(Person(no: group.next, name: name, person: person))
                 notice(topic, "\(name) joined", now(0))
             case "group_remove":
+                for at in group.people.indices where group.people[at].no == no { group.people[at].left = true }
                 for at in group.members.indices where group.members[at].no == no { group.members[at].left = true }
                 group.asks.removeAll { $0.member == no && $0.state != "answered" }
                 notice(topic, "\(named) left", now(0))
             case "group_rename_member":
                 let name = args["name"].string ?? ""
+                for at in group.people.indices where group.people[at].no == no { group.people[at].name = name }
                 for at in group.members.indices where group.members[at].no == no { group.members[at].name = name }
                 notice(topic, "\(named) is now \(name)", now(0))
             case "group_ask_again": each(asked) { ($0.state, $0.why, $0.again) = ("waiting", nil, false) }
-            case "group_cancel_ask": each(asked) { ($0.state, $0.why, $0.again) = ("cancelled", "owner", true) }
+            case "group_cancel_ask": each(asked) { ($0.state, $0.why, $0.again) = ("cancelled", group.you == 0 ? "owner" : "author", true) }
             case "interrupt":
                 each({ ["given", "waiting", "held"].contains($0.state) && (args["no"].isNull || $0.member == no) }) {
                     ($0.state, $0.why, $0.again) = ("unanswered", "stopped", true)
@@ -243,11 +283,11 @@ final class MockGroups: @unchecked Sendable {
         if let why = group.outOfUse { return socket.push(["type": "send_failed", "client_id": client, "message": .string(why)]) }
         let written = lock.withLock {
             write(
-                group.topic, by: 0, frame["text"].string ?? "", to: frame["reply_to"].string, client: client,
+                group.topic, by: group.you, frame["text"].string ?? "", to: frame["reply_to"].string, client: client,
                 files: frame["attachments"].array?.count ?? 0)
         }
         socket.push(["type": "sent", "client_id": client, "id": .string("\(group.chat).\(written.n)"), "outcome": "accepted"])
-        change(group.topic) { group in group.asks += written.to.map { Ask(row: written.n, from: 0, member: $0, state: "waiting") } }
+        change(group.topic) { group in group.asks += written.to.map { Ask(row: written.n, from: group.you, member: $0, state: "waiting") } }
         written.to.forEach { turn(group.topic, written.n, $0) }
     }
 
@@ -313,6 +353,35 @@ final class MockGroups: @unchecked Sendable {
             write(topic, by: 1, "The plan is finished.", ago: 290)
             groups[topic]?.members[0].left = true
             notice(topic, "Coach left", now(280))
+        // Two people write in it, and an ask of one is held.
+        case "people":
+            let topic = make("people", "Garden plan", [("t-notes", "Planner"), ("t-media", "Photos")], ago: 60)
+            for (person, name) in Self.everyone.prefix(2) { invite(topic, person, name, now(58)) }
+            let first = write(topic, by: 0, "@Planner make a plan for the beds by the wall. Ana knows what grew there last year.", ago: 50)
+            ask(topic, first.n, 1, "answered")
+            let second = write(topic, by: 1, "Beans go along the wall, with lettuce in front until June.", to: "g-people.\(first.n)", ago: 48)
+            write(topic, by: 3, "Last year the beans had too much shade there. The corner by the shed was better.", ago: 40)
+            let third = write(topic, by: 3, "@Planner can you swap the two beds?", to: "g-people.\(second.n)", ago: 39)
+            ask(topic, third.n, 1, "held", from: 3)
+            write(topic, by: 4, "I can bring the poles on Saturday.", ago: 30)
+        // One another keeps, which this reader is in as a person.
+        case "guest":
+            let topic = "group-guest", chat = "g-guest"
+            groups[topic] = Group(
+                topic: topic, title: "Garden plan", chat: chat, you: 3,
+                members: [Member(no: 1, name: "Planner", topic: nil), Member(no: 2, name: "Photos", topic: nil)],
+                people: [Person(no: 3, name: "Ana", person: nil), Person(no: 4, name: "Bo", person: nil)])
+            MockLog.shared.hostGroup(topic, chat, title: "Garden plan")
+            notice(topic, "You joined", now(58))
+            let first = write(
+                topic, by: 0, "@Planner make a plan for the beds by the wall. Ana knows what grew there last year.", ago: 50, marks: ["re_earlier": true])
+            ask(topic, first.n, 1, "answered")
+            let second = write(
+                topic, by: 1, "Beans go along the wall, with lettuce in front until June. The drawing has the distances.", to: "\(chat).\(first.n)", ago: 48,
+                marks: ["withheld": [["mime": "image/png", "size": 48000]], "linked": 1])
+            let third = write(topic, by: 3, "The corner by the shed was better. @Planner can you swap the two beds?", to: "\(chat).\(second.n)", ago: 39)
+            ask(topic, third.n, 1, "held", from: 3)
+            write(topic, by: 4, "I can bring the poles on Saturday.", ago: 30)
         case "new": _ = make("new", "Copy, Photos", [("t-notes", "Copy"), ("t-media", "Photos")])
         case "question": asking("question", "Panel work", "t-question", "HUD")
         case "approval": asking("approval", "Release day", "t-approval", "Deploy")

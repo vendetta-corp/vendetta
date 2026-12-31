@@ -367,9 +367,19 @@ RustBuffer uniffi_vendetta_kit_fn_method_chatengine_go(void*_Nonnull ptr, RustBu
 int8_t uniffi_vendetta_kit_fn_method_chatengine_goes_anew(void*_Nonnull ptr, RustBuffer client_id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_GROUP_ADDING_PERSON
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_GROUP_ADDING_PERSON
+RustBuffer uniffi_vendetta_kit_fn_method_chatengine_group_adding_person(void*_Nonnull ptr, RustBuffer topic, RustBuffer name, int8_t all, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_GROUP_ASKS_NOBODY
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_GROUP_ASKS_NOBODY
 int8_t uniffi_vendetta_kit_fn_method_chatengine_group_asks_nobody(void*_Nonnull ptr, RustBuffer topic, RustBuffer text, RustBuffer reply, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_GROUP_INVITES
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_GROUP_INVITES
+RustBuffer uniffi_vendetta_kit_fn_method_chatengine_group_invites(void*_Nonnull ptr, RustBuffer topic, RustBuffer people, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_GROUP_JOINS
@@ -5485,9 +5495,21 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_goes_anew(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_GROUP_ADDING_PERSON
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_GROUP_ADDING_PERSON
+uint16_t uniffi_vendetta_kit_checksum_method_chatengine_group_adding_person(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_GROUP_ASKS_NOBODY
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_GROUP_ASKS_NOBODY
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_group_asks_nobody(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_GROUP_INVITES
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_GROUP_INVITES
+uint16_t uniffi_vendetta_kit_checksum_method_chatengine_group_invites(void
     
 );
 #endif

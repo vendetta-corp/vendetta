@@ -183,6 +183,11 @@ final class GroupTests: XCTestCase {
         let made = await model.createGroup(first, title: "Launch", agents: agents)
         XCTAssertNil(made)
         XCTAssertEqual(groups.groups.count, 1)
+        // The app keeps the ids, not the form; once made, the same choice is another group.
+        let asked = model.groupIds.id(title: "Launch", agents: [("t-notes", "")])
+        XCTAssertEqual(model.groupIds.id(title: "Launch", agents: [("t-notes", "")]), asked)
+        model.groupIds.made(asked)
+        XCTAssertNotEqual(model.groupIds.id(title: "Launch", agents: [("t-notes", "")]), asked)
         await wait("opened") { model.current == .topic("group-\(first)") }
         XCTAssertEqual(model.feed("group-\(first)").group?.members.map(\.name), ["Copy", "Photos"])
     }
@@ -213,6 +218,79 @@ final class GroupTests: XCTestCase {
         let sent = await model.answer(asked: "group t-approval", deny, on: message)
         XCTAssertTrue(sent)
         await wait("answered") { own.asking != message.id }
+    }
+
+    /// What a person wrote is a card of theirs by the group's name; the owner adds them with what they read chosen.
+    func testTheOwnerHasPeopleInAGroup() async throws {
+        let model = await start("people")
+        let topic = "group-people", feed = await open("group-people", model)
+        let drawn = drawn(feed, model)
+        XCTAssertEqual(drawn.shown.map { drawn.looks[$0.id]?.writer?.name }, [nil, "Planner", "Ana", "Ana", "Bo"])
+        XCTAssertEqual(drawn.shown.map { drawn.looks[$0.id]?.kind == .origin }, [false, false, true, true, true])
+        XCTAssertEqual(feed.group?.people.map(\.name), ["Ana", "Bo"])
+        XCTAssertEqual(feed.group?.asks.map(\.title), ["Let it answer"])
+
+        guard case .success(let people) = await model.groupPeople(topic) else { return XCTFail("No people") }
+        let invites = model.state.groupInvites(topic, people)
+        XCTAssertEqual(invites.map(\.person), ["chris", "ana", "bo"])
+        XCTAssertEqual(invites.map { $0.why == nil }, [true, false, false])
+        XCTAssertNotEqual(
+            model.state.groupAddingPerson(topic, name: "Chris", all: false), model.state.groupAddingPerson(topic, name: "Chris", all: true))
+        let added = await model.changeGroup(topic, .addPerson("chris", all: true))
+        XCTAssertTrue(added)
+        await wait("joined") { feed.group?.people.last?.name == "Chris" }
+        XCTAssertEqual(groups.actions.last?["args"], ["topic": .string(topic), "person": "chris", "all": true])
+        _ = await model.changeGroup(topic, .rename(4, "Robin"))
+        await wait("renamed") { feed.group?.people.contains { $0.name == "Robin" } == true }
+        _ = await model.changeGroup(topic, .remove(4))
+        await wait("removed") { feed.group?.people.map(\.name) == ["Ana", "Chris"] }
+    }
+
+    /// Who is in another's group as a person reads and writes there, changes nothing, and may leave.
+    func testAPersonIsInAnothersGroup() async throws {
+        let model = await start("guest")
+        XCTAssertFalse(model.listing.groupChats)
+        let topic = "group-guest", feed = await open("group-guest", model)
+        let drawn = drawn(feed, model)
+        XCTAssertEqual(drawn.shown.map { drawn.looks[$0.id]?.writer?.name }, ["the owner", "Planner", nil, "Bo"])
+        XCTAssertEqual(drawn.shown.first.flatMap { drawn.looks[$0.id]?.quote }, "An earlier message")
+        XCTAssertEqual(drawn.shown.map { drawn.looks[$0.id]?.marks.count }, [0, 2, 0, 0])
+        XCTAssertEqual(drawn.shown.map(\.isOwn), [false, false, true, false])
+        let group = try XCTUnwrap(feed.group)
+        XCTAssertEqual(group.people.map(\.name), ["The owner", "Ana", "Bo"])
+        XCTAssertFalse(group.changes)
+        XCTAssertTrue(group.leaves)
+        XCTAssertEqual(group.asks.map(\.title), [nil])
+        let actions = ChatAction.items(.row, for: feed.topic, unread: false).flatMap { $0 }.map(\.action)
+        XCTAssertTrue(actions.contains(.leaveGroup))
+        XCTAssertFalse(actions.contains(.delete) || actions.contains(.rename))
+        let mentions = model.mentionable(in: (topic, group.members))
+        XCTAssertTrue(mentions.chats.isEmpty && mentions.tasks.isEmpty)
+
+        model.send(text: "@Planner is it done?", topic: topic)
+        await wait("answered") { self.drawn(feed, model).shown.last?.text == "Done." }
+        _ = await model.changeGroup(topic, .leave)
+        await wait("gone") { model.listing.topics[topic] == nil }
+    }
+
+    /// `/read` opens no terminal of a group: it is words there.
+    func testReadIsWordsInAGroup() async throws {
+        let model = await start("plain")
+        _ = await open("group-plain", model)
+        model.send(text: "/read", topic: "group-plain")
+        await wait("sent") { self.said(model, "group-plain") == ["/read"] }
+    }
+
+    /// What was typed in a chat that is gone goes to a group as to an agent, but not to one that takes nothing.
+    func testWhatIsLeftOverCanGoToAGroup() async throws {
+        let model = await start("plain", "closed")
+        let asked = ChatsAsked(chats: model.listing.shown, query: "")
+        XCTAssertEqual(asked.agents(exited: false, groups: true).map(\.id).filter { $0.hasPrefix("group-") }, ["group-plain"])
+        XCTAssertFalse(asked.agents(exited: false).contains { $0.groupChat != nil })
+        model.drafts["t-gone"] = "for the group"
+        model.place(draft: "t-gone", in: "group-plain")
+        XCTAssertEqual(model.current, .topic("group-plain"))
+        XCTAssertNil(model.drafts["t-gone"])
     }
 
     func testAPushOpensItsGroup() async throws {
