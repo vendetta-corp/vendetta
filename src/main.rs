@@ -440,6 +440,17 @@ pub(crate) fn builtin_commands() -> Vec<String> {
     names
 }
 
+/// `vendetta group` among the commands: it is one of them while the config's switch is on alone.
+fn with_group(command: clap::Command, outputs: bool) -> clap::Command {
+    command.subcommand(vendetta_agents::agents::group_cli::clap(outputs))
+}
+
+/// Whether the help or the command that `name` begins has group chats.
+fn has_group(name: Option<&str>, config: Option<PathBuf>) -> bool {
+    name.is_none_or(|name| name == "help" || name == "group")
+        && vendetta_base::config::Config::load(config).is_ok_and(|config| config.features.groups)
+}
+
 /// Before the arguments are parsed: the config file named ahead of the
 /// command, and whether the help or a plugin command may need plugins'
 /// commands, which a built-in's run never reads.
@@ -576,15 +587,24 @@ fn run() -> Result<()> {
     vendetta_projects::above::install();
     // Plugin commands under their own heading; an unreadable config lists none.
     let listing = plugin_listing(words.first().map(String::as_str));
+    let group = has_group(words.first().map(String::as_str), config_path.clone());
     let listed = listing.then(|| plugin_commands(config_path).ok()).flatten();
-    let mut command = cli_help::grouped(Cli::command(), listed.as_ref());
-    // `vendetta agent … --help` ends with the JSON each command prints.
-    if words.first().is_some_and(|word| word == "agent")
-        && std::env::args().any(|argument| argument == "--help" || argument == "help")
-    {
+    // `vendetta agent … --help` and `group`'s end with the JSON each command prints.
+    let outputs = std::env::args().any(|argument| argument == "--help" || argument == "help");
+    let mut command = Cli::command();
+    if group {
+        command = with_group(command, outputs);
+    }
+    command = cli_help::grouped(command, listed.as_ref());
+    if outputs && words.first().is_some_and(|word| word == "agent") {
         command = command.mut_subcommand("agent", vendetta_agents::agents::agent_cli::with_outputs);
     }
-    let cli = match Cli::from_arg_matches(&command.clone().get_matches()) {
+    let matches = command.clone().get_matches();
+    if let Some(("group", given)) = matches.subcommand().filter(|_| group) {
+        use vendetta_agents::agents::group_cli::{Group, command};
+        return Group::from_arg_matches(given).map_or_else(|error| error.exit(), command);
+    }
+    let cli = match Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,
         Err(error) => error.exit(),
     };

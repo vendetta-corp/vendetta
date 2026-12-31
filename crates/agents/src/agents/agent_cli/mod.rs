@@ -8,7 +8,10 @@ mod resolve;
 #[cfg(test)]
 mod tests;
 
+pub(super) use dispatch::finish;
 pub use dispatch::{command, service};
+pub(super) use format::stdin;
+pub(super) use resolve::listed_key;
 
 use format::login_argument;
 use serde_json::Value;
@@ -126,6 +129,15 @@ pub fn named_agent() -> Option<String> {
 /// Commands whose answers carry `link`s (`with_links`).
 const LINKED: &[&str] = &["list", "history", "team", "messages", "transcript"];
 
+/// What a command that prints the answer of `method` says of it in its --help.
+pub(super) fn answer_help(document: &Value, method: &str) -> Option<String> {
+    let shape = vendetta_protocol::schema::reply_shape(document, method)?;
+    Some(match shape.is_empty() {
+        true => format!("Prints the `{method}` answer as JSON."),
+        false => format!("Prints the `{method}` answer as JSON:\n{shape}"),
+    })
+}
+
 /// `vendetta agent` with each command's --help ending in the JSON it prints,
 /// from the protocol's schema: built only when help is asked for.
 pub fn with_outputs(agent: clap::Command) -> clap::Command {
@@ -139,13 +151,7 @@ pub fn with_outputs(agent: clap::Command) -> clap::Command {
             );
         }
         let method = OUTPUTS.iter().find(|(name, _)| *name == path)?.1;
-        let shape = vendetta_protocol::schema::reply_shape(&document, method)?;
-        let mut text = format!("Prints the `{method}` answer as JSON");
-        if shape.is_empty() {
-            text.push('.');
-        } else {
-            text.push_str(&format!(":\n{shape}"));
-        }
+        let mut text = answer_help(&document, method)?;
         if LINKED.contains(&path) {
             text.push_str(
                 "\nEach agent and final reply also has `link`, which opens it in the owner's apps.",

@@ -313,5 +313,9 @@ quiet, members, asks, count and Stop. Dropped, as the inbox and the log do it: t
     group. Rows A 41, 43 and 50, one test in the browser from making a group to a reply.
 - **5. iPhone.** Built on this commit before the merge. What waits for a group goes as `away` ends, as on the web, and what the kit asks to
   send again (`send_again`) after its rest.
-- **6. Terminal:** the chooser and `vendetta group`.
+- **6. Terminal:** the chooser and `vendetta group` (list, read, send, make, add, remove, rename, stop, delete), which is no command while the switch is off.
+  It has no files, and neither lets an agent answer nor resends.
+  The desktop HUD shows no alert of a group yet. The worker tells a group's alerts to the owner and to plugins that deliver alerts or approve for the owner, and the HUD is
+  neither: it needs a role of its own in the manifest, given to Vendetta's own plugins alone. A `Notification` of a group says `error` as what happened and has no chat to
+  open, and the HUD opens panes alone.
 - **7. Switch on:** `features.groups` by default, user docs, README, skill, pictures.

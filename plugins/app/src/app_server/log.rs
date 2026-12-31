@@ -350,7 +350,7 @@ fn rows(shared: &Shared, worker: &str, rows: Vec<rpc::LogRow>) -> Vec<wire::LogR
                 }),
             line: match topics[&row.chat].as_deref() {
                 Some(topic) if row.kind == "notice" && is_group(topic) => {
-                    super::groups::notice(row.data.as_ref())
+                    group_notice(row.data.as_ref())
                 }
                 _ => text("line"),
             },
@@ -631,6 +631,12 @@ fn tell(shared: &Shared, people: bool, worker: &str) {
     }
     drop(state);
     shared.hub.changed.notify_all();
+}
+
+/// What a notice in a group tells, in a sentence.
+fn group_notice(data: Option<&Value>) -> Option<String> {
+    let data: vendetta_groups::Data = serde::Deserialize::deserialize(data?).ok()?;
+    data.notice()
 }
 
 #[cfg(test)]

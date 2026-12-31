@@ -27,6 +27,7 @@ const GROUPS: [(&str, &[&str]); 5] = [
         "Agent commands:",
         &[
             "agent",
+            "group",
             "open",
             "project",
             "schedule",
@@ -133,7 +134,7 @@ mod tests {
 
     #[test]
     fn every_visible_command_is_in_one_group() {
-        let command = crate::Cli::command();
+        let command = crate::with_group(crate::Cli::command(), false);
         let mut grouped: Vec<&str> = GROUPS
             .iter()
             .flat_map(|(_, names)| *names)
@@ -162,6 +163,23 @@ mod tests {
         for hidden in ["agents-focus", "last-agent", "claude-forward"] {
             assert!(!help.contains(hidden), "{hidden} in:\n{help}");
         }
+    }
+
+    #[test]
+    fn group_chats_are_in_no_help_while_they_are_off() {
+        let off = crate::Cli::command();
+        let help = grouped(off.clone(), None).render_help().to_string();
+        assert!(
+            !help.contains("\n  group ") && !help.contains("Group chats"),
+            "{help}"
+        );
+        let said = unknown("group", &off, &Commands::default());
+        assert!(!said.contains("'group'\n\n  tip: a similar subcommand exists: 'group'"));
+        let on = grouped(crate::with_group(off, false), None);
+        let help = on.clone().render_help().to_string();
+        assert!(help.contains("\n  group "), "{help}");
+        let given = on.try_get_matches_from(["vendetta", "group", "list"]);
+        assert_eq!(given.unwrap().subcommand_name(), Some("group"));
     }
 
     #[test]

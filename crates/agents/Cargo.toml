@@ -24,6 +24,7 @@ vendetta-base = { path = "../base" }
 vendetta-harness = { path = "../harness" }
 vendetta-media = { path = "../media" }
 vendetta-group-host = { path = "../group-host" }
+vendetta-groups = { path = "../groups" }
 vendetta-message-log = { path = "../message-log" }
 vendetta-plugins = { path = "../plugins" }
 vendetta-protocol = { path = "../protocol" }
