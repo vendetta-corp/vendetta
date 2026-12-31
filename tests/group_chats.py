@@ -5,7 +5,8 @@ As the owner would, from a paired device alone: a group of a headless Claude and
 worker; whom a message asks and what each reads; agents that ask each other, held after 6, and Stop; a
 member's approval and question; a picture; the worker killed in a turn. Then the worker joins a coordinator
 with the group, a member of a second worker comes in, and the coordinator goes away in a turn. A member
-ends, is cleared, moves and is deleted. Last what lists and pushes say, and the switch off and on.
+ends, is cleared, moves and is deleted. Then what lists and pushes say, the switch off and on, and a person whom
+the owner adds and removes, by their link alone.
 
 The model is a stand-in that does what it is asked (`DOES …`) and says which words its prompt had. Every
 word said starts with `quillwort`: at the end no file of Vendetta's but the message log has one.
@@ -16,6 +17,7 @@ Run after the itest build: tests/slot --integration python3 tests/group_chats.py
 import argparse
 import base64
 import contextlib
+import getpass
 import json
 import os
 from pathlib import Path
@@ -481,6 +483,27 @@ class Fleet:
         return done.stdout.strip()
 
 
+class Person(owned_worker.Control):
+    """Someone of the owner's computer `side`, as their own worker speaks for them over their link. No system user of
+    theirs is needed: the link's socket says who they are."""
+
+    def __init__(self, side, name):
+        registry = Path(side.env['XDG_STATE_HOME']) / 'vendetta/instances.json'
+        registry.write_text(json.dumps({'instances': [{
+            'name': name, 'display_name': name.title(), 'port': 18744, 'public_url': 'wss://ana.example.invalid:18744/v1',
+            'state': 'ready', 'created': '2026-11-22T00:00:00Z', 'master': False}]}))
+        self.link = (Path(side.env['XDG_RUNTIME_DIR']) / 'vendetta/links' / getpass.getuser() / f'{name}.sock')
+        super().__init__(side.env, f'peer:{name}')
+
+    def connect(self):
+        wait(self.link.exists, lambda: f'No link: {self.link}', SOON, every=.05)
+        self.socket = sockets.socket(sockets.AF_UNIX)
+        self.socket.connect(str(self.link))
+        self.socket.setblocking(False)
+        self.buffer, self.sequence = bytearray(), 0
+        self.call('hello', {'plugin': self.name, 'protocol': 1})
+
+
 def whom_it_asks(w):
     ada, bo = w.start('Ada', 'headless'), w.start('Bo', 'tmux')
     w.ready('Ada', ada)
@@ -707,7 +730,7 @@ def one_alert_a_reply(w):
                 'jwk': browser['jwk'], 'p256dh': browser['p256dh'], 'auth': browser['auth'], 'key': key,
                 'body': base64.urlsafe_b64encode(body).decode(), 'authorization': headers['authorization']}))
             opened.append(json.loads(said['plaintext']))
-        return [(one['topic'], one['message'], one['body']) for one in opened]
+        return [(one['topic'], int(one['message']), one['body']) for one in opened]
     line = lambda: w.device.lines[w.group]
 
     def read():
@@ -722,9 +745,9 @@ def one_alert_a_reply(w):
     # A private reply is pushed after it: by then the group's own is not pushed twice.
     w.device.write(w.agents['Ada'], f'{SAID}-private')
     w.device.wait(lambda: any('private' in body for _, _, body in pushed()), lambda: f'{pushed()}{w.why()}')
-    # What the step before said last may alert after the device subscribed: an alert's id is its time.
-    asked = next(one['ts'] for at, one in w.told() if at['n'] == row)
-    got = [one for one in pushed() if int(one[1]) > asked * 1000]
+    # What was said before may alert after the device subscribed: an alert's id is when it was made, in microseconds.
+    replied = next(one['ts'] for at, one in w.told() if at['kind'] == 'reply' and at['n'] > row)
+    got = [one for one in pushed() if one[1] >= replied * 1000]
     assert [topic for topic, _, _ in got] == [w.group, w.agents['Ada']], got
 
 
@@ -746,6 +769,37 @@ def the_switch(w):
 
 # The message log's folders: a worker's, and the coordinator's own and its copies.
 LOGS = {'log', 'group-log', 'message-logs'}
+
+
+def a_person_takes_part(w):
+    w.rests()
+    ana = Person(w.sides['a'], 'ana')
+    w.stack.callback(lambda: ana.socket.close())
+    w.device.wait(lambda: any(one['person'] == 'ana' for one in w.device.does('group_people')['people']),
+                  'The app does not list the person')
+    w.device.does('group_add_person', topic=w.group, person='ana')
+    mine = lambda: ana.call('person_groups')['groups']
+    w.device.wait(mine, lambda: f'The person is in no group{w.why()}')
+    group = mine()[0]['id']
+    read = lambda: ana.call('person_group_read', {'group': group})['rows']
+    said = lambda: [(one['kind'], one.get('text')) for one in read() if one['kind'] in ('message', 'reply')]
+    # Nothing that was said before.
+    assert said() == [], said()
+    text = f'@Ada {SAID}-person'
+    ana.call('person_group_send', {'group': group, 'client_id': 'ana-1', 'text': text})
+    row = w.place(text)
+    w.stand(row, Ada='answered')
+    # The agent reads whose words they are, and they the answer.
+    prompt = next(prompt for prompt in reversed(w.model.turns.values()) if f'{SAID}-person' in prompt)
+    assert 'From the person "Ana", to you' in prompt and 'From the owner, to you' not in prompt, prompt
+    w.device.wait(lambda: [kind for kind, _ in said()] == ['message', 'reply'], lambda: f'{said()}{w.why()}')
+    no = mine()[0]['you']
+    w.device.does('group_remove', topic=w.group, no=no)
+    w.device.wait(lambda: not mine(), 'The person is still in the group')
+    for method, more in (('person_group_read', {}), ('person_group_send', {'client_id': 'ana-2', 'text': text})):
+        assert 'group_none' in ana.call(method, {'group': group, **more}, error=True), method
+    row = w.say(f'@Ada {SAID}-after')
+    w.stand(row, Ada='answered')
 
 
 def nobody_else_has_the_words(w):
@@ -775,6 +829,7 @@ STEPS = [
     ('a member that ended, was cleared or moved goes on, and a deleted one is out', members_come_and_go),
     ("a reply counts and alerts once, and its member's own chat is quiet", one_alert_a_reply),
     ('switched off nothing shows, and on again all is there', the_switch),
+    ('a person the owner adds asks and reads from then on, and nothing once removed', a_person_takes_part),
 ]
 
 
