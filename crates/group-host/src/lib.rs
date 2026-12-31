@@ -269,7 +269,7 @@ impl<H: Home> Groups<H> {
                 if slot.keeper.is_some() {
                     slot.out_of_use = Some(OutOfUse::Log);
                 }
-                slot.again = Some(slot.retry.after(Instant::now()));
+                slot.failed(Instant::now());
                 false
             }
         }
@@ -325,12 +325,7 @@ impl<H: Home> Groups<H> {
     ) -> Option<T> {
         let slot = state.groups.get_mut(id)?;
         let keeper = slot.keeper.as_mut()?;
-        let chat = slot.chat.as_deref().filter(|_| slot.out_of_use.is_none());
-        let log = chat.and_then(|_| self.home.log());
-        if log.is_none() && slot.out_of_use.is_none() {
-            slot.out_of_use = Some(OutOfUse::Log);
-            slot.chat = None;
-        }
+        let log = slot.out_of_use.is_none().then(|| self.home.log()).flatten();
         let chat = slot.chat.clone().unwrap_or_default();
         let file = self.file(id);
         let mut step = Step::new(log, &chat, &file);
@@ -339,9 +334,8 @@ impl<H: Home> Groups<H> {
         let came = act(keeper, &mut step);
         let now = Instant::now();
 
-        if step.failed {
-            slot.again = Some(slot.retry.after(now));
-        } else if step.wrote || step.saved {
+        let failed = step.failed;
+        if !failed && (step.wrote || step.saved) {
             // One that wrote nothing tells nothing of what failed before.
             slot.retry.went_well();
         }
@@ -374,6 +368,9 @@ impl<H: Home> Groups<H> {
         for member in &group.members {
             let follow = slot.follow.entry(member.no).or_default();
             follow.stands(group.waits_on(member.no), group.follows(member.no), now);
+        }
+        if failed {
+            slot.failed(now);
         }
         Some(came)
     }
@@ -634,6 +631,13 @@ impl State {
 }
 
 impl Slot {
+    /// Something of it could not be written or read: it is compared with the log anew before
+    /// anything else is done with it, and by itself soon.
+    fn failed(&mut self, now: Instant) {
+        self.chat = None;
+        self.again = Some(self.retry.after(now));
+    }
+
     fn view(&self, id: &str) -> GroupChat {
         let mut shown = match &self.keeper {
             Some(keeper) => view::view(keeper),

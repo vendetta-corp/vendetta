@@ -238,7 +238,13 @@ impl<H: Home> Groups<H> {
             let log = it.home.log().ok_or(Error::Unusable)?;
             let deleted = lock(&log).delete_conversation(HARNESS, id);
             state.wrote = true;
-            deleted.map_err(|_| Error::Failed)?;
+            if deleted.is_err() {
+                // It may be deleted for all that, with a file of it left.
+                if let Some(slot) = state.groups.get_mut(id) {
+                    slot.failed(Instant::now());
+                }
+                return Err(Error::Failed);
+            }
             it.drop_group(state, id);
             Ok(())
         })

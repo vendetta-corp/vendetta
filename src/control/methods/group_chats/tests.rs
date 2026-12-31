@@ -120,6 +120,23 @@ fn a_worker_that_keeps_no_groups_says_why() {
 }
 
 #[test]
+fn a_group_is_not_deleted_as_an_agent() {
+    let desk = Desk::new("group-delete-agent");
+    let _entered = desk.instance.enter();
+    let key = vendetta_protocol::logged_key(HARNESS, GROUP);
+    let elsewhere = vendetta_protocol::worker_key("one", &key).unwrap();
+    for agent in [key, elsewhere] {
+        let answer = desk
+            .owner()
+            .call("delete_agent", json!({"agent": agent}))
+            .unwrap();
+        assert_eq!(answer["rejected"], true, "{answer}");
+        assert_eq!(answer["deleted"], false, "{answer}");
+        assert!(answer["reason"].as_str().unwrap().contains("group"));
+    }
+}
+
+#[test]
 fn what_a_call_is_refused_with_has_none_of_its_words() {
     let desk = Desk::new("group-words");
     let _entered = desk.instance.enter();
