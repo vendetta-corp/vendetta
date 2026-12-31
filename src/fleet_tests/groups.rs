@@ -7,6 +7,7 @@ use super::{
     served::bridge,
     *,
 };
+use crate::world::sandbox::Host;
 use vendetta_protocol::{
     Event, Topic, logged_key,
     prompt_lines::Own as Line,
@@ -550,4 +551,130 @@ fn a_full_coordinator_takes_no_message_and_still_deletes() {
     a.does("group_delete", json!({"group": GROUP}));
     let none = keeper.does("group_list", json!({}));
     assert_eq!(none, json!({"groups": []}));
+}
+
+/// A joined worker with a sandbox, one agent at rest in it.
+struct Boxed {
+    host: Host,
+    owner: crate::world::Agent,
+    agent: crate::world::Agent,
+    /// Its agent's conversation, as this worker names it.
+    own: String,
+}
+
+impl Owner for Boxed {
+    fn ask(&self, method: &str, params: Value) -> Result<Value> {
+        self.host.worker.as_agent(&self.owner, method, params)
+    }
+}
+
+impl Boxed {
+    const NAME: &str = "demo";
+
+    fn join(coordinator: &Coordinator, name: &str) -> Self {
+        let vars = [("VENDETTA_TEST_LINK_REFRESH_MS", "200")];
+        let host = Host::start_with(name, &[Self::NAME], ON, &vars);
+        let code = coordinator.invite(name);
+        let joined = host.worker.enroll(&coordinator.url, &code, Some(name), &[]);
+        joined.unwrap();
+        host.worker.linked_to(&coordinator.world, name);
+        host.create(Self::NAME);
+        let owner = host.worker.owner();
+        let inside = host.inside(Self::NAME);
+        let clone = inside.run(|| vendetta_instance::var("VENDETTA_PROJECT_DIR").unwrap());
+        let agent = inside.start_agent(std::path::Path::new(&clone), "boxed");
+        inside.status(&agent, json!({"state": "idle"}));
+        let own = wait(
+            || format!("{name}'s agent is at rest: {:?}", host.agents(Self::NAME)),
+            || {
+                let mut agents = host.agents(Self::NAME).into_iter();
+                let agent = agents.find(|listed| {
+                    listed["session_id"] == *agent.session && listed["state"] == "idle"
+                })?;
+                Some(agent["conversation_key"].as_str()?.to_owned())
+            },
+        );
+        Self {
+            host,
+            owner,
+            agent,
+            own,
+        }
+    }
+}
+
+/// Its host answers for it, whose inbox and log have its chat.
+#[test]
+fn agents_of_one_sandbox_have_a_group_and_nobody_outside_joins_it() {
+    timers(QUICK);
+    let keeper = Keeper::start("");
+    let boxed = Boxed::join(&keeper.coordinator, "c");
+    let a = Place::join(&keeper.coordinator, "a");
+    keeper.serves();
+    let agents = json!([{"agent": boxed.own, "name": "boxed"}]);
+    let new = json!({"group": GROUP, "title": "Inside", "agents": agents});
+    let made: GroupChat = serde_json::from_value(boxed.does("group_create", new)).unwrap();
+    assert_eq!(made.members[0].agent, boxed.own);
+    let add = json!({"group": GROUP, "agent": a.own, "name": "api"});
+    refused("one outside", a.ask("group_add", add), "place");
+
+    let first = keeper.send("first", "@boxed How far is it?");
+    let inside = boxed.host.inside(Boxed::NAME);
+    let prompt = wait(
+        || "its turn arrives".into(),
+        || {
+            let mut taken = boxed.agent.received().into_iter();
+            taken.find(|text| text.starts_with(Line::Group.line()))
+        },
+    );
+    inside.prompt_record(&boxed.agent, &prompt);
+    inside.answer_record(&boxed.agent, "BOXED_REPLY");
+    inside.status(&boxed.agent, json!({"state": "idle", "detail": "Done"}));
+    keeper.asked((first, 1), AskIs::Answered);
+    let all = [own(0, "@boxed How far is it?"), own(1, "BOXED_REPLY")];
+    assert_eq!(boxed.said(), all);
+}
+
+/// All of it in one run, a sandbox beside the group.
+#[test]
+#[ignore = "nightly: tests/map.toml runs it"]
+fn a_group_goes_on_over_a_cut_link_and_a_restart_and_no_sandbox_takes_part() {
+    let (mut keeper, a, b) = world();
+    let boxed = Boxed::join(&keeper.coordinator, "c");
+    create(&a, &b);
+    // Its agent is no member of a group outside, and reads and writes none.
+    assert_eq!(agents(&boxed.group()), [&*a.key(), &*b.key()]);
+    let add = json!({"group": GROUP, "agent": boxed.own, "name": "boxed"});
+    refused("one in a sandbox", boxed.ask("group_add", add), "place");
+    let inside = boxed.host.inside(Boxed::NAME);
+    for method in OWNERS.iter().copied() {
+        let answer = inside.as_agent(&boxed.agent, method, json!({"group": GROUP}));
+        refused("an agent in a sandbox", answer, "owner_only");
+    }
+
+    // The links go as a turn is on its way.
+    let first = a.send("first", "@api How far is it?");
+    keeper.coordinator.cut();
+    keeper.coordinator.restore();
+    a.works(1, "How far is it?");
+    keeper.asked((first, 1), AskIs::Given);
+    keeper.restart(&[], || a.answers("Nearly. @web, is the page done?"));
+    b.works(1, "is the page done?");
+    keeper.coordinator.cut();
+    b.answers("WEB_REPLY");
+    keeper.coordinator.restore();
+    let all = [
+        own(0, "@api How far is it?"),
+        own(1, "Nearly. @web, is the page done?"),
+        own(2, "WEB_REPLY"),
+    ];
+    wait(
+        || format!("each once: {:?}", keeper.said()),
+        || (keeper.said() == all).then_some(()),
+    );
+    b.linked();
+    assert_eq!(b.said(), all);
+    assert_eq!([a.taken().len(), b.taken().len()], [1, 1]);
+    let took = boxed.agent.received();
+    assert!(took.iter().all(|text| !text.contains("How far")));
 }

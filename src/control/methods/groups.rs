@@ -185,7 +185,7 @@ impl Control {
     }
 
     fn listed_by(&mut self, field: &str, key: &str) -> Result<Option<Value>> {
-        let listing = self.call("list_agents", json!({}))?;
+        let listing = self.call_local("list_agents", json!({}))?;
         let mut agents = listing["agents"].as_array().into_iter().flatten();
         Ok(agents
             .find(|agent| !key.is_empty() && agent[field] == key)
@@ -199,7 +199,7 @@ impl Control {
                 return Ok(Some(agent));
             }
         }
-        let listing = self.call("list_history", json!({"conversation_key": key}))?;
+        let listing = self.call_local("list_history", json!({"conversation_key": key}))?;
         let mut entries = listing["entries"].as_array().into_iter().flatten();
         Ok(entries
             .find(|entry| entry["conversation_key"] == key)
@@ -625,7 +625,7 @@ impl Control {
             return Ok(());
         }
         let ends = json!({"id": agent["id"], "approval": true});
-        let ended: Interrupted = serde_json::from_value(self.call("interrupt_agent", ends)?)?;
+        let ended: Interrupted = serde_json::from_value(self.call_local("interrupt_agent", ends)?)?;
         ensure!(
             ended.interrupt_sent
                 || read.state != TurnState::Given

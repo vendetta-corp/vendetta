@@ -409,6 +409,12 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             }
             return Ok(None);
         }
+        // This host's inbox and log have the sandbox's chats.
+        _ if vendetta_protocol::rpc::groups::CALLS.contains(&name)
+            || vendetta_protocol::rpc::group_chats::OWNERS.contains(&name) =>
+        {
+            return Ok(None);
+        }
         // The sandbox knows its agent's role, and asks this host for the text.
         "agent_instructions" => {
             let mut result = by_reach(control, &links, name, args)?;
