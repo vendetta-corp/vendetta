@@ -13,7 +13,7 @@ use vendetta_group_host::{Alert, Groups, Home, Message, not_over_in};
 use vendetta_instance::Instance;
 use vendetta_message_log::{Log, Room, Row};
 use vendetta_protocol::{
-    on_its_worker,
+    conversation_key, on_its_worker,
     rpc::group_chats::{GroupAgent, GroupAsk, GroupChat, HARNESS},
     worker_identity, worker_key,
 };
@@ -240,7 +240,7 @@ impl World {
                 None => json!({"kind": "own"}),
             };
             return Ok(json!({
-                "ok": true, "name": key.trim_start_matches("test:"), "harness": "test",
+                "ok": true, "name": agent_name(key), "harness": "test",
                 "conversation": key, "place": place,
             }));
         }
@@ -314,7 +314,7 @@ impl Life {
         let shared = Shared::default();
         for name in names {
             let agents = &mut shared.0.lock().unwrap().agents;
-            agents.insert(format!("test:{name}"), Agent::default());
+            agents.insert(key(name), Agent::default());
         }
         let instance = Self::instance();
         shared.0.lock().unwrap().log = Some(open(&folder, 0));
@@ -466,18 +466,18 @@ impl Life {
 
     pub fn with_turn(&self, name: &str, change: impl FnOnce(&mut Turn)) {
         let mut world = self.shared.0.lock().unwrap();
-        let agent = world.agents.get_mut(&format!("test:{name}")).unwrap();
+        let agent = world.agents.get_mut(&key(name)).unwrap();
         change(agent.turns.last_mut().unwrap());
     }
 
     pub fn listed(&self, name: &str, state: &str) {
-        let agent = json!({"conversation_key": format!("test:{name}"), "state": state});
+        let agent = json!({"conversation_key": key(name), "state": state});
         self.groups.listed("", &[agent]);
     }
 
     /// Waits until the agent has `count` turns, and gives the last one's prompt.
     pub fn asked(&self, name: &str, count: usize) -> String {
-        let key = format!("test:{name}");
+        let key = key(name);
         self.until(|world| world.agents[&key].turns.len() >= count);
         let world = self.shared.0.lock().unwrap();
         assert_eq!(world.agents[&key].turns.len(), count);
@@ -529,9 +529,20 @@ impl Drop for Life {
     }
 }
 
+/// The key of the agent of this name.
+pub fn key(name: &str) -> String {
+    conversation_key("", "test", 0, "", name)
+}
+
+fn agent_name(of: &str) -> &str {
+    let is = |name: &&str| !name.is_empty() && key(name) == of;
+    let mut names = of.split(|c: char| !c.is_ascii_alphanumeric());
+    names.find(is).unwrap()
+}
+
 pub fn agent(name: &str) -> GroupAgent {
     GroupAgent {
-        agent: format!("test:{name}"),
+        agent: key(name),
         name: None,
     }
 }

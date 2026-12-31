@@ -1,6 +1,6 @@
 //! A worker that joins a coordinator brings its group along: stopped at each step, on each side.
 
-use crate::world::{ID, Life};
+use crate::world::{ID, Life, key};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
@@ -61,7 +61,7 @@ impl Road<'_> {
             Some(stop) => {
                 self.cut.set(true);
                 if stop.done {
-                    let _ = act();
+                    act().unwrap_or_else(|error| panic!("{name}: {error}"));
                 }
                 away()
             }
@@ -194,6 +194,7 @@ impl Pair {
                     "never over: {:?}",
                     road.steps.borrow()
                 );
+                assert!(rest < Duration::from_secs(60), "it rests");
                 std::thread::sleep(rest);
             }
         });
@@ -235,7 +236,7 @@ impl Pair {
 
     fn turns(&self, agent: &str) -> usize {
         let world = self.worker.shared.0.lock().unwrap();
-        world.agents[&format!("test:{agent}")].turns.len()
+        world.agents[&key(agent)].turns.len()
     }
 
     fn has_left(&self) {
@@ -274,8 +275,9 @@ impl Pair {
 fn plain(rows: Vec<Row>) -> Vec<(Option<i64>, String, String, Vec<String>)> {
     let rows = rows.into_iter().map(|row| {
         let mut data = row.data.unwrap_or_default();
-        for agent in ["test:Api", "test:Web"] {
-            data = data.replace(&worker_key(WORKER, agent).unwrap(), agent);
+        for agent in ["Api", "Web"].map(key) {
+            let there = worker_key(WORKER, &agent).unwrap();
+            data = data.replace(&json!(there).to_string(), &json!(agent).to_string());
         }
         let source = row.source.unwrap().id;
         let files = row.files.into_iter().map(|file| file.hash).collect();
