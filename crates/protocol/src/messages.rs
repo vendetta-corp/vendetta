@@ -521,6 +521,20 @@ impl InputBlockReason {
             )
     }
 
+    /// Whether it says only that the agent was not reached, or not known well enough, this
+    /// moment, as just after the worker started: the same message may go a moment later.
+    pub fn unreached(self) -> bool {
+        matches!(
+            self,
+            Self::HarnessUnavailable
+                | Self::ScreenUnread
+                | Self::ConversationUnknown
+                | Self::UnknownState
+                | Self::NativeInspection
+                | Self::Busy
+        )
+    }
+
     /// The reason a receipt's code names; `None` for a code that is none of them.
     pub fn from_code(code: &str) -> Option<Self> {
         serde_json::from_value(code.into()).ok()

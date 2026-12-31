@@ -109,7 +109,8 @@ vendetta schedule disable review   # also: enable, remove
 - A resume that can't be verified, or a startup that hits a dialog or question,
   fails visibly. It never falls back to a new agent.
 - What may pass by itself, such as the conversation's agent just starting or a second agent
-  in its pane, is waited for, up to a minute, before the run fails. Other
+  in its pane, or an agent program that Vendetta doesn't reach yet just after an update, is
+  waited for, up to a minute, before the run fails. Other
   conversations' agents never hold a run up.
 
 **Failures never repeat.** Each occurrence is recorded before dispatch. A failed

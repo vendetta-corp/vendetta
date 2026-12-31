@@ -11,9 +11,11 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_agents::agents::harness_link::{self, HarnessLink};
 use vendetta_agents::terminals::terminal::{
     LaunchDestination, LaunchReceipt, Terminal, TerminalRef,
 };
+use vendetta_harness::wire::LaunchRequest;
 use vendetta_protocol::InputBlockReason;
 use vendetta_protocol::rpc::conversation::{Origin, OriginKind, SendMessage};
 use vendetta_scheduler::{
@@ -519,7 +521,13 @@ fn offer(
                 let _ = mark(false);
             }
             let error = anyhow::anyhow!("Scheduled prompt was not submitted: {sent}");
-            Err(Untaken::Refused(error))
+            let reason = sent["reason"]
+                .as_str()
+                .and_then(InputBlockReason::from_code);
+            Err(match reason.is_some_and(InputBlockReason::unreached) {
+                true => Untaken::NotYet(error),
+                false => Untaken::Refused(error),
+            })
         }
         Err(error) if !may_have_arrived(&error) => Err(Untaken::NotYet(error)),
         Err(error) => Err(Untaken::Lost {
@@ -671,6 +679,26 @@ pub fn reusable(
     Ok(None)
 }
 
+/// That `harness` answers, asked before a run resumes or starts a conversation of it: a worker just
+/// restarted answers for its agents before it has linked their harness's plugin. Any other
+/// error is for the call that needs the harness to say.
+fn linked(harness: &HarnessLink) -> Result<()> {
+    let asked = harness.get().launch(&LaunchRequest::default());
+    match asked {
+        Err(error) if unlinked(&error) => Err(not_yet(error)),
+        _ => Ok(()),
+    }
+}
+
+/// Whether `error` says that the harness's plugin was not reached: the worker answers so, or
+/// the call itself found none.
+fn unlinked(error: &anyhow::Error) -> bool {
+    match error.downcast_ref::<vendetta_protocol_rt::Answered>() {
+        Some(answer) => answer.0.starts_with("harness_unavailable"),
+        None => vendetta_harness::rpc::unavailable(error),
+    }
+}
+
 /// A reusing schedule names the conversation it remembers as `session_id`, or
 /// none before its first run. One that is live gets the prompt in place, one
 /// that exited is resumed, and one that is gone is replaced by a new agent; the
@@ -744,6 +772,7 @@ fn dispatch_once(
     let reason = if live {
         None
     } else {
+        linked(&harness_link::held(provider)?)?;
         gone(provider, id, target.session_file.as_deref().map(Path::new))?
     };
     let Some(reason) = reason else {
@@ -958,6 +987,7 @@ fn wake_declared(
             )
         })?
         .to_owned();
+    linked(&harness_link::held(&schedule.provider)?)?;
     let history = worker
         .call(
             "list_history",
@@ -1409,6 +1439,7 @@ fn dispatch_target(
 
     // No provider's fuzzy picker, last-session default, or new-session fallback
     // is allowed in existing mode: a harness resumes the exact validated file.
+    linked(&harness_link::held(provider)?)?;
     let saved = saved_session(schedule)?;
     let arguments = match (&saved, schedule.session_id.as_deref()) {
         (Some(file), Some(id)) => vendetta_agents::agents::harnesses::resume(
@@ -2494,16 +2525,83 @@ mod tests {
         assert!(sent[0].get("request").is_none());
     }
 
+    /// The worker's answer that nothing was sent, for `reason`.
+    fn blocked(reason: &str) -> Option<Value> {
+        Some(json!({"id": "agent-1", "submitted": false, "rejected": true, "reason": reason}))
+    }
+
     #[test]
     fn a_refused_prompt_is_a_certain_failure() {
-        let refused = json!({"id": "agent-1", "submitted": false, "rejected": true});
-        let (outcome, sent) = handed(
-            "20000",
-            json!([listed("before", true)]),
-            vec![Some(refused)],
+        for reason in ["terminal_prompt", "question_pending", "unavailable"] {
+            let (outcome, sent) = handed(
+                "20000",
+                json!([listed("before", true)]),
+                vec![blocked(reason)],
+            );
+            let error = outcome.unwrap_err();
+            assert!(!error.is::<DispatchUncertain>(), "{error:#}");
+            assert!(error.to_string().contains(reason), "{error:#}");
+            assert_eq!(sent.len(), 1, "{sent:?}");
+        }
+    }
+
+    /// A worker just restarted lists the chats of a harness whose plugin it has not linked yet.
+    #[test]
+    fn a_chat_not_reached_for_a_moment_was_sent_nothing_and_gets_the_prompt_once() {
+        let chat = json!([listed("before", false)]);
+        let passing = [
+            "harness_unavailable",
+            "conversation_unknown",
+            "unknown_state",
+            "screen_unread",
+            "native_inspection",
+            "busy",
+        ];
+        let answers = passing.map(blocked).to_vec();
+        let (outcome, sent) = handed("20000", chat.clone(), answers);
+        outcome.unwrap();
+        assert_eq!(sent.len(), passing.len() + 1, "{sent:?}");
+
+        // One that stays so is a failure which says why, not one that may have been sent.
+        let never = vec![blocked("harness_unavailable"); 200];
+        let error = handed("600", chat, never).0.unwrap_err();
+        assert!(!error.is::<DispatchUncertain>(), "{error:#}");
+        assert!(
+            error.to_string().contains("harness_unavailable"),
+            "{error:#}"
         );
-        assert!(!outcome.unwrap_err().is::<DispatchUncertain>());
-        assert_eq!(sent.len(), 1, "{sent:?}");
+    }
+
+    /// Before it resumes or starts a chat, a run asks the harness, which a worker just
+    /// restarted has not linked yet.
+    #[test]
+    fn a_harness_not_linked_yet_is_waited_for_before_a_launch() {
+        use vendetta_agents::agents::harness_link::Relay;
+        use vendetta_harness::rpc::Through;
+        let mut asked = 0;
+        let answer = move |method: &str, params: &Value| {
+            assert_eq!(
+                (method, &params["harness"]),
+                ("harness_call", &json!("codex"))
+            );
+            asked += 1;
+            Some(match asked {
+                1 | 2 => json!({"error": "harness_unavailable: Codex is not running"}),
+                _ => json!({"arguments": [], "environment": []}),
+            })
+        };
+        let codex = HarnessLink::Relayed(Through(Relay("codex".into())));
+        beside("20000", answer, || {
+            while worker_client().is_err() {
+                thread::sleep(WORKER_AGAIN);
+            }
+            for _ in 0..2 {
+                let error = linked(&codex).unwrap_err();
+                assert!(error.is::<NotYet>(), "{error:#}");
+                assert!(error.to_string().contains("not running"), "{error:#}");
+            }
+            linked(&codex).unwrap();
+        });
     }
 
     #[test]

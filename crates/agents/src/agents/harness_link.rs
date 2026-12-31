@@ -30,7 +30,7 @@ pub enum HarnessLink {
 const RELAY_SLACK: Duration = STARTING.saturating_add(Duration::from_secs(5));
 
 /// Carries a call through the worker that serves the harness.
-pub struct Relay(String);
+pub struct Relay(pub String);
 
 impl Exchange for Relay {
     fn exchange(&self, request: &Request) -> Result<serde_json::Value> {

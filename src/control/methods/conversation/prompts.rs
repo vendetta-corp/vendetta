@@ -437,7 +437,19 @@ fn send_once(
                 let start = control.agents.get(&args.id).map(|known| &*known.start);
                 message.note(&agent, start.unwrap_or_default(), &args.text, name);
             }
-            took?
+            match took {
+                // Its plugin was not reached, so the server was told nothing.
+                Err(error)
+                    if vendetta_harness::rpc::unavailable(&error)
+                        && !vendetta_protocol_rt::uncertain(&error) =>
+                {
+                    return Ok(serde_json::to_value(Sent {
+                        reason: Some(SendRefusal::Blocked(InputBlockReason::HarnessUnavailable)),
+                        ..Sent::refused(&args.id)
+                    })?);
+                }
+                took => took?,
+            }
         }
     };
     let switches = match took {

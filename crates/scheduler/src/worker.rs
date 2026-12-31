@@ -94,7 +94,6 @@ pub(crate) fn run(
     // Dispatch launches agents and waits for them, so allow several in one pass.
     let heartbeat =
         vendetta_protocol_rt::Heartbeat::new("Schedule worker", Duration::from_secs(600));
-    await_worker(&heartbeat);
     loop {
         heartbeat.beat();
         if paths
@@ -138,27 +137,6 @@ pub(crate) fn run(
         thread::sleep(Duration::from_millis(u64::from(1000 - into)));
     }
     Ok(())
-}
-
-/// How long a starting scheduler waits for the worker it reaches agents through.
-pub(crate) const WORKER_WAIT: Duration = Duration::from_secs(60);
-
-/// Waits, up to [`WORKER_WAIT`], for the worker to answer: a scheduler
-/// started beside a starting worker (a boot, a sandbox's start) would
-/// otherwise spend a one-time run already due on a dispatch that cannot
-/// reach its agent.
-pub(crate) fn await_worker(heartbeat: &vendetta_protocol_rt::Heartbeat) {
-    let Ok(socket) = vendetta_protocol_rt::socket_path() else {
-        return;
-    };
-    let deadline =
-        Instant::now() + vendetta_protocol::deadline("SCHEDULE_WORKER_WAIT", WORKER_WAIT);
-    while Instant::now() < deadline
-        && vendetta_protocol_rt::Client::connect(&socket, "schedule").is_err()
-    {
-        heartbeat.beat();
-        thread::sleep(Duration::from_millis(200));
-    }
 }
 
 /// A tmux pane runs in its own systemd scope, which systemd tears down with the
