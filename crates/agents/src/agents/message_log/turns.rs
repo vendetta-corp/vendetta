@@ -489,6 +489,21 @@ pub fn is_at(conversation: &str, of: &inbox::GroupTurn) -> Result<bool, Error> {
     Ok(last.is_some_and(|last| of_group(&last.row).flatten().as_ref() == Some(of)))
 }
 
+/// Whether a message that the agent in `conversation` was given is not in its transcript yet.
+pub fn is_on_its_way(conversation: &str) -> Result<bool, Error> {
+    let Some((harness, session)) = logged_identity(conversation) else {
+        return Ok(false);
+    };
+    let log = log()?;
+    let log = lock(&log);
+    let Some(chat) = log.chat_of(harness, session)? else {
+        return Ok(false);
+    };
+    let open = log.open_messages(&chat.id)?;
+    let is = |row: &Row| row.n.is_none() && row.state == Some(State::Given);
+    Ok(open.iter().any(is))
+}
+
 /// As [`is_last`], with the id its harness has what it runs on under.
 pub fn last(conversation: &str, turn: &str) -> Result<Option<Last>, Error> {
     let last = last_until(conversation, Until::Ms(i64::MAX))?;
