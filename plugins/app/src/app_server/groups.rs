@@ -6,7 +6,7 @@ use super::{
     agents::{attachments, chat_conversation},
     connections::client,
     handle::spawn_in,
-    live_log, log,
+    live_log,
     projections::with_references,
 };
 use crate::app::{Attachment, AttachmentKind, State, groups::Listed, ledger::Outcome};
@@ -65,7 +65,7 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
 }
 
 /// Lists the groups, then waits for news of them. An error is that they can't be reached.
-fn follow(shared: &Shared, events: &mut Option<Client>) -> Result<()> {
+fn follow(shared: &Shared, events: &mut Option<Arc<Client>>) -> Result<()> {
     let changes = {
         let state = shared.hub.lock();
         // A send that found nobody said so.
@@ -75,7 +75,8 @@ fn follow(shared: &Shared, events: &mut Option<Client>) -> Result<()> {
     let news = match events {
         Some(events) => events,
         None => {
-            let client = log::connect(shared, false)?;
+            // Not one for the log: the coordinator tells such a one of nothing else.
+            let client = shared.connections.connect()?;
             client.subscribe(&[Topic::Groups])?;
             events.insert(client)
         }
