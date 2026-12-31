@@ -53,15 +53,19 @@ fn changed_by(event: &Event) -> u8 {
     }
 }
 
-/// Tells the apps to read on in the person's log, where `event` may mean something new in it.
-fn tell_log(peers: &Peers, person: &str, event: &Event) {
+/// Tells the apps to read on where `event` may mean something new: in the person's log, and in the
+/// groups that the host keeps.
+fn tell_reading(peers: &Peers, link: &Link, event: &Event) {
     if matches!(event, Event::ChatLog { .. } | Event::Shares | Event::Resync) {
-        (peers.context.publish)(&super::log::event(person));
+        (peers.context.publish)(&super::log::event(&link.name()));
+    }
+    if matches!(event, Event::Groups | Event::Resync) && link.is_host() {
+        (peers.context.publish)(&Event::Groups);
     }
 }
 
 /// A value's fingerprint, to tell a reading that changed from one that did not.
-fn fingerprint(value: &Value) -> u64 {
+pub(super) fn fingerprint(value: &Value) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     value.to_string().hash(&mut hasher);
@@ -189,6 +193,11 @@ impl Link {
             build: Mutex::new(None),
             left_ms: Mutex::new(None),
         }
+    }
+
+    /// Whether it leads to the worker of the host itself, whose people have groups there.
+    fn is_host(&self) -> bool {
+        self.person.lock().unwrap().admin
     }
 
     pub fn name(&self) -> String {
@@ -413,14 +422,19 @@ fn set_state(peers: &Peers, link: &Link, state: State) {
         for event in [Event::People, Event::Agents, Event::History, log] {
             (peers.context.publish)(&event);
         }
+        if link.is_host() {
+            (peers.context.publish)(&Event::Groups);
+        }
     }
 }
 
-/// Asks for what a link follows; of a worker that refuses, as one too old to know of the log's
-/// news does, for the rest.
-fn subscribe(mut ask: impl FnMut(Vec<Topic>) -> Result<Value>) -> Result<()> {
+/// Asks for what a link follows, with the groups of the `host`; of a worker that refuses, as one too
+/// old to know of the log's news does, for the rest.
+fn subscribe(host: bool, mut ask: impl FnMut(Vec<Topic>) -> Result<Value>) -> Result<()> {
     let topics = super::serve::TOPICS.to_vec();
-    match ask([&topics[..], &[Topic::ChatLog]].concat()) {
+    let reading = [Topic::ChatLog, Topic::Groups];
+    let reading = &reading[..if host { 2 } else { 1 }];
+    match ask([&topics[..], reading].concat()) {
         Err(error) if error.is::<vendetta_protocol_rt::Answered>() => ask(topics)?,
         subscribed => subscribed?,
     };
@@ -433,7 +447,7 @@ fn linked(
     client: &Client,
     heartbeat: &vendetta_protocol_rt::Heartbeat,
 ) -> Result<()> {
-    subscribe(|topics| {
+    subscribe(link.is_host(), |topics| {
         let asked = serde_json::to_value(vendetta_protocol::Subscribe { topics })?;
         client.call_timeout("subscribe", asked, REFRESH_CALL)
     })?;
@@ -502,7 +516,7 @@ fn linked(
                 }
             }
             Some(event) => {
-                tell_log(peers, &person, &event);
+                tell_reading(peers, link, &event);
                 link.wake(changed_by(&event));
             }
             None => {}
@@ -524,7 +538,7 @@ fn linked(
                     }
                 }
                 event => {
-                    tell_log(peers, &person, &event);
+                    tell_reading(peers, link, &event);
                     link.wake(changed_by(&event));
                 }
             }
@@ -729,7 +743,7 @@ mod tests {
             "peer_unsupported: a link subscribes to agents, history, and teams only",
         ] {
             let mut asked = Vec::new();
-            let subscribed = subscribe(|topics| {
+            let subscribed = subscribe(false, |topics| {
                 asked.push(topics.len());
                 match topics.contains(&Topic::ChatLog) {
                     true => Err(vendetta_protocol_rt::Answered(old.into()).into()),
@@ -740,7 +754,7 @@ mod tests {
             assert_eq!(asked, [9, 8]);
         }
         let mut asked = 0;
-        let lost = subscribe(|_| {
+        let lost = subscribe(false, |_| {
             asked += 1;
             anyhow::bail!("lost its connection")
         });

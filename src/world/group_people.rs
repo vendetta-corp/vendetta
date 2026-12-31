@@ -320,3 +320,31 @@ fn a_persons_app_asks_through_their_worker_and_nothing_else_there_does() {
     assert_eq!(again("person_groups", json!({})), json!({"groups": []}));
     assert!(group(&team).people[0].left);
 }
+
+/// Her app reads on by this alone: a message that asks nobody changes nothing else.
+#[test]
+fn a_persons_link_tells_of_their_groups_and_of_no_other() {
+    let team = with_people();
+    let hears = |name: &str| {
+        let mut linked = link(&team, name);
+        let topics = json!({"topics": ["groups", "people"]});
+        linked.call("subscribe", topics).unwrap();
+        linked
+    };
+    let (mut ana, mut bob) = (hears("ana"), hears("bob"));
+    // Each is told how things stand at the first news, whatever it was.
+    let no = add_ana(&team, false);
+    for one in [&mut ana, &mut bob] {
+        assert_eq!(one.events_until("groups"), ["groups"]);
+    }
+    send(&team, "nobody", "To nobody", None);
+    assert_eq!(ana.events_until("groups"), ["groups"]);
+    owner(&team, "group_remove", in_group(json!({"no": no})));
+    assert_eq!(ana.events_until("groups"), ["groups"]);
+    // What comes now is the first that bob hears since.
+    wait("bob's worker rests", || {
+        registry(&team.worker.state(), &[("bob", "Bob")]);
+        true
+    });
+    assert_eq!(bob.events_until("people"), ["people"]);
+}
