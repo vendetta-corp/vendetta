@@ -161,7 +161,7 @@ struct UsageDetails: View {
         if !limits.isEmpty || info.plan != nil || info.credits?.said != nil {
             InfoGroup(title: limits.isEmpty ? InfoLimits.title(info.plan) : nil) {
                 if limits.isEmpty {
-                    Text("Not known yet: they come with the next answer").secondLine().padding(.vertical, 9)
+                    Text("No limits yet: they come with the next answer").secondLine().padding(.vertical, 9)
                 } else {
                     InfoLimits(title: InfoLimits.title(info.plan), limits: limits)
                 }

@@ -517,6 +517,7 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
             &context.upstream.authority(),
             &token.access,
         );
+        let served = token.expires_ms;
         drop(token);
         write_head(
             upstream.get_mut(),
@@ -549,9 +550,12 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
         }
         upstream.get_mut().flush()?;
         let (status, reason, response_headers) = read_response_head(&mut upstream)?;
-        context
-            .limits
-            .learn(&response_headers, vendetta_protocol::now_ms_i64());
+        // An answer to a login since replaced says nothing of this one.
+        if context.login.current().map(|token| token.expires_ms) == Some(served) {
+            context
+                .limits
+                .learn(&response_headers, vendetta_protocol::now_ms_i64());
+        }
         // Revoked before it expired: Claude retries here too, where a 401 would stop it.
         if context.reserve && status == 401 {
             reserve_unavailable(reader.get_mut(), context.single)?;

@@ -80,7 +80,7 @@ export function Limits({ title, limits, now }: { title: string; limits: UsageLim
 }
 
 /** Why a plan shows none. */
-const NO_LIMITS = "Not known yet: they come with the next answer";
+const NO_LIMITS = "No limits yet: they come with the next answer";
 
 /** What the limits belong to: the plan by its name. */
 export const limitsTitle = (plan?: string): string => (plan ? `${planName(plan)} plan` : "Plan limits");

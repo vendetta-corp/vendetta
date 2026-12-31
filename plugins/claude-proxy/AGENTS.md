@@ -19,7 +19,8 @@
 - The login never leaves `vendetta-claude-proxy`: it reads only the access token and expiry
   from Claude's credentials file or Mac keychain item, keeps them in memory, never writes
   either, never logs a header value or body, and sends the token only to the API. Of the
-  answers' headers it keeps the plan's limits (`limits.rs`), a window until an answer states it anew.
+  answers' headers it keeps the plan's limits (`limits.rs`), a window until an answer states it anew,
+  and all only while `.claude.json` names the same account (its id is all that is read there).
 - Each target has its own socket in a private folder, served into that sandbox alone
   (`/run/vendetta-link/claude`), accepting only this account (`SO_PEERCRED`), connections
   limited per target and per person. It forwards only `forward::ALLOWED`.

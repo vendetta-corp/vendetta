@@ -624,8 +624,6 @@ fn share_json(share: &Share) -> Value {
     json!({"id": share.id})
 }
 
-/// A person's `via`: what of theirs sent a prompt, said by their worker,
-/// shown and never trusted. Anything malformed is left out.
 /// `agent_info` as another person reads it: the login's plan and limits are its owner's.
 fn without_account(info: &mut Value) {
     if let Some(info) = info.as_object_mut() {
@@ -639,6 +637,8 @@ fn without_account(info: &mut Value) {
     }
 }
 
+/// A person's `via`: what of theirs sent a prompt, said by their worker,
+/// shown and never trusted. Anything malformed is left out.
 fn via(value: Option<Value>) -> Option<vendetta_agents::agents::prompts::Via> {
     let via: vendetta_agents::agents::prompts::Via = serde_json::from_value(value?).ok()?;
     let name_ok = via

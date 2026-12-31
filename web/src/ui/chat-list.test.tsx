@@ -409,7 +409,7 @@ test("shows why usage could not be read, and reads it again", async () => {
   await waitFor(() => expect(dialog().getByRole("region", { name: "Model" })).toHaveTextContent("Not recorded"));
   expect(dialog().getByRole("region", { name: "Context" })).toHaveTextContent("Not recorded");
   expect(dialog().getByRole("region", { name: "This session" })).toHaveTextContent("Not recorded");
-  expect(dialog().getByRole("region", { name: "Limits" })).toHaveTextContent("Max 20x planNot known yet: they come with the next answer");
+  expect(dialog().getByRole("region", { name: "Limits" })).toHaveTextContent("Max 20x planNo limits yet: they come with the next answer");
   expect(dialog().queryByRole("alert")).toBeNull();
 });
 

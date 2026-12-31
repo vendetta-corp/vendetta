@@ -356,8 +356,7 @@ fn local_caches_merge_omp_anthropic_and_codex_by_login_and_keep_distinct_keys() 
 
     merge_local_caches(
         &mut snapshot,
-        None,
-        Some(&claude_dir),
+        read_claude_local(None, Some(&claude_dir), now),
         &state_dir,
         AccountSource::Own,
         None,
@@ -446,8 +445,7 @@ fn omp_on_coordinator_proxy_routes_to_coordinator_card_not_owner() {
     };
     merge_local_caches(
         &mut snapshot,
-        None,
-        Some(&claude_dir),
+        read_claude_local(None, Some(&claude_dir), now),
         &state_dir,
         AccountSource::Coordinator,
         None,
@@ -786,6 +784,9 @@ fn a_computer_that_read_nothing_yet_is_waited_for_and_no_zero() {
     assert!(agy_cards(&Value::Null, &elsewhere(&[]), false).is_empty());
 }
 
+/// A window's name, percent and time.
+type Shown = (String, f64, Option<i64>);
+
 /// The cards of a computer signed in to `max 20x` by itself, with `infos` as what
 /// its agents say and `sources` as what the proxies heard: label, plan, and each
 /// window with its percent and time.
@@ -793,7 +794,7 @@ fn claude_cards(
     infos: &[Value],
     sources: &Value,
     now: i64,
-) -> Vec<(String, Option<String>, Vec<(String, f64, Option<i64>)>)> {
+) -> Vec<(String, Option<String>, Vec<Shown>)> {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join(".claude.json"),
@@ -820,8 +821,7 @@ fn claude_cards(
     );
     merge_local_caches(
         &mut snapshot,
-        None,
-        Some(dir.path()),
+        read_claude_local(None, Some(dir.path()), now),
         dir.path(),
         AccountSource::Own,
         None,
@@ -892,4 +892,8 @@ fn a_login_nobody_uses_has_no_card_and_one_in_use_has_its_proxys_limits() {
     let cards = claude_cards(&[], &sources, now);
     let weekly = vec![("weekly".to_owned(), 7.0, Some(now))];
     assert_eq!(cards, [("Owner".to_owned(), max, weekly)]);
+    // One synced from another computer isn't this one's.
+    let mut synced = sources;
+    synced["own"]["synced"] = json!("follower");
+    assert_eq!(claude_cards(&[], &synced, now), []);
 }

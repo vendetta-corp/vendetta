@@ -3494,7 +3494,7 @@ fn usage_reads_the_agent_and_switches_its_model_and_effort_as_the_apps() {
     view.absorb(Incoming::Frame(answer), &mut changed);
     let screen = drawn(&mut view, 120, 50).join("\n");
     assert!(screen.contains("low effort"), "{screen}");
-    let why = "Not known yet: they come with the next answer";
+    let why = "No limits yet: they come with the next answer";
     assert!(screen.contains(why), "a plan never stands alone: {screen}");
     // m, the second model, Enter: only the model goes.
     press(&mut view, KeyCode::Char('m'));

@@ -716,7 +716,7 @@ impl UsageDialog {
                     out.push(Line::from(spans));
                 }
                 if info.limits.is_empty() {
-                    let why = "Not known yet: they come with the next answer";
+                    let why = "No limits yet: they come with the next answer";
                     out.push(Line::styled(why, muted));
                 }
                 if let Some(plan) = &info.plan {

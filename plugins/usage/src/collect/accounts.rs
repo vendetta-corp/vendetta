@@ -1,7 +1,7 @@
 //! Account identity matching, deterministic grouping, and cache merging for usage snapshots.
 
 use super::agy_from_limits;
-use super::caches::{merge_limits, parse_limits, read_claude_local, read_omp_limits};
+use super::caches::{merge_limits, parse_limits, read_omp_limits};
 use crate::model::{
     AccountKey, AccountSource, ClaudeAccount, LimitWindow, OmpAccount, UsageSnapshot,
 };
@@ -373,12 +373,11 @@ fn merge_omp_anthropic(
     );
 }
 
-/// Merges local `.claude.json` and `omp-limits.json` caches, and what the proxies
+/// Merges what the local `.claude.json` files (`signed_in`) and `omp-limits.json` say, and what the proxies
 /// heard (`claude_sources`), into `snapshot` by login.
 pub fn merge_local_caches(
     snapshot: &mut UsageSnapshot,
-    home: Option<&Path>,
-    claude_dir: Option<&Path>,
+    signed_in: Vec<ClaudeAccount>,
     state_dir: &Path,
     default_claude_source: AccountSource,
     host_omp_claude_source: Option<AccountSource>,
@@ -394,8 +393,12 @@ pub fn merge_local_caches(
         account_key: AccountKey::default(),
         limits,
     };
-    let mut own = heard("own");
-    for loc in read_claude_local(home, claude_dir, now_ms) {
+    // A login synced from another computer isn't the one `claude` uses here.
+    let mut own = match claude_sources["own"]["synced"].as_str() {
+        Some("follower") => Vec::new(),
+        _ => heard("own"),
+    };
+    for loc in signed_in {
         let mut reading = AccountReading {
             source: loc.source,
             person_label: None,

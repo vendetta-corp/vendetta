@@ -1,23 +1,49 @@
 //! The plan's limits the API states on its answers, kept for the login as last
-//! stated: the one source of them for the Usage page and every agent.
+//! stated: the one source of them for the Usage page and every agent. They go
+//! when another login takes its place.
 
+use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use vendetta_protocol::relayed::Limit;
 
 /// Each window's part of the headers' names, its name, and its minutes.
 const WINDOWS: [(&str, &str, u64); 2] = [("5h", "5-hour", 300), ("7d", "weekly", 10_080)];
 
+/// The limits, and the login they are of (`token::Login::account`).
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Heard {
+    account: Option<String>,
+    limits: Vec<Limit>,
+}
+
 #[derive(Default)]
-pub struct PlanLimits(Mutex<Vec<Limit>>);
+pub struct PlanLimits(Mutex<Heard>);
 
 impl PlanLimits {
     /// Goes on with what was kept before.
-    pub fn new(kept: Vec<Limit>) -> Self {
+    pub fn new(kept: Heard) -> Self {
         Self(Mutex::new(kept))
     }
 
     pub fn all(&self) -> Vec<Limit> {
+        self.0.lock().unwrap().limits.clone()
+    }
+
+    /// What to keep across restarts.
+    pub fn heard(&self) -> Heard {
         self.0.lock().unwrap().clone()
+    }
+
+    /// Says whose login this is now: another's limits are forgotten.
+    pub fn belong_to(&self, account: String) {
+        let mut heard = self.0.lock().unwrap();
+        if heard.account.as_ref() != Some(&account) {
+            *heard = Heard {
+                account: Some(account),
+                limits: Vec::new(),
+            };
+        }
     }
 
     /// Takes the windows an answer's `headers` state; one they say nothing
@@ -47,7 +73,7 @@ impl PlanLimits {
         if stated.is_empty() {
             return;
         }
-        let mut kept = self.0.lock().unwrap();
+        let kept = &mut self.0.lock().unwrap().limits;
         kept.retain(|old| stated.iter().all(|new| new.name != old.name));
         kept.extend(stated);
         kept.sort_by_key(|limit| limit.window_minutes);

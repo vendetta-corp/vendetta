@@ -12,6 +12,7 @@ mod tests;
 
 pub use accounts::merge_local_caches;
 pub use agy::{Elsewhere, logins as agy_logins};
+pub use caches::read_claude_local;
 
 use crate::format;
 use crate::model::{
@@ -264,8 +265,7 @@ pub fn collect(
     let state_dir = vendetta_protocol_rt::state_directory();
     merge_local_caches(
         &mut snapshot,
-        home.as_deref(),
-        claude_dir.as_deref(),
+        read_claude_local(home.as_deref(), claude_dir.as_deref(), now_ms),
         &state_dir,
         state.default_claude_source.unwrap_or(AccountSource::Own),
         host_omp_claude_source,

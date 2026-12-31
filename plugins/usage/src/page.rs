@@ -151,7 +151,7 @@ fn card(
                 "kind": "text",
                 "style": "caption",
                 "tone": "muted",
-                "text": "Not known yet: they come with the next answer",
+                "text": "No limits yet: they come with the next answer",
             }),
         );
         card_children.push(empty_key);
@@ -766,7 +766,7 @@ pub mod tests {
         );
         assert_eq!(
             nodes["card:claude:coordinator:coordinator:1:empty"]["text"],
-            "Not known yet: they come with the next answer"
+            "No limits yet: they come with the next answer"
         );
     }
 

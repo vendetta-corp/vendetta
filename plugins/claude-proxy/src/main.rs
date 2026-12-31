@@ -7,7 +7,7 @@
 //! The admin's git login is the `git-proxy` plugin's.
 use vendetta_claude_proxy::{
     agy, codex, forward,
-    limits::PlanLimits,
+    limits::{Heard, PlanLimits},
     listen::{
         Handler, Inode, Limits, Listener, REFUSED_FOR, Slots, Spot, listen, listen_existing,
         quiet_error, remove_stale, stop_listener, stop_listener_handover,
@@ -775,7 +775,7 @@ fn report(
 struct Kept {
     /// Per target id.
     last_used_ms: BTreeMap<String, u64>,
-    limits: Vec<vendetta_protocol::relayed::Limit>,
+    limits: Heard,
 }
 
 fn kept_file() -> PathBuf {
@@ -801,7 +801,7 @@ fn write_kept(targets: &BTreeMap<String, Live>, limits: &PlanLimits) -> Result<(
     let temporary = path.with_extension("json.tmp");
     std::fs::write(
         &temporary,
-        json!({"last_used_ms": map, "limits": limits.all()}).to_string(),
+        json!({"last_used_ms": map, "limits": limits.heard()}).to_string(),
     )?;
     std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))?;
     std::fs::rename(&temporary, &path)?;
@@ -1074,6 +1074,9 @@ fn run() -> Result<()> {
         }
         if report_at.elapsed() >= report_every {
             report_at = Instant::now();
+            if let Some(account) = login.account() {
+                shared.limits.belong_to(account);
+            }
             let value = report(&targets, &login, &shared.limits, &codex_login, &agy_login);
             let text = value.to_string();
             if text != reported {
