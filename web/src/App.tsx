@@ -88,7 +88,9 @@ export function App() {
   const width = useWidth();
   // From 1280 pixels there is room for the inspector beside a chat, and it shows unless hidden.
   const inspectorOpen = useApp((s) => s.inspectorOpen);
-  const inspectorRoom = width >= INSPECTOR_FROM && route.kind === "topic";
+  // A group has no agent of its own to inspect.
+  const inGroup = useApp((s) => s.route.kind === "topic" && !!s.route.topic && !!s.state.topics[s.route.topic]?.groupChat);
+  const inspectorRoom = width >= INSPECTOR_FROM && route.kind === "topic" && !inGroup;
   const inspector = inspectorRoom && inspectorOpen;
   const narrow = width < 900;
   const link = useApp((s) => s.link.kind);

@@ -2,13 +2,14 @@
 // the readable `@Name`; the server adds a references block telling the agent
 // how to find each one the text still names.
 import * as kit from "./rust";
+import type { MemberRow } from "./group";
 import type { AgentState } from "./models";
 import type { PersonalTask } from "./tasks";
 import type { Note, NotePerson } from "./wire";
 
 export interface Mention {
-  kind: "agent" | "task" | "photo" | "person";
-  /** The chat topic, the task ID, a photo's place among the message's attachments, from 1, or a person's name. */
+  kind: "agent" | "task" | "photo" | "person" | "member";
+  /** The chat topic, also of a group's member, the task ID, a photo's place among the message's attachments, from 1, or a person's name. */
   id: string;
   name: string;
 }
@@ -142,6 +143,11 @@ export function photoLink(href: string): number | undefined {
 /** Another person of a shared chat, for the @ picker: named by their display name. */
 export function personMention(person: NotePerson): Mention {
   return { kind: "person", id: person.name, name: person.display_name };
+}
+
+/** An agent of the open group, called as the group calls it: its name in the text asks it. */
+export function memberMention(member: Pick<MemberRow, "no" | "name" | "topic">): Mention {
+  return { kind: "member", id: member.topic ?? String(member.no), name: member.name };
 }
 
 /** What the composer says while the message names a person of the chat. */

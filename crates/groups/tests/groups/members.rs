@@ -169,6 +169,34 @@ fn a_name_is_whose_it_was_when_its_prompt_was_written() {
 }
 
 #[test]
+fn the_name_of_one_that_left_asks_nobody_until_another_has_it() {
+    let mut desk = Desk::of(&["Backend", "Backend API"]);
+    desk.send("@Backend API go");
+    assert_eq!(
+        (desk.agents[0].given.len(), desk.agents[1].given.len()),
+        (0, 1)
+    );
+    desk.reply(1, "Done.");
+    desk.keeper.remove(&mut desk.disk, 2, None).unwrap();
+    desk.settle();
+    desk.send("@Backend API more");
+    assert_eq!(
+        (desk.agents[0].given.len(), desk.agents[1].given.len()),
+        (0, 1)
+    );
+    desk.agents.push(Agent::new(2));
+    desk.add(2, "Backend API").unwrap();
+    desk.settle();
+    desk.send("@Backend API and you?");
+    assert_eq!(
+        (desk.agents[0].given.len(), desk.agents[2].given.len()),
+        (0, 1)
+    );
+    desk.send("@Backend hello");
+    assert_eq!(desk.agents[0].given.len(), 1);
+}
+
+#[test]
 fn a_deleted_chat_leaves_and_what_it_wrote_stays() {
     let mut desk = Desk::of(&["Ann", "Bob"]);
     desk.send("@Ann go");

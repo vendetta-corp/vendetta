@@ -302,7 +302,7 @@ export function MessageBox({ topic, info, away, terminal, children }: { topic?: 
   return (
     <div className="box">
       {topic && info?.start && <StartCard topic={topic} start={info.start} />}
-      {topic && info && <Strip key={topic} topic={topic} info={info} away={away} />}
+      {topic && info && !info.groupChat && <Strip key={topic} topic={topic} info={info} away={away} />}
       {topic && info && terminal && <TerminalAnswer topic={topic} info={info} told={terminal === "told"} />}
       {children}
     </div>
