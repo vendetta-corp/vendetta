@@ -49,7 +49,7 @@ const RESERVE_WINDOW_MS: u64 = 2 * 60 * 1000;
 /// long after each failure, and no longer than this many doublings: an hour.
 const RESERVE_DOUBLED: u32 = 6;
 /// The keychain is read this often: nothing tells that it changed.
-const KEYCHAIN_AGAIN: Duration = Duration::from_secs(60);
+pub const KEYCHAIN_AGAIN: Duration = Duration::from_secs(60);
 /// The item Claude keeps its login in on a Mac.
 const KEYCHAIN_ITEM: &str = "Claude Code-credentials";
 /// What `security` exits with where there is no such item.
@@ -261,7 +261,8 @@ pub fn parse(bytes: &[u8]) -> Kept<Token> {
     }
 }
 
-/// The account a `.claude.json` names, by its id alone.
+/// The account and organization a `.claude.json` names, by their ids alone:
+/// a plan is of both.
 fn parse_account(bytes: &[u8]) -> Kept<String> {
     #[derive(Deserialize)]
     struct File {
@@ -272,9 +273,15 @@ fn parse_account(bytes: &[u8]) -> Kept<String> {
     struct Account {
         #[serde(rename = "accountUuid")]
         id: Option<String>,
+        #[serde(rename = "organizationUuid")]
+        organization: Option<String>,
     }
+    let name = |account: Account| {
+        let organization = account.organization.unwrap_or_default();
+        Some(format!("{} {organization}", account.id?))
+    };
     match serde_json::from_slice::<File>(bytes) {
-        Ok(file) => (file.account.and_then(|account| account.id)).map_or(Kept::None, Kept::Login),
+        Ok(file) => file.account.and_then(name).map_or(Kept::None, Kept::Login),
         Err(_) => Kept::Unread,
     }
 }
@@ -643,8 +650,9 @@ mod tests {
         use crate::limits::PlanLimits;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(".credentials.json");
-        let sign_in = |account: &str, access: &str| {
-            let named = serde_json::json!({"oauthAccount": {"accountUuid": account}});
+        let sign_in = |account: &str, organization: &str, access: &str| {
+            let named = serde_json::json!({"oauthAccount": {
+                "accountUuid": account, "organizationUuid": organization}});
             std::fs::write(directory.path().join(".claude.json"), named.to_string()).unwrap();
             write(&path, access, now_ms() + 3_600_000);
         };
@@ -656,7 +664,7 @@ mod tests {
             })
         };
         let used = |limits: &PlanLimits| {
-            limits.belong_to(login.account().unwrap());
+            limits.belong_to(login.account().unwrap(), 10);
             (limits.all().iter().map(|limit| limit.used_percent)).collect::<Vec<_>>()
         };
         let restart = |limits: &PlanLimits| {
@@ -664,7 +672,7 @@ mod tests {
             PlanLimits::new(serde_json::from_str(&kept).unwrap())
         };
 
-        sign_in("a", "first");
+        sign_in("a", "own", "first");
         let limits = PlanLimits::default();
         assert!(used(&limits).is_empty());
         limits.learn(&weekly("0.9", "9000"), 1);
@@ -676,19 +684,29 @@ mod tests {
         std::fs::write(directory.path().join(".claude.json"), "{\"oau").unwrap();
         assert_eq!(login.account(), None);
 
-        sign_in("b", "other");
+        sign_in("b", "own", "other");
         assert!(used(&restart(&limits)).is_empty());
         assert!(used(&limits).is_empty());
+        // The keychain may still give the first login's token for a while.
+        let settled = 10 + KEYCHAIN_AGAIN.as_millis() as i64;
+        limits.learn(&weekly("0.9", "9000"), settled - 1);
+        assert!(used(&limits).is_empty());
         // Its own, though they reset sooner than the other's.
-        limits.learn(&weekly("0.1", "5000"), 2);
+        limits.learn(&weekly("0.1", "5000"), settled);
+        assert_eq!(used(&limits), [10.0]);
+        // The same account in another organization is on another plan.
+        sign_in("b", "team", "third");
+        assert!(used(&limits).is_empty());
+        limits.learn(&weekly("0.1", "5000"), settled);
         assert_eq!(used(&limits), [10.0]);
 
         // A login synced from another computer isn't the one here.
         login.set_synced(Synced::Follower(login.file_token()));
         assert!(used(&limits).is_empty());
         login.set_synced(Synced::Off);
-        limits.belong_to(login.account().unwrap());
-        limits.learn(&weekly("0.1", "5000"), 3);
+        assert!(used(&limits).is_empty());
+        limits.learn(&weekly("0.1", "5000"), settled);
+        assert_eq!(used(&limits), [10.0]);
         std::fs::remove_file(&path).unwrap();
         assert!(used(&limits).is_empty(), "signed out");
     }

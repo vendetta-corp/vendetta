@@ -15,6 +15,9 @@ const WINDOWS: [(&str, &str, u64); 2] = [("5h", "5-hour", 300), ("7d", "weekly",
 pub struct Heard {
     account: Option<String>,
     limits: Vec<Limit>,
+    /// Until then an answer may still be to the login before.
+    #[serde(skip)]
+    settles_ms: i64,
 }
 
 #[derive(Default)]
@@ -35,13 +38,19 @@ impl PlanLimits {
         self.0.lock().unwrap().clone()
     }
 
-    /// Says whose login this is now: another's limits are forgotten.
-    pub fn belong_to(&self, account: String) {
+    /// Says whose login this is now. Another's limits are forgotten, and none
+    /// learned until the keychain, read only so often, surely gave its token.
+    pub fn belong_to(&self, account: String, now_ms: i64) {
         let mut heard = self.0.lock().unwrap();
         if heard.account.as_ref() != Some(&account) {
+            let settles_ms = match heard.account {
+                Some(_) => now_ms + crate::token::KEYCHAIN_AGAIN.as_millis() as i64,
+                None => 0,
+            };
             *heard = Heard {
                 account: Some(account),
                 limits: Vec::new(),
+                settles_ms,
             };
         }
     }
@@ -73,7 +82,11 @@ impl PlanLimits {
         if stated.is_empty() {
             return;
         }
-        let kept = &mut self.0.lock().unwrap().limits;
+        let mut heard = self.0.lock().unwrap();
+        if now_ms < heard.settles_ms {
+            return;
+        }
+        let kept = &mut heard.limits;
         kept.retain(|old| stated.iter().all(|new| new.name != old.name));
         kept.extend(stated);
         kept.sort_by_key(|limit| limit.window_minutes);

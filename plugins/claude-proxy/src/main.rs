@@ -1075,7 +1075,9 @@ fn run() -> Result<()> {
         if report_at.elapsed() >= report_every {
             report_at = Instant::now();
             if let Some(account) = login.account() {
-                shared.limits.belong_to(account);
+                shared
+                    .limits
+                    .belong_to(account, vendetta_protocol::now_ms_i64());
             }
             let value = report(&targets, &login, &shared.limits, &codex_login, &agy_login);
             let text = value.to_string();
