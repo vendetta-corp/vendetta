@@ -19,6 +19,9 @@ composer in (fixtures/codex_screen.py).
   One to a conversation whose terminal closed resumes it, beside the server. After
   `/new` there, a run to the new conversation reaches that terminal, and one to the
   conversation it left resumes that in another.
+- A run due while the worker is away waits for it, and for Codex's plugin, which the worker
+  just started has not linked yet: the prompt goes once to a conversation a terminal shows,
+  and once to one that has to be resumed.
 - After `/new` a terminal shows the new conversation, and after `/resume` of the
   other's that one: a message for the one it left is refused, and one sent
   just as it leaves goes to its conversation. A command, which the terminal
@@ -50,6 +53,8 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from datetime import datetime, timedelta, timezone
 
 import owned_worker
 from fixtures import build, codex_screen  # noqa: E402
@@ -442,14 +447,21 @@ with tempfile.TemporaryDirectory(prefix='vt-cs-', dir='/tmp') as temporary:
     tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'hold', '-x', '120', '-y', '30', 'cat')
     tmux_socket = tmux('display-message', '-p', '#{socket_path}')
     config = temp / 'worker.toml'
+    # Codex's plugin starts only while `linked` is there, as one that is slow to start.
+    linked, plugin = temp / 'linked', scripts / 'harness-codex'
+    linked.touch()
+    plugin.write_text(f'#!/bin/sh\nwhile [ ! -e "{linked}" ]; do sleep .05; done\nexec "{HOOK}" "$@"\n')
+    plugin.chmod(0o755)
     config.write_text(f'[plugins.terminal-tmux]\nsocket = "{tmux_socket}"\n'
+                      f'[plugins.harness-codex]\ncommand = ["{plugin}"]\n'
                       f'[harnesses.codex]\ncommand = ["{codex}"]\n')
     # A terminal that a run opens there is of this test's form, too.
     tmux('set-option', '-g', 'default-terminal', codex_screen.FORMS[codex_screen.FORM])
     if codex_screen.FORM == 'shaded':
         codex_screen.attach(SERVER, 'hold', ENV, 120, 31)
     try:
-        with owned_worker.worker(BINARY, tmux_socket, config, ENV, temp / 'worker.log'):
+        with ExitStack() as worker:
+            worker.enter_context(owned_worker.worker(BINARY, tmux_socket, config, ENV, temp / 'worker.log'))
             control = owned_worker.Control(ENV, 'codex-server-test')
             pids = {}
 
@@ -615,6 +627,44 @@ with tempfile.TemporaryDirectory(prefix='vt-cs-', dir='/tmp') as temporary:
                     control.call('close_agent', {'id': agent(pane)['id']})
                     wait_for(lambda: not agent(pane), lambda: f'closed, still listed: {shown()}')
                 print('PASS a terminal a run opened is found by the conversation it shows now, not its first')
+
+                ids = {title: ask(title)['id'] for title in ('ALPHA', 'ETA')}
+                control.close()
+                worker.close()
+                linked.unlink()
+                due = {'SHOWN': 'ALPHA', 'CLOSED': 'ETA'}
+                at = (datetime.now(timezone.utc) + timedelta(seconds=6)).strftime('%Y-%m-%dT%H:%M:%SZ')
+                for text, title in due.items():
+                    schedule('add', '--id', text.lower(), '--provider', 'codex', '--session-id', ids[title],
+                             '--cwd', str(project), '--tmux-session', 'hold', '--prompt', text, '--at', at)
+
+                def runs(text):
+                    kept = owned_worker.kept_runs(ENV, text.lower())
+                    assert len(kept) < 2, kept
+                    return kept and kept[0]
+                wait_for(lambda: any(map(runs, due)), 'no run began while the worker was away')
+                worker.enter_context(owned_worker.worker(BINARY, tmux_socket, config, ENV, temp / 'worker.log'))
+                control = owned_worker.Control(ENV, 'codex-server-test')
+                wait_for(listed, 'the worker started again lists no Codex terminal')
+                # sleep-ok: a window in which no run may end while Codex's plugin is not linked.
+                time.sleep(1.5)
+                assert not any((runs(text) or {}).get('finished_ms') for text in due), [runs(text) for text in due]
+                linked.touch()
+                for text, title in due.items():
+                    done = wait_for(lambda: (one := runs(text)) and one['finished_ms'] and one,
+                                    lambda: f'the run {text} did not end: {shown()}', timeout=120)
+                    assert done['status'] == 'succeeded', (done, shown())
+                    assert done['receipt']['action'] == ('live' if text == 'SHOWN' else 'resumed'), done
+                    wait_for(lambda: got(title, text), lambda: f'{text} never arrived: {shown()}')
+                    once = 'SCHEDULED' if title == 'ALPHA' else 'LEFT'
+                    kept = Path(ask(title)['path']).read_text()
+                    assert kept.count(text) == kept.count(once), kept
+                    ask(title, finish=True)
+                reads('first', 'input', 'ALPHA')
+                pane = opened('ETA')
+                control.call('close_agent', {'id': agent(pane)['id']})
+                wait_for(lambda: not agent(pane), lambda: f'closed, still listed: {shown()}')
+                print('PASS runs due as the worker restarts wait for it and for the plugin, and go once')
             finally:
                 scheduler.terminate()
                 scheduler.wait(timeout=30)
