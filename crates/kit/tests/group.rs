@@ -360,3 +360,43 @@ fn a_group_says_first_what_waits_for_the_owner() {
         "Bo waits for you · 1 more"
     );
 }
+
+#[test]
+fn what_members_ask_counts_in_their_chats_or_once_in_the_group_while_one_has_none_here() {
+    use vendetta_app_wire::GroupMember;
+    use vendetta_kit::models::AgentState;
+    let counted = |state, members: &[(Option<&str>, Option<&str>, bool)]| {
+        let members = members.iter().map(|(waits_for, topic, left)| GroupMember {
+            topic: topic.map(str::to_owned),
+            waits_for: waits_for.map(str::to_owned),
+            left: *left,
+            ..GroupMember::default()
+        });
+        let group = TopicGroup {
+            members: members.collect(),
+            ..TopicGroup::default()
+        };
+        let topic = Topic {
+            state,
+            group_chat: Some(group),
+            ..Topic::default()
+        };
+        topic.counted()
+    };
+    for (state, word) in [
+        (AgentState::Question, "question"),
+        (AgentState::Approval, "approval"),
+    ] {
+        let seen = (Some(word), Some("t1"), false);
+        let unseen = (Some(word), None, false);
+        assert_eq!(counted(state, &[seen]), AgentState::Running);
+        assert_eq!(counted(state, &[unseen]), state);
+        assert_eq!(counted(state, &[seen, unseen]), state);
+        // One without a chat that waits for nothing of the owner's, or left, changes nothing.
+        let others = [seen, (Some("limit"), None, false), (Some(word), None, true)];
+        assert_eq!(counted(state, &others), AgentState::Running);
+        // Counted nowhere it would be lost.
+        assert_eq!(counted(state, &[]), state);
+    }
+    assert_eq!(counted(AgentState::Idle, &[]), AgentState::Idle);
+}

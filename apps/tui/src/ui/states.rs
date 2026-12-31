@@ -193,8 +193,6 @@ impl App {
             chats.push(StateChat {
                 topic: id.clone(),
                 state: Some(state),
-                // Agents alone are listed here.
-                group_chat: false,
                 unread: unread > 0,
                 since_ms: Some(agent.updated_ms),
                 snoozed_until_ms: kept.as_ref().and_then(|k| k.snoozed_until_ms),

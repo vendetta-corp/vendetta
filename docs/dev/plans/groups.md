@@ -17,7 +17,8 @@ it, and people of the host: [Group chats: people](groups-people.md).
 - **Stop** cancels what waits and ends the group's turns that run. What a stopped turn said asks nobody. One waiting ask can be cancelled
   alone, one member stopped alone.
 - **Questions and approvals** are the member's own cards, shown in the group too. Only the owner answers them. Each needs the owner once, in the
-  member's own chat: the group stands under Working meanwhile.
+  member's own chat: the group stands under Working meanwhile. While a member that waits has no chat in an app, the group itself
+  counts there, once.
 - **Its own chat** shows the group's prompt and the work, quiet: the group's copy is unread and alerts, and a manager hears nothing of
   its member's group turns.
 - **Alerts:** a reply to one's own message, one's own name, a held ask, a question or approval, and for the owner the last reply when nothing else runs.

@@ -9,7 +9,7 @@ import { type Sections, type StateChat, listSections } from "../kit/lists";
 export function stateChats(state: chat.ChatState): StateChat[] {
   return Object.values(state.topics).map((topic) => ({
     topic: topic.id,
-    state: topic.state,
+    state: countedState(topic),
     unread: chat.unread(state, topic.id) > 0,
     // The kit orders only what waits on the owner by how long it does: an agent's work moves no section.
     sinceMs: waitsOnOwner(countedState(topic)) ? chat.activity(state, topic) : undefined,
@@ -17,7 +17,6 @@ export function stateChats(state: chat.ChatState): StateChat[] {
     settled: !!topic.settled,
     group: topic.group,
     muted: topic.muted,
-    groupChat: !!topic.groupChat,
   }));
 }
 

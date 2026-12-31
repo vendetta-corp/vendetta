@@ -1,7 +1,7 @@
 // Local views of the app protocol's generated wire types (wire.ts).
 import type * as Wire from "./wire";
 import { type Timer } from "./timers";
-import { agentNeedsAttention, agentStateCounted, agentStateLabel, agentWaitsOnOwner, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, latestLine as kitLatestLine, messageFromWire, originTitle as kitOriginTitle, placeFull, placeShort, subagentTool as kitSubagentTool, toolCallLine, toolKind, topicTool } from "./rust";
+import { agentNeedsAttention, agentStateLabel, agentWaitsOnOwner, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, latestLine as kitLatestLine, messageFromWire, originTitle as kitOriginTitle, placeFull, placeShort, subagentTool as kitSubagentTool, toolCallLine, toolKind, topicTool } from "./rust";
 import { type Ref } from "./references";
 import { type PeerState, type ShareTo, type SharedFrom } from "./sharing";
 
@@ -62,10 +62,8 @@ export const needsAttention = perState(agentNeedsAttention);
 /** It waits on the owner, out of usage too: the list's Needs you, and what "2 need you" counts. */
 export const waitsOnOwner = perState(agentWaitsOnOwner);
 
-const COUNTED_IN_GROUP = Object.fromEntries(STATES.map((state) => [state, agentStateCounted(state, true)])) as Record<AgentState, AgentState>;
-
-/** What the list counts a chat as: a group's own question or approval is its member's, and counts in that one's chat. */
-export const countedState = (topic: Pick<Topic, "state" | "groupChat">): AgentState => (topic.groupChat ? COUNTED_IN_GROUP[topic.state] : topic.state);
+/** What the list, the projects and "next needing you" count a chat as (the kit's `Topic::counted`). */
+export const countedState = (topic: Pick<Topic, "state" | "counted">): AgentState => topic.counted ?? topic.state;
 
 /** What each agent state reads as, in the kit's words: "Ready", "Question waiting". */
 export const stateLabel = Object.fromEntries(STATES.map((state) => [state, agentStateLabel(state)])) as Record<AgentState, string>;
@@ -186,6 +184,8 @@ export interface Topic {
   start?: Wire.Start;
   /** The group chat it is: its members, and what it asks them. */
   groupChat?: Wire.TopicGroup;
+  /** What a group counts as, which may not be its state (`countedState`). */
+  counted?: AgentState;
   /** Another person shares this chat: whose, with what role, and whether their Vendetta answers. */
   shared?: SharedFrom;
   /** Who this person shares the chat's project with. */

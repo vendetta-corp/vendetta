@@ -192,15 +192,6 @@ pub fn agent_waits_on_owner(state: &str) -> bool {
     crate::models::AgentState::parse(state).waits_on_owner()
 }
 
-/// What the list counts a chat in `state` as (`AgentState::counted`): a group's own question or
-/// approval is its member's, and counts in that one's chat.
-#[cfg(feature = "wasm")]
-#[wasm_bindgen(js_name = agentStateCounted)]
-pub fn agent_state_counted(state: &str, group_chat: bool) -> String {
-    let state = crate::models::AgentState::parse(state);
-    state.counted(group_chat).name().to_owned()
-}
-
 /// The origin's label as one line, for screen readers and quotes.
 #[cfg_attr(feature = "wasm", wasm_bindgen(js_name = originTitle))]
 #[cfg_attr(feature = "ffi", uniffi::export)]

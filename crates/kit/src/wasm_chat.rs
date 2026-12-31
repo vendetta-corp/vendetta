@@ -371,6 +371,9 @@ fn topic(t: &Topic) -> Value {
     set("conversation", json!(t.conversation));
     set("log", json!(t.log));
     set("groupChat", json!(t.group_chat));
+    if t.group_chat.is_some() {
+        set("counted", json!(t.counted().name()));
+    }
     set("fleetKey", json!(t.fleet_key));
     set("provider", json!(t.provider));
     set("snoozedUntilMs", json!(t.snoozed_until_ms));

@@ -21,8 +21,6 @@ export interface StateChat {
   group?: string;
   /** Muted: By state leaves it out unless an approval waits. */
   muted?: boolean;
-  /** A group chat: what a member asks counts in that member's own chat. */
-  groupChat?: boolean;
 }
 
 export interface SectionRow {
