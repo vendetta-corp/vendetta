@@ -6,7 +6,7 @@
 //! people) pass through for the app to read itself.
 
 mod events;
-mod held;
+pub(crate) mod held;
 mod log;
 mod messages;
 mod state;

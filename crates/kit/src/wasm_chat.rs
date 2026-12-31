@@ -167,6 +167,9 @@ struct WebMessage<'a> {
     mentions: Option<&'a [crate::mentions::Link]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<&'a wire::Note>,
+    /// In a group's chat: who wrote it and whom it asks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    in_group: Option<&'a wire::InGroup>,
     /// A shown response's live code changes, in the order of its tool lines.
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     edits: &'a [wire::LiveEdit],
@@ -289,6 +292,7 @@ fn message(m: &Message) -> WebMessage<'_> {
         page_marks: m.page_marks.as_deref(),
         mentions: m.mentions.as_deref(),
         note: m.note.as_ref(),
+        in_group: m.in_group.as_ref(),
         edits: &m.edits,
         edits_link: m.edits_link.as_deref(),
         parts: &m.parts,
@@ -366,6 +370,7 @@ fn topic(t: &Topic) -> Value {
     set("start", json!(t.start));
     set("conversation", json!(t.conversation));
     set("log", json!(t.log));
+    set("groupChat", json!(t.group_chat));
     set("fleetKey", json!(t.fleet_key));
     set("provider", json!(t.provider));
     set("snoozedUntilMs", json!(t.snoozed_until_ms));
@@ -451,7 +456,7 @@ fn report(
             "personalHub": f.personal_hub, "narration": f.narration, "narrationAway": f.narration_away,
             "narrationRewrite": f.narration_rewrite, "transcription": f.transcription,
             "transcriptionAway": f.transcription_away, "voiceMaxSeconds": f.voice_max_seconds, "webPushKey": f.web_push_key,
-            "admin": f.admin, "restartHeadless": f.restart_headless, "restartLogin": f.restart_login, "awaitingCopies": state.awaiting.len(),
+            "admin": f.admin, "restartHeadless": f.restart_headless, "restartLogin": f.restart_login, "groupChats": f.groups, "awaitingCopies": state.awaiting.len(),
         }),
     );
     let (mut topics, mut removed) = (vec![], vec![]);
@@ -580,6 +585,7 @@ pub(crate) fn rows_json(
     day_starts: &[i64],
     drawn: &rows::ChatRows,
     lines: &[LogLine],
+    group: Option<&wire::TopicGroup>,
 ) -> String {
     let day = crate::row_look::day_of(day_starts);
     let days = crate::row_look::days(drawn, &day);
@@ -587,7 +593,7 @@ pub(crate) fn rows_json(
         "start": drawn.start,
         "earlier": drawn.earlier,
         "shown": drawn.shown.iter().map(message).collect::<Vec<_>>(),
-        "looks": crate::row_look::looks(list, drawn, &day),
+        "looks": crate::row_look::looks(list, drawn, &day, group),
         "rows": drawn.rows.iter().zip(days).map(|(r, day)| WebRow { id: &r.id, messages: &r.messages, day }).collect::<Vec<_>>(),
         "status": drawn.status.as_ref().map(message),
         "threads": threads(&drawn.threads),
@@ -908,7 +914,7 @@ impl WebChatEngine {
         let message = self.chat.shown(topic.as_deref(), id)?;
         let quote = serde_json::json!({
             "quote": crate::row_look::quote(&message),
-            "quoteFrom": crate::row_look::sender_name(&message),
+            "quoteFrom": crate::row_look::sender_name(&message, self.chat.group_of(topic.as_deref())),
         });
         Some(quote.to_string())
     }
@@ -941,7 +947,13 @@ impl WebChatEngine {
         let drawn = rows::chat_rows(list, &options);
         let logged = self.chat.logged(topic.as_deref());
         let lines = logged.map_or_else(Vec::new, |logged| logged.lines(&drawn));
-        rows_json(list, &starts, &drawn, &lines)
+        rows_json(
+            list,
+            &starts,
+            &drawn,
+            &lines,
+            self.chat.group_of(topic.as_deref()),
+        )
     }
 
     /// The frame to send as this device begins to show the chat `topic`, or none any more, if the

@@ -182,7 +182,7 @@ fn a_live_questions_look_numbers_its_options() {
         let list = chat.list(&chat::key(None));
         let drawn = rows::chat_rows(list, &options_of(&json!({"mode": "normal"}), 60));
         let looks =
-            vendetta_kit::row_look::looks(list, &drawn, vendetta_kit::row_look::day_of(&[0]));
+            vendetta_kit::row_look::looks(list, &drawn, vendetta_kit::row_look::day_of(&[0]), None);
         let look = serde_json::to_value(&looks[0]).unwrap();
         assert_eq!(
             look.get("options").unwrap_or(&json!([])),

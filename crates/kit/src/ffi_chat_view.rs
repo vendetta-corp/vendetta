@@ -61,6 +61,7 @@ impl From<KitMenuChat> for chat_menu::Chat {
             sandbox: chat.sandbox,
             in_turn: chat.in_turn,
             headless: chat.headless,
+            ..Self::default()
         }
     }
 }
@@ -644,7 +645,7 @@ impl ChatEngine {
         self.with(|chat| {
             chat.shown(topic.as_deref(), &id).map(|m| KitQuote {
                 text: crate::row_look::quote(&m),
-                from: crate::row_look::sender_name(&m),
+                from: crate::row_look::sender_name(&m, chat.group_of(topic.as_deref())),
             })
         })
     }

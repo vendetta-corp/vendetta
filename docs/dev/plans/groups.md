@@ -99,6 +99,7 @@ Turns keep their ids, so the inbox gives each once. A computer that leaves befor
 - **The keeper:** the message waits on the device (kit `chat/held.rs`) and goes at each connection under its `client_id`, in order, until its row is there; `send:ID` makes
   that one row, however late. A joined computer's app, and a person's, is told that the group is `away` while a link to the
   keeper is down: the composer stays, and the kit holds.
+  A send that reaches the app plugin meanwhile is refused as `starting`, and the kit holds it again.
 - Nothing between them keeps a message or calls it saved. Buttons and `vendetta group` are refused. What can be read is what the device has.
 
 ## The life of a turn
@@ -290,7 +291,11 @@ quiet, members, asks, count and Stop. Dropped, as the inbox and the log do it: t
     to 41 and 44.
 - **2c. The coordinator as keeper,** its log, joining and leaving. The other rows K, with a nightly test of a coordinator, two workers and a sandbox.
 - **3. People.** Their calls and limits; rows P.
-- **4. Web,** with the app plugin, wire and kit it needs, the held messages too. Rows A.
-- **5. iPhone.** Built on this commit before the merge.
+- **4. Web.**
+  - **a.** The wire, the app plugin and the kit: a group is a chat of the list, its actions, held messages, and in `crates/kit/src/group.rs` the words of
+    members and asks, whom a message asks and who can join. No client draws one yet. Rows A 44 and 48.
+  - **b.** Its screens: who wrote what, states, asks with their buttons, making and changing a group, a member's question and approval in the
+    group. Rows A 41, 43 and 50, one test in the browser from making a group to a reply.
+- **5. iPhone.** Built on this commit before the merge. What waits for a group goes as `away` ends, as on the web.
 - **6. Terminal:** the chooser and `vendetta group`.
 - **7. Switch on:** `features.groups` by default, user docs, README, skill, pictures.

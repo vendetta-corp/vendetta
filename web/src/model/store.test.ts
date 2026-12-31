@@ -1038,6 +1038,21 @@ describe("the owner's sends", () => {
     }
   });
 
+  it("written to a group whose keeper is away go in order as soon as it is back", async () => {
+    const { store, checked } = sending("written");
+    const group = (seq: number, away: boolean) =>
+      receive(store, { type: "topic", seq, topic: { ...snapshot.topics[0], group_chat: { members: [], asks: [], away } } });
+    group(2, true);
+    const ids = [store.send("First", "t1")!, store.send("Second", "t1")!];
+    await settled();
+    for (const id of ids) expect(mine(store, id)).toMatchObject({ receipt: "waiting", cancellable: true });
+    expect(mine(store, ids[0]).reason).toContain("The group can't be reached");
+    expect(sends(checked)).toEqual([]);
+    group(3, false);
+    await vi.waitFor(() => expect(sends(checked)).toHaveLength(2));
+    expect(sends(checked).map((frame) => frame.client_id)).toEqual(ids);
+  });
+
   it("written as the link dies go in the order written, though the next link is there before the last is given up", async () => {
     const { store, checked } = sending("written");
     let giveUp = (_: string) => {};

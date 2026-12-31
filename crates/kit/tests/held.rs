@@ -576,3 +576,58 @@ fn the_state_is_saved_current_to_what_the_copy_beside_it_has() {
     assert!(state.messages.is_empty());
     assert_eq!(held(&chat), ["a"]);
 }
+
+/// The chat t1 as a group's, while its keeper is away or there.
+fn group_topic(away: bool) -> Value {
+    json!({"id": "t1", "title": "t1", "state": "idle", "fleet_key": "one", "master": false,
+        "manager": false, "read": "0", "created_ms": 1, "muted": false, "kept": false,
+        "ephemeral": false, "reload_pending": false,
+        "group_chat": {"members": [], "asks": [], "away": away}})
+}
+
+fn group_is(chat: &mut Chat, seq: u64, away: bool) {
+    let topic = group_topic(away);
+    chat.apply(&json!({"type": "topic", "seq": seq, "topic": topic}));
+    let group = chat.state.topics["t1"].group_chat.as_ref();
+    assert_eq!(group.map(|group| group.away), Some(away));
+}
+
+#[test]
+fn what_is_written_to_a_group_waits_while_who_keeps_it_is_away() {
+    let mut chat = online();
+    group_is(&mut chat, 2, true);
+    write(&mut chat, "a", "t1", 10);
+    write(&mut chat, "b", "t1", 11);
+    write(&mut chat, "c", "t2", 12);
+    assert_eq!(held(&chat), ["c"], "another chat's goes");
+    let mut chat = restarted(&chat);
+    group_is(&mut chat, 2, true);
+    assert!(held(&chat).iter().all(|id| id == "c"));
+    group_is(&mut chat, 3, false);
+    let ids = held(&chat);
+    let group: Vec<_> = ids.iter().filter(|id| *id != "c").collect();
+    assert_eq!(group, ["a", "b"], "in the order written, once each");
+}
+
+#[test]
+fn a_message_the_group_could_not_take_waits_again_and_says_why() {
+    let mut chat = online();
+    group_is(&mut chat, 2, false);
+    write(&mut chat, "a", "t1", 10);
+    assert_eq!(held(&chat), ["a"]);
+    group_is(&mut chat, 3, true);
+    let refused = json!({"type": "send_failed", "client_id": "a", "reason": "starting",
+        "message": "The group can't be reached"});
+    chat.apply(&refused);
+    let a = of(&chat, "a");
+    assert!(a.is_held() && a.error.is_none(), "{a:?}");
+    assert!(
+        a.reason
+            .as_deref()
+            .unwrap()
+            .contains("The group can't be reached")
+    );
+    assert!(held(&chat).is_empty());
+    group_is(&mut chat, 5, false);
+    assert_eq!(held(&chat), ["a"]);
+}

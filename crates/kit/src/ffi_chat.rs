@@ -1490,10 +1490,11 @@ pub(crate) fn kit_rows(
     day_starts: &[i64],
     drawn: rows::ChatRows,
     lines: Vec<LogLine>,
+    group: Option<&wire::TopicGroup>,
 ) -> KitChatRows {
     let day = crate::row_look::day_of(day_starts);
     let days = crate::row_look::days(&drawn, &day);
-    let looks = crate::row_look::looks(list, &drawn, &day);
+    let looks = crate::row_look::looks(list, &drawn, &day, group);
     KitChatRows {
         start: drawn.start as u32,
         earlier: drawn.earlier,
@@ -1573,7 +1574,7 @@ impl ChatEngine {
             let drawn = rows::chat_rows(list, &options);
             let logged = chat.logged(topic.as_deref());
             let lines = logged.map_or_else(Vec::new, |logged| logged.lines(&drawn));
-            kit_rows(list, &starts, drawn, lines)
+            kit_rows(list, &starts, drawn, lines, chat.group_of(topic.as_deref()))
         })
     }
 

@@ -1067,6 +1067,25 @@ public struct WireNote: Codable, Equatable, Sendable {
 	}
 }
 
+/// What a message of a group says beside its words.
+public struct WireInGroup: Codable, Equatable, Sendable {
+	/// Its place in the group's chat, by which an ask names it.
+	public let n: UInt64
+	/// Who wrote it.
+	public let by: UInt32
+	/// Whom it names or answers.
+	public let to: [UInt32]?
+	/// It was longer: the rest is in its writer's own chat.
+	public let cut: Bool?
+
+	public init(n: UInt64, by: UInt32, to: [UInt32]?, cut: Bool?) {
+		self.n = n
+		self.by = by
+		self.to = to
+		self.cut = cut
+	}
+}
+
 public struct WireMessage: Codable, Equatable, Sendable {
 	public let id: String
 	/// Absent for the root chat.
@@ -2064,6 +2083,85 @@ public struct WireTopicGit: Codable, Equatable, Sendable {
 		self.added = added
 		self.removed = removed
 		self.pr = pr
+	}
+}
+
+/// A group's member, also one that left.
+public struct WireGroupMember: Codable, Equatable, Sendable {
+	/// Never another's in this group.
+	public let no: UInt32
+	/// What the group calls it.
+	public let name: String
+	/// Its own chat; absent while there is none.
+	public let topic: String?
+	public let harness: String
+	public let left: Bool?
+	/// Something asked of it waits or runs.
+	public let busy: Bool?
+	/// What holds that up: `working` (on something else), `question` and `approval` (its own chat
+	/// has the card), `limit`, `exited`, `cleared` or `no_input`.
+	public let waits_for: String?
+	/// When the usage limit it waits for ends, where known.
+	public let resets_ms: Int64?
+
+	public init(no: UInt32, name: String, topic: String?, harness: String, left: Bool?, busy: Bool?, waits_for: String?, resets_ms: Int64?) {
+		self.no = no
+		self.name = name
+		self.topic = topic
+		self.harness = harness
+		self.left = left
+		self.busy = busy
+		self.waits_for = waits_for
+		self.resets_ms = resets_ms
+	}
+}
+
+/// One member asked by one message.
+public struct WireGroupAsk: Codable, Equatable, Sendable {
+	/// The place of the message in the group's chat (`InGroup::n`).
+	public let row: UInt64
+	/// Who asks.
+	public let from: UInt32
+	public let member: UInt32
+	/// `waiting`, `held` (the owner lets it answer), `given`, `answered`, `own_chat` (it answered in
+	/// its own chat alone), `unanswered`, `cancelled` or `may_have_arrived`.
+	public let state: String
+	/// Why it ended without an answer: `owner`, `stopped`, `outdated`, `left`, `lost`,
+	/// `interrupted`, `error`, `exited`, `cleared`, `not_started`, `moved` or `deleted`.
+	public let why: String?
+	/// It can be asked again.
+	public let again: Bool?
+
+	public init(row: UInt64, from: UInt32, member: UInt32, state: String, why: String?, again: Bool?) {
+		self.row = row
+		self.from = from
+		self.member = member
+		self.state = state
+		self.why = why
+		self.again = again
+	}
+}
+
+/// A group as it is now.
+public struct WireTopicGroup: Codable, Equatable, Sendable {
+	/// Also those that left, by which their messages are named.
+	public let members: [WireGroupMember]?
+	/// Who was asked in its newest messages, and in any older one all that waits, runs or is held.
+	public let asks: [WireGroupAsk]?
+	/// The sandbox its agents work in; absent for one of agents outside every sandbox.
+	public let sandbox: String?
+	/// Who keeps the group can't be reached: a message waits on the device, and nothing else can
+	/// be done with it.
+	public let away: Bool?
+	/// Why nothing can be done with it but deleting it, as a sentence.
+	public let out_of_use: String?
+
+	public init(members: [WireGroupMember]?, asks: [WireGroupAsk]?, sandbox: String?, away: Bool?, out_of_use: String?) {
+		self.members = members
+		self.asks = asks
+		self.sandbox = sandbox
+		self.away = away
+		self.out_of_use = out_of_use
 	}
 }
 

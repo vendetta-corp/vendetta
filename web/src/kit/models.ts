@@ -179,6 +179,8 @@ export interface Topic {
   declared?: Declared;
   /** A new agent's start, until it is ready (`Wire.Start`). */
   start?: Wire.Start;
+  /** The group chat it is: its members, and what it asks them. */
+  groupChat?: Wire.TopicGroup;
   /** Another person shares this chat: whose, with what role, and whether their Vendetta answers. */
   shared?: SharedFrom;
   /** Who this person shares the chat's project with. */
@@ -472,6 +474,8 @@ export interface Message {
   mentions?: MentionLink[];
   /** A note between the people of a shared chat, never the agent's: who wrote it and whom it names. */
   note?: Wire.Note;
+  /** In a group's chat: who wrote it and whom it asks. */
+  inGroup?: Wire.InGroup;
   /** A shown response's live code changes, in the order of its tool lines (never saved). */
   edits?: Wire.LiveEdit[];
   /** The page of the turn's full uncommitted changes, `vendetta://page/diff/work-ID`. */

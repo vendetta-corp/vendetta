@@ -54,6 +54,11 @@ impl Chat {
         self.state.topics.get(topic?)?.log.as_ref()
     }
 
+    /// The group whose chat `topic` is.
+    pub fn group_of(&self, topic: Option<&str>) -> Option<&wire::TopicGroup> {
+        self.state.topics.get(topic?)?.group_chat.as_ref()
+    }
+
     /// Draws a chat of the log anew, from what `book` has of it and what came live: the app calls it
     /// when either changed, and again after `Composed::again_ms`. Nothing for any other chat, nor for
     /// one that still draws its messages (`draws_messages`) before its rows are read.

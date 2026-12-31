@@ -38,6 +38,8 @@ export interface ChatState {
   /** The server's `agents restart` takes `headless` (`true` without a terminal, `false` in one). */
   restartHeadless: boolean;
   restartLogin: boolean;
+  /** The owner can make group chats. */
+  groupChats: boolean;
   device?: string;
   /** Messages queued per agent chat for after the agent's turn, as the server holds them. */
   queues: Record<string, MessageQueue>;
@@ -105,6 +107,8 @@ interface Scalars {
   admin: boolean;
   restartHeadless: boolean;
   restartLogin: boolean;
+  /** The owner can make group chats. */
+  groupChats: boolean;
 }
 
 export type KitEffect =
@@ -174,6 +178,7 @@ function project(state: ChatState, report: Report, chats = report.chats): ChatSt
     admin: s.admin,
     restartHeadless: s.restartHeadless,
     restartLogin: s.restartLogin,
+    groupChats: s.groupChats,
   };
   const same =
     (Object.keys(scalars) as (keyof ChatState)[]).every((k) => state[k] === scalars[k]) &&
@@ -277,6 +282,7 @@ const blank = (): ChatState => ({
   admin: false,
   restartHeadless: false,
   restartLogin: false,
+  groupChats: false,
   queues: {},
   progress: {},
   list: {},
@@ -333,6 +339,7 @@ export function sameMeta(a: ChatState, b: ChatState): boolean {
     a.admin === b.admin &&
     a.restartHeadless === b.restartHeadless &&
     a.restartLogin === b.restartLogin &&
+    a.groupChats === b.groupChats &&
     a.groups === b.groups &&
     a.topics === b.topics &&
     a.queues === b.queues &&

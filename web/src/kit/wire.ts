@@ -613,6 +613,18 @@ export interface Note {
 	mentions: NotePerson[];
 }
 
+/** What a message of a group says beside its words. */
+export interface InGroup {
+	/** Its place in the group's chat, by which an ask names it. */
+	n: number;
+	/** Who wrote it. */
+	by: number;
+	/** Whom it names or answers. */
+	to?: number[];
+	/** It was longer: the rest is in its writer's own chat. */
+	cut?: boolean;
+}
+
 export interface Message {
 	id: string;
 	/** Absent for the root chat. */
@@ -1291,6 +1303,65 @@ export interface TopicGit {
 	added: number;
 	removed: number;
 	pr?: TopicPull;
+}
+
+/** A group's member, also one that left. */
+export interface GroupMember {
+	/** Never another's in this group. */
+	no: number;
+	/** What the group calls it. */
+	name: string;
+	/** Its own chat; absent while there is none. */
+	topic?: string;
+	harness: string;
+	left?: boolean;
+	/** Something asked of it waits or runs. */
+	busy?: boolean;
+	/**
+	 * What holds that up: `working` (on something else), `question` and `approval` (its own chat
+	 * has the card), `limit`, `exited`, `cleared` or `no_input`.
+	 */
+	waits_for?: string;
+	/** When the usage limit it waits for ends, where known. */
+	resets_ms?: number;
+}
+
+/** One member asked by one message. */
+export interface GroupAsk {
+	/** The place of the message in the group's chat (`InGroup::n`). */
+	row: number;
+	/** Who asks. */
+	from: number;
+	member: number;
+	/**
+	 * `waiting`, `held` (the owner lets it answer), `given`, `answered`, `own_chat` (it answered in
+	 * its own chat alone), `unanswered`, `cancelled` or `may_have_arrived`.
+	 */
+	state: string;
+	/**
+	 * Why it ended without an answer: `owner`, `stopped`, `outdated`, `left`, `lost`,
+	 * `interrupted`, `error`, `exited`, `cleared`, `not_started`, `moved` or `deleted`.
+	 */
+	why?: string;
+	/** It can be asked again. */
+	again?: boolean;
+}
+
+/** A group as it is now. */
+export interface TopicGroup {
+	/** Also those that left, by which their messages are named. */
+	members?: GroupMember[];
+	/** Who was asked in its newest messages, and in any older one all that waits, runs or is held. */
+	asks?: GroupAsk[];
+	/** The sandbox its agents work in; absent for one of agents outside every sandbox. */
+	sandbox?: string;
+	/**
+	 * Who keeps the group can't be reached: a message waits on the device, and nothing else can
+	 * be done with it.
+	 */
+	away?: boolean;
+	/** Why nothing can be done with it but deleting it, as a sentence. */
+	out_of_use?: string;
 }
 
 /** An agent chat. */

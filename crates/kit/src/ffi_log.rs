@@ -216,7 +216,7 @@ impl KitLogBook {
         let book = self.book();
         let (list, drawn, lines) =
             log_view::draw(worker, &book.rows(worker, chat), &options.into());
-        kit_rows(&list, &starts, drawn, lines)
+        kit_rows(&list, &starts, drawn, lines, None)
     }
 
     /// What a chat says beside its messages, as JSON (`log_says::Says`); `empty`: it draws none.
