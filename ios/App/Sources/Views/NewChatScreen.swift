@@ -133,6 +133,10 @@ struct NewChatScreen: View {
             PlacePickerSheet(form: form) { form.pick(place: $0) }.presentationDetents([.medium, .large])
         }
         .onAppear {
+            #if DEBUG
+            // `MUX_NEW_GROUP=t-a,t-b` opens it on Group with those agents picked.
+            if ProcessInfo.processInfo.environment["MUX_NEW_GROUP"] != nil { kind = .group }
+            #endif
             load()
             takeShared()
         }

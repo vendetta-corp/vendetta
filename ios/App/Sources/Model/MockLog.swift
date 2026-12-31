@@ -142,6 +142,33 @@ final class MockLog: @unchecked Sendable {
         if chat != nil { say(of: topic) }
     }
 
+    /// A group's chat (`MockGroups`): its messages come from desk's log.
+    func group(_ topic: String, _ chat: String, title: String) {
+        change({ $0.worker == Self.desk }) { computer in
+            if computer.chats[chat] == nil { Self.chat(&computer, chat, ["title": .string(title)]) }
+            live[topic] = (LogName(worker: Self.desk, chat: chat), [:])
+        }
+    }
+
+    /// Writes a row of it, with what the message is there (`mark`), and returns its place.
+    func groupRow(
+        _ chat: String, _ kind: String, _ ts: Double, _ fields: [String: JSON], _ message: [String: JSON]? = nil,
+        mark: (Int) -> JSON = { _ in .null }
+    ) -> Int {
+        var n = 0
+        change(having: chat) { computer in
+            n = computer.rows.count { $0["chat"]?.string == chat } + 1
+            var fields = fields
+            if let message {
+                fields["message"] = .object([
+                    "id": .string("\(chat).\(n)"), "topic": .string(chat), "ts": .number(ts), "kind": "text", "history": true, "in_group": mark(n),
+                ].merging(message) { $1 })
+            }
+            Self.row(&computer, chat, kind, ts, fields)
+        }
+        return n
+    }
+
     /// What the list says of it.
     func say(of topic: String, unread: Int = 0, preview: String? = nil) {
         lock.withLock {

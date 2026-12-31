@@ -69,7 +69,14 @@ struct NewGroupForm: View {
             .disabled(busy)
             foot
         }
-        .onAppear { stands.open = true }
+        .onAppear {
+            stands.open = true
+            #if DEBUG
+            if agents.isEmpty, let picked = ProcessInfo.processInfo.environment["MUX_NEW_GROUP"] {
+                agents = picked.split(separator: ",").map { Picked(topic: String($0)) }
+            }
+            #endif
+        }
         .onDisappear { stands.open = false }
     }
 
