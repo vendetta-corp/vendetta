@@ -1748,10 +1748,14 @@ fn options(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Valu
     for (_, name, answer) in fleet(link, "launch_options", &json!({})) {
         if let Ok(theirs) =
             serde_json::from_value::<vendetta_protocol::rpc::agents::LaunchChoices>(answer)
-            && let Some(host) = theirs.headless.get(vendetta_protocol::rpc::projects::HOST)
-            && !host.is_empty()
         {
-            options.headless.insert(name, host.clone());
+            let host = vendetta_protocol::rpc::projects::HOST;
+            if let Some(headless) = theirs.headless.get(host).filter(|there| !there.is_empty()) {
+                options.headless.insert(name.clone(), headless.clone());
+            }
+            if let Some(defaults) = theirs.defaults.get(host) {
+                options.defaults.insert(name, defaults.clone());
+            }
         }
     }
     crate::control::methods::agents::placement(&mut options, &places);

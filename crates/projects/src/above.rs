@@ -22,6 +22,19 @@ impl vendetta_agents::agents::above::Above for Areas {
         });
     }
 
+    fn project_folders(&self) -> Vec<String> {
+        use vendetta_protocol::rpc::projects::CheckoutState;
+        let records = crate::projects::registry::records().unwrap_or_default();
+        let checkouts = records.into_iter().flat_map(|record| record.checkouts);
+        let there = checkouts
+            .filter(|checkout| checkout.own_host() && checkout.state == CheckoutState::Present)
+            .map(|checkout| checkout.path);
+        let kept = crate::projects::colors::folders().unwrap_or_default();
+        there
+            .chain(kept.into_iter().map(|(_, folder)| folder))
+            .collect()
+    }
+
     fn project_name(&self, id: &str) -> Option<String> {
         crate::projects::registry::name_of(id)
     }

@@ -89,8 +89,14 @@ fn a_workers_own_app_is_answered_with_its_own_alone() {
         || "A lists B's alert".into(),
         || (a.call("alerts", json!({}))["alerts"].as_array()?.len() == 1).then_some(()),
     );
-    let places = a.call("launch_options", json!({}))["places"].clone();
+    let options = a.call("launch_options", json!({}));
+    let places = &options["places"];
     assert!(places.as_array().unwrap().contains(&json!("b")), "{places}");
+    // What each computer's agents start with is its own to say.
+    let defaults = &options["defaults"];
+    for place in ["host", "b"] {
+        assert_eq!(defaults[place]["fixture"][0], json!({}), "{defaults}");
+    }
 
     // A's own app is answered with A's alone.
     let app = connect(&socket);

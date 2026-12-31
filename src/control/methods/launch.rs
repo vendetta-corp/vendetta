@@ -613,6 +613,25 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         }
         _ => chosen,
     };
+    // What the owner was shown is what starts, whatever changed since.
+    let choice = match args.shown.take() {
+        Some(shown)
+            if manager.is_none()
+                && args
+                    .session_profile
+                    .as_ref()
+                    .is_none_or(|p| p.model.is_none()) =>
+        {
+            vendetta_agents::agents::start_defaults::as_shown(
+                provider,
+                &logins.logins,
+                &args.cwd,
+                choice,
+                shown,
+            )
+        }
+        _ => choice,
+    };
     vendetta_agents::agents::harnesses::arguments(provider, &choice)?;
     let login = logins.pick();
     ensure!(

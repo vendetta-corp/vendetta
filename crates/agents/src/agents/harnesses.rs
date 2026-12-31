@@ -148,7 +148,7 @@ fn models_request(harness: &Harness, provider: &str) -> ModelsRequest {
 }
 
 /// [`models_request`], of an agent that starts on `logins`.
-fn request_with(
+pub(super) fn request_with(
     harness: &Harness,
     provider: &str,
     logins: &vendetta_base::logins::Logins,
@@ -486,7 +486,7 @@ fn executable_file(path: &Path) -> bool {
         .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
-fn settings() -> &'static Settings {
+pub(super) fn settings() -> &'static Settings {
     CONFIGURATION.get().unwrap_or(&DEFAULTS)
 }
 
@@ -809,6 +809,13 @@ pub fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices> {
             })
         })
         .collect();
+    let defaults: BTreeMap<_, _> = providers
+        .iter()
+        .filter_map(|listed| {
+            let known = crate::agents::start_defaults::known(&listed.provider, &listed.logins)?;
+            Some((listed.provider.clone(), known))
+        })
+        .collect();
     let project_teams = crate::agents::above::above()
         .scoped_projects()
         .into_iter()
@@ -847,6 +854,7 @@ pub fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices> {
         ephemeral_after_ms: crate::agents::auto_delete::ephemeral_after_ms(),
         providers,
         headless,
+        defaults: BTreeMap::from([(vendetta_protocol::rpc::projects::HOST.to_owned(), defaults)]),
         ..LaunchChoices::default()
     })
 }
@@ -947,6 +955,7 @@ mod tests {
             name: id.into(),
             login: Some(login),
             source,
+            efforts: None,
         };
         let models = [
             model("anthropic/opus", Claude, Some(LoginSource::Own)),

@@ -63,6 +63,7 @@ pub mod screen_prompts;
 pub mod servers;
 pub mod session_profiles;
 pub mod shared;
+pub mod start_defaults;
 pub mod stopping;
 pub mod switches;
 pub mod teams;

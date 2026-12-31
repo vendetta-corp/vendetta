@@ -29,6 +29,10 @@ pub trait Above: Send + Sync {
     fn carried(&self, conversation: &str, digest: &str);
     /// The team settings that apply in `project`.
     fn team_settings(&self, project: &str) -> Settings;
+    /// The folders on this host that projects start agents in.
+    fn project_folders(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// The projects with team settings of their own.
     fn scoped_projects(&self) -> BTreeSet<String>;
     /// What a launch of `provider` on the host takes from the proxies.
