@@ -87,9 +87,10 @@ pub(crate) enum Pending {
     /// An `agents` action from the chat menu or its dialogs: the chat, the
     /// action, what its toast names (`agent_toasts`), and its arguments.
     Agent(String, String, ToastSubject, Value),
-    /// A new group chat.
-    /// By its id.
+    /// A new group chat, by its id.
     NewGroup(String),
+    /// Whom the owner can add to a group.
+    Invites,
     /// A plugin's item in the chat menu: the chat, the plugin.
     Plugin(String, String),
     /// Usage & context's read of a chat's agent.
@@ -201,6 +202,8 @@ pub(crate) struct Model {
     pub follow: Option<(String, String)>,
     /// What became of new groups: each one's chat, or why there is none.
     pub(super) made_groups: Vec<Result<String, String>>,
+    /// Whom the owner can add to a group, or why that can't be read; none while it is asked.
+    pub(super) invites: Option<Result<Vec<vendetta_app_wire::GroupInvite>, String>>,
     /// The chat whose restart the worker refused as busy, with its optional
     /// `headless` target: the view asks whether to force it.
     pub force_restart: Option<(String, ToastSubject, Value)>,
@@ -300,6 +303,7 @@ impl Model {
             follow: None,
             force_restart: None,
             made_groups: Vec::new(),
+            invites: None,
             wanted_topic: None,
             group_ids: HashMap::new(),
             tasks_asked: false,
@@ -948,6 +952,14 @@ impl Model {
                     topic.ok_or_else(|| "Vendetta's answer could not be read.".to_owned())
                 }));
             }
+            (Pending::Invites, outcome) => {
+                let read = outcome.map_err(|(message, ..)| message);
+                self.invites = Some(read.and_then(|value| {
+                    serde_json::from_value::<vendetta_app_wire::GroupPeople>(value)
+                        .map(|answer| answer.people)
+                        .map_err(|_| "Vendetta's answer could not be read.".to_owned())
+                }));
+            }
             (Pending::Commands(topic), Ok(value)) => {
                 let list = value["commands"]
                     .as_array()
@@ -1216,6 +1228,7 @@ impl Model {
                         });
                 }
                 Pending::NewGroup(_) => self.made_groups.push(Err(offline)),
+                Pending::Invites => self.invites = Some(Err(offline)),
                 _ => self.toast = Some((offline, true)),
             }
             return;
@@ -1523,6 +1536,15 @@ impl Model {
         self.request(
             Pending::NewGroup(id.to_owned()),
             json!({"type": "agents", "action": "group_create", "args": args}),
+            false,
+        );
+    }
+
+    pub(super) fn read_invites(&mut self, topic: &str) {
+        let args = json!({"topic": topic});
+        self.request(
+            Pending::Invites,
+            json!({"type": "agents", "action": "group_people", "args": args}),
             false,
         );
     }
