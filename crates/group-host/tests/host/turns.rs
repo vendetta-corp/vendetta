@@ -58,6 +58,25 @@ fn what_is_asked_of_a_worker_that_is_down_goes_once_it_is_back() {
 }
 
 #[test]
+fn while_groups_are_kept_elsewhere_nothing_is_asked_or_due() {
+    let life = Life::group_of(&["Api"]);
+    let set = |elsewhere| life.shared.0.lock().unwrap().elsewhere = elsewhere;
+    set(true);
+    life.send("@Api go");
+    let before = life.calls();
+    assert!(!life.groups.waits());
+    for _ in 0..3 {
+        life.groups.log_opened();
+        life.listed("Api", "running");
+    }
+    assert_eq!(life.asks()[0].state, AskIs::Waiting);
+    assert_eq!(life.calls(), before);
+    set(false);
+    life.groups.connected("");
+    life.asked("Api", 1);
+}
+
+#[test]
 fn a_restart_goes_on_with_a_turn_and_copies_its_reply_once() {
     let mut life = Life::group_of(&["Api"]);
     life.send("@Api go");

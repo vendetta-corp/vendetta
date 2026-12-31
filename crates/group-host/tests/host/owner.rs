@@ -38,6 +38,16 @@ fn nothing_is_made_when_an_agent_cant_be_a_member_or_works_elsewhere() {
         life.create(&["Api", "None"]),
         Err(Error::Unreachable(_))
     ));
+    for (said, why) in [
+        ("group_off: off", Error::Off("test:Api".into())),
+        (
+            "Unknown method group_member",
+            Error::Older("test:Api".into()),
+        ),
+    ] {
+        life.shared.0.lock().unwrap().refuse = Some(("group_member", said));
+        assert_eq!(life.create(&["Api"]).unwrap_err(), why);
+    }
     assert!(life.groups.list().unwrap().groups.is_empty());
     assert!(!life.file().exists() && life.rows().is_empty());
 

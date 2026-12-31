@@ -2542,7 +2542,8 @@ group.
 Refusals: `group_none`, `group_invalid`, `group_unusable`, `group_deleted`, `group_failed` (nothing was saved),
 `group_no_room` (the disk is almost full), `group_too_long`, `group_files`, `group_full`, `group_already_in`,
 `group_other_place`, `group_not_in`, `group_no_message` (the one that `re` names), `group_not_now`,
-`group_no_member` (with `group_member`'s reason), and `group_unreachable`.
+`group_no_member` (with `group_member`'s reason, or `off` where groups are switched off and `older` where the computer needs an
+update), and `group_unreachable`.
 
 ## Group members
 

@@ -4,6 +4,7 @@
 //! happens to their agents. With `[features] groups` off nothing of it runs.
 
 use super::{
+    group_members,
     handle::{self, SharedScan},
     message_log,
 };
@@ -37,6 +38,11 @@ pub fn kept() -> Option<Arc<Groups<Here>>> {
     KEPT.get().cloned()
 }
 
+/// Where the files of the groups kept here are.
+fn folder() -> PathBuf {
+    vendetta_protocol_rt::state_directory().join("groups")
+}
+
 /// This worker, as the keeper of groups.
 pub struct Here {
     pub tmux_socket: PathBuf,
@@ -64,6 +70,11 @@ impl Here {
 }
 
 impl Home for Here {
+    /// Its members have another keeper while it is joined to a coordinator.
+    fn keeps(&self) -> bool {
+        !vendetta_base::enrollment::enrolled()
+    }
+
     fn log(&self) -> Option<Arc<Mutex<Log>>> {
         message_log::opened_log()
     }
@@ -83,10 +94,6 @@ impl Home for Here {
         params: Value,
         limit: Duration,
     ) -> Result<Value, String> {
-        // Its members have another keeper then.
-        if vendetta_base::enrollment::enrolled() {
-            return Err("this worker is joined to a coordinator".into());
-        }
         if self.running.fetch_add(1, Ordering::SeqCst) >= CALLS {
             self.running.fetch_sub(1, Ordering::SeqCst);
             return Err("too many calls wait for an answer".into());
@@ -119,6 +126,46 @@ impl Home for Here {
     }
 }
 
+vendetta_instance::instance_local! {
+    /// Who kept the groups that agents here are in, once their memberships followed that.
+    static FOLLOWED: Mutex<Option<Option<String>>> = const { Mutex::new(None) };
+}
+
+/// Has the memberships here follow who may keep them now: the coordinator that this worker is
+/// joined to, or none. Those of a coordinator it left end, and what waited for them is cancelled.
+/// The groups whose files are here have this worker for keeper again, and go on once it is joined
+/// to no coordinator. Asked at every look at the enrollment, it does something only once that
+/// changed, and again until it is done.
+pub fn follow_keeper() {
+    let now = vendetta_base::enrollment::enrolled_id();
+    if now.is_none() && vendetta_base::enrollment::enrolled() {
+        // Its file can't be read just now.
+        return;
+    }
+    let mut followed = FOLLOWED.lock().unwrap_or_else(|poison| poison.into_inner());
+    if followed.as_ref() == Some(&now) {
+        return;
+    }
+    let left = |known: &group_members::Membership| known.keeper.is_some() && known.keeper != now;
+    let follow = || -> anyhow::Result<()> {
+        let here = vendetta_group_host::kept_in(&folder())?;
+        for known in group_members::checked()?.members.iter() {
+            if left(known) && here.contains(&known.group) {
+                group_members::change_keeper(&known.group, None)?;
+            }
+        }
+        group_members::end(left)
+    };
+    if follow().is_ok() {
+        if now.is_none()
+            && let Some(groups) = kept()
+        {
+            groups.connected(LINE);
+        }
+        *followed = Some(now);
+    }
+}
+
 fn call(socket: PathBuf, scans: SharedScan, method: &str, params: Value) -> Result<Value, String> {
     let open = handle::Open {
         scans: Some(scans),
@@ -135,8 +182,7 @@ pub fn start(
     here: Here,
     watch: impl Fn() -> Receiver<Arc<Vec<Value>>> + Send + 'static,
 ) -> std::io::Result<()> {
-    let folder = vendetta_protocol_rt::state_directory().join("groups");
-    let groups = Groups::start(here, folder)?;
+    let groups = Groups::start(here, folder())?;
     let _ = KEPT.set(groups.clone());
     // The log may have opened in between.
     groups.log_opened();

@@ -126,8 +126,12 @@ impl<H: Home> Groups<H> {
         let params = serde_json::to_value(asked).map_err(|_| unreachable())?;
         let method = wire::GroupMember::METHOD;
         let came = self.home.ask(&line, method, params, limit);
-        let state = came.ok().map(serde_json::from_value::<wire::MemberState>);
-        let state = state.and_then(|state| state.ok()).ok_or_else(unreachable)?;
+        let came = came.map_err(|said| match said {
+            said if said.contains("group_off:") => Error::Off(key.clone()),
+            said if said.contains("Unknown method") => Error::Older(key.clone()),
+            _ => unreachable(),
+        })?;
+        let state: wire::MemberState = serde_json::from_value(came).map_err(|_| unreachable())?;
         if let Some(why) = state.reason {
             return Err(Error::NoMember(key.clone(), calls::no_member(why)));
         }

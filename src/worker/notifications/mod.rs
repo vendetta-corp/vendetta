@@ -307,6 +307,8 @@ pub(crate) fn run(
         config.tmux_socket(),
         control.as_ref().map(Server::scans),
     )?;
+    let members = cfg!(test) && vendetta_instance::var_os("VENDETTA_TEST_GROUP_MEMBERS").is_some();
+    vendetta_agents::agents::group_members::switch(config.features.groups || members);
     // Messages saved before they are given.
     crate::control::methods::start_inbox(
         config.tmux_socket(),

@@ -551,6 +551,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
         // and other workers' gateways reached through it.
         super::proxies::sync();
         crate::tools::pipe::sync();
+        vendetta_agents::agents::group_keeper::follow_keeper();
         let has_pipes = prune_suspended();
         let Some((url, enrolled)) = target(path) else {
             super::leases::enrolled(None);

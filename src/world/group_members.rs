@@ -137,6 +137,8 @@ fn team_with(toml: &str, names: &[&str]) -> Team {
         names,
         |worker, _| (worker.dir.join("work"), None),
         &[
+            // The tests are the keeper, so the worker's own does not run.
+            ("VENDETTA_TEST_GROUP_MEMBERS", "1"),
             ("VENDETTA_TEST_INBOX_AGAIN_MS", "100"),
             ("VENDETTA_TEST_INBOX_RARELY_MS", "100"),
             ("VENDETTA_TEST_GROUP_SETTLE_MS", "500"),

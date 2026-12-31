@@ -40,6 +40,8 @@ pub struct World {
     pub agents: BTreeMap<String, Agent>,
     /// The worker answers nothing.
     pub down: bool,
+    /// The groups are kept elsewhere now.
+    pub elsewhere: bool,
     /// The answer to the next call of this method is lost on its way, the call is not.
     pub lose: Option<&'static str>,
     /// The next call of this method is refused so.
@@ -63,6 +65,10 @@ impl Desk {
 }
 
 impl Home for Desk {
+    fn keeps(&self) -> bool {
+        !self.0.0.lock().unwrap().elsewhere
+    }
+
     fn log(&self) -> Option<Arc<Mutex<Log>>> {
         self.0.0.lock().unwrap().log.clone()
     }

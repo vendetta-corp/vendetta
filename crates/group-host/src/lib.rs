@@ -26,7 +26,7 @@ use noted::Noted;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard, Weak},
     time::{Duration, Instant},
 };
@@ -52,6 +52,9 @@ fn limit() -> Duration {
 
 /// The process that keeps the groups.
 pub trait Home: Send + Sync + 'static {
+    /// Whether the groups are kept here now. While they are not, nothing is asked of anyone and
+    /// nothing is due; [`Groups::connected`] has them go on.
+    fn keeps(&self) -> bool;
     /// The message log, or None while it is not open. Doesn't wait for it.
     fn log(&self) -> Option<SharedLog>;
     /// The log has new rows.
@@ -177,15 +180,8 @@ impl<H: Home> Groups<H> {
 
     fn read_folder(&self, state: &mut State) {
         let now = Instant::now();
-        let names = match std::fs::read_dir(&self.folder) {
-            Ok(entries) => entries
-                .map(|entry| Ok(entry?.file_name()))
-                .collect::<std::io::Result<Vec<_>>>(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => Err(error),
-        };
-        let names = match names {
-            Ok(names) => names,
+        let ids = match kept_in(&self.folder) {
+            Ok(ids) => ids,
             Err(error) => {
                 eprintln!("The folder of the groups can't be read: {error}");
                 state.read_again = Some(state.read_retry.after(now));
@@ -194,10 +190,9 @@ impl<H: Home> Groups<H> {
         };
         state.read = true;
         state.read_again = None;
-        let ids = names.iter().filter_map(|name| name.to_str());
-        let ids = ids.filter_map(|name| name.strip_suffix(".json"));
-        for id in ids.filter(|id| is_group_id(id)) {
-            state.groups.insert(id.to_owned(), self.read_group(id, now));
+        for id in ids {
+            let slot = self.read_group(&id, now);
+            state.groups.insert(id, slot);
         }
     }
 
@@ -383,9 +378,10 @@ impl<H: Home> Groups<H> {
     fn done(&self, mut state: MutexGuard<'_, State>) {
         let now = Instant::now();
         let state_read = state.read;
+        let keeps = self.home.keeps();
         let State { groups, lines, .. } = &mut *state;
         let kept: Option<Vec<&String>> = state_read.then(|| groups.keys().collect());
-        for (name, line) in lines.iter_mut() {
+        for (name, line) in lines.iter_mut().filter(|_| keeps) {
             self.go_on(name, line, kept.as_deref(), now);
         }
         let mut changed = std::mem::take(&mut state.changed);
@@ -397,8 +393,8 @@ impl<H: Home> Groups<H> {
             }
         }
         self.note(|noted| {
-            noted.watch(state.watched());
-            noted.due = state.next_due(now);
+            noted.watch(keeps.then(|| state.watched()).unwrap_or_default());
+            noted.due = keeps.then(|| state.next_due(now)).flatten();
         });
         let wrote = std::mem::take(&mut state.wrote);
         let alerts = std::mem::take(&mut state.alerts);
@@ -543,6 +539,10 @@ impl<H: Home> Groups<H> {
             came.woken.contains(agent) || came.connected.contains(&self.home.line(agent))
         });
         self.remove_gone(&mut state, &came.gone);
+        // Its calls would only pile up.
+        if !self.home.keeps() {
+            return self.done(state);
+        }
 
         let ids: Vec<String> = state.groups.keys().cloned().collect();
         for id in ids {
@@ -660,6 +660,21 @@ impl Slot {
         shown.out_of_use = self.out_of_use;
         shown
     }
+}
+
+/// The ids of the groups whose files are in `folder`.
+pub fn kept_in(folder: &Path) -> std::io::Result<Vec<String>> {
+    let entries = match std::fs::read_dir(folder) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut ids = Vec::new();
+    for entry in entries {
+        let name = entry?.file_name();
+        let id = name.to_str().and_then(|name| name.strip_suffix(".json"));
+        ids.extend(id.filter(|id| is_group_id(id)).map(str::to_owned));
+    }
+    Ok(ids)
 }
 
 /// The group's chat in the log, made or given its title where it has none, and whether the log has

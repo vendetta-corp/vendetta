@@ -412,8 +412,18 @@ fn was_before(asked: &Value, member: &Membership) -> bool {
         && (process == member.process || last.as_deref() == Some(&*member.conversation))
 }
 
+/// Refuses what would have an agent take part while groups are switched off here.
+fn are_on() -> Result<()> {
+    ensure!(
+        !group_members::are_off(),
+        "group_off: Group chats are switched off on this computer"
+    );
+    Ok(())
+}
+
 fn group_member(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     let keeper = control.keeper(name)?;
+    are_on()?;
     let args: GroupMember = serde_json::from_value(arguments)?;
     ensure!(
         worker_identity(&args.agent).is_none() && !args.agent.is_empty(),
@@ -497,6 +507,7 @@ fn group_member(control: &mut Control, name: &str, arguments: Value) -> Result<V
 fn group_turn(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     let args: GroupTurn = serde_json::from_value(arguments)?;
     let member = control.member(name, &args.agent, &args.group, args.no)?;
+    are_on()?;
     ensure!(group_prompt::turn_id(&args.turn), "Not a turn's id");
     ensure!(
         args.text.len() <= group_prompt::MAX_PROMPT
