@@ -27,20 +27,28 @@ fn try_ask<R: Request>(worker: &Worker, request: &R) -> Result<R::Reply> {
     })
 }
 
-/// [`try_ask`], again while the log reads the chat first, as the keeper does.
-fn ask<R: Request>(worker: &Worker, request: &R) -> R::Reply {
+/// What came of `request` once the log has read the chat: asked again until then, as the keeper does.
+fn once_read<R: Request>(worker: &Worker, request: &R) -> Result<R::Reply, String> {
     let started = std::time::Instant::now();
     loop {
-        match try_ask(worker, request) {
-            Ok(reply) => return reply,
-            Err(error) => {
-                let reads = format!("{error:#}").contains("group_log: ");
-                let waits = reads && started.elapsed() < std::time::Duration::from_secs(15);
-                assert!(waits, "{}: {error:#}", R::METHOD);
-            }
+        let came = try_ask(worker, request).map_err(|error| format!("{error:#}"));
+        let reads = matches!(&came, Err(error) if error.contains("group_log: "));
+        if !reads || started.elapsed() > std::time::Duration::from_secs(15) {
+            return came;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+}
+
+fn ask<R: Request>(worker: &Worker, request: &R) -> R::Reply {
+    once_read(worker, request).unwrap_or_else(|error| panic!("{}: {error}", R::METHOD))
+}
+
+/// Why `request` is refused.
+fn refused<R: Request>(worker: &Worker, request: &R) -> String {
+    let came = once_read(worker, request);
+    came.err()
+        .unwrap_or_else(|| panic!("{} was answered", R::METHOD))
 }
 
 fn joins(agent: &str, group: &str, no: u32) -> GroupMember {
@@ -559,7 +567,7 @@ fn a_stop_names_its_turn_to_the_harness() {
         only_waiting: false,
     };
     // The keeper asks again.
-    let error = format!("{:#}", try_ask(&team.worker, &stop).unwrap_err());
+    let error = refused(&team.worker, &stop);
     assert!(error.contains("does not run any more"), "{error}");
     assert_eq!(api.interrupts(), 0);
     std::fs::remove_file(api.dir.join("typed-over")).unwrap();
@@ -596,7 +604,7 @@ fn a_stop_takes_back_a_turn_that_has_not_begun_and_ends_nothing_else() {
         only_waiting: false,
     };
     // Its harness does not give it back: the keeper asks again.
-    let error = format!("{:#}", try_ask(&team.worker, &stop).unwrap_err());
+    let error = refused(&team.worker, &stop);
     assert!(error.contains("not begun yet"), "{error}");
     assert_eq!(api.interrupts(), 0, "the owner's goes on");
     std::fs::write(api.dir.join("holds"), "").unwrap();
@@ -681,11 +689,8 @@ fn a_turn_takes_only_its_own_files() {
     ];
     works_for_the_owner(&team, "api");
     for (whose, file) in &others {
-        let refused = try_ask(&team.worker, &names(file)).unwrap_err();
-        assert!(
-            format!("{refused:#}").contains("group_files"),
-            "{whose}: {refused:#}"
-        );
+        let refused = refused(&team.worker, &names(file));
+        assert!(refused.contains("group_files"), "{whose}: {refused}");
     }
     let own = staged(&key, ("g", 1), 1);
     let of = names(&own);
@@ -794,8 +799,8 @@ fn a_member_that_left_takes_no_turn_and_its_replies_are_its_owners() {
     for of in &waiting {
         let row = team.worker.run(|| inbox::find(&of.turn)).unwrap().unwrap();
         assert_eq!(row.state, State::Cancelled);
-        let refused = try_ask(&team.worker, of).unwrap_err();
-        assert!(format!("{refused:#}").contains("not in the group"));
+        let refused = refused(&team.worker, of);
+        assert!(refused.contains("not in the group"), "{refused}");
     }
     answers(&team, "api", "FIRST_REPLY");
 
