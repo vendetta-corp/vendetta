@@ -2,7 +2,7 @@
 //! approval, workflow expansion, and status publication.
 
 use super::{
-    MAX_ROOTS, Reconciler,
+    MAX_ROOTS, Reconciler, SCHEDULE_LOCK,
     agents::listed_run,
     state::{approved_only, bind, denied_everywhere, places_for},
 };
@@ -436,6 +436,7 @@ impl Reconciler {
             }
             wanted.entry(folder).or_insert(None);
         }
+        let until = Instant::now() + vendetta_protocol::timer("SCHEDULE_LOCK", SCHEDULE_LOCK);
         for (folder, checked) in wanted {
             // Only what the owner approved applies: an id that left the
             // valid file loses its approval, and a new one waits for it.
@@ -472,9 +473,16 @@ impl Reconciler {
             let seen = self.files.entry(folder.clone()).or_default();
             if seen.synced.as_ref() != Some(&schedules) {
                 let desired = (!schedules.is_empty()).then(|| schedules.clone());
-                match vendetta_scheduler::sync_file(&crate::scheduling::Worker, &folder, desired) {
+                let agents = &crate::scheduling::Worker;
+                match vendetta_scheduler::sync_file(agents, &folder, desired, until) {
                     Ok(_) => seen.synced = Some(schedules),
-                    Err(error) => eprintln!("Project files: {folder}: schedules: {error:#}"),
+                    Err(error) => {
+                        eprintln!("Project files: {folder}: schedules: {error:#}");
+                        // A run holds them: the next pass reads and applies again.
+                        if error.is::<vendetta_scheduler::NotYet>() {
+                            self.read_at = None;
+                        }
+                    }
                 }
             }
             let trusted = trust.trusts(&folder);

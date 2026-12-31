@@ -46,6 +46,10 @@ pub(super) const COLD: Duration = Duration::from_secs(60);
 /// folder's change at once. `VENDETTA_TEST_PROJECT_READ_MS` in a test.
 pub(super) const WARM: Duration = Duration::from_secs(30);
 pub(super) const PASS: Duration = Duration::from_secs(1);
+/// How long a pass, all its files together, waits for a scheduled run that
+/// holds the schedules: far below the thread's heartbeat.
+/// `VENDETTA_TEST_SCHEDULE_LOCK_MS` in a test.
+pub(super) const SCHEDULE_LOCK: Duration = Duration::from_secs(3);
 /// A run shorter than this is a quick exit.
 pub(super) const QUICK: Duration = Duration::from_secs(5 * 60);
 /// How long a start has to name a conversation.

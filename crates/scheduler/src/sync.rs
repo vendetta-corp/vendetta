@@ -8,6 +8,7 @@ use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::time::Instant;
 
 /// One schedule as a change found it and left it; `None` for none.
 #[derive(Clone, Serialize, Deserialize)]
@@ -275,13 +276,17 @@ pub(crate) fn left_at(paths: &Paths, me: &str) -> Result<()> {
 /// With a coordinator, a file's schedules run on the worker that has it:
 /// another worker's of the same folder are left alone, and an id one of
 /// them holds is not added here.
+///
+/// A run holds the state for minutes: it is waited for until `until`, then
+/// this is refused as [`NotYet`](crate::NotYet), nothing changed.
 pub fn sync_file(
     agents: &dyn Agents,
     folder: &str,
     desired: Option<Vec<Schedule>>,
+    until: Instant,
 ) -> Result<bool> {
     let paths = Paths::new()?;
-    let _lock = paths.lock("state.lock")?;
+    let _lock = paths.lock_until("state.lock", until)?;
     let mut state = paths.state()?;
     let before = state.records.clone();
     let me = agents.coordinated();
