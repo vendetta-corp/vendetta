@@ -165,7 +165,7 @@ coordinator passes on no such call of another worker, and agents, plugins, the a
 - **After a move** the worker looks for a turn in the chat's transcript first, and only then in its own inbox: one that was given elsewhere is that one, also where
   an older row here says `moved`. Until its log has read the whole transcript as it came, it answers an error for a turn it did not find, never `unknown` or
   `cancelled`. The keeper closes a given turn at `unknown`, and gives one again that was not.
-- A computer that the chat left may still have the agent as a member that left since, and says so with `is` when the chat is back. The keeper has that one leave there, then joins the new one.
+- A computer forgets the membership of a chat that left it. An agent that is in the group under another number already is told with `is`: the keeper has that one leave there, then joins the new one.
 - The keeper reads when a member's listing changes, when a link comes back, some time after a call without an answer, and after its own start or failure. An idle group asks nothing.
   A stop that the worker answered is made again only after a read finds the turn still open.
 
