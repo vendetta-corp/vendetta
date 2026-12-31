@@ -919,6 +919,44 @@ impl WebChatEngine {
         Some(quote.to_string())
     }
 
+    /// One message's row as JSON (`row_look::look`), drawn alone, away from its chat: a member's
+    /// card in its group.
+    #[wasm_bindgen(js_name = messageLook)]
+    pub fn message_look(&self, topic: Option<String>, id: &str) -> Option<String> {
+        let message = self.chat.shown(topic.as_deref(), id)?;
+        serde_json::to_string(&crate::row_look::look(&message, None, true, true)).ok()
+    }
+
+    /// A group's chat as it stands now, as JSON (`group::GroupView`); none for another chat.
+    #[wasm_bindgen(js_name = groupView)]
+    pub fn group_view(&self, topic: &str, now_ms: f64) -> Option<String> {
+        let group = self.chat.group_of(Some(topic))?;
+        serde_json::to_string(&crate::group::view(group, now_ms as i64)).ok()
+    }
+
+    /// Whether `text`, a reply to the message `reply` or to none, asks no one of the group
+    /// (`group::asks_nobody`); never of another chat.
+    #[wasm_bindgen(js_name = groupAsksNobody)]
+    pub fn group_asks_nobody(&self, topic: &str, text: &str, reply: Option<String>) -> bool {
+        let replied = reply.and_then(|id| self.chat.shown(Some(topic), &id));
+        self.chat
+            .group_of(Some(topic))
+            .is_some_and(|group| crate::group::asks_nobody(group, text, replied.as_ref()))
+    }
+
+    /// The picker's agents as JSON (`group::joins`), for `group`'s chat or a new group, with the
+    /// chats picked so far and the snapshot's `harnesses` as JSON.
+    #[wasm_bindgen(js_name = groupJoins)]
+    pub fn group_joins(&self, group: Option<String>, picked: &str, harnesses: &str) -> String {
+        let picked: Vec<String> = serde_json::from_str(picked).unwrap_or_default();
+        let picked: Vec<&str> = picked.iter().map(String::as_str).collect();
+        let group = self.chat.group_of(group.as_deref());
+        let harnesses = crate::harnesses::read(harnesses);
+        let topics = self.chat.state.topics.values();
+        serde_json::to_string(&crate::group::joins(topics, group, &picked, &harnesses))
+            .unwrap_or_default()
+    }
+
     /// What a chat draws of its messages, as JSON: `{start, earlier, shown,
     /// rows: [{id, folded, messages}], status, threads: [{id, run, ending}],
     /// interrupted, working, lines?}`, as `rows::chat_rows` works it out; days by the

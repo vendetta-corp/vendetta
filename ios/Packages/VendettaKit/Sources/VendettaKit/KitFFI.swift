@@ -21916,6 +21916,10 @@ public struct MessageLook {
      */
     public var quote: String?
     public var quoteFrom: String?
+    /**
+     * In a group's chat, over the first of a member's messages: which member (`group::writer`).
+     */
+    public var writer: Writer?
     public var collapse: Collapse?
     /**
      * Its text other than Markdown, or a voice message's or spoken reply's transcript, as it
@@ -21978,7 +21982,10 @@ public struct MessageLook {
         /**
          * The one-line preview of the message it replies to, when the chat holds
          * it ("Message" when that has none), and who wrote that.
-         */quote: String?, quoteFrom: String?, collapse: Collapse?, 
+         */quote: String?, quoteFrom: String?, 
+        /**
+         * In a group's chat, over the first of a member's messages: which member (`group::writer`).
+         */writer: Writer?, collapse: Collapse?, 
         /**
          * Its text other than Markdown, or a voice message's or spoken reply's transcript, as it
          * shows collapsed, when it is long enough to collapse.
@@ -22024,6 +22031,7 @@ public struct MessageLook {
         self.last = last
         self.quote = quote
         self.quoteFrom = quoteFrom
+        self.writer = writer
         self.collapse = collapse
         self.short = short
         self.footer = footer
@@ -22059,6 +22067,9 @@ extension MessageLook: Equatable, Hashable {
             return false
         }
         if lhs.quoteFrom != rhs.quoteFrom {
+            return false
+        }
+        if lhs.writer != rhs.writer {
             return false
         }
         if lhs.collapse != rhs.collapse {
@@ -22106,6 +22117,7 @@ extension MessageLook: Equatable, Hashable {
         hasher.combine(last)
         hasher.combine(quote)
         hasher.combine(quoteFrom)
+        hasher.combine(writer)
         hasher.combine(collapse)
         hasher.combine(short)
         hasher.combine(footer)
@@ -22135,6 +22147,7 @@ public struct FfiConverterTypeMessageLook: FfiConverterRustBuffer {
                 last: FfiConverterBool.read(from: &buf), 
                 quote: FfiConverterOptionString.read(from: &buf), 
                 quoteFrom: FfiConverterOptionString.read(from: &buf), 
+                writer: FfiConverterOptionTypeWriter.read(from: &buf), 
                 collapse: FfiConverterOptionTypeCollapse.read(from: &buf), 
                 short: FfiConverterOptionString.read(from: &buf), 
                 footer: FfiConverterBool.read(from: &buf), 
@@ -22156,6 +22169,7 @@ public struct FfiConverterTypeMessageLook: FfiConverterRustBuffer {
         FfiConverterBool.write(value.last, into: &buf)
         FfiConverterOptionString.write(value.quote, into: &buf)
         FfiConverterOptionString.write(value.quoteFrom, into: &buf)
+        FfiConverterOptionTypeWriter.write(value.writer, into: &buf)
         FfiConverterOptionTypeCollapse.write(value.collapse, into: &buf)
         FfiConverterOptionString.write(value.short, into: &buf)
         FfiConverterBool.write(value.footer, into: &buf)
@@ -25613,6 +25627,85 @@ public func FfiConverterTypeWaitingChat_lift(_ buf: RustBuffer) throws -> Waitin
 #endif
 public func FfiConverterTypeWaitingChat_lower(_ value: WaitingChat) -> RustBuffer {
     return FfiConverterTypeWaitingChat.lower(value)
+}
+
+
+/**
+ * Who wrote a message of a group, as it stands over the first of a run.
+ */
+public struct Writer {
+    public var name: String
+    /**
+     * Its own chat, which has its picture; none once that is gone.
+     */
+    public var topic: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, 
+        /**
+         * Its own chat, which has its picture; none once that is gone.
+         */topic: String?) {
+        self.name = name
+        self.topic = topic
+    }
+}
+
+#if compiler(>=6)
+extension Writer: Sendable {}
+#endif
+
+
+extension Writer: Equatable, Hashable {
+    public static func ==(lhs: Writer, rhs: Writer) -> Bool {
+        if lhs.name != rhs.name {
+            return false
+        }
+        if lhs.topic != rhs.topic {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(name)
+        hasher.combine(topic)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWriter: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Writer {
+        return
+            try Writer(
+                name: FfiConverterString.read(from: &buf), 
+                topic: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: Writer, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterOptionString.write(value.topic, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWriter_lift(_ buf: RustBuffer) throws -> Writer {
+    return try FfiConverterTypeWriter.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWriter_lower(_ value: Writer) -> RustBuffer {
+    return FfiConverterTypeWriter.lower(value)
 }
 
 // Note that we don't yet support `indirect` for enums.
@@ -30045,6 +30138,30 @@ fileprivate struct FfiConverterOptionTypeToolCallParts: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeToolCallParts.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeWriter: FfiConverterRustBuffer {
+    typealias SwiftType = Writer?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeWriter.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeWriter.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

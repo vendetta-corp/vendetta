@@ -16,6 +16,20 @@ const FULL: &str = "A group has 8 agents at most";
 /// What a message's `@` reads as the owner, beside the members' names.
 const OWNER_NAMES: [&str; 2] = ["owner", "the owner"];
 
+/// The title of the sheet that shows and changes who is in a group, and of its menu row.
+pub const AGENTS: &str = "Agents";
+/// What asks before a group is deleted.
+pub const DELETING: &str = "Its messages go for good. The agents and their own chats stay.";
+
+/// Who wrote a message of a group, as it stands over the first of a run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Writer {
+    pub name: String,
+    /// Its own chat, which has its picture; none once that is gone.
+    pub topic: Option<String>,
+}
+
 /// A member's row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +77,9 @@ pub struct AskLine {
     pub title: Option<&'static str>,
     /// Cancel: it waits, and can be taken back alone.
     pub cancels: bool,
+    /// The member's own chat while its turn for this message asks the owner something: that
+    /// chat's card shows under the line, and is answered there.
+    pub card: Option<String>,
 }
 
 /// A group as its chat shows it.
@@ -72,6 +89,10 @@ pub struct GroupView {
     /// Those in it.
     pub members: Vec<MemberRow>,
     pub asks: Vec<AskLine>,
+    /// Its members' names, under its title; empty once all left.
+    pub names: String,
+    /// What it is at, in one line over the composer; none while nothing waits or runs.
+    pub says: Option<String>,
     /// Stop for all: something waits or runs.
     pub stops: bool,
     /// Why nothing but reading works now.
@@ -100,6 +121,21 @@ pub fn name_of(group: &TopicGroup, no: u32) -> &str {
     member.map_or("Agent", |member| member.name.as_str())
 }
 
+/// Who wrote `message`; none for the owner's and for a message of no group.
+pub fn writer(group: &TopicGroup, message: &Message) -> Option<Writer> {
+    let no = message.in_group.as_ref()?.by;
+    let member = group.members.iter().find(|member| member.no == no);
+    (no != GROUP_OWNER).then(|| Writer {
+        name: name_of(group, no).to_owned(),
+        topic: member.and_then(|member| member.topic.clone()),
+    })
+}
+
+/// What a new group is called until the owner names it: its agents' names.
+pub fn title_of(names: &[&str]) -> String {
+    names.join(", ")
+}
+
 fn is_waiting(ask: &GroupAsk) -> bool {
     matches!(ask.state.as_str(), "waiting" | "held")
 }
@@ -118,6 +154,35 @@ fn held_up(member: &GroupMember, now_ms: i64) -> Option<String> {
         "exited" => format!("{name} is starting"),
         "no_input" => format!("{name} takes no messages now"),
         _ => return None,
+    })
+}
+
+fn asks_owner(member: &GroupMember) -> bool {
+    matches!(member.waits_for.as_deref(), Some("question" | "approval"))
+}
+
+/// What a group with open `asks` is at: what waits for the owner first, then who answers, then
+/// what only waits.
+fn says(group: &TopicGroup, asks: &[AskLine]) -> Option<String> {
+    let rank = |line: &&AskLine| {
+        let is_it = |ask: &&GroupAsk| ask.row == line.row && ask.member == line.member;
+        let ask = group.asks.iter().find(is_it)?;
+        match ask.state.as_str() {
+            "given" if line.card.is_some() => Some(0),
+            "held" => Some(1),
+            "given" => Some(2),
+            "waiting" => Some(3),
+            _ => None,
+        }
+    };
+    let mut open: Vec<(u8, &AskLine)> = (asks.iter())
+        .filter_map(|line| Some((rank(&line)?, line)))
+        .collect();
+    open.sort_by_key(|(rank, _)| *rank);
+    let (_, first) = open.first()?;
+    Some(match open.len() - 1 {
+        0 => first.words.clone(),
+        more => format!("{} · {more} more", first.words),
     })
 }
 
@@ -170,6 +235,10 @@ fn line(group: &TopicGroup, ask: &GroupAsk, now_ms: i64) -> Option<AskLine> {
         action,
         title: action.map(AskAction::title),
         cancels: works && is_waiting(ask),
+        card: member
+            .topic
+            .clone()
+            .filter(|_| ask.state == "given" && asks_owner(member)),
     })
 }
 
@@ -197,11 +266,30 @@ pub fn view(group: &TopicGroup, now_ms: i64) -> GroupView {
         .map(|member| row(member, works, now_ms))
         .collect();
     let open = |ask: &GroupAsk| is_waiting(ask) || ask.state == "given";
+    let mut asks: Vec<AskLine> = (group.asks.iter())
+        .filter_map(|ask| line(group, ask, now_ms))
+        .collect();
+    // One turn may answer several messages: its card stands under the newest.
+    let mut carded: Vec<String> = Vec::new();
+    for line in asks.iter_mut().rev() {
+        if let Some(topic) = &line.card {
+            if carded.contains(topic) {
+                line.card = None;
+            } else {
+                carded.push(topic.clone());
+            }
+        }
+    }
     let away = || group.away.then(|| crate::chat::held::AWAY_GROUP.to_owned());
     GroupView {
-        asks: (group.asks.iter())
-            .filter_map(|ask| line(group, ask, now_ms))
-            .collect(),
+        names: title_of(
+            &members
+                .iter()
+                .map(|row| row.name.as_str())
+                .collect::<Vec<_>>(),
+        ),
+        says: says(group, &asks),
+        asks,
         stops: works && (group.asks.iter().any(open) || members.iter().any(|row| row.stops)),
         note: group.out_of_use.clone().or_else(away),
         closed: group.out_of_use.is_some(),

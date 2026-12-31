@@ -88,6 +88,23 @@ pub fn chat_menu(kind: &str, topic: Option<String>, context: &str, names: &str) 
     serde_json::to_string(&sections).unwrap_or_default()
 }
 
+/// What the screens of a group say that never changes, as JSON `{adding, asksNobody, agents,
+/// deleting}` ([`crate::group`]).
+#[wasm_bindgen(js_name = groupWords)]
+pub fn group_words() -> String {
+    use crate::group::{ADDING, AGENTS, ASKS_NOBODY, DELETING};
+    serde_json::json!({
+        "adding": ADDING, "asksNobody": ASKS_NOBODY, "agents": AGENTS, "deleting": DELETING,
+    })
+    .to_string()
+}
+
+/// A new group's title from its agents' names ([`crate::group::title_of`]).
+#[wasm_bindgen(js_name = groupTitleOf)]
+pub fn group_title_of(names: Vec<String>) -> String {
+    crate::group::title_of(&names.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
 /// Whether `provider` declares the `headless` capability, from the snapshot's
 /// `harnesses` JSON (`crate::harnesses::supports_headless`).
 #[wasm_bindgen(js_name = harnessSupportsHeadless)]

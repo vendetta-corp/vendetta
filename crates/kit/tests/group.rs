@@ -173,6 +173,11 @@ fn a_run_ends_where_another_member_writes_and_a_quote_names_who_wrote_it() {
         .map(|look| look.quote_from.as_deref())
         .collect();
     assert_eq!(quoted, [None, None, Some("Ana"), Some("Bo")]);
+    // Its name and picture stand over the first of a run.
+    let writers: Vec<_> = (looks.iter())
+        .map(|look| look.writer.as_ref().map(|writer| writer.name.as_str()))
+        .collect();
+    assert_eq!(writers, [Some("Ana"), None, Some("Bo"), Some("Ana")]);
     let own = message(5, 0, None);
     assert_eq!(row_look::sender_name(&own, Some(&group)), "You");
 }
@@ -277,4 +282,39 @@ fn eight_agents_fill_a_group() {
     assert_eq!(why(&rows, "t0"), None);
     let rows = group::joins(topics.iter(), None, &picked[1..], &harnesses());
     assert_eq!(why(&rows, "t8"), None);
+}
+
+#[test]
+fn a_member_that_asks_the_owner_has_its_card_under_the_newest_message_it_answers() {
+    let given = |row: u64| json!({"row": row, "from": 0, "member": 2, "state": "given"});
+    let mut group = group(json!({"asks": [given(7), given(9)]}));
+    let cards = |group: &TopicGroup| -> Vec<Option<String>> {
+        let asks = group::view(group, NOW).asks;
+        asks.into_iter().map(|ask| ask.card).collect()
+    };
+    assert_eq!(cards(&group), [None, None], "it only works");
+    for waits_for in ["question", "approval"] {
+        group.members[1].waits_for = Some(waits_for.into());
+        assert_eq!(cards(&group), [None, Some("t2".to_owned())], "{waits_for}");
+    }
+    // What it asks in its own chat, for work that isn't the group's, stays there.
+    for ask in &mut group.asks {
+        ask.state = "waiting".into();
+    }
+    assert_eq!(cards(&group), [None, None]);
+}
+
+#[test]
+fn a_group_says_first_what_waits_for_the_owner() {
+    let ask = |member: u32, state: &str| json!({"row": 7, "from": 0, "member": member, "state": state, "why": "error"});
+    let says = |asks: Value| group::view(&group(json!({"asks": asks})), NOW).says;
+    assert_eq!(says(json!([])), None);
+    assert_eq!(says(json!([ask(1, "unanswered")])), None, "it is over");
+    assert_eq!(says(json!([ask(1, "given")])).unwrap(), "Ana is answering");
+    assert_eq!(
+        says(json!([ask(1, "given"), ask(2, "held")])).unwrap(),
+        "Bo waits for you · 1 more"
+    );
+    let view = group::view(&group(json!({})), NOW);
+    assert_eq!(view.names, "Ana, Bo", "who left isn't named");
 }
