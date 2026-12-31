@@ -81,6 +81,8 @@ def main():
             tmux's own, or, from a tmux built without systemd, one made as tmux makes it."""
             home = scope_of(int(tmux('display', '-p', '#{pid}')))
             pid = int(tmux('new-window', '-d', '-P', '-F', '#{pane_pid}', 'exec sleep 900'))
+            # tmux moves the pane once it has forked it, before it runs the command.
+            wait_for(lambda: Path(f'/proc/{pid}/comm').read_text().strip() == 'sleep', 'The pane did not start')
             if scope_of(pid) == home:
                 made = f'{NAME}-pane-{pid}.scope'
                 slice_ = os.environ.get('VENDETTA_TEST_SLICE')
