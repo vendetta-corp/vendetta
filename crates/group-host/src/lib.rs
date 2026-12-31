@@ -406,7 +406,11 @@ impl<H: Home> Groups<H> {
             }
         }
         self.note(|noted| {
-            noted.watch(keeps.then(|| state.watched()).unwrap_or_default());
+            noted.watch(if keeps {
+                state.watched()
+            } else {
+                Default::default()
+            });
             noted.due = keeps.then(|| state.next_due(now)).flatten();
         });
         let wrote = std::mem::take(&mut state.wrote);
