@@ -6,8 +6,8 @@ use super::identity::{Directory, Person};
 use crate::people::members::registry::{Instance, State, Store};
 use anyhow::{Context, Result, anyhow, ensure};
 use serde_json::{Value, json};
-use std::time::Duration;
-use vendetta_agents::agents::group_calls;
+use std::time::{Duration, Instant};
+use vendetta_agents::agents::{group_calls, group_keeper};
 use vendetta_protocol::rpc::{
     Request,
     group_people::{self as wire, GroupPersonIs, WorkersPerson},
@@ -15,6 +15,12 @@ use vendetta_protocol::rpc::{
 
 /// A little more than the host's worker waits for a coordinator.
 const CALL: Duration = Duration::from_secs(70);
+
+/// How long [`is_news`] may ask, a coordinator's hello included: a link's `subscribe` waits for it,
+/// and their worker takes one that is not answered in 10 s for a lost link.
+fn news_limit() -> Duration {
+    vendetta_protocol::deadline("PEER_GROUPS", Duration::from_secs(3))
+}
 
 fn created_ms(instance: &Instance) -> Result<i64> {
     let created = chrono::DateTime::parse_from_rfc3339(&instance.created);
@@ -76,12 +82,17 @@ pub(super) fn serve(
 }
 
 /// Whether the groups of `person` stand otherwise than `stood`: news of any other group are none of
-/// theirs, and nothing tells them that there were some.
+/// theirs, and nothing tells them that there were some. Groups that can't be reached in time stand
+/// as away, so the next change that is reached is news.
 pub(super) fn is_news(directory: &Directory, person: &Person, stood: &mut Option<u64>) -> bool {
-    if !directory.me.admin || person.admin {
+    let is_off = group_keeper::kept().is_none() && !group_keeper::is_starting();
+    if is_off || !directory.me.admin || person.admin {
         return false;
     }
-    let now = match serve(directory, person, wire::PersonGroups::METHOD, json!({})) {
+    let asked = vendetta_protocol_rt::deadline::by(Instant::now() + news_limit(), || {
+        serve(directory, person, wire::PersonGroups::METHOD, json!({}))
+    });
+    let now = match asked {
         Ok(groups) => groups,
         Err(error) => format!("{error:#}").into(),
     };
@@ -106,4 +117,29 @@ pub(super) fn ask(method: &str, args: &Value) -> Result<Value> {
         // Whether it was done is not known: sent again, a message is the same one.
         _ => said("group_away:"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_is_asked_while_groups_are_switched_off() {
+        let person = |name: &str, admin| Person {
+            name: name.into(),
+            display_name: name.into(),
+            admin,
+            socket: Default::default(),
+        };
+        let ana = person("ana", false);
+        let directory = Directory {
+            me: person("admin", true),
+            people: vec![ana.clone()],
+            links: Default::default(),
+        };
+        let mut stood = None;
+        assert!(!is_news(&directory, &ana, &mut stood));
+        // An answer, a refusal too, would stand here.
+        assert_eq!(stood, None);
+    }
 }
