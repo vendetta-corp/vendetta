@@ -96,6 +96,20 @@
       "type": "object",
       "x-shared": "confirm"
     },
+    "features": {
+      "additionalProperties": false,
+      "description": "Parts that are not ready for everyone yet, each off unless set.",
+      "properties": {
+        "groups": {
+          "default": false,
+          "description": "Group chats: one chat with several agents. Not ready yet.",
+          "type": "boolean",
+          "x-shared": "confirm"
+        }
+      },
+      "type": "object",
+      "x-shared": "confirm"
+    },
     "harnesses": {
       "additionalProperties": {
         "description": "One harness, by id: the program, arguments, environment, models, and\nlogins this host launches it with.",

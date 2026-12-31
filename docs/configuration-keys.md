@@ -21,6 +21,8 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says how a
 | `[coordinator]` | table |  |  | The coordinator this worker joined; `vendetta coordinator join` writes it. Without it, the worker works alone. |
 | `[coordinator] url` | string |  |  | The coordinator's address, as `vendetta coordinator join` wrote it. |
 | `[deploy]` | table |  | confirm | Deploy round settings: checkout, hosts, roles, probes, TestFlight, and people updates. `scripts/deploy/` reads it, the worker does not. |
+| `[features]` | table |  | confirm | Parts that are not ready for everyone yet, each off unless set. |
+| `[features] groups` | boolean | `false` | confirm | Group chats: one chat with several agents. Not ready yet. |
 | `[harnesses]` | table |  | some | How this host launches each harness (`[harnesses.NAME]`). |
 | `[harnesses] default` | string |  | yes | The harness preselected for new agents; the first that launches without. |
 | `[harnesses] restart_stale_when_idle` | boolean | `false` | yes | Restart an agent idle for 10 minutes on an older build of its harness on the one installed now, resuming its conversation. |

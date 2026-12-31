@@ -109,6 +109,7 @@ Every top-level key and table of `config.toml`. Their keys and defaults:
 | `[claude]` | Where targets' Claude login comes from by default. | [Coordinator](coordinator.md#where-each-claude-login-comes-from) |
 | `[coordinator]` | The coordinator this worker joined; `vendetta coordinator join` writes it. Without it, the worker works alone. | [Coordinator](coordinator.md) |
 | `[deploy]` | Deploy round settings: checkout, hosts, roles, probes, TestFlight, and people updates. `scripts/deploy/` reads it, the worker does not. | [Deploy](deploy.md) |
+| `[features]` | Parts that are not ready for everyone yet, each off unless set. |  |
 | `[harnesses]` | How this host launches each harness (`[harnesses.NAME]`). | [Harnesses](configuration.md#harnesses) |
 | `[hosts.NAME]` | SSH hosts that run sandboxes. | [Sandboxes](sandboxes.md#on-another-host) |
 | `icons` | Glyphs for the chooser and HUD: `auto` checks the installed fonts per glyph, `nerd` or `text` force one. Use `nerd` or `text` when the terminal runs on another host. |  |
