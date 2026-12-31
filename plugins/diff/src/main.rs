@@ -195,10 +195,19 @@ fn run() -> Result<()> {
                 Event::Transcript { process_key } => {
                     transcripts.insert(process_key);
                 }
-                Event::Agents | Event::History | Event::Teams => context_dirty = true,
+                Event::Agents | Event::Teams => context_dirty = true,
+                Event::History => {
+                    plugin.history_stale = true;
+                    context_dirty = true;
+                }
                 // Read with the agents: a chat still running is not gone.
-                Event::Deletions | Event::Resync => {
+                Event::Deletions => {
                     plugin.deletions_stale = true;
+                    context_dirty = true;
+                }
+                Event::Resync => {
+                    plugin.deletions_stale = true;
+                    plugin.history_stale = true;
                     context_dirty = true;
                 }
                 // A prompt sent: each change's owner may hold the owner's marks.

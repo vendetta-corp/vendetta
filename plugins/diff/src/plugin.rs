@@ -106,6 +106,9 @@ pub(crate) struct Plugin {
     pub(crate) live: HashMap<String, Live>,
     /// Ids of ended conversations, for their transcripts.
     pub(crate) archived: HashMap<String, String>,
+    /// Whose the history's conversations are, and whether it is to be read again.
+    pub(crate) past: BTreeMap<String, pages::Who>,
+    pub(crate) history_stale: bool,
     /// Conversations the worker's journal says were deleted, none before it was
     /// first read; its generation then, and whether it is to be read again.
     pub(crate) deleted: Option<HashSet<String>>,
@@ -161,6 +164,8 @@ impl Plugin {
             context: pages::Context::default(),
             live: HashMap::new(),
             archived: HashMap::new(),
+            past: BTreeMap::new(),
+            history_stale: true,
             deleted: None,
             deletions: None,
             deletions_stale: true,

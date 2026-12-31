@@ -132,6 +132,9 @@ struct Plugin {
     store: Store,
     instances: Instances,
     who: BTreeMap<String, Who>,
+    /// Those the history lists, and whether it is to be read again.
+    past: BTreeMap<String, Who>,
+    history_stale: bool,
     /// App pages built on request, the least recently wanted first.
     held: VecDeque<String>,
     badge: Option<usize>,
@@ -159,6 +162,21 @@ fn page_named(page: &str) -> String {
     name.strip_suffix(".state.json").unwrap_or(name).to_owned()
 }
 
+/// Whose conversation each of `entries` is, by its key.
+fn named(entries: &Value) -> impl Iterator<Item = (String, Who)> + '_ {
+    let entries = entries.as_array().into_iter().flatten();
+    entries.filter_map(|entry| {
+        let key = entry["conversation_key"]
+            .as_str()
+            .filter(|k| !k.is_empty())?;
+        let who = Who {
+            title: entry["title"].as_str().unwrap_or_default().to_owned(),
+            project: entry["project"].as_str().unwrap_or_default().to_owned(),
+        };
+        Some((key.to_owned(), who))
+    })
+}
+
 impl Plugin {
     fn new(client: Client, store: Store, instances: Instances, previews: Previews) -> Self {
         Plugin {
@@ -167,6 +185,8 @@ impl Plugin {
             instances,
             previews,
             who: BTreeMap::new(),
+            past: BTreeMap::new(),
+            history_stale: true,
             held: VecDeque::new(),
             badge: None,
             uploads: BTreeMap::new(),
@@ -181,33 +201,21 @@ impl Plugin {
         store::save_json(&self.instances_path(), &self.instances)
     }
 
-    /// Agents' titles and projects, live and ended.
+    /// Agents' titles and projects, live and ended: the history only after its own event, as
+    /// agents at work change by the second.
     fn read_who(&mut self) -> Result<()> {
         let agents = self
             .client
             .call_timeout("list_agents", json!({}), CALL_TIME)?;
-        let history = self
-            .client
-            .call_timeout("list_history", json!({}), CALL_TIME)?;
-        let mut who = BTreeMap::new();
-        for entry in history["entries"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .chain(agents["agents"].as_array().into_iter().flatten())
-        {
-            let Some(key) = entry["conversation_key"].as_str().filter(|k| !k.is_empty()) else {
-                continue;
-            };
-            who.insert(
-                key.to_owned(),
-                Who {
-                    title: entry["title"].as_str().unwrap_or_default().to_owned(),
-                    project: entry["project"].as_str().unwrap_or_default().to_owned(),
-                },
-            );
+        if self.history_stale {
+            let history = self
+                .client
+                .call_timeout("list_history", json!({}), CALL_TIME)?;
+            self.past = named(&history["entries"]).collect();
+            self.history_stale = false;
         }
-        self.who = who;
+        self.who = self.past.clone();
+        self.who.extend(named(&agents["agents"]));
         Ok(())
     }
 
@@ -780,7 +788,11 @@ fn run() -> Result<()> {
                 Event::ServiceCall { call, service } if service == PLUGIN => {
                     dirty |= plugin.serve(call)?;
                 }
-                Event::Agents | Event::History | Event::Resync => who_dirty = true,
+                Event::Agents => who_dirty = true,
+                Event::History | Event::Resync => {
+                    plugin.history_stale = true;
+                    who_dirty = true;
+                }
                 _ => {}
             }
         }
