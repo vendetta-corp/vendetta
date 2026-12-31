@@ -339,7 +339,12 @@ class World:
     def say(self, text, **more):
         """The owner's message to the group: its place there."""
         client_id = self.device.write(self.group, text, **more)
-        return self.place(text) if more.get('taken', True) else client_id
+        if not more.get('taken', True):
+            return client_id
+        place = self.place(text)
+        # By that the device knows it as its own, and draws it once.
+        assert client_id in [one.get('client_id') for _, one in self.told()], (client_id, self.why())
+        return place
 
     def place(self, text):
         def there():
