@@ -44,7 +44,8 @@ struct NewGroupForm: View {
         VStack(spacing: 0) {
             List {
                 Section(label: "Name") {
-                    TextField(suggested.isEmpty ? "Named after its agents" : suggested, text: $title)
+                    TextField(suggested.isEmpty ? "Named after its agents" : suggested, text: Self.oneLine($title), axis: .vertical)
+                        .lineLimit(1...4)
                         .accessibilityLabel("Name")
                         .accessibilityIdentifier("new-group-name")
                 }
@@ -104,6 +105,11 @@ struct NewGroupForm: View {
         .background(Quiet.paper)
     }
 
+    /// A name that shows whole on several lines, and is one: Return and pasted line ends don't go in it.
+    private static func oneLine(_ name: Binding<String>) -> Binding<String> {
+        Binding { name.wrappedValue } set: { name.wrappedValue = $0.components(separatedBy: .newlines).joined(separator: " ") }
+    }
+
     private func row(_ agent: Binding<Picked>) -> some View {
         let topic = agent.wrappedValue.topic
         let own = model.listing.displayName(topic)
@@ -112,16 +118,17 @@ struct NewGroupForm: View {
                 StateGlyph(state: model.headState(chat), size: Quiet.Metrics.icon)
                 if let picture = chat.picture { TitlePicture(picture: picture, size: 20) }
             }
-            TextField(own, text: Binding { agent.wrappedValue.name ?? own } set: { typed in
+            TextField(own, text: Self.oneLine(Binding { agent.wrappedValue.name ?? own } set: { typed in
                 agent.wrappedValue.name = typed
                 failure = nil
-            })
+            }), axis: .vertical)
+            .lineLimit(1...4)
             .autocorrectionDisabled()
             .accessibilityLabel("What the group calls \(own)")
             .accessibilityIdentifier("new-group-calls-\(topic)")
             Button { toggle(topic) } label: {
-                Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Quiet.muted)
-                    .frame(width: 36, height: 36).contentShape(Rectangle())
+                Image(systemName: "xmark").symbolSize(13, .semibold).foregroundStyle(Quiet.muted)
+                    .frame(minWidth: 36, minHeight: 36).contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("Leave out \(own)")

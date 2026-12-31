@@ -248,6 +248,8 @@ struct GroupSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// As `StateGlyph` grows.
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
     let topic: String
     @State private var adding = false
     @State private var stopping: Set<UInt32> = []
@@ -276,6 +278,10 @@ struct GroupSheet: View {
             .navigationDestination(isPresented: $adding) { AddAgent(topic: topic) }
             .safeAreaInset(edge: .bottom, spacing: 0) { if works { foot(group) } }
         }
+        #if DEBUG
+        // `MUX_ADD_AGENT=1`: the sheet opens at the agents to add.
+        .onAppear { if ProcessInfo.processInfo.environment["MUX_ADD_AGENT"] != nil { adding = true } }
+        #endif
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .modifier(AsksWords(
             title: "Rename \(renaming?.name ?? "")", form: "rename \(topic) \(renaming?.no ?? 0)", start: renaming?.name ?? "", text: $name,
@@ -361,13 +367,13 @@ struct GroupSheet: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis").symbolSize(15, .semibold).foregroundStyle(Quiet.ink2)
-                            .frame(minWidth: 36, minHeight: 44).contentShape(Rectangle())
+                            .frame(minWidth: 36, minHeight: 44, alignment: typeSize.isAccessibilitySize ? .leading : .center).contentShape(Rectangle())
                     }
                     .accessibilityLabel("More for \(member.name)")
                     .accessibilityIdentifier("group-more-\(member.no)")
                 }
                 .buttonStyle(.borderless)
-                .padding(.leading, typeSize.isAccessibilitySize ? Quiet.Metrics.icon + Quiet.Metrics.iconGap : 0)
+                .padding(.leading, typeSize.isAccessibilitySize ? Quiet.Metrics.icon * min(scale, 2) + Quiet.Metrics.iconGap : 0)
             }
         }
     }
