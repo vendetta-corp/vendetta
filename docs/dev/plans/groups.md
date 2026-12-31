@@ -167,6 +167,7 @@ coordinator passes on no such call of another worker, and agents, plugins, the a
   `cancelled`. The keeper closes a given turn at `unknown`, and gives one again that was not.
 - A computer that the chat left may still have the agent as a member that left since, and says so with `is` when the chat is back. The keeper has that one leave there, then joins the new one.
 - The keeper reads when a member's listing changes, when a link comes back, some time after a call without an answer, and after its own start or failure. An idle group asks nothing.
+  A stop that the worker answered is made again only after a read finds the turn still open.
 
 **The member's worker** keeps `group-members.json`: `{group, no, keeper?, place, conversation, process, stopped?}`, `keeper` the id by which the coordinator that keeps the group knows this worker,
 none for the worker itself, `stopped` the last turn that was stopped. The rest is in its inbox and log. The membership follows its process over `/clear`; after a move the keeper joins again at the new computer. Auto-delete leaves members alone, and all
