@@ -3,6 +3,7 @@
 use crate::{Groups, Home, limit, step::lock};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
+use std::collections::HashMap;
 use vendetta_groups::{Call, What};
 use vendetta_message_log::{File, Kind};
 use vendetta_protocol::{
@@ -15,10 +16,13 @@ use vendetta_protocol::{
     },
 };
 
+/// Where members open the files they have, by turn: the file's row, and which of that row it is.
+pub(crate) type Given = HashMap<String, HashMap<(i64, usize), String>>;
+
 impl<H: Home> Groups<H> {
-    /// Gives the member of a turn the files of what it asks, and has its prompt name them. One that
-    /// its worker doesn't take, as for a sandbox, holds up no turn: the prompt says how many there
-    /// were. An error is the log's alone, and the turn is tried again.
+    /// Gives the member of a turn the files of what it asks, and has its prompt name them. A
+    /// sandbox takes none: the prompt says how many there were. After any other error the turn is
+    /// tried again, with the files that the member has by then.
     pub(crate) fn give_files(
         &self,
         line: &str,
@@ -29,11 +33,19 @@ impl<H: Home> Groups<H> {
         let What::Turn { turn, asks, .. } = &mut call.what else {
             return Ok(());
         };
+        let given = self.with_given(group, |given| given.get(turn).cloned());
+        let given = given.flatten().unwrap_or_default();
         let mut left = MAX_FILES;
         for (at, row) in asks.files.clone() {
             let mut paths = Vec::new();
-            for file in self.files_of(group, row)?.into_iter().take(left) {
-                let Some(bytes) = self.bytes(&file)? else {
+            let files = self.files_of(group, row)?.into_iter().take(left);
+            for (nth, file) in files.enumerate() {
+                if let Some(path) = given.get(&(row, nth)) {
+                    paths.push(path.clone());
+                    continue;
+                }
+                let bytes = self.bytes(&file)?.filter(|bytes| !bytes.is_empty());
+                let Some(bytes) = bytes else {
                     continue;
                 };
                 let piece = |file| GroupFile {
@@ -43,11 +55,15 @@ impl<H: Home> Groups<H> {
                     turn: turn.clone(),
                     file,
                 };
-                match self.give(line, &file.media_type, &bytes, piece) {
-                    Ok(path) => paths.push(path),
-                    // Were its worker away, the turn itself fails next, and all is tried again.
-                    Err(_) => return Ok(()),
-                }
+                let path = match self.give(line, &file.media_type, &bytes, piece) {
+                    Err(said) if said.starts_with("sandbox_unsupported") => return Ok(()),
+                    came => came?,
+                };
+                self.with_given(group, |given| {
+                    let given = given.entry(turn.clone()).or_default();
+                    given.insert((row, nth), path.clone());
+                });
+                paths.push(path);
             }
             left -= paths.len();
             asks.prompt.entries[at].files = paths;
@@ -57,6 +73,16 @@ impl<H: Home> Groups<H> {
             }
         }
         Ok(())
+    }
+
+    /// The member has the files of this turn no more: they are given anew.
+    pub(crate) fn files_went(&self, group: &str, turn: &str) {
+        self.with_given(group, |given| given.remove(turn));
+    }
+
+    fn with_given<T>(&self, group: &str, act: impl FnOnce(&mut Given) -> T) -> Option<T> {
+        let mut state = self.state();
+        state.groups.get_mut(group).map(|slot| act(&mut slot.given))
     }
 
     fn files_of(&self, group: &str, n: i64) -> Result<Vec<File>, String> {

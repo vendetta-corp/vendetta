@@ -32,7 +32,7 @@ use std::{
 };
 use step::{SharedLog, Step, lock};
 use vendetta_groups::{
-    Answer, AskState, Call, Keeper, NoMember, OWNER, TurnState, Unreadable, What,
+    Answer, AskState, Call, Keeper, NoMember, OWNER, TurnIs, TurnState, Unreadable, What,
 };
 use vendetta_message_log::{Chat, Log, NewFile};
 use vendetta_protocol::rpc::{
@@ -112,6 +112,8 @@ struct Slot {
     /// Its chat in the log that is open now, once the two were compared.
     chat: Option<String>,
     follow: HashMap<u32, Follow>,
+    /// The files that members have of turns that are still to be given.
+    given: files::Given,
     /// After a failure of the keeper's own, and at the start.
     again: Option<Instant>,
     retry: Retry,
@@ -369,6 +371,8 @@ impl<H: Home> Groups<H> {
             let follow = slot.follow.entry(member.no).or_default();
             follow.stands(group.waits_on(member.no), group.follows(member.no), now);
         }
+        let made = |turn: &String| group.turn(turn).is_some_and(|turn| turn.is == TurnIs::Made);
+        slot.given.retain(|turn, _| made(turn));
         if failed {
             slot.failed(now);
         }
@@ -459,7 +463,13 @@ impl<H: Home> Groups<H> {
         let mut call = call.clone();
         self.give_files(line, group, &mut call)?;
         let (method, params) = calls::request(group, &call);
-        self.home.ask(line, method, params, limit())
+        let came = self.home.ask(line, method, params, limit());
+        if let (Err(said), What::Turn { turn, .. }) = (&came, &call.what)
+            && said.starts_with("group_files:")
+        {
+            self.files_went(group, turn);
+        }
+        came
     }
 
     fn told_kept(&self, line: &str, well: bool) {

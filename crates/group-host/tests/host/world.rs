@@ -42,6 +42,8 @@ pub struct World {
     pub down: bool,
     /// The answer to the next call of this method is lost on its way, the call is not.
     pub lose: Option<&'static str>,
+    /// The next call of this method is refused so.
+    pub refuse: Option<(&'static str, &'static str)>,
     pub calls: Vec<(&'static str, Value)>,
     pub alerts: Vec<Alert>,
     pub changes: usize,
@@ -99,6 +101,9 @@ impl World {
     fn answer(&mut self, method: &'static str, params: &Value) -> Result<Value, String> {
         if self.down {
             return Err("no link".into());
+        }
+        if let Some((_, said)) = self.refuse.take_if(|(of, _)| *of == method) {
+            return Err(said.into());
         }
         let came = self.answer_of(method, params);
         if self.lose.take_if(|lost| *lost == method).is_some() {

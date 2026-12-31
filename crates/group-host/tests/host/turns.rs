@@ -170,3 +170,26 @@ fn a_member_that_takes_no_files_is_told_how_many_there_were() {
     let world = life.shared.0.lock().unwrap();
     assert_eq!(world.count("group_file"), 1);
 }
+
+#[test]
+fn files_arrive_after_a_call_that_failed_and_none_twice() {
+    for (refused, files) in [
+        // The first is given again, as nobody knows where it is.
+        (("group_file", "no answer in time"), 3),
+        (("group_turn", "too many calls wait for an answer"), 2),
+        // They were swept meanwhile.
+        (("group_turn", "group_files: not here"), 4),
+    ] {
+        let life = Life::group_of(&["Api"]);
+        life.shared.0.lock().unwrap().refuse = Some(refused);
+        with_files(&life, &[("image/png", 5), ("image/png", 6)]);
+        let prompt = life.asked("Api", 1);
+        assert_eq!(
+            prompt.matches("/files/").count(),
+            2,
+            "{refused:?}: {prompt}"
+        );
+        let world = life.shared.0.lock().unwrap();
+        assert_eq!(world.count("group_file"), files, "{refused:?}");
+    }
+}
