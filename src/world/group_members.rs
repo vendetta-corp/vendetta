@@ -50,6 +50,7 @@ fn turn(agent: &str, (group, no): (&str, u32), n: u64, text: &str) -> GroupTurn 
             at: "14:05".into(),
             reply_to: None,
             attached: 0,
+            files: Vec::new(),
             cut: false,
             text: text.into(),
         }],
@@ -61,6 +62,7 @@ fn turn(agent: &str, (group, no): (&str, u32), n: u64, text: &str) -> GroupTurn 
         no,
         turn,
         text,
+        files: Vec::new(),
         starts: false,
     }
 }
@@ -403,10 +405,17 @@ fn neither_an_agent_nor_the_owner_nor_a_plugin_calls_as_the_keeper() {
     let plugin = team.worker.scripted_plugin();
     team.worker.configure(&plugin).unwrap();
     let asked = turn(&key, ("g", 1), 1, "Go");
-    let calls = [
+    let of = json!({"agent": key, "group": "g", "no": 1, "turn": asked.turn});
+    let mut file = of.clone();
+    file["file"] = json!({"id": "", "offset": 0, "size": 3, "data": "YWJj", "extension": "txt"});
+    let calls: [_; CALLS.len()] = [
         serde_json::to_value(joins(&key, "mine", 1)).unwrap(),
         serde_json::to_value(&asked).unwrap(),
-        json!({"agent": key, "group": "g", "no": 1, "turn": asked.turn}),
+        of.clone(),
+        of,
+        file,
+        json!({"group": "g", "no": 1}),
+        json!({"groups": []}),
     ];
     let before = team.worker.run(group_members::checked).unwrap();
     for (method, params) in CALLS.into_iter().zip(calls) {
