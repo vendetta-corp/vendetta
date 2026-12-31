@@ -19,7 +19,7 @@ VMs or runs a worker makes (`hosts`, docs/hosts.md). Read with `sandboxes.md` an
 - Its `shared_set` is checked by `Shared::beyond`, and its part's size by `Shared::crowded`; during an owner's `create_agent` there its agent may join the team (`Stores::joining`).
 - Over its allowance (`Stores::serve_made`), `shared::update` waits there and makes the change again. One that a listing makes again anyway takes `update_now`, which never waits.
 - The receiving worker checks again (`control::server::auth::refuse_linked`): of `secret_*` only approval cards pass the link; they and `host_*` need an owner's worker.
-- Destroy and update are refused while its worker's agents run (`host_busy`), by the host's own word: stop it first. A run already over goes.
+- Destroy and update are refused while its worker's agents run (`host_busy`), by the host's own word. A run already over goes.
 - passt's arguments come from `vendetta_vm::net` only. Full VMs run their own passt unit (libvirt's can't drop the gateway mapping).
 
 ## Tests

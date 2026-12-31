@@ -9,13 +9,16 @@ use super::{
     given::{ATTEMPT, attempt_of, data_with, message_of},
     sandboxes,
 };
-use crate::agents::prompts::{Origin, Target};
+use crate::agents::{
+    prompts::{Origin, Target},
+    staged,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     sync::{Arc, Condvar, Mutex, PoisonError, Weak},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use vendetta_harness::Capabilities;
 use vendetta_message_log::{Chat, Content, Entry, Kind, Log, Message as Sent, Read, Row, Source};
@@ -27,6 +30,8 @@ const OPENS: Duration = Duration::from_secs(5);
 /// How long a log that does not open is waited for at all: past one more try (`AGAIN`), nobody can
 /// say when it will.
 const GIVEN_UP: Duration = Duration::from_secs(120);
+/// The longest text a message can be given with.
+pub const MAX_TEXT: usize = 64 * 1024;
 /// Why a message is over here that waits at the computer its chat moved to.
 pub const HANDED_ON: &str = "handed_on";
 /// In a row's data: what giving it needs besides its words.
@@ -362,13 +367,68 @@ fn accept_as(
     if is_never_taken(request) {
         return Err(Error::Settled(State::Cancelled));
     }
-    let at_ms = chrono::Utc::now().timestamp_millis();
-    let chat = chat_in(&mut log, key, at_ms)?;
-    let origin = Some(&kept.origin).filter(|origin| super::part::another(origin));
-    let mut content = super::part::prompt(at_ms, text.to_owned(), origin.cloned());
+    let (named, saying) = name_files(key, text, kept);
+    match accept_new(&mut log, key, request, saying, (before, back)) {
+        Ok(row) => read(&log, row)?.ok_or(Error::NoRow),
+        Err(error) => {
+            named.undo();
+            Err(error)
+        }
+    }
+}
+
+/// Whether the files of a message to `key` are there for [`accept`]: a try that ended before it was
+/// saved, or that another connection still saves, has given them their names already.
+pub fn has_files(key: &super::Key, kept: &Kept) -> bool {
+    match is_named(kept) {
+        true => staged::are_there(&staged::folder(), (&key.0, &key.1), &kept.files),
+        false => attached::are_kept(&kept.files),
+    }
+}
+
+/// Whether the files of a message get its agent's names.
+fn is_named(kept: &Kept) -> bool {
+    kept.owners || kept.group.is_some()
+}
+
+/// Gives the files of a message that its agent may read unasked, as the owner attached them, or a
+/// group that they have the agent in, that agent's names, in what it says too. They keep their own
+/// where its text would be too long to be given.
+fn name_files(key: &super::Key, text: &str, kept: &Kept) -> (staged::Named, (String, Kept)) {
+    let as_it_was = (text.to_owned(), kept.clone());
+    if !is_named(kept) {
+        return (Default::default(), as_it_was);
+    }
     let mut kept = kept.clone();
+    let (folder, key) = (staged::folder(), (&*key.0, &*key.1));
+    let named = staged::name_for(&folder, key, &mut kept.files, SystemTime::now());
+    let renamed = named.text(text);
+    if renamed.len() > MAX_TEXT {
+        named.undo();
+        return (Default::default(), as_it_was);
+    }
+    for recording in &mut kept.recordings {
+        if let Some(before) = text.get(..recording.at) {
+            recording.at = named.text(before).len();
+        }
+    }
+    (named, (renamed, kept))
+}
+
+/// Saves a message known to be a new one: its row. `before` is that where it was handed on.
+fn accept_new(
+    log: &mut Log,
+    key: &super::Key,
+    request: &str,
+    (text, mut kept): (String, Kept),
+    (before, back): (Option<Row>, bool),
+) -> Result<Row, Error> {
+    let at_ms = chrono::Utc::now().timestamp_millis();
+    let chat = chat_in(log, key, at_ms)?;
+    let origin = Some(&kept.origin).filter(|origin| super::part::another(origin));
+    let mut content = super::part::prompt(at_ms, text, origin.cloned());
     if let Some(after_turn) = &mut kept.after_turn {
-        let queue = queue_of(&log, &chat)?;
+        let queue = queue_of(log, &chat)?;
         let last = queue.last().and_then(|last| last.kept.after_turn.as_ref());
         after_turn.place = last.map_or(0, |last| last.place + 1);
         // It stands or goes as those that wait; behind one alone that may have arrived it stands.
@@ -376,7 +436,7 @@ fn accept_as(
         // One that stood where it comes from goes on here only once its owner says so.
         let stood = back && after_turn.paused;
         if stood {
-            arrange(&mut log, &queue, true)?;
+            arrange(log, &queue, true)?;
         }
         after_turn.paused = stood
             || match waits {
@@ -402,7 +462,7 @@ fn accept_as(
         None => log.accept(&chat, &message)?,
     };
     attached::follow(State::Waiting, &kept.files);
-    read(&log, row)?.ok_or(Error::NoRow)
+    Ok(row)
 }
 
 /// Has the turn `request` of a group never be taken, over a restart too. False when it came before.

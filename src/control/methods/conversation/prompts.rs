@@ -283,7 +283,10 @@ fn send_once(
             ..Sent::refused(&args.id)
         })?);
     }
-    let valid_text = vendetta_protocol::text_ok(&args.text, 64 * 1024);
+    let valid_text = vendetta_protocol::text_ok(
+        &args.text,
+        vendetta_agents::agents::message_log::inbox::MAX_TEXT,
+    );
     let ready = if valid_text {
         control.typing_preflight(
             &args.id,

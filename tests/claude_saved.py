@@ -876,7 +876,10 @@ def main():
         if twice or unheard or set(states) - {'read', 'may_have_arrived'}:
             raise AssertionError(f'twice: {twice}; lost: {unheard}; {dict(states)}')
         now = time.time()
-        dates = {file.name: file.stat().st_mtime for file in media.iterdir()}
+        # Each has its agent's name from when its message was taken.
+        taken = state / 'vendetta/notifications/worker-files.media'
+        dates = {file.name.partition('-')[2]: file.stat().st_mtime for file in taken.iterdir()}
+        assert not list(media.iterdir()), list(media.iterdir())
         expected = {f'{number}.txt' for number in range(COUNT)
                     if number % 5 == 1 and number % 3 and words(number).startswith('SAVEDMSG')}
         assert set(dates) == expected and all(now - DAY < at <= now for at in dates.values()), (dates, expected)

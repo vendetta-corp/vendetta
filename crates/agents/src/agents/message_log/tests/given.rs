@@ -1165,12 +1165,14 @@ fn a_messages_files_last_as_long_as_it_needs_them() {
         path.to_str().unwrap().to_owned()
     };
     let accept = |request: &str| {
-        let files = vec![photo(request)];
         let kept = inbox::Kept {
-            files: files.clone(),
+            files: vec![photo(request)],
             ..kept(false)
         };
         let taken = inbox::accept(&session_key(&agent), request, "words", &kept).unwrap();
+        // Under its agent's name.
+        let files = taken.kept.files.clone();
+        assert_ne!(files, kept.files);
         (taken, files)
     };
     let ahead = |files: &[String]| {

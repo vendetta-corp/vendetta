@@ -13,15 +13,15 @@ The intervals are `main.rs`'s constants.
   a scope is left out.
 - Fleet: other workers' `snapshot`s via `fleet_resources`; an enrolled worker that doesn't
   answer is `unreachable`: its figures are held a while, "As of" their time.
-- macOS (`macos.rs`): kernel calls only, never a spawned tool; an agent is its process tree.
+- macOS: kernel calls only, never a spawned tool.
 - Every read is bounded. Sampling runs in the watched
   main loop with the service; worker calls run on a second connection in their own
   watched loop, so a slow answer never holds up the page.
 
 ## Page and nav
 
-`page.rs` builds the page; `tests/fixtures/resources-*.json` are its output (checked by
-`cargo test -p vendetta-resources`) and what the mocks and the chooser's tests draw.
+`tests/fixtures/resources-*.json` are the page's output and what the mocks and the chooser's tests
+draw.
 
 - A host's section is `collapsed` only when there is more than one host.
 - `nav` `status` is the busiest host's CPU, `tone: ask` on any warning. Each change resends
