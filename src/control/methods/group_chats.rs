@@ -111,6 +111,10 @@ fn rename(control: &mut Control, name: &str, arguments: Value) -> Result<Value> 
 
 fn send(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     let (groups, new): (_, GroupSend) = asked(control, name, arguments)?;
+    // Sent again, it needs its files no more. What is wrong with the group is said below.
+    if let Ok(Some(n)) = groups.sent(&new.group, &new.client_id) {
+        return Ok(serde_json::to_value(GroupSent { n })?);
+    }
     let message = Message {
         files: files(&new.files)?,
         client_id: new.client_id,

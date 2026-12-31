@@ -3,7 +3,7 @@
 
 use crate::{CALL, Error, Groups, Home, Slot, State, calls, step::lock};
 use std::{collections::HashSet, time::Instant};
-use vendetta_groups::{Joining, Keeper, MAX_AGENTS, Place, Send, Words};
+use vendetta_groups::{Host, Joining, Keeper, MAX_AGENTS, Place, Send, Source, Words};
 use vendetta_message_log::NewFile;
 use vendetta_protocol::{
     group_prompt::plain_name,
@@ -177,6 +177,17 @@ impl<H: Home> Groups<H> {
                 state.wrote = true;
             }
             it.shown(state, id)
+        })
+    }
+
+    /// The number of the message that its app sent as `client_id`, where it is saved already.
+    pub fn sent(&self, id: &str, client_id: &str) -> Result<Option<i64>> {
+        self.act(|it, state| {
+            let found = it.step(state, id, Vec::new(), |_, step| {
+                step.find(&Source::send(client_id))
+            });
+            let row = found.ok_or_else(|| missing(state, id))??;
+            Ok(row.map(|row| row.n))
         })
     }
 

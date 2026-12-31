@@ -2,11 +2,13 @@
 //! `world::group_chats` runs a group on agents.
 
 use super::*;
+use std::time::{Duration, Instant};
 use vendetta_agents::agents::{
     message_log,
     owner::Owner,
     prompts::{Origin, OriginKind},
 };
+use vendetta_protocol::rpc::people::StageAgentFile;
 
 const GROUP: &str = "7c1f09ab52e6d344";
 const WORDS: &str = "SECRET_WORDS";
@@ -124,7 +126,7 @@ fn a_group_is_not_deleted_as_an_agent() {
     let desk = Desk::new("group-delete-agent");
     let _entered = desk.instance.enter();
     let key = vendetta_protocol::logged_key(HARNESS, GROUP);
-    let elsewhere = vendetta_protocol::worker_key("one", &key).unwrap();
+    let elsewhere = vendetta_protocol::worker_key("0123456789abcdef", &key).unwrap();
     for agent in [key, elsewhere] {
         let answer = desk
             .owner()
@@ -134,6 +136,50 @@ fn a_group_is_not_deleted_as_an_agent() {
         assert_eq!(answer["deleted"], false, "{answer}");
         assert!(answer["reason"].as_str().unwrap().contains("group"));
     }
+}
+
+#[test]
+fn a_message_sent_again_needs_its_files_no_more() {
+    let desk = Desk::new("group-again");
+    let _entered = desk.instance.enter();
+    let groups = vendetta_protocol_rt::state_directory().join("groups");
+    std::fs::create_dir_all(&groups).unwrap();
+    let group = json!({
+        "version": 1, "id": GROUP, "place": {"kind": "own"}, "title": "Launch", "created_ms": 1,
+        "taken": 0, "agent_asks": 0, "members": [], "asks": [], "turns": [],
+    });
+    std::fs::write(groups.join(format!("{GROUP}.json")), group.to_string()).unwrap();
+    desk.keeps();
+    let mut owner = desk.owner();
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let listed = owner.call("group_list", json!({})).unwrap();
+        if listed["groups"][0].get("out_of_use").is_none() {
+            break;
+        }
+        assert!(Instant::now() < end, "{listed}");
+        std::thread::yield_now();
+    }
+
+    let staged = StageAgentFile {
+        id: String::new(),
+        upload: None,
+        offset: 0,
+        size: 3,
+        data: String::new(),
+        video: false,
+        extension: "txt".into(),
+    };
+    let folder = uploads::folder();
+    let staged = uploads::stage(&folder, &staged, "", b"abc", std::time::SystemTime::now());
+    let file = staged.unwrap().path.unwrap();
+    let send = json!({"group": GROUP, "client_id": "one", "text": "", "files": [file]});
+    let sent = owner.call("group_send", send.clone()).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(owner.call("group_send", send).unwrap(), sent);
+    let other = json!({"group": GROUP, "client_id": "two", "text": "", "files": [file]});
+    let error = refused(&mut owner, "group_send", &other);
+    assert!(error.starts_with("group_files"), "{error}");
 }
 
 #[test]
