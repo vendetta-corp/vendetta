@@ -20,7 +20,8 @@ is greyed, with the reason:
 
 - **Sandboxes.** The first agent decides: agents outside every [sandbox](sandboxes.md), or agents of one
   sandbox. The two never mix, nor do two sandboxes, as a shared chat would carry text over the edge. The
-  agents of a [host](hosts.md) Vendetta made are in groups of their own too.
+  agents of one [host](hosts.md) Vendetta made are in groups of their own too; these aren't greyed, and
+  adding them to another group is refused.
 - **Sharing.** An agent another person shares with you, or whose chat you share, can't join.
 - Neither can one that is still starting, one whose conversation can't go on, or one whose harness has no
   messages Vendetta can keep.
