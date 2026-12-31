@@ -6178,6 +6178,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "vendetta-plugin-rt",
+ "vendetta-plugin-ui",
  "vendetta-protocol",
  "vendetta-protocol-rt",
 ]

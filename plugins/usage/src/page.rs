@@ -7,6 +7,7 @@ use crate::format;
 use crate::model::{AgyUsage, ClaudeAccount, CodexUsage, LimitWindow, OmpAccount, UsageSnapshot};
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
+use vendetta_plugin_ui::read::STATUS_MOST;
 
 pub const PAGE: &str = "usage";
 /// What this computer's own app reads in its place (`ui_page`): without the
@@ -485,7 +486,8 @@ fn near_limit(snapshot: &UsageSnapshot) -> Option<(&str, f64)> {
         .flat_map(|a| a.limits.iter().map(|limit| (a.label.as_str(), limit)));
     claude
         .map(|limit| ("Claude", limit))
-        .chain(agy.map(|limit| ("Antigravity", limit)))
+        // "Antigravity" has no room beside its figure.
+        .chain(agy.map(|limit| ("agy", limit)))
         .chain(snapshot.codex.limits.iter().map(|limit| ("Codex", limit)))
         .chain(omp)
         .map(|(name, limit)| (name, limit.used_percent))
@@ -505,7 +507,11 @@ fn contribution(near: Option<(&str, f64)>) -> Value {
         "on": {"page": PAGE},
     });
     if let Some((name, used)) = near {
-        let text = format!("{name} {}", format::percent(used));
+        let percent = format::percent(used);
+        let named = format!("{name} {percent}");
+        // The worker refuses a longer one.
+        let fits = named.chars().count() <= STATUS_MOST;
+        let text = if fits { named } else { percent };
         entry["status"] = with_tone(json!({"text": text}), limit_tone(used));
     }
     entry
@@ -841,6 +847,44 @@ pub mod tests {
             nodes["card:claude:1:empty"]["text"],
             "No limits yet: they come with the next answer"
         );
+    }
+
+    #[test]
+    fn the_navigation_names_each_subscription_in_the_room_a_status_has() {
+        let said = |fill: &dyn Fn(&mut UsageSnapshot)| {
+            let mut snap = sample_snapshot();
+            snap.claude_accounts.clear();
+            snap.agy.tiers.clear();
+            snap.codex.limits.clear();
+            snap.omp_accounts.truncate(1);
+            snap.omp_accounts[0].limits.clear();
+            fill(&mut snap);
+            let entry = Nav::default().next(&snap, Instant::now()).unwrap();
+            let text = entry["status"]["text"].as_str().unwrap().to_owned();
+            assert!(text.chars().count() <= STATUS_MOST, "{text}");
+            text
+        };
+        let full = |mut limit: LimitWindow| {
+            limit.used_percent = 100.0;
+            vec![limit]
+        };
+        let sample = sample_snapshot();
+        let limit = sample.claude_accounts[0].limits[0].clone();
+        let agy = said(&|snap| {
+            snap.agy.tiers = sample.agy.tiers.clone();
+            snap.agy.tiers[0].limits = full(limit.clone());
+        });
+        assert_eq!(agy, "agy 100%");
+        let codex = said(&|snap| snap.codex.limits = full(limit.clone()));
+        assert_eq!(codex, "Codex 100%");
+        let omp = |label: &str| {
+            said(&|snap| {
+                snap.omp_accounts[0].label = label.into();
+                snap.omp_accounts[0].limits = full(limit.clone());
+            })
+        };
+        assert_eq!(omp("OpenAI"), "OpenAI 100%");
+        assert_eq!(omp("Github-copilot"), "100%");
     }
 
     #[test]
