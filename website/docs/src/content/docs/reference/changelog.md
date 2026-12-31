@@ -9,6 +9,16 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- New-agent screens start on the real model and effort by name instead of "Default model" and "Default effort", and Antigravity's effort is chosen beside its model.
+- A headless Claude no longer asks before removals you turned the check off for when `--disallowedTools` names other tools. Running agents take this at their next restart.
+- Send now ends the running turn also when that turn had already taken an earlier message. Claude and Antigravity sessions already running take this at their next restart.
+- Usage shows a Claude login's current 5-hour and weekly limits for every agent on it, headless ones too, and says how old a reading is.
+- Each subscription has one card in Usage, named by its plan, with the account email of Claude and Antigravity, and the rail names the one near its limit instead of showing a bare percentage.
+- The line under the message box is one button, and its details open right above it.
+- A manager's ring keeps its dot whenever its team works, and pinned chats show a pin.
+- After an update or restart you are no longer asked again about the same `[secrets]` settings and references: an open question stays one card with one alert, and a no stays a no.
+- A schedule that comes due just as Vendetta restarts now reaches its chat, also when the chat's agent program isn't connected yet.
+- Scheduled runs waiting for their agent's program no longer hold up project files or restart the worker.
 - A running agent, or the Master, can change its login and go on in the same conversation: **Login** in its details, `l` in the terminal app's Usage & context, or `vendetta agent restart KEY --login PROVIDER=SOURCE`.
 - The Master starts on the login your other agents use.
 - The @ menu, on web, iPhone and in the chooser's chat, has a project bar: it starts on the chat's project, reaches every other one, and shows working chats first and older and ended ones behind one row.
