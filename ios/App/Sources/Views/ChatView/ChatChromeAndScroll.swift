@@ -114,7 +114,7 @@ private struct ChatTitleWords: View {
                 }
             }
             let placed = feed.place.contains { $0.kind != .manager }
-            let below = phone ? feed.topic.flatMap { ChatMarks.stays($0) ? $0 : nil } : nil
+            let below = phone ? feed.topic.flatMap { ChatMarks.stays($0, pinned: model.pins.pinned(agent: $0.id)) ? $0 : nil } : nil
             if placed || below != nil {
                 HStack(spacing: 6) {
                     if placed {

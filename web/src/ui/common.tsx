@@ -27,7 +27,7 @@ export {
   TeamTags,
   UnreadBadge,
   WorkerGlyph,
-  failedStart, marksSay,
+  failedStart, marksSay, usePinned,
 } from "./common/status";
 export {
   ProviderIcon,

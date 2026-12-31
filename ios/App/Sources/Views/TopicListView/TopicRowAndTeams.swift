@@ -51,7 +51,7 @@ struct TopicRow: View, Equatable {
             first(feed, look, shrunk: shrunk)
             if !shrunk {
                 // Beside the name they would leave it no room.
-                if typeSize.isAccessibilitySize, ChatMarks.any(topic) {
+                if typeSize.isAccessibilitySize, ChatMarks.any(topic, pinned: model.pins.pinned(agent: topic.id)) {
                     HStack(spacing: 6) { ChatMarks(topic: topic, row: true) }.padding(.leading, words)
                 }
                 Group {
