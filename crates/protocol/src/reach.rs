@@ -502,6 +502,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "group_kept",
             "group_leave",
             "group_member",
+            "group_person",
             "group_read",
             "group_stop",
             "group_turn",
@@ -541,6 +542,17 @@ const TABLE: &[(Reach, &[&str])] = &[
         ],
     ),
     (
+        Here("a person's own worker asks the host's for the groups they are in, over their link"),
+        &[
+            "person_group_file",
+            "person_group_leave",
+            "person_group_read",
+            "person_group_send",
+            "person_group_stop",
+            "person_groups",
+        ],
+    ),
+    (
         Here("a computer reads its own message log alone; the coordinator has the copies"),
         &[
             "chat_log",
@@ -557,6 +569,7 @@ const TABLE: &[(Reach, &[&str])] = &[
         ),
         &[
             "group_add",
+            "group_add_person",
             "group_ask_again",
             "group_attach",
             "group_cancel_ask",

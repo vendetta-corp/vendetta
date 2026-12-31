@@ -17,6 +17,7 @@ mod moving;
 mod noted;
 mod open;
 mod owner;
+mod person;
 mod step;
 mod taking;
 mod view;
@@ -24,6 +25,7 @@ mod view;
 pub use error::Error;
 pub use moving::{Bringer, Joined, not_over_in};
 pub use owner::Message;
+pub use vendetta_groups::PersonIs;
 
 use follow::{Follow, Retry};
 use noted::Noted;
@@ -69,6 +71,8 @@ pub trait Home: Send + Sync + 'static {
     fn listed_as(&self, agent: &str) -> String;
     /// Whether Vendetta made the host that a worker is on.
     fn is_made(&self, line: &str) -> bool;
+    /// Whether the people of a worker can be in groups: it is the owner's own.
+    fn has_people(&self, line: &str) -> bool;
     /// Whether a worker left for good: none of its agents is a member any more.
     fn has_left(&self, line: &str) -> bool;
     /// Makes a call to a worker. Back with an answer, or with an error once none can come any more
@@ -179,6 +183,10 @@ impl<H: Home> Groups<H> {
                 }
             })?;
         Ok(groups)
+    }
+
+    pub fn home(&self) -> &H {
+        &self.home
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -361,8 +369,8 @@ impl<H: Home> Groups<H> {
             slot.retry.went_well();
         }
         state.wrote |= step.wrote;
-        for reply in &step.replies {
-            slot.untold = tell_reply(keeper, reply, &mut state.alerts).or(slot.untold);
+        for said in &step.said {
+            slot.untold = tell_said(keeper, said, &mut state.alerts).or(slot.untold);
         }
         for (row, no) in held_since(keeper, &held) {
             let group = keeper.group();
@@ -634,6 +642,7 @@ impl<H: Home> Groups<H> {
         self.take_out(state, NoMember::Computer, |agent| {
             self.home.has_left(&self.home.line(agent))
         });
+        self.take_out_people(state, |person| self.home.has_left(&person.worker));
     }
 
     /// Takes the members out whose conversations `which` names.
@@ -799,8 +808,7 @@ fn fit_chat(log: &mut Log, keeper: &Keeper) -> vendetta_message_log::Result<(Str
 }
 
 fn name(keeper: &Keeper, no: u32) -> &str {
-    let member = keeper.group().member(no);
-    member.map_or("You", |member| &member.name)
+    keeper.group().name_of(no).unwrap_or("You")
 }
 
 fn alert(keeper: &Keeper, text: String) -> Alert {
@@ -826,22 +834,29 @@ fn held_since(keeper: &Keeper, before: &HashSet<(i64, u32)>) -> Vec<(i64, u32)> 
     new
 }
 
-/// Tells the owner of a reply that is to them. Of another one it gives the member: they are told
-/// once nothing else runs.
-fn tell_reply(
+/// Tells the owner of a reply that is to them, and of a person's message to them. Of another reply
+/// it gives the member: they are told once nothing else runs.
+fn tell_said(
     keeper: &Keeper,
-    reply: &vendetta_groups::Data,
+    said: &vendetta_groups::Data,
     alerts: &mut Vec<Alert>,
 ) -> Option<u32> {
     let group = keeper.group();
-    let from = reply.from?;
-    let turn = reply.turn.as_deref().unwrap_or_default();
+    let from = said.from?;
+    if group.person(from).is_some() {
+        if said.to.contains(&OWNER) {
+            let text = format!("{} wrote to you.", name(keeper, from));
+            alerts.push(alert(keeper, text));
+        }
+        return None;
+    }
+    let turn = said.turn.as_deref().unwrap_or_default();
     // They stopped it: they know.
     if group.turn(turn).is_some_and(|turn| turn.stopped) {
         return None;
     }
     let answers = group.asks_in(turn).any(|ask| ask.from == OWNER);
-    if !answers && !reply.to.contains(&OWNER) {
+    if !answers && !said.to.contains(&OWNER) {
         return Some(from);
     }
     let text = match answers {

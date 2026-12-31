@@ -66,6 +66,7 @@ fn a_group_is_listed_only_where_groups_are_kept() {
         scans: Default::default(),
         publish: Box::new(|_| ()),
         tell: Box::new(|_| ()),
+        people: Box::new(|| Ok(Vec::new())),
     };
     group_keeper::start(here, || mpsc::channel().1).unwrap();
     assert_eq!(listed(&keeper), 1);

@@ -8,8 +8,12 @@ use vendetta_group_host::{Groups, Home};
 use vendetta_protocol::rpc::{
     Request,
     chat_log::{COORDINATOR, LogComputer},
-    coordinator::{GROUP_LOG, GROUPS_PROTOCOL, JOINING_PROTOCOL},
+    coordinator::{GROUP_LOG, GROUPS_PROTOCOL, JOINING_PROTOCOL, PEOPLE_PROTOCOL},
     group_chats::{GroupChats, GroupList},
+    group_people::{
+        ForPerson, GROUP_FOR_PERSON, GROUP_PEOPLE, PersonGroupRead, PersonGroups, WorkersPeople,
+        WorkersPerson,
+    },
 };
 
 /// A call may wait there for every member's worker in turn.
@@ -43,6 +47,41 @@ pub fn answer<H: Home>(groups: &Groups<H>, method: &str, params: Value) -> Resul
     own.retain(|own| all.groups.iter().all(|group| group.id != own.id));
     all.groups.append(&mut own);
     Ok(serde_json::to_value(all)?)
+}
+
+/// One of the calls of a person of this worker, whom that says `person` is.
+pub(super) fn for_person<H: Home>(
+    groups: &Groups<H>,
+    person: WorkersPerson,
+    method: &str,
+    params: Value,
+) -> Result<Value> {
+    let worker = vendetta_base::enrollment::enrolled_id().ok_or_else(away)?;
+    let own = groups.on_their_way(&worker)?;
+    ensure!(
+        own.iter().all(|group| params["group"] != *group.id),
+        "group_failed: The group is on its way to the coordinator"
+    );
+    let within = match method {
+        PersonGroups::METHOD | PersonGroupRead::METHOD => READ,
+        _ => CALL,
+    };
+    let asked = serde_json::to_value(ForPerson {
+        person,
+        method: method.to_owned(),
+        params,
+    })?;
+    let mut answer = ask(GROUP_FOR_PERSON, asked, within, PEOPLE_PROTOCOL)?;
+    if method == PersonGroups::METHOD && !own.is_empty() {
+        answer["partial"] = true.into();
+    }
+    Ok(answer)
+}
+
+/// Tells it all people of this worker.
+pub(super) fn people(people: &WorkersPeople) -> Result<()> {
+    let people = serde_json::to_value(people)?;
+    ask(GROUP_PEOPLE, people, READ, PEOPLE_PROTOCOL).map(drop)
 }
 
 /// What brings it a group that was kept here.

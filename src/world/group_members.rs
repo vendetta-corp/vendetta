@@ -94,6 +94,7 @@ fn turn(agent: &str, (group, no): (&str, u32), n: u64, text: &str) -> GroupTurn 
         text,
         files: Vec::new(),
         starts: false,
+        unless_paused: false,
     }
 }
 

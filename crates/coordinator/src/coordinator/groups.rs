@@ -4,7 +4,7 @@
 //! the links, and what happens to their workers and chats.
 //!
 //! The groups are the owner's alone: their app here and, over the link, on each of their computers
-//! may ask for them. A host that Vendetta made, an agent, another plugin and another person never.
+//! may ask for them; each of those also asks for its own people, in the groups they are in. A host that Vendetta made, an agent, another plugin and another person never.
 //! Nothing here runs in a link's loop: calls go on threads of their own.
 
 use super::{message_logs, plugins, registry::Registry, serve::Coordinator};
@@ -30,6 +30,7 @@ use vendetta_protocol::{
         coordinator::{GROUP_LOG, GROUPS_PROTOCOL},
         group_chats::{GroupChat, GroupChats, OWNERS},
         group_joining::{BroughtRow, GROUP_BRING, GROUP_HAND_OVER, GroupBring, GroupHandOver},
+        group_people::{ForPerson, GROUP_FOR_PERSON, GROUP_PEOPLE, WorkersPeople},
         groups::{GroupKept, GroupLeave},
     },
     worker_identity, worker_key,
@@ -156,6 +157,10 @@ impl Home for Fleet {
 
     fn is_made(&self, line: &str) -> bool {
         self.with(|coordinator| coordinator.registry.provisioned(line))
+    }
+
+    fn has_people(&self, line: &str) -> bool {
+        self.with(|coordinator| coordinator.registry.is_owner_worker(line))
     }
 
     fn has_left(&self, line: &str) -> bool {
@@ -362,6 +367,15 @@ pub(super) fn answer(
     };
     match method {
         "group_add" => name(&mut params["agent"])?,
+        "group_add_person" if !params["worker"].is_string() => {
+            // Those of the worker whose people that app lists.
+            let worker = match from {
+                Some(from) => Some(from.to_owned()),
+                None => plugins::pick(coordinator).map(|(id, _)| id),
+            };
+            let worker = worker.context("group_unreachable: No computer can be asked now")?;
+            params["worker"] = worker.into();
+        }
         "group_create" => {
             for agent in params["agents"].as_array_mut().into_iter().flatten() {
                 name(&mut agent["agent"])?;
@@ -469,6 +483,18 @@ pub(super) fn call(
     }
     if [GROUP_BRING, GROUP_HAND_OVER].contains(&method) {
         return brought(coordinator, id, method, params);
+    }
+    if method == GROUP_FOR_PERSON {
+        let asked: ForPerson = serde_json::from_value(params)
+            .map_err(|_| anyhow!("group_invalid: {method} takes other parameters"))?;
+        let groups = coordinator.groups.asked()?;
+        return group_calls::answer_person(groups, id, asked.person, &asked.method, asked.params);
+    }
+    if method == GROUP_PEOPLE {
+        let now: WorkersPeople = serde_json::from_value(params)?;
+        let groups = coordinator.groups.asked()?;
+        groups.people_are(id, &now.people, now.as_of_ms);
+        return Ok(json!({}));
     }
     ensure!(
         method == GROUP_LOG,

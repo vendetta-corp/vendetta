@@ -29,7 +29,7 @@ use std::{
     thread::JoinHandle,
 };
 use vendetta_protocol::reach::SHARED;
-use vendetta_protocol::rpc::{conversation::SendMessage, people as wire};
+use vendetta_protocol::rpc::{conversation::SendMessage, group_people::PERSONS, people as wire};
 use vendetta_protocol::{Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
 
 fn answer(answer: impl serde::Serialize) -> Result<Value> {
@@ -745,6 +745,9 @@ impl Session {
                     "share_none: this is not shared with you, or no longer"
                 );
                 ask.answer(&self.person.name)
+            }
+            method if PERSONS.contains(&method) => {
+                super::groups::serve(&self.directory(), &self.person, method, params)
             }
             "admin_services" | "admin_service_call" => {
                 ensure!(

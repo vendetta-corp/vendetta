@@ -21,7 +21,13 @@ use std::{
 };
 use vendetta_group_host::{Alert, Bringer, Groups, Home, Joined};
 use vendetta_message_log::Log;
-use vendetta_protocol::Event;
+use vendetta_protocol::{
+    Event,
+    rpc::{
+        coordinator::PEOPLE_PROTOCOL,
+        group_people::{WorkersPeople, WorkersPerson},
+    },
+};
 
 /// All members' calls go to one worker, this one.
 pub(super) const LINE: &str = "";
@@ -61,6 +67,8 @@ pub struct Here {
     pub scans: SharedScan,
     pub publish: Box<dyn Fn(&Event) + Send + Sync>,
     pub tell: Box<dyn Fn(Alert) + Send + Sync>,
+    /// All people of this worker, from its registry as it is now.
+    pub people: Box<dyn Fn() -> anyhow::Result<Vec<WorkersPerson>> + Send + Sync>,
 }
 
 impl Home for Here {
@@ -87,6 +95,10 @@ impl Home for Here {
 
     fn is_made(&self, _line: &str) -> bool {
         false
+    }
+
+    fn has_people(&self, line: &str) -> bool {
+        line == LINE
     }
 
     fn has_left(&self, _line: &str) -> bool {
@@ -151,6 +163,7 @@ pub fn follow_keeper() {
             && let Some(groups) = kept()
         {
             groups.connected(LINE);
+            people_changed();
         }
         *followed = Some(now);
     }
@@ -165,6 +178,30 @@ vendetta_instance::instance_local! {
 pub fn bring() {
     if let Some(bring) = BRING.get() {
         let _ = bring.send(());
+    }
+}
+
+/// Someone was added to this worker's people, or removed: whoever keeps the groups is told.
+pub fn people_changed() {
+    bring();
+}
+
+/// Tells the keeper which people this worker has, so that nobody else of it is in a group. What
+/// fails is told with the next change, or once the link is back: until then one who was removed
+/// has no link to ask by.
+fn tell_people(groups: &Groups<Here>) {
+    let as_of_ms = vendetta_protocol::now_ms_i64();
+    let people = match (groups.home().people)() {
+        Ok(people) => people,
+        Err(error) => {
+            eprintln!("The groups are not told of this computer's people: {error:#}");
+            return;
+        }
+    };
+    if groups.home().keeps() {
+        groups.people_are(LINE, &people, as_of_ms);
+    } else if vendetta_base::link::link().is_some() {
+        let _ = group_link::people(&WorkersPeople { people, as_of_ms });
     }
 }
 
@@ -185,6 +222,10 @@ impl Joined for Coordinator {
 
     fn ask(&self, method: &'static str, params: Value) -> Result<Value, String> {
         group_link::bring(method, params).map_err(|error| format!("{error:#}"))
+    }
+
+    fn takes_people(&self) -> bool {
+        vendetta_base::link::link().is_some_and(|link| link.protocol() >= PEOPLE_PROTOCOL)
     }
 
     fn hand_members(&self, group: &str, worker: &str) -> Result<(), String> {
@@ -210,7 +251,10 @@ fn start_bringing(groups: Arc<Groups<Here>>) -> std::io::Result<()> {
         .spawn(move || {
             let mut bringer = Bringer::new(Coordinator);
             while !vendetta_instance::ended() {
-                let went = match bringer.pass(&groups) {
+                let rests = bringer.pass(&groups);
+                // Behind the groups that went over, which have people too.
+                tell_people(&groups);
+                let went = match rests {
                     Some(rest) => woken.recv_timeout(rest),
                     None => woken.recv().map_err(|_| RecvTimeoutError::Disconnected),
                 };

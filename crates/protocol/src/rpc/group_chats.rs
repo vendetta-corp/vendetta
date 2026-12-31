@@ -5,6 +5,7 @@
 
 use super::{
     Request,
+    group_people::GroupAddPerson,
     groups::Place,
     off,
     people::{StageAgentFile, StagedAgentFile},
@@ -19,11 +20,12 @@ pub use super::groups::{TurnEnd, TurnWait};
 pub const HARNESS: &str = "group";
 
 /// The owner's calls: nobody but them, and the app for them, makes any.
-pub const OWNERS: [&str; 11] = [
+pub const OWNERS: [&str; 12] = [
     GroupList::METHOD,
     GroupCreate::METHOD,
     GroupDelete::METHOD,
     GroupAdd::METHOD,
+    GroupAddPerson::METHOD,
     GroupRemove::METHOD,
     GroupRename::METHOD,
     GroupAttach::METHOD,
@@ -68,6 +70,8 @@ pub struct GroupChat {
     pub out_of_use: Option<OutOfUse>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub members: Vec<GroupMemberIs>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<GroupPersonIn>,
     /// Who was asked in its newest messages, and in any older one all that waits, runs or is held.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub asks: Vec<GroupAsk>,
@@ -110,6 +114,21 @@ pub struct GroupMemberIs {
     pub resets_ms: Option<i64>,
 }
 
+/// A person in it, also one that left. `group_remove` and `group_rename` take their `no`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GroupPersonIn {
+    /// Their number, never another's or a member's in this group.
+    pub no: u32,
+    pub name: String,
+    /// Their name on the host.
+    pub person: String,
+    /// The worker whose person they are; empty where that keeps the group itself.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub worker: String,
+    #[serde(default, skip_serializing_if = "off")]
+    pub left: bool,
+}
+
 /// One member asked by one message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct GroupAsk {
@@ -132,7 +151,7 @@ pub struct GroupAsk {
 pub enum AskIs {
     /// Not given to the member yet: `group_cancel_ask` takes it back.
     Waiting,
-    /// An agent's that waits for the owner: `group_ask_again` lets it answer.
+    /// An agent's or a person's that waits for the owner: `group_ask_again` lets it answer.
     Held,
     /// The member has it.
     Given,
@@ -151,7 +170,9 @@ pub enum AskIs {
 pub enum AskEnd {
     /// The owner cancelled it.
     Owner,
-    /// The owner stopped the group or the member.
+    /// The person who wrote it took it back, or left.
+    Author,
+    /// The owner or a person stopped the group or the member.
     Stopped,
     /// The owner wrote something new.
     Outdated,
@@ -233,7 +254,7 @@ pub struct GroupAdd {
 
 request!(GroupAdd = "group_add" => GroupChat);
 
-/// Takes a member out. What it said stays.
+/// Takes a member or a person out. What they said stays.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GroupRemove {
@@ -243,12 +264,12 @@ pub struct GroupRemove {
 
 request!(GroupRemove = "group_remove" => GroupChat);
 
-/// Renames a member, or the group itself.
+/// Renames a member, a person, or the group itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GroupRename {
     pub group: String,
-    /// The member; the group when left out.
+    /// The member or person; the group when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no: Option<u32>,
     pub name: String,

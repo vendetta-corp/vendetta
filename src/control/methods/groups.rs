@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use vendetta_agents::agents::{
-    group_keeper,
+    bindings, group_keeper,
     group_members::{self, Membership},
     harness, history, homes, kept,
     message_log::{
@@ -25,10 +25,10 @@ use vendetta_agents::agents::{
     staged,
 };
 use vendetta_base::enrollment;
-use vendetta_people::people::sandboxes::route::groups as sandboxes;
+use vendetta_people::people::{peers::groups as people, sandboxes::route::groups as sandboxes};
 use vendetta_protocol::{
     InputBlockReason, group_prompt, logged_identity, peer_identity,
-    rpc::{control::Done, conversation::Interrupted, groups::*},
+    rpc::{control::Done, conversation::Interrupted, group_people::GroupPerson, groups::*},
     sandbox_identity, worker_identity,
 };
 
@@ -40,6 +40,7 @@ pub(super) const METHODS: &[Method] = &[
     ("group_file", group_file),
     ("group_leave", group_leave),
     ("group_kept", group_kept),
+    ("group_person", group_person),
 ];
 
 /// How long an agent rests before a turn without a reply is over: its last words may still be on
@@ -546,7 +547,7 @@ fn group_turn(control: &mut Control, name: &str, arguments: Value) -> Result<Val
         (&args.turn, &args.text),
         of(&member),
         args.files,
-        args.starts,
+        args.starts && !(args.unless_paused && bindings::is_paused(&member.conversation)?),
     )?;
     let read = control.turn_read(&member, &args.turn, &[])?;
     Ok(serde_json::to_value(read)?)
@@ -673,6 +674,16 @@ fn group_leave(control: &mut Control, name: &str, arguments: Value) -> Result<Va
     let args: GroupLeave = serde_json::from_value(arguments)?;
     group_members::leave(keeper.as_deref(), &args.group, args.no)?;
     Ok(serde_json::to_value(Done {})?)
+}
+
+/// Who a person of this worker is, for the group they are to be added to.
+fn group_person(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    control.keeper(name)?;
+    are_on()?;
+    let args: GroupPerson = serde_json::from_value(arguments)?;
+    let known = people::known(&args.person)?;
+    let known = known.context("group_no_person: There is no such person on this computer")?;
+    Ok(serde_json::to_value(known)?)
 }
 
 fn group_kept(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {

@@ -38,6 +38,8 @@ pub trait Joined {
     /// The id by which the coordinator knows this worker, while it is linked.
     fn reached(&self) -> Option<String>;
     fn ask(&self, method: &'static str, params: Value) -> Result<Value, String>;
+    /// Whether it knows people in groups.
+    fn takes_people(&self) -> bool;
     /// Has the memberships of `group` be kept by the coordinator that knows this worker as
     /// `worker`; an error once it left that one.
     fn hand_members(&self, group: &str, worker: &str) -> Result<(), String>;
@@ -57,8 +59,8 @@ enum Why {
 
 /// What is still here of a group.
 enum Here {
-    /// Its file, with its title and when it was made.
-    Kept(String, i64),
+    /// Its file, with its title, when it was made, and whether it has or had people.
+    Kept(String, i64, bool),
     /// The file, noted as handed over.
     Noted(PathBuf),
     Gone,
@@ -140,7 +142,11 @@ impl<J: Joined> Bringer<J> {
     fn bring<H: Home>(&self, groups: &Groups<H>, worker: &str, id: &str) -> Result<(), Why> {
         let note = loop {
             let (title, created_ms) = match groups.here(worker, id)? {
-                Here::Kept(title, created_ms) => (title, created_ms),
+                // One of before that would refuse the file, once nothing of it runs here any more.
+                Here::Kept(_, _, true) if !self.joined.takes_people() => {
+                    return Err(Why::Rests("the coordinator needs an update"));
+                }
+                Here::Kept(title, created_ms, _) => (title, created_ms),
                 Here::Noted(note) => break note,
                 Here::Gone => return Ok(()),
             };
@@ -338,7 +344,12 @@ impl<H: Home> Groups<H> {
             Some(slot) => match (&slot.keeper, slot.out_of_use) {
                 (Some(keeper), None) if in_use => {
                     let group = keeper.group();
-                    Ok(Here::Kept(group.title.clone(), group.created_ms))
+                    let has_people = !group.people.is_empty();
+                    Ok(Here::Kept(
+                        group.title.clone(),
+                        group.created_ms,
+                        has_people,
+                    ))
                 }
                 // Not compared: the log is not open yet, or failed.
                 _ if slot.chat.is_none() => Err(Why::Waits),

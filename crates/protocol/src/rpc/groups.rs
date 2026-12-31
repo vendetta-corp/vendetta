@@ -120,6 +120,9 @@ pub struct GroupTurn {
     /// Starts the member's agent if it has exited; else the turn waits for it.
     #[serde(default, skip_serializing_if = "off")]
     pub starts: bool,
+    /// But not one that the owner paused: only a person asks.
+    #[serde(default, skip_serializing_if = "off")]
+    pub unless_paused: bool,
 }
 
 request!(GroupTurn = "group_turn" => TurnRead);

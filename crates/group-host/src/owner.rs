@@ -3,18 +3,21 @@
 
 use crate::{CALL, Error, Groups, Home, Slot, State, calls, step::lock, taking::JOINING};
 use std::{collections::HashSet, time::Instant};
-use vendetta_groups::{Host, Joining, Keeper, MAX_AGENTS, Place, Send, Source, Words};
+use vendetta_groups::{
+    Host, Joining, JoiningPerson, Keeper, MAX_AGENTS, OWNER, PersonIs, Place, Send, Source, Words,
+};
 use vendetta_message_log::NewFile;
 use vendetta_protocol::{
     group_prompt::plain_name,
     rpc::{
         Request,
         group_chats::{GroupAgent, GroupChat, GroupChats, HARNESS, is_group_id},
+        group_people::{GroupPerson, GroupPersonIs},
         groups as wire,
     },
 };
 
-/// A message of the owner's.
+/// A message of the owner's or of a person.
 pub struct Message {
     /// Its app's id of it: 1 to 64 letters, digits, `-` or `_`.
     pub client_id: String,
@@ -169,6 +172,46 @@ impl<H: Home> Groups<H> {
         self.change(id, |keeper, step| keeper.add(step, joining).map(drop))
     }
 
+    /// Adds a person whom the worker `line` knows as `person`: they read from now on, or `all`.
+    pub fn add_person(
+        &self,
+        id: &str,
+        (line, person): (&str, &str),
+        name: Option<&str>,
+        all: bool,
+    ) -> Result<GroupChat> {
+        self.act(|it, state| it.on(state, id, |_, _| Ok(())))?;
+        if !self.home.has_people(line) {
+            return Err(Error::NoPerson);
+        }
+        let asked = GroupPerson {
+            person: person.to_owned(),
+        };
+        let (method, params) = calls::typed(&asked);
+        let came = self.ask(line, None, method, params, CALL);
+        let unreachable = || Error::Unreachable(person.to_owned());
+        let came = came.map_err(|said| match said {
+            said if said.contains("group_no_person:") => Error::NoPerson,
+            said if said.contains("group_off:") => Error::Off(person.to_owned()),
+            said if said.contains("Unknown method") => Error::Older(person.to_owned()),
+            _ => unreachable(),
+        })?;
+        let known: GroupPersonIs = serde_json::from_value(came).map_err(|_| unreachable())?;
+        let named = name.map(plain_name).filter(|name| !name.is_empty());
+        let joining = JoiningPerson {
+            is: PersonIs {
+                worker: line.to_owned(),
+                name: known.name,
+                created_ms: known.created_ms,
+            },
+            name: named.unwrap_or(known.display_name),
+            all,
+        };
+        self.change(id, |keeper, step| {
+            keeper.add_person(step, joining).map(drop)
+        })
+    }
+
     pub fn remove(&self, id: &str, no: u32) -> Result<GroupChat> {
         self.change(id, |keeper, step| keeper.remove(step, no, None))
     }
@@ -197,7 +240,7 @@ impl<H: Home> Groups<H> {
     pub fn sent(&self, id: &str, client_id: &str) -> Result<Option<i64>> {
         self.act(|it, state| {
             let found = it.step(state, id, Vec::new(), |_, step| {
-                step.find(&Source::send(client_id))
+                step.find(&Source::send(OWNER, client_id))
             });
             let row = found.ok_or_else(|| missing(state, id))??;
             Ok(row.map(|row| row.n))
@@ -206,31 +249,24 @@ impl<H: Home> Groups<H> {
 
     /// Writes a message down and gives its number.
     pub fn send(&self, id: &str, message: Message) -> Result<i64> {
-        let known = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
-        let client_id = &message.client_id;
-        if !(1..=64).contains(&client_id.len()) || !client_id.bytes().all(known) {
-            return Err(Error::Invalid(
-                "client_id is 1 to 64 letters, digits, - or _",
-            ));
-        }
-        if message.text.trim().is_empty() && message.files.is_empty() {
-            return Err(Error::Invalid("a message needs a text or a file"));
-        }
-        let send = Send {
-            id: message.client_id,
-            text: Words(message.text),
-            re: message.re,
-            files: message.files.len(),
-        };
-        self.act(|it, state| {
-            let sent = it.step(state, id, message.files, |keeper, step| {
-                if !step.has_room_for(&send.id)? {
-                    return Err(Error::NoRoom);
-                }
-                Ok(keeper.send(step, &send)?)
-            });
-            sent.ok_or_else(|| missing(state, id))?
-        })
+        let send = checked(OWNER, &message)?;
+        self.act(|it, state| it.send_in(state, id, &send, message.files))
+    }
+
+    pub(crate) fn send_in(
+        &self,
+        state: &mut State,
+        id: &str,
+        send: &Send,
+        files: Vec<NewFile>,
+    ) -> Result<i64> {
+        let sent = self.step(state, id, files, |keeper, step| {
+            if !step.has_room_for(send.from, &send.id)? {
+                return Err(Error::NoRoom);
+            }
+            Ok(keeper.send(step, send)?)
+        });
+        sent.ok_or_else(|| missing(state, id))?
     }
 
     /// Ends what waits and runs, of all or of one member.
@@ -239,11 +275,11 @@ impl<H: Home> Groups<H> {
     }
 
     pub fn ask_again(&self, id: &str, row: i64, no: u32) -> Result<GroupChat> {
-        self.change(id, |keeper, step| keeper.ask_again(step, row, no))
+        self.change(id, |keeper, step| keeper.ask_again(step, OWNER, row, no))
     }
 
     pub fn cancel_ask(&self, id: &str, row: i64, no: u32) -> Result<GroupChat> {
-        self.change(id, |keeper, step| keeper.cancel(step, row, no))
+        self.change(id, |keeper, step| keeper.cancel(step, OWNER, row, no))
     }
 
     /// Deletes a group, also one that is out of use, with all that was said in it. The members'
@@ -277,7 +313,7 @@ impl<H: Home> Groups<H> {
     }
 
     /// Does something under the lock, and what follows from it.
-    fn act<T>(&self, act: impl FnOnce(&Self, &mut State) -> Result<T>) -> Result<T> {
+    pub(crate) fn act<T>(&self, act: impl FnOnce(&Self, &mut State) -> Result<T>) -> Result<T> {
         let mut state = self.state();
         let came = act(self, &mut state);
         self.done(state);
@@ -285,7 +321,7 @@ impl<H: Home> Groups<H> {
     }
 
     /// One step of a group that is to be there and in use.
-    fn on<T>(
+    pub(crate) fn on<T>(
         &self,
         state: &mut State,
         id: &str,
@@ -325,6 +361,28 @@ fn missing(state: &State, id: &str) -> Error {
         false if state.read => Error::None,
         false => Error::Failed,
     }
+}
+
+/// The message as the engine takes it from `from`.
+pub(crate) fn checked(from: u32, message: &Message) -> Result<Send> {
+    let known = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+    let client_id = &message.client_id;
+    if !(1..=64).contains(&client_id.len()) || !client_id.bytes().all(known) {
+        return Err(Error::Invalid(
+            "client_id is 1 to 64 letters, digits, - or _",
+        ));
+    }
+    if message.text.trim().is_empty() && message.files.is_empty() {
+        return Err(Error::Invalid("a message needs a text or a file"));
+    }
+    Ok(Send {
+        from,
+        id: client_id.clone(),
+        text: Words(message.text.clone()),
+        re: message.re,
+        files: message.files.len(),
+        bytes: message.files.iter().map(|file| file.bytes.len()).sum(),
+    })
 }
 
 fn named(name: &str) -> Result<String> {

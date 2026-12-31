@@ -77,6 +77,7 @@ const NOT_AS_OWNER: &[&str] = &[
     "group_kept",
     "group_leave",
     "group_member",
+    "group_person",
     "group_read",
     "group_stop",
     "group_turn",

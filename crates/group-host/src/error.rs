@@ -16,6 +16,12 @@ pub enum Error {
     TooLong,
     Full,
     AlreadyIn,
+    /// No such person is on that host.
+    NoPerson,
+    ManyPeople,
+    TooFast,
+    TooManyWait,
+    TooLarge,
     OtherPlace,
     NotIn,
     NoMessage,
@@ -43,11 +49,18 @@ impl fmt::Display for Error {
             Self::NoRoom => "group_no_room: The disk is almost full: nothing new is kept",
             Self::TooLong => "group_too_long: The message is too long for a group",
             Self::Full => "group_full: A group has at most 8 agents",
-            Self::AlreadyIn => "group_already_in: This agent is in the group already",
+            Self::AlreadyIn => "group_already_in: This one is in the group already",
+            Self::NoPerson => "group_no_person: There is no such person on that computer",
+            Self::ManyPeople => "group_people_full: A group has at most 32 people",
+            Self::TooFast => "group_too_fast: A person writes at most 10 messages a minute",
+            Self::TooManyWait => "group_too_many: At most 8 messages of a person wait",
+            Self::TooLarge => {
+                "group_too_large: The files of a person's message are 8 MiB together at most"
+            }
             Self::OtherPlace => {
                 "group_other_place: Agents in a sandbox share a group only with others of that sandbox"
             }
-            Self::NotIn => "group_not_in: This agent is not in the group",
+            Self::NotIn => "group_not_in: This one is not in the group",
             Self::NoMessage => "group_no_message: The message that this answers is not in the group",
             Self::NotNow => "group_not_now: There is nothing to change about that message now",
             Self::NoMember(agent, why) => {
@@ -82,6 +95,10 @@ impl From<Refused> for Error {
             Refused::Failed => Self::Failed,
             Refused::TooLong => Self::TooLong,
             Refused::Full => Self::Full,
+            Refused::ManyPeople => Self::ManyPeople,
+            Refused::TooFast => Self::TooFast,
+            Refused::TooManyWait => Self::TooManyWait,
+            Refused::TooLarge => Self::TooLarge,
             Refused::AlreadyIn => Self::AlreadyIn,
             Refused::OtherPlace => Self::OtherPlace,
             Refused::NotIn => Self::NotIn,
