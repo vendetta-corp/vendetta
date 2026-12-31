@@ -393,6 +393,7 @@ impl Harness for Echo {
                 .as_ref()
                 .map(|config| config.display().to_string()),
             limits: live.current.limits.clone(),
+            email: live.current.email.clone(),
         })
     }
     fn composer(&self, screen: &str) -> Result<Option<bool>> {

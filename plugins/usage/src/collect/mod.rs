@@ -2,7 +2,7 @@
 //! `harness_call`, `list_agents`, `agent_info` for distinct login probes, and
 //! `people_overview` only when a login belongs to a person) alongside local
 //! non-secret caches (`.claude.json`, `omp-limits.json`). Never reads, stores,
-//! or prints tokens, credentials, email addresses, or prompts.
+//! or prints tokens, credentials, or prompts; a login's email goes to the cards alone.
 
 mod accounts;
 mod agy;
@@ -77,6 +77,7 @@ pub struct CollectorState {
     people_overview: Option<Value>,
     pub agy_running: bool,
     pub agy_limits: Vec<LimitWindow>,
+    agy_email: Option<String>,
     pub default_claude_source: Option<AccountSource>,
     /// What the proxies heard of their Claude logins' limits (`claude_login`'s `sources`).
     claude_sources: Value,
@@ -89,6 +90,11 @@ fn one_line(text: &str, max: usize) -> Option<String> {
         return None;
     }
     Some(trimmed.chars().take(max).collect())
+}
+
+/// The email a login's reading names.
+fn email_of(reading: &Value) -> Option<String> {
+    one_line(reading["email"].as_str()?, 254)
 }
 
 fn agy_from_limits(limits: Vec<LimitWindow>, harnesses: Vec<String>) -> AgyUsage {
@@ -108,6 +114,7 @@ fn agy_from_limits(limits: Vec<LimitWindow>, harnesses: Vec<String>) -> AgyUsage
         state: SourceState::Ready,
         as_of_ms: as_of,
         note: None,
+        email: None,
         harnesses,
         tiers: by_scope
             .into_iter()
@@ -212,6 +219,7 @@ pub fn collect(
         )
     {
         state.agy_limits = parse_limits(&answer["limits"], now_ms);
+        state.agy_email = email_of(&answer);
     }
     state
         .agy_limits
@@ -223,7 +231,8 @@ pub fn collect(
     } else {
         vec!["Antigravity".to_owned()]
     };
-    let agy = agy_from_limits(state.agy_limits.clone(), agy_harnesses);
+    let mut agy = agy_from_limits(state.agy_limits.clone(), agy_harnesses);
+    agy.email = state.agy_email.clone().filter(|_| !agy.tiers.is_empty());
     let (mut snapshot, host_omp_claude_source) = {
         let agents_json = &state.agents_json;
         let people_overview = state.people_overview.as_ref();
@@ -425,6 +434,7 @@ fn assemble_inner(
                 plan,
                 harnesses: vec![harness.to_owned()],
                 account_key,
+                email: None,
                 limits,
             });
         } else if is_codex && (!limits.is_empty() || plan.is_some()) {
@@ -439,6 +449,7 @@ fn assemble_inner(
                 agy_elsewhere.push(AgyReading {
                     computer: computer.to_owned(),
                     harness: "omp".to_owned(),
+                    email: None,
                     limits,
                 });
             }

@@ -47,7 +47,7 @@ fn builds_agy_tiers_from_worker_limits() {
 }
 
 #[test]
-fn reads_claude_json_without_exposing_email_or_tokens() {
+fn reads_claude_json_with_its_email_and_no_token() {
     let now = 1_800_000_000_000_i64;
     let later = chrono::DateTime::from_timestamp_millis(now + 3_600_000)
         .unwrap()
@@ -55,7 +55,7 @@ fn reads_claude_json_without_exposing_email_or_tokens() {
     let raw = json!({
         "oauthAccount": {
             "accountUuid": "acc-1",
-            "emailAddress": "secret@example.com",
+            "emailAddress": "me@example.com",
             "organizationType": "claude_max",
             "organizationRateLimitTier": "default_claude_max_20x"
         },
@@ -73,11 +73,7 @@ fn reads_claude_json_without_exposing_email_or_tokens() {
     assert_eq!(acc.limits.len(), 2);
     assert_eq!(acc.limits[0].used_percent, 42.0);
     assert_eq!(acc.limits[1].used_percent, 68.0);
-    assert!(
-        !serde_json::to_string(&acc)
-            .unwrap()
-            .contains("secret@example.com")
-    );
+    assert_eq!(acc.email.as_deref(), Some("me@example.com"));
     assert!(!serde_json::to_string(&acc).unwrap().contains("acc-1"));
 }
 
@@ -321,6 +317,7 @@ fn local_caches_merge_omp_anthropic_and_codex_by_login_and_keep_distinct_keys() 
     let mut snapshot = UsageSnapshot {
         as_of_ms: now,
         claude_accounts: vec![ClaudeAccount {
+            email: None,
             source: AccountSource::Coordinator,
             person: None,
             plan: Some("max 5x".into()),
@@ -501,6 +498,7 @@ fn second_claude_login_without_limits_stays_separate_from_owner() {
     // Neither having limits still merges when plans are compatible, and equal
     // non-empty plans also merge without reset times.
     let bare_a = AccountReading {
+        email: None,
         source: AccountSource::Own,
         person_label: None,
         plan: Some("max 20x".into()),
@@ -515,6 +513,7 @@ fn second_claude_login_without_limits_stays_separate_from_owner() {
     };
     assert!(same_account(&bare_a, &bare_b));
     let limited_same_plan = AccountReading {
+        email: None,
         limits: vec![LimitWindow {
             name: "5-hour".into(),
             scope: None,
@@ -649,6 +648,30 @@ fn elsewhere(readings: &[(&str, &Value)]) -> Value {
 }
 
 #[test]
+fn an_antigravity_login_is_told_by_its_email_first() {
+    let read = |used| windows(NOW, (used, Some(NOW + 90 * HOUR)), (20.0, Some(NOW + HOUR)));
+    let cards = |there: &str| {
+        let mut snapshot = UsageSnapshot {
+            as_of_ms: NOW,
+            agy: agy_from_limits(parse_limits(&read(50.0), NOW), Vec::new()),
+            ..UsageSnapshot::default()
+        };
+        snapshot.agy.email = Some("me@example.com".into());
+        let mut answer = elsewhere(&[("attic", &read(75.0))]);
+        answer["workers"][0]["email"] = json!(there);
+        Elsewhere::of(&answer, NOW).add_to(&mut snapshot);
+        let logins = agy::logins(&snapshot).into_iter();
+        logins.map(|agy| agy.email.unwrap()).collect::<Vec<_>>()
+    };
+    assert_eq!(cards("Me@example.com"), ["me@example.com"]);
+    // Two whose windows happen to end together.
+    assert_eq!(
+        cards("work@example.com"),
+        ["me@example.com", "work@example.com"]
+    );
+}
+
+#[test]
 fn a_login_on_another_computer_only_is_a_card_but_not_in_this_ones_own_app() {
     let there = windows(NOW, (75.0, Some(NOW + 90 * HOUR)), (20.0, Some(NOW + HOUR)));
     let answer = elsewhere(&[("attic", &there)]);
@@ -721,6 +744,7 @@ fn a_reading_that_fits_no_card_or_two_is_a_card_of_its_own() {
     let of = |computer: &str, harness: &str, limits: Vec<LimitWindow>| AgyReading {
         computer: computer.into(),
         harness: harness.into(),
+        email: None,
         limits,
     };
     let shown = |agy_elsewhere: Vec<AgyReading>| {

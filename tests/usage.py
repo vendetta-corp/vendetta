@@ -4,12 +4,13 @@
 An owned worker on an owned tmux server supervises the real `vendetta-usage`
 plugin with `[plugins.usage]`. Isolated `XDG_STATE_HOME` holds an
 `omp-limits.json` with one live and one expired window; `CLAUDE_CONFIG_DIR`
-holds a synthetic `.claude.json` containing canary secrets (`emailAddress` and
+holds a synthetic `.claude.json` containing canaries (`emailAddress` and
 an OAuth token) alongside cached 5-hour/weekly utilization. Checks:
 - `ui_contributions` publishes the `usage` nav entry (`Usage`, letter badge)
 - `ui_open` / `ui_page` returns the Usage page with Claude & omp meters and
   omits expired windows
-- No canary email, token, or secret ever reaches `ui_page` or the worker log
+- The account's email stands on its card, never in the navigation or the worker log; the token
+  reaches neither the page nor the log
 - The other computers are asked for Antigravity's limits when the page is opened and while it stays
   open, never with nobody looking, and one that hangs holds back nothing of this one's
 - `ui_call` on `refresh` acknowledges and picks up updated `omp-limits.json`
@@ -285,7 +286,7 @@ def main():
             assert opened < 4, f'opening the page waited {opened:.1f} s for the plugin to set it'
 
             serialized = json.dumps(shown)
-            assert CANARY_EMAIL not in serialized, 'canary email leaked onto Usage page'
+            assert CANARY_EMAIL not in json.dumps(control.call('ui_contributions', {})), 'canary email leaked into the navigation'
             assert CANARY_TOKEN not in serialized, 'canary token leaked onto Usage page'
 
             nodes = shown['nodes']
@@ -293,6 +294,7 @@ def main():
             assert 'card:omp:anthropic' not in nodes, f'omp anthropic must merge into Claude login card: {nodes.keys()}'
             owner_card = nodes['card:claude:0']
             assert owner_card['title'] == 'Claude · Max 20x', owner_card
+            assert nodes['card:claude:0:email']['text'] == CANARY_EMAIL, nodes['card:claude:0:email']
             owner_texts = ' '.join(
                 json.dumps(nodes[k])
                 for k in owner_card['children']
@@ -321,7 +323,6 @@ def main():
                 lambda: f'Refresh did not update omp meter: {page(control)}',
                 timeout=20,
             )
-            assert CANARY_EMAIL not in json.dumps(refreshed)
             assert CANARY_TOKEN not in json.dumps(refreshed)
             assert CANARY_EMAIL not in log.read_text(), 'canary email leaked to worker log'
             assert CANARY_TOKEN not in log.read_text(), 'canary token leaked to worker log'

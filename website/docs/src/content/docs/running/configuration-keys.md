@@ -1,7 +1,7 @@
 ---
 title: "Configuration keys"
 description: "Every key each config file takes, with its default."
-lastUpdated: 2026-12-30
+lastUpdated: 2026-12-31
 lead: false
 ---
 
@@ -461,7 +461,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says how a
 | `[plugins.tools] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.tools] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
 | `[plugins.tools] tokens` | string | `"local://MCP"` | confirm | Where the sign-ins `vendetta mcp login` makes are kept: a vault of a provider that runs on the gateway's host and can update an item. Only `local://` does this release. |
-| `[plugins.usage]` | table |  | some | The apps' Usage page: limits and quotas per login. |
+| `[plugins.usage]` | table |  | some | The apps' Usage page: limits and quotas per subscription. |
 | `[plugins.usage] command` | list of string |  | confirm | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.usage] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.usage] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |

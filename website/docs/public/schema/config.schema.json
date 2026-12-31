@@ -4627,7 +4627,7 @@
         },
         "usage": {
           "additionalProperties": false,
-          "description": "The apps' Usage page: limits and quotas per login.",
+          "description": "The apps' Usage page: limits and quotas per subscription.",
           "properties": {
             "command": {
               "default": null,

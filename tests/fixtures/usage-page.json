@@ -2,6 +2,7 @@
   "nodes": {
     "card:agy": {
       "children": [
+        "card:agy:email",
         "m:agy:0:0",
         "m:agy:0:1",
         "m:agy:1:0",
@@ -12,8 +13,14 @@
       "style": "card",
       "title": "Antigravity"
     },
+    "card:agy:email": {
+      "kind": "text",
+      "style": "caption",
+      "text": "me@example.com"
+    },
     "card:claude:0": {
       "children": [
+        "card:claude:0:email",
         "h:claude:0",
         "m:claude:0:0",
         "m:claude:0:1",
@@ -24,8 +31,14 @@
       "style": "card",
       "title": "Claude · Max 20x"
     },
+    "card:claude:0:email": {
+      "kind": "text",
+      "style": "caption",
+      "text": "me@example.com"
+    },
     "card:claude:1": {
       "children": [
+        "card:claude:1:email",
         "h:claude:1",
         "m:claude:1:0",
         "m:claude:1:1"
@@ -34,6 +47,11 @@
       "provider": "claude",
       "style": "card",
       "title": "Claude · Max 5x"
+    },
+    "card:claude:1:email": {
+      "kind": "text",
+      "style": "caption",
+      "text": "work@example.com"
     },
     "card:codex": {
       "children": [

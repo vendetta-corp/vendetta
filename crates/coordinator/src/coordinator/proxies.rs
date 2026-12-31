@@ -398,7 +398,7 @@ fn part(report: &Value, id: &str, owners: bool) -> Value {
         .collect();
     let mut source = report["source"].clone();
     if !owners && let Some(source) = source.as_object_mut() {
-        for owners_alone in ["limits", "account", "organization"] {
+        for owners_alone in ["limits", "account", "organization", "email"] {
             source.remove(owners_alone);
         }
     }
@@ -741,8 +741,8 @@ mod tests {
             .unwrap();
         assert_eq!(key.len(), 12);
         let limits = json!([{"name": "weekly", "used_percent": 7.0}]);
-        let source =
-            json!({"present": true, "limits": limits, "account": "a", "organization": "b"});
+        let source = json!({"present": true, "limits": limits, "account": "a",
+            "organization": "b", "email": "c"});
         let report = json!({"source": source, "targets": [
             {"id": host["id"], "instance": host["instance"], "requests": 1},
             {"id": theirs["id"], "instance": theirs["instance"], "requests": 2},
