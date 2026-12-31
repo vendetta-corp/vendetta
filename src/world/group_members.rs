@@ -586,6 +586,12 @@ fn a_stop_of_a_turn_that_waits_or_is_not_here_yet_holds_over_a_restart() {
     }
     assert_eq!(team.agent("api").interrupts(), 0);
     assert_eq!(team.state("api"), "running");
+    // Nor is either given once its agent rests: only the next is.
+    answers(&team, "api", "OWN_REPLY");
+    let next = turn(&key, ("g", 1), 3, "Go");
+    ask(&team.worker, &next);
+    works(&team, "api", &next);
+    assert_eq!(taken(team.agent("api")), [&*next.text]);
 }
 
 /// A stop ends the turn it names and never what the owner asked.

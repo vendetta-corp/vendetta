@@ -560,7 +560,7 @@ fn are_kept(desk: &Desk, socket: &mut Client, sends: [&Value; 2]) {
     }
 }
 
-/// The worker restarts under the first and is back before the second.
+/// The worker restarts under the first, and is back once both wait.
 #[test]
 fn a_message_behind_one_that_got_no_answer_is_not_saved_before_it() {
     let desk = Desk::new(vec![group("Shop")], rows());
