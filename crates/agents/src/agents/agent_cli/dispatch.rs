@@ -71,7 +71,7 @@ pub fn service(command: ServiceCommand) -> Result<()> {
     finish(result)
 }
 
-fn finish(result: Result<Value>) -> Result<()> {
+pub(crate) fn finish(result: Result<Value>) -> Result<()> {
     match result {
         Ok(value) => {
             println!("{}", serde_json::to_string_pretty(&value)?);

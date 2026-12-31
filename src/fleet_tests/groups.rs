@@ -8,6 +8,7 @@ use super::{
     *,
 };
 use crate::world::{people, sandbox::Host};
+use vendetta_agents::agents::group_cli::{Command, run};
 use vendetta_protocol::{
     Event, Topic, logged_key,
     prompt_lines::Own as Line,
@@ -843,6 +844,14 @@ fn a_group_that_cannot_go_is_still_shown_on_its_computer_and_takes_nothing() {
     assert_eq!((group.title.as_str(), group.members.len()), ("Launch", 1));
     let send = json!({"group": GROUP, "client_id": "first", "text": "Hello"});
     refused("on its way", a.ask("group_send", send), "group_failed");
+    // Its rows are still here, and `vendetta group read` reads them here.
+    let read = Command::Read {
+        group: "Launch".into(),
+        limit: None,
+        before: None,
+    };
+    let read = run(&|method, params| a.ask(method, params), read).unwrap();
+    assert_eq!(read["messages"][0]["notice"], "api joined", "{read}");
     a.worker.0.leave_coordinator().unwrap();
     wait(
         || "it goes on here".into(),

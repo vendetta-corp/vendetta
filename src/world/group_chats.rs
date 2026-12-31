@@ -215,3 +215,74 @@ fn stop_ends_what_runs_and_cancels_what_waits() {
     let said: Vec<String> = said(&team).into_iter().map(|(_, _, text)| text).collect();
     assert!(!said.iter().any(|text| text == "OWN_REPLY"), "{said:?}");
 }
+
+/// `vendetta group LINE` at the terminal of whom `call` asks for.
+fn typed(call: vendetta_agents::agents::group_cli::Call, line: &[&str]) -> anyhow::Result<Value> {
+    use clap::Parser;
+    use vendetta_agents::agents::group_cli::{Group, run};
+    run(call, Group::parse_from([&["group"], line].concat()).command)
+}
+
+#[test]
+fn the_command_makes_reads_and_deletes_a_group_for_the_owner_alone() {
+    let team = team();
+    let owner = |line: &[&str]| {
+        let answer = typed(&|method, params| team.as_owner(method, params), line);
+        answer.unwrap_or_else(|error| panic!("{line:?}: {error:#}"))
+    };
+    let (api, web) = (team.key["api"].as_str(), team.key["web"].as_str());
+    assert_eq!(owner(&["list"]), json!({"groups": []}));
+    let made = owner(&["make", "Launch", api]);
+    assert_eq!(made["members"][0]["name"], "api");
+    let id = made["id"].as_str().unwrap().to_owned();
+    owner(&["add", "launch", web, "--name", "Site"]);
+    let sent = owner(&["send", "Launch", "@Site How far is it?"]);
+    works(&team, "web", 1, "How far is it?");
+    answers(&team, "web", "NEARLY");
+    let mut said = Vec::new();
+    wait("the reply is read", || {
+        let page = owner(&["read", &id]);
+        assert_eq!(
+            (&page["group"], &page["title"]),
+            (&json!(id), &json!("Launch"))
+        );
+        said = page["messages"].as_array().unwrap().clone();
+        said.last().unwrap()["text"] == "NEARLY"
+    });
+    let notices: Vec<_> = said
+        .iter()
+        .filter_map(|one| one["notice"].as_str())
+        .collect();
+    assert_eq!(notices, ["api joined", "Site joined"]);
+    let [.., asked, reply] = &said[..] else {
+        panic!("{said:?}")
+    };
+    assert_eq!((&asked["n"], &asked["name"]), (&sent["n"], &json!("owner")));
+    assert_eq!(asked["to"], json!(["Site"]));
+    assert_eq!((&reply["name"], &reply["re"]), (&json!("Site"), &sent["n"]));
+    // Older ones, a page at a time.
+    let n = sent["n"].to_string();
+    let page = owner(&["read", "Launch", "--before", &n, "--limit", "1"]);
+    assert_eq!(page["messages"][0]["notice"], "Site joined");
+    assert_eq!(page["more"], true);
+
+    let by_agent =
+        |method: &str, params: Value| team.worker.as_agent(team.agent("api"), method, params);
+    for line in [
+        &["list"][..],
+        &["read", &id],
+        &["send", &id, "@Site go on"],
+        &["delete", &id],
+    ] {
+        let error = typed(&by_agent, line).unwrap_err().to_string();
+        assert!(error.starts_with("owner_only"), "{line:?}: {error}");
+    }
+
+    owner(&["rename", "Launch", "Page", "--agent", "Site"]);
+    owner(&["rename", "Launch", "Release"]);
+    let left = owner(&["remove", "Release", "Page"]);
+    assert_eq!(left["members"][1]["left"], true);
+    owner(&["stop", "Release"]);
+    owner(&["delete", "Release"]);
+    assert_eq!(owner(&["list"]), json!({"groups": []}));
+}

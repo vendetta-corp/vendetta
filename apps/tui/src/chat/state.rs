@@ -381,6 +381,7 @@ impl ChatView {
                 // It opens where chats do, once it is listed.
                 self.leave_saved();
                 self.model.want(self.names(key));
+                self.model.wanted_topic = None;
                 self.sought = Some(key.to_owned());
                 self.write_sought = false;
                 false
@@ -395,6 +396,7 @@ impl ChatView {
         if found {
             // One asked for before does not take the keys from it.
             self.model.wanted = None;
+            self.model.wanted_topic = None;
             self.write();
         } else {
             self.close_open();

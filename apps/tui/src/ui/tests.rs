@@ -5955,6 +5955,42 @@ fn choosing_another_computer_and_back_finds_what_was_not_sent() {
 }
 
 #[test]
+fn new_agent_in_chats_offers_a_group_and_chats_makes_it() {
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    let asked = |groups: bool| {
+        let mut app = chat_panel_fixture(crate::config::PreviewShow::Chat);
+        app.chats_shown = true;
+        let chats = app.chats.as_mut().unwrap();
+        chats.model.chat.state.features.groups = groups;
+        let new = crate::chat::Outcome::NewAgent {
+            project: "project".into(),
+            cwd: "/tmp/project".into(),
+        };
+        app.chat_outcome(new, terminals, &None).unwrap();
+        app
+    };
+    assert!(!asked(false).launch_dialog.unwrap().offers_group);
+    let mut app = asked(true);
+    let dialog = app.launch_dialog.as_mut().unwrap();
+    assert!(dialog.offers_group);
+    dialog.group = true;
+    let screen = crate::test_support::screen(140, 30, |frame| app.draw(frame));
+    assert!(
+        screen.contains("Group · several agents in one chat"),
+        "{screen}"
+    );
+    assert!(screen.contains("New group"), "{screen}");
+    let enter = crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::empty());
+    let (dialog, context) = app.keyed_screen().unwrap();
+    let closes = dialog.key(enter, &context, terminals);
+    assert!(matches!(closes, crate::ui::screen::Keyed::Close));
+    app.close_keyed_screen();
+    assert!(app.launch_dialog.is_none());
+    let screen = crate::test_support::screen(140, 30, |frame| app.draw(frame));
+    assert!(screen.contains("Named after its agents"), "{screen}");
+}
+
+#[test]
 fn closing_chats_closes_its_picker() {
     let mut app = chat_panel_fixture(crate::config::PreviewShow::Chat);
     let terminals = &crate::terminal::tests::terminals("/unused".into());
