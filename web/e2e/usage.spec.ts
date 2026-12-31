@@ -1,5 +1,5 @@
 // The usage plugin's Usage page in headless Chromium at desktop and phone sizes:
-// navigation, one card per login in a responsive grid, meter warning colour,
+// navigation, one card per subscription in a responsive grid, meter warning colour,
 // live refresh, and screenshot captures.
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
@@ -19,7 +19,7 @@ async function openUsage(page: Page, desktop: boolean) {
   await online(page);
   if (desktop) {
     const entry = await actionOption(page, "Usage");
-    await expect(entry).toContainText("84%");
+    await expect(entry).toContainText("Claude 84%");
     await entry.click();
   } else {
     await page.goto("/#/p/usage/usage");
@@ -28,17 +28,17 @@ async function openUsage(page: Page, desktop: boolean) {
   await expect(usage(page).getByRole("heading", { name: "Usage", level: 1 })).toBeVisible();
 }
 
-test("desktop Usage lays out one card per login in a grid, refreshes, and captures screenshot", async ({ page }) => {
+test("desktop Usage lays out one card per subscription in a grid, refreshes, and captures screenshot", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 960 });
   await openUsage(page, true);
 
   const main = usage(page);
   await expect(main).toContainText("As of 08:00");
   await expect(main.locator(".ui-grid > .ui-section.is-card")).toHaveCount(5);
-  await expect(main.getByRole("region", { name: "Claude · Owner · Max 20x" })).toContainText("Claude Code, omp");
-  await expect(main.getByRole("region", { name: "Claude · Owner · Max 20x" })).toContainText("Weekly · Opus");
-  await expect(main.getByRole("region", { name: "Claude · Coordinator · Max 5x" }).locator(".ui-meter.is-ask")).toHaveCount(1);
-  await expect(main.getByRole("region", { name: "Claude · Coordinator · Max 5x" })).not.toHaveClass(/\bis-ask\b/);
+  await expect(main.getByRole("region", { name: "Claude · Max 20x" })).toContainText("Claude Code, omp");
+  await expect(main.getByRole("region", { name: "Claude · Max 20x" })).toContainText("Weekly · Opus");
+  await expect(main.getByRole("region", { name: "Claude · Max 5x" }).locator(".ui-meter.is-ask")).toHaveCount(1);
+  await expect(main.getByRole("region", { name: "Claude · Max 5x" })).not.toHaveClass(/\bis-ask\b/);
   await expect(main.getByRole("region", { name: "Antigravity" }).locator(".ui-text.is-caption")).toHaveCount(0);
   await expect(main.getByRole("region", { name: "Antigravity" })).toContainText("Gemini Models · 5-hour");
   await expect(main.getByRole("region", { name: "Codex · Pro" }).locator(".ui-text.is-caption")).toHaveCount(0);
@@ -76,7 +76,7 @@ test("phone Usage stacks login cards in one column without sideways overflow and
 
   const main = usage(page);
   await expect(main.locator(".ui-grid > .ui-section.is-card")).toHaveCount(5);
-  await expect(main.getByRole("region", { name: "Claude · Owner · Max 20x" })).toBeVisible();
+  await expect(main.getByRole("region", { name: "Claude · Max 20x" })).toBeVisible();
   await expect(main.locator(".ui-section.is-card .provider-icon__generic")).toHaveCount(0);
   await page.evaluate(async () => {
     const imgs = [...document.querySelectorAll<HTMLImageElement>(".ui-section.is-card img.provider-icon__logo")];

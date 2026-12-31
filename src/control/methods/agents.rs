@@ -1,6 +1,7 @@
 //! Listing, reading, naming, waiting on, and closing agents; history listings; project items.
 
 use super::*;
+use vendetta_base::logins::Login;
 use vendetta_protocol::rpc::agents::{
     AgentInWindow, AgentText, BindSessionProfile, CloseAgent, CloseIdleAgent, Conversation,
     ConversationCommands, ConversationInfo, ConversationUnsaved, Gone, HistoryListing,
@@ -10,7 +11,7 @@ use vendetta_protocol::rpc::agents::{
 };
 use vendetta_protocol::rpc::control::{AdoptDeclared, Done, ProjectFiles, SetDeclared};
 use vendetta_protocol::rpc::harnesses::{HarnessList, HarnessLogo, ListHarnesses, UnfoundProgram};
-use vendetta_protocol::{Harnesses, ProviderId};
+use vendetta_protocol::{Harnesses, LoginProvider, ProviderId};
 
 pub(super) const METHODS: &[Method] = &[
     ("process_replaced", process_replaced),
@@ -626,6 +627,14 @@ fn agent_info_now(control: &mut Control, _name: &str, arguments: Value) -> Resul
     let taken = pid
         .map(|pid| vendetta_agents::agents::logins::of_process(&provider, pid))
         .unwrap_or_default();
+    // On the coordinator's login its proxy hears the limits on every answer;
+    // what is read here may be another account's.
+    if vendetta_agents::agents::logins::claude_alone(&provider)
+        && taken.logins.get(&LoginProvider::Claude) == Some(&Login::Coordinator)
+    {
+        info.limits =
+            vendetta_people::claude_proxy::limits(vendetta_base::proxies::HOST, Login::Coordinator);
+    }
     Ok(serde_json::to_value(ConversationInfo {
         info,
         id: args.id,

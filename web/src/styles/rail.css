@@ -79,24 +79,6 @@
 .rail__space {
   flex: 1;
 }
-.rail__ring {
-  fill: none;
-  stroke-width: 2.4;
-  stroke-linecap: round;
-}
-.rail__ring-track {
-  stroke: currentColor;
-  stroke-opacity: 0.22;
-}
-.rail__ring-used {
-  stroke: var(--bar-low);
-}
-.rail__ring[data-fill="mid"] .rail__ring-used {
-  stroke: var(--bar-mid);
-}
-.rail__ring[data-fill="high"] .rail__ring-used {
-  stroke: var(--bar-high);
-}
 /* Its key, while Alt is held. */
 .rail__item .key-hint {
   position: absolute;

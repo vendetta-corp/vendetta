@@ -69,6 +69,7 @@ fn connection(directory: &std::path::Path, idle: Duration, deadline: Duration) -
         login: Arc::new(Login::new(path, "/bin/false".into(), None)),
         stats: Arc::default(),
         policy: Arc::default(),
+        limits: Arc::default(),
         draining: Arc::default(),
         single: false,
         reserve: false,
@@ -522,5 +523,55 @@ fn a_reserve_the_api_signs_out_answers_503() {
                 "{path}: {answer}"
             );
         }
+    }
+}
+
+/// The limits the API states on an answer are kept for the login, a refused
+/// request's too; the reader gets the answer as it came.
+#[test]
+fn an_answers_limits_are_kept() {
+    for (status, used) in [("200 OK", "0.42"), ("429 Too Many Requests", "1.0")] {
+        let api = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let mut context = connection(directory.path(), HEAD_IDLE, HEAD_DEADLINE);
+        context.single = true;
+        context.upstream =
+            Upstream::parse(&format!("http://{}", api.local_addr().unwrap())).unwrap();
+        let limits = context.limits.clone();
+        let api = std::thread::spawn(move || {
+            let (stream, _) = api.accept().unwrap();
+            let mut reader = std::io::BufReader::new(stream);
+            let mut line = String::new();
+            while std::io::BufRead::read_line(&mut reader, &mut line).unwrap() > 2 {
+                line.clear();
+            }
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 {status}\r\ncontent-length: 2\r\n\
+                 anthropic-ratelimit-unified-5h-utilization: {used}\r\n\
+                 anthropic-ratelimit-unified-5h-reset: 1000\r\n\r\n{{}}"
+            )
+            .unwrap();
+        });
+        let (mut client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let served = std::thread::spawn(move || serve(server, &context));
+        client
+            .write_all(b"POST /v1/messages HTTP/1.1\r\nHost: x\r\ncontent-length: 0\r\n\r\n")
+            .unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        served.join().unwrap().unwrap();
+        api.join().unwrap();
+        assert!(
+            answer.contains(&format!("5h-utilization: {used}")),
+            "{answer}"
+        );
+        let kept: Vec<_> = limits
+            .all()
+            .into_iter()
+            .map(|limit| (limit.name, limit.used_percent))
+            .collect();
+        let percent = used.parse::<f64>().unwrap() * 100.0;
+        assert_eq!(kept, [("5-hour".to_owned(), percent)]);
     }
 }

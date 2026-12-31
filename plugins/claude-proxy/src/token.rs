@@ -49,7 +49,7 @@ const RESERVE_WINDOW_MS: u64 = 2 * 60 * 1000;
 /// long after each failure, and no longer than this many doublings: an hour.
 const RESERVE_DOUBLED: u32 = 6;
 /// The keychain is read this often: nothing tells that it changed.
-const KEYCHAIN_AGAIN: Duration = Duration::from_secs(60);
+pub const KEYCHAIN_AGAIN: Duration = Duration::from_secs(60);
 /// The item Claude keeps its login in on a Mac.
 const KEYCHAIN_ITEM: &str = "Claude Code-credentials";
 /// What `security` exits with where there is no such item.
@@ -154,10 +154,18 @@ impl Refresh {
     }
 }
 
+/// Tells a file written anew: inode, change time and size.
+type Stat = (u64, i64, i64, u64);
+
+fn stat(path: &Path) -> Option<Stat> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.ino(), meta.mtime(), meta.mtime_nsec(), meta.size()))
+}
+
 /// What the file held when last read, keyed by what `stat` says of it.
 #[derive(Default)]
 struct Read {
-    key: Option<(u64, i64, i64, u64)>,
+    key: Option<Stat>,
     file: Kept<Token>,
     /// When the keychain was last read, and what it held.
     keychain_at: Option<Instant>,
@@ -209,6 +217,9 @@ pub struct Login {
     claude: PathBuf,
     /// `CLAUDE_CONFIG_DIR` for the refresh, when the file is not in `~/.claude`.
     config_dir: Option<PathBuf>,
+    /// Where Claude names the account signed in, and what that said last.
+    account_file: Option<PathBuf>,
+    named: Mutex<(Option<Stat>, Kept<String>)>,
     state: Mutex<State>,
     done: Condvar,
     retry: Duration,
@@ -250,6 +261,31 @@ pub fn parse(bytes: &[u8]) -> Kept<Token> {
     }
 }
 
+/// The account and organization a `.claude.json` names, by their ids alone:
+/// a plan is of both.
+fn parse_account(bytes: &[u8]) -> Kept<String> {
+    #[derive(Deserialize)]
+    struct File {
+        #[serde(rename = "oauthAccount")]
+        account: Option<Account>,
+    }
+    #[derive(Deserialize)]
+    struct Account {
+        #[serde(rename = "accountUuid")]
+        id: Option<String>,
+        #[serde(rename = "organizationUuid")]
+        organization: Option<String>,
+    }
+    let name = |account: Account| {
+        let organization = account.organization.unwrap_or_default();
+        Some(format!("{} {organization}", account.id?))
+    };
+    match serde_json::from_slice::<File>(bytes) {
+        Ok(file) => file.account.and_then(name).map_or(Kept::None, Kept::Login),
+        Err(_) => Kept::Unread,
+    }
+}
+
 impl Login {
     pub fn new(path: PathBuf, claude: PathBuf, home: Option<&Path>) -> Self {
         let default = home.map(|home| home.join(".claude"));
@@ -263,6 +299,8 @@ impl Login {
             synced: Mutex::new(Synced::Off),
             pushed_for: Mutex::new(None),
             claude,
+            account_file: (config_dir.as_deref().or(home)).map(|dir| dir.join(".claude.json")),
+            named: Mutex::default(),
             config_dir,
             state: Mutex::new(State::default()),
             done: Condvar::new(),
@@ -290,6 +328,33 @@ impl Login {
         let mut state = self.state.lock().unwrap();
         self.reread(&mut state.read, false);
         state.read.token()
+    }
+
+    /// Which login this is, the same after a refresh: the account Claude names
+    /// in its `.claude.json`; for a follower, whose login is another
+    /// computer's, the synced version. `None` while it can't be read.
+    pub fn account(&self) -> Option<String> {
+        if let Synced::Follower(token) = self.synced() {
+            let version = token.and_then(|token| token.expires_ms);
+            return Some(format!("synced {}", version.unwrap_or(0)));
+        }
+        self.file_token();
+        if self.signed_out() {
+            return Some("signed out".into());
+        }
+        let Some(path) = &self.account_file else {
+            return Some("unnamed".into());
+        };
+        let key = stat(path);
+        let mut named = self.named.lock().unwrap();
+        if key.is_none() || key != named.0 {
+            *named = (key, Kept::in_file(path, parse_account));
+        }
+        match &named.1 {
+            Kept::Unread => None,
+            Kept::None => Some("unnamed".into()),
+            Kept::Login(account) => Some(format!("account {account}")),
+        }
     }
 
     /// What the worker said of a synced `claude` credential.
@@ -328,9 +393,7 @@ impl Login {
     /// Reads the login again where it may have changed; `now`, the keychain
     /// too, however lately it was read.
     fn reread(&self, read: &mut Read, now: bool) {
-        let key = std::fs::metadata(&self.path)
-            .ok()
-            .map(|meta| (meta.ino(), meta.mtime(), meta.mtime_nsec(), meta.size()));
+        let key = stat(&self.path);
         if key.is_none() || key != read.key {
             read.key = key;
             read.file = Kept::in_file(&self.path, parse);
@@ -580,6 +643,72 @@ mod tests {
         assert_eq!(login.current().unwrap().access, "second");
         std::fs::remove_file(&path).unwrap();
         assert!(login.current().is_none());
+    }
+
+    #[test]
+    fn limits_stay_with_their_login_and_go_with_it() {
+        use crate::limits::PlanLimits;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(".credentials.json");
+        let sign_in = |account: &str, organization: &str, access: &str| {
+            let named = serde_json::json!({"oauthAccount": {
+                "accountUuid": account, "organizationUuid": organization}});
+            std::fs::write(directory.path().join(".claude.json"), named.to_string()).unwrap();
+            write(&path, access, now_ms() + 3_600_000);
+        };
+        let login = Login::new(path.clone(), "/bin/false".into(), None);
+        let weekly = |used: &str, reset: &str| {
+            [("utilization", used), ("reset", reset)].map(|(what, value)| {
+                let name = format!("anthropic-ratelimit-unified-7d-{what}");
+                (name, value.as_bytes().to_vec())
+            })
+        };
+        let used = |limits: &PlanLimits| {
+            limits.belong_to(login.account().unwrap(), 10);
+            (limits.all().iter().map(|limit| limit.used_percent)).collect::<Vec<_>>()
+        };
+        let restart = |limits: &PlanLimits| {
+            let kept = serde_json::to_string(&limits.heard()).unwrap();
+            PlanLimits::new(serde_json::from_str(&kept).unwrap())
+        };
+
+        sign_in("a", "own", "first");
+        let limits = PlanLimits::default();
+        assert!(used(&limits).is_empty());
+        limits.learn(&weekly("0.9", "9000"), 1);
+        // Claude renewed the token: still the same login, over a restart too.
+        write(&path, "renewed", now_ms() + 7_200_000);
+        assert_eq!(used(&limits), [90.0]);
+        assert_eq!(used(&restart(&limits)), [90.0]);
+        // Caught half written, it is not known to be another.
+        std::fs::write(directory.path().join(".claude.json"), "{\"oau").unwrap();
+        assert_eq!(login.account(), None);
+
+        sign_in("b", "own", "other");
+        assert!(used(&restart(&limits)).is_empty());
+        assert!(used(&limits).is_empty());
+        // The keychain may still give the first login's token for a while.
+        let settled = 10 + KEYCHAIN_AGAIN.as_millis() as i64;
+        limits.learn(&weekly("0.9", "9000"), settled - 1);
+        assert!(used(&limits).is_empty());
+        // Its own, though they reset sooner than the other's.
+        limits.learn(&weekly("0.1", "5000"), settled);
+        assert_eq!(used(&limits), [10.0]);
+        // The same account in another organization is on another plan.
+        sign_in("b", "team", "third");
+        assert!(used(&limits).is_empty());
+        limits.learn(&weekly("0.1", "5000"), settled);
+        assert_eq!(used(&limits), [10.0]);
+
+        // A login synced from another computer isn't the one here.
+        login.set_synced(Synced::Follower(login.file_token()));
+        assert!(used(&limits).is_empty());
+        login.set_synced(Synced::Off);
+        assert!(used(&limits).is_empty());
+        limits.learn(&weekly("0.1", "5000"), settled);
+        assert_eq!(used(&limits), [10.0]);
+        std::fs::remove_file(&path).unwrap();
+        assert!(used(&limits).is_empty(), "signed out");
     }
 
     /// A stand-in `claude` that rewrites the file as a refresh would.

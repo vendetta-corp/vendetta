@@ -312,7 +312,8 @@ impl Control {
     }
 
     /// What every live bridged session of the account `config` names, but
-    /// `except`, read of its limits as of its last response.
+    /// `except` and those on the coordinator's login, read of its limits as of its
+    /// last response.
     pub(super) fn account_readings(
         &mut self,
         config: &Path,
@@ -341,6 +342,10 @@ impl Control {
             if let Ok(Some(reading)) =
                 vendetta_agents::agents::interactive::read_usage(other, &start)
                 && reading.config.as_deref().is_some_and(same)
+                && vendetta_agents::agents::logins::of_process(&other.provider, other.pid)
+                    .logins
+                    .values()
+                    .all(|login| *login == vendetta_base::logins::Login::Own)
             {
                 readings.push(reading.usage);
             }

@@ -37,6 +37,9 @@ impl Router {
     }
 }
 
+/// Past this a limit says how old its figure is.
+const FRESH_MS: i64 = 2 * 60_000;
+
 /// `agent_info`'s reply as the chat reads it; `harness` is the provider's
 /// name as the apps write it.
 pub(crate) fn usage_text(info: &Value, harness: &str, now_ms: i64) -> String {
@@ -88,6 +91,8 @@ pub(crate) fn usage_text(info: &Value, harness: &str, now_ms: i64) -> String {
     let limits = info["limits"].as_array().cloned().unwrap_or_default();
     if !limits.is_empty() {
         lines.push("Limits:".into());
+    } else if text(&info["plan"]).is_some() {
+        lines.push("Limits: not known yet, they come with the next answer".into());
     }
     for limit in &limits {
         let Some(used) = limit["used_percent"].as_f64() else {
@@ -103,6 +108,14 @@ pub(crate) fn usage_text(info: &Value, harness: &str, now_ms: i64) -> String {
                 "now" => line.push_str(" · resets now"),
                 left => line.push_str(&format!(" · resets in {left}")),
             }
+        }
+        match limit["as_of_ms"].as_i64() {
+            Some(at) if now_ms - at <= FRESH_MS => {}
+            Some(at) => match vendetta_kit::words::countdown(now_ms, at).as_str() {
+                "now" => {}
+                old => line.push_str(&format!(" · as of {old} ago")),
+            },
+            None => line.push_str(" · age unknown"),
         }
         lines.push(line);
     }
@@ -181,6 +194,8 @@ mod tests {
                  "resets_at_ms": NOW + 2 * 3_600_000 + 10 * 60_000, "as_of_ms": NOW},
                 {"name": "weekly", "scope": "Opus", "used_percent": 17.0, "window_minutes": 10080,
                  "resets_at_ms": null, "as_of_ms": null},
+                {"name": "weekly", "scope": null, "used_percent": 9.0, "window_minutes": 10080,
+                 "resets_at_ms": null, "as_of_ms": NOW - 3 * 3_600_000},
             ],
             "plan": "max 20x",
             "credits": null,
@@ -192,7 +207,8 @@ mod tests {
              This session: 12.3k in, 4.5k out, 1.2M cache read, 30k cache write · 42 responses · $1.23\n\
              Limits:\n\
              • 5-hour: 42% used · resets in 2h 10m\n\
-             • Weekly (Opus): 17% used\n\
+             • Weekly (Opus): 17% used · age unknown\n\
+             • Weekly: 9% used · as of 3h ago\n\
              Plan: Max 20x"
         );
     }
@@ -204,6 +220,13 @@ mod tests {
         assert_eq!(
             usage_text(&info, "Claude", NOW),
             "Model: not recorded\nContext: not recorded\nThis session: not recorded"
+        );
+        let mut planned = info.clone();
+        planned["plan"] = json!("max 20x");
+        assert!(
+            usage_text(&planned, "Claude", NOW).ends_with(
+                "\nLimits: not known yet, they come with the next answer\nPlan: Max 20x"
+            )
         );
         let unsupported = json!({"provider": "agy", "supported": false});
         assert_eq!(

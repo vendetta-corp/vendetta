@@ -32,7 +32,7 @@ async function openUsage(width: number, height: number, extra = "") {
   const app = await openApp("#/", { width, height });
   await mock(`/usage?on=1${extra}`);
   window.location.hash = "#/p/usage/usage";
-  await waitFor(() => usage().getByRole("region", { name: "Claude · Owner · Max 20x" }));
+  await waitFor(() => usage().getByRole("region", { name: "Claude · Max 20x" }));
   return app;
 }
 
@@ -43,33 +43,33 @@ for (const size of [
   describe(size.name, () => {
     const narrow = size.name === "narrow";
 
-    test(`shows one card per login with window meters (${size.name})`, async () => {
+    test(`shows one card per subscription with window meters (${size.name})`, async () => {
       await openUsage(size.width, size.height);
 
       if (!narrow) {
-        await waitFor(() => expect(navStatus().text.trim()).toBe("84%"));
+        await waitFor(() => expect(navStatus().text.trim()).toBe("Claude 84%"));
         expect(navStatus().tone).toBe("ask");
       }
 
       const cards = all(".ui-grid > .ui-section.is-card", usageEl());
       expect(cards).toHaveLength(5);
 
-      const owner = usage().getByRole("region", { name: "Claude · Owner · Max 20x" });
-      expect(owner).not.toHaveClass("is-ask");
-      expect(owner).toHaveTextContent("Claude Code, omp");
-      expect(owner).toHaveTextContent("5-hour");
-      expect(owner).toHaveTextContent("42%");
-      expect(owner).toHaveTextContent("Weekly");
-      expect(owner).toHaveTextContent("68%");
-      expect(owner).toHaveTextContent("Weekly · Opus");
-      expect(owner).toHaveTextContent("31%");
+      const first = usage().getByRole("region", { name: "Claude · Max 20x" });
+      expect(first).not.toHaveClass("is-ask");
+      expect(first).toHaveTextContent("Claude Code, omp");
+      expect(first).toHaveTextContent("5-hour");
+      expect(first).toHaveTextContent("42%");
+      expect(first).toHaveTextContent("Weekly");
+      expect(first).toHaveTextContent("68%");
+      expect(first).toHaveTextContent("Weekly · Opus");
+      expect(first).toHaveTextContent("31%");
 
-      const coordinator = usage().getByRole("region", { name: "Claude · Coordinator · Max 5x" });
-      expect(coordinator).not.toHaveClass("is-ask");
-      expect(coordinator).toHaveTextContent("Claude Code");
-      expect(coordinator).toHaveTextContent("5-hour");
-      expect(coordinator).toHaveTextContent("84%");
-      const warnMeters = all(".ui-meter.is-ask", coordinator);
+      const second = usage().getByRole("region", { name: "Claude · Max 5x" });
+      expect(second).not.toHaveClass("is-ask");
+      expect(second).toHaveTextContent("Claude Code");
+      expect(second).toHaveTextContent("5-hour");
+      expect(second).toHaveTextContent("84%");
+      const warnMeters = all(".ui-meter.is-ask", second);
       expect(warnMeters).toHaveLength(1);
       expect(warnMeters[0]).toHaveTextContent("84%");
 

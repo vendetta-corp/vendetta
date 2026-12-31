@@ -9,8 +9,6 @@ pub struct UsageSnapshot {
     pub claude_accounts: Vec<ClaudeAccount>,
     /// This computer's Antigravity.
     pub agy: AgyUsage,
-    /// This computer's name, where it has a coordinator.
-    pub computer: String,
     /// Antigravity as the owner's other computers read it.
     pub agy_elsewhere: Vec<AgyReading>,
     pub codex: CodexUsage,
@@ -40,12 +38,28 @@ pub struct AccountKey {
     pub org_hash: Option<u128>,
 }
 
-/// One Claude account's plan and limits (owner's own, coordinator/proxy, or a person's).
+impl AccountKey {
+    /// Whether both are one account in one organization; none when they don't tell.
+    pub fn same(&self, other: &Self) -> Option<bool> {
+        let differ = |a: Option<u128>, b: Option<u128>| Some(a? != b?);
+        match (
+            differ(self.account_hash, other.account_hash),
+            differ(self.org_hash, other.org_hash),
+        ) {
+            (Some(true), _) | (_, Some(true)) => Some(false),
+            (Some(false), _) => Some(true),
+            _ => None,
+        }
+    }
+}
+
+/// One Claude subscription's plan and limits; `source` and `person` say where it was first read,
+/// for matching alone.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ClaudeAccount {
-    pub id: String,
-    pub label: String,
     pub source: AccountSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

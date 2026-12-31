@@ -232,7 +232,8 @@ struct InfoLimits: View {
     private func name(_ limit: AgentInfo.Limit) -> String { [limit.name, limit.scope].compactMap { $0 }.joined(separator: " · ") }
     private func resets(_ limit: AgentInfo.Limit) -> String? { limit.resetsAtMs.map { AgentInfo.countdown(to: $0) } }
     private func age(_ limit: AgentInfo.Limit, _ now: Int64) -> String? {
-        limit.asOfMs.flatMap { now - $0 > Self.fresh ? "as of \(wordsRecordedAgo(atMs: $0, nowMs: now))" : nil }
+        guard let read = limit.asOfMs else { return "age unknown" }
+        return now - read > Self.fresh ? "as of \(wordsRecordedAgo(atMs: read, nowMs: now))" : nil
     }
 
     private func words(_ limit: AgentInfo.Limit, _ now: Int64, aged: Bool = true) -> [String] {

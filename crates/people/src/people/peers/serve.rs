@@ -624,6 +624,19 @@ fn share_json(share: &Share) -> Value {
     json!({"id": share.id})
 }
 
+/// `agent_info` as another person reads it: the login's plan and limits are its owner's.
+fn without_account(info: &mut Value) {
+    if let Some(info) = info.as_object_mut() {
+        for (field, none) in [
+            ("plan", Value::Null),
+            ("limits", json!([])),
+            ("credits", Value::Null),
+        ] {
+            info.insert(field.into(), none);
+        }
+    }
+}
+
 /// A person's `via`: what of theirs sent a prompt, said by their worker,
 /// shown and never trusted. Anything malformed is left out.
 fn via(value: Option<Value>) -> Option<vendetta_agents::agents::prompts::Via> {
@@ -1069,6 +1082,9 @@ impl Session {
         }
         if method == "read_agent_messages" {
             self.remember_references(&result);
+        }
+        if method == "agent_info" {
+            without_account(&mut result);
         }
         Ok(result)
     }
@@ -1699,6 +1715,17 @@ mod tests {
         assert_eq!(
             listed,
             json!({"title": "", "detail": "", "project": "groceries"})
+        );
+    }
+
+    #[test]
+    fn a_logins_account_stays_with_its_owner() {
+        let mut info = json!({"model": {"name": "m"}, "plan": "max 20x", "credits": "5",
+            "limits": [{"name": "weekly", "used_percent": 7.0}]});
+        without_account(&mut info);
+        assert_eq!(
+            info,
+            json!({"model": {"name": "m"}, "plan": null, "credits": null, "limits": []})
         );
     }
 
