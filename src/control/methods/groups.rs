@@ -270,15 +270,18 @@ impl Control {
         match found.state {
             State::Waiting => {
                 read.state = TurnState::Waiting;
-                read.waits_for = Some(match standing {
-                    _ if went_on => TurnWait::Cleared,
-                    None => TurnWait::Exited,
+                read.waits_for = match standing {
+                    _ if went_on => Some(TurnWait::Cleared),
+                    None => Some(TurnWait::Exited),
                     Some(standing) => {
                         read.resets_ms = standing.resets_ms;
-                        // What it waits for else is before it.
-                        standing.waits_for.unwrap_or(TurnWait::Working)
+                        let is_ours = |waits: &TurnWait| {
+                            *waits == TurnWait::Working
+                                && turns::is_at(&conversation, &of(member)).unwrap_or(false)
+                        };
+                        standing.waits_for.filter(|waits| !is_ours(waits))
                     }
-                });
+                };
             }
             State::Cancelled => {
                 read.state = TurnState::Cancelled;

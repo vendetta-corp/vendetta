@@ -482,6 +482,13 @@ pub fn is_last(conversation: &str, turn: &str) -> Result<bool, Error> {
     Ok(last(conversation, turn)?.is_some())
 }
 
+/// Whether what was said last to the agent in `conversation` is a turn of the member `of`; not where
+/// its harness saves no ids, which leaves unsaid whose it is.
+pub fn is_at(conversation: &str, of: &inbox::GroupTurn) -> Result<bool, Error> {
+    let last = last_until(conversation, Until::Ms(i64::MAX))?;
+    Ok(last.is_some_and(|last| of_group(&last.row).flatten().as_ref() == Some(of)))
+}
+
 /// As [`is_last`], with the id its harness has what it runs on under.
 pub fn last(conversation: &str, turn: &str) -> Result<Option<Last>, Error> {
     let last = last_until(conversation, Until::Ms(i64::MAX))?;

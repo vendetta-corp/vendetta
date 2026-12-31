@@ -2610,7 +2610,7 @@ created_ms}`, one sandbox until it is made anew.
 `state` is `unknown` (the turn never arrived here), `waiting`, `given` (the harness has not stored it yet), `running`, `over`,
 `cancelled`, `refused`, or `may_have_arrived`: handed over, and nobody can say what became of it; it is never given again,
 and goes on as any other once its prompt is in the transcript.
-`waits_for` is `working`, `question`, `approval`, `limit` (`resets_ms` when it ends), `exited`, `cleared` (its agent is in another
+`waits_for` is `working` (on what is not this group's; absent while the turn is only on its way), `question`, `approval`, `limit` (`resets_ms` when it ends), `exited`, `cleared` (its agent is in another
 conversation), or `no_input`. `why` is `interrupted`, `error`, `exited`, `cleared`, `not_started`, `moved`, or `deleted`.
 
 A turn is over once its agent rests and its transcript was read, or once something else was said to it. Its last reply comes
