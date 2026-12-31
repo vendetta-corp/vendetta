@@ -12,6 +12,8 @@ export interface RowFacts {
   kept?: boolean;
   unread?: number;
   starting?: boolean;
+  /** Anyone in its team, at any depth, is at work. */
+  team_works?: boolean;
   failed?: string;
   /** What it says of its deletion that waits. */
   deletion?: DeletionNote;
@@ -26,6 +28,8 @@ export interface RowLook {
   /** The state its mark draws: unknown while its worker is out of reach. */
   state: AgentState;
   tone: Tone;
+  /** Its ring has a dot: its team works. */
+  team: boolean;
   ring: boolean;
   dimmed: boolean;
   /** The dot before the title. */

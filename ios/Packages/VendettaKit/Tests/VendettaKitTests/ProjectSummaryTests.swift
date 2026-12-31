@@ -93,6 +93,7 @@ final class ProjectSummaryTests: XCTestCase {
             facts.kept = f["kept"].bool ?? false
             facts.unread = f["unread"].int ?? 0
             facts.starting = f["starting"].bool ?? false
+            facts.teamWorks = f["team_works"].bool ?? false
             facts.failed = f["failed"].string
             let deletion = f["deletion"]
             if let state = deletion["state"].string {
@@ -115,6 +116,7 @@ final class ProjectSummaryTests: XCTestCase {
         for (row, look) in zip(rows, RowLook.looks(all)) {
             let want = row["look"], name = row["name"].string ?? ""
             XCTAssertEqual(look.state.rawValue, want["state"].string, name)
+            XCTAssertEqual(look.team, want["team"].bool, name)
             XCTAssertEqual(look.dimmed, want["dimmed"].bool, name)
             XCTAssertEqual(look.unread, want["unread"].bool, name)
             XCTAssertEqual(look.count, want["count"].string, name)

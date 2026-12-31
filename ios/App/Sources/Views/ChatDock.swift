@@ -241,7 +241,7 @@ struct ChatStrip: View {
                     .accessibilityHidden(true)
             } else if feed.topic?.starting != true {
                 // Under its start's card, the card has the icon.
-                StateGlyph(state: head.state, size: 14)
+                StateGlyph(state: head.state, team: feed.look.team, size: 14)
             }
             HStack(spacing: 6) {
                 Text(head.text).secondFont(.medium).foregroundStyle(stopped ? Quiet.askInk : Quiet.ink).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)

@@ -6,7 +6,7 @@ import { type Topic, startable } from "../../kit/models";
 import { type ChatAction as ShareAction, groupTitle } from "../../kit/sharing";
 import { type HistoryEntry } from "../../kit/support";
 import { type ChatMode, store, useApp } from "../../model/store";
-import { Button, ChatMarks, ChatPicture, Menu, type MenuItem, PlaceLine, Segmented, Spinner, type useMenu, failedStart, marksSay, usePlace, useShown, TopicGlyph, cx } from "../common";
+import { Button, ChatMarks, ChatPicture, Menu, type MenuItem, PlaceLine, Segmented, Spinner, type useMenu, failedStart, marksSay, usePinned, usePlace, useShown, TopicGlyph, cx } from "../common";
 import { usePhone } from "../viewport";
 
 export function ChatHeader({
@@ -59,6 +59,7 @@ export function ChatHeader({
   updateLabel?: string;
 }) {
   const place = usePlace(info);
+  const pinned = usePinned(info?.id);
   const phone = usePhone();
   const { state, dimmed } = useShown(info);
   const title = useRef<HTMLButtonElement>(null);
@@ -83,7 +84,7 @@ export function ChatHeader({
             {info && <ChatPicture avatar={info.avatar} />}
             <h1>
               {/* The button's own area is the whole block, its state, marks and place included, so its tooltip says the whole name and what the marks mean. */}
-              <button ref={title} type="button" dir="auto" className="chat__about" aria-haspopup="menu" aria-expanded={menu.open} title={[name, ...(info ? marksSay(info) : []), ...(barBadge && updateLabel ? [updateLabel] : [])].join("\n")} onPointerEnter={() => void (store.launchOptions || store.refreshLaunchOptions())} onClick={onMenu}>
+              <button ref={title} type="button" dir="auto" className="chat__about" aria-haspopup="menu" aria-expanded={menu.open} title={[name, ...(info ? marksSay(info, pinned) : []), ...(barBadge && updateLabel ? [updateLabel] : [])].join("\n")} onPointerEnter={() => void (store.launchOptions || store.refreshLaunchOptions())} onClick={onMenu}>
                 {name}
                 {barBadge && <span className="visually-hidden">, 1 update available</span>}
               </button>

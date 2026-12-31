@@ -383,6 +383,8 @@ pub struct KitRowFacts {
     pub kept: bool,
     pub unread: u32,
     pub starting: bool,
+    /// Anyone in its team, at any depth, is at work.
+    pub team_works: bool,
     pub failed: Option<String>,
     pub deletion: Option<crate::ffi_chat_view::KitDeletionNote>,
     pub deleting: bool,
@@ -403,6 +405,8 @@ pub struct KitRowFacts {
 pub struct KitRowLook {
     pub state: String,
     pub tone: String,
+    /// Its ring has a dot: its team works.
+    pub team: bool,
     pub ring: bool,
     pub dimmed: bool,
     pub unread: bool,
@@ -426,6 +430,7 @@ pub fn row_looks(rows: Vec<KitRowFacts>) -> Vec<KitRowLook> {
                 kept: f.kept,
                 unread: f.unread,
                 starting: f.starting,
+                team_works: f.team_works,
                 failed: f.failed,
                 deletion: f.deletion.and_then(Into::into),
                 busy: chat_row::Busy {
@@ -455,6 +460,7 @@ pub fn row_looks(rows: Vec<KitRowFacts>) -> Vec<KitRowLook> {
                     .ok()
                     .and_then(|v| v.as_str().map(String::from))
                     .unwrap_or_default(),
+                team: look.team,
                 ring: look.ring,
                 dimmed: look.dimmed,
                 unread: look.unread,

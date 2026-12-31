@@ -422,7 +422,7 @@ function Notes({ info }: { info: Topic }) {
 /** What it is at, in words and since when, with what it asks, the step in hand or how long it has said nothing; of one ready or ended, when it last did something. */
 function State({ topic, info }: { topic: string; info: Topic }) {
   const strip = useStrip(topic);
-  const { state, dimmed } = useShown(info);
+  const { state, team, dimmed } = useShown(info);
   const doing = useStrip(topic, { doing: true });
   const { ask } = useRowWords(info);
   const active = useApp((s) => chat.activity(s.state, info));
@@ -434,7 +434,7 @@ function State({ topic, info }: { topic: string; info: Topic }) {
   return (
     <div className={cx("about__state", dimmed && "is-dimmed")}>
       <ChatPicture avatar={info.avatar} size={32} />
-      <StateGlyph state={state} size={16} />
+      <StateGlyph state={state} team={team} size={16} />
       {info.start ? <StartStatus start={info.start} /> : <strong>{words}</strong>}
       {strip?.sinceMs ? <Since ms={strip.sinceMs} className="about__since" /> : (!strip || state === "exited") && active > 0 && <span className="about__since">last active {ago(active) === "now" ? "just now" : `${ago(active)} ago`}</span>}
       {says && says !== words && <p className="about__says">{says}</p>}
@@ -504,34 +504,59 @@ function Actions({ topic, info, onUsage, onConfirm }: { topic: string; info: Top
   );
 }
 
-/** Between the title bar and the window, and the least left to the window's edge. */
+/** Between the window and what it stands by, the least left to the app's edge, and the tallest it gets. */
 const GAP = 6;
 const EDGE = 12;
+const TALLEST = 640;
 
-export function AgentInfoWindow({ name, under, onClose, onUsage, ...about }: AboutProps & { name: string; /** The title it stands under. */ under: RefObject<HTMLElement | null>; onClose: (refocus: boolean) => void; onUsage: () => void }) {
+export function AgentInfoWindow({
+  name,
+  under,
+  over,
+  onClose,
+  onUsage,
+  ...about
+}: AboutProps & {
+  name: string;
+  /** The title it stands under. */
+  under: RefObject<HTMLElement | null>;
+  /** The composer's line, when that opened it: it stands over that, and a press there is left to it. */
+  over?: RefObject<HTMLElement | null>;
+  onClose: (refocus: boolean) => void;
+  onUsage: () => void;
+}) {
   const phone = usePhone();
   const ref = useRef<HTMLElement>(null);
-  const [at, setAt] = useState<{ left: number; top: number }>();
+  const [at, setAt] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number }>();
   const { topic, info } = about;
   const place = useCallback(() => {
-    const title = under.current?.getBoundingClientRect();
+    // The composer's line is gone while it records: the title is always there.
+    const line = over?.current;
+    const by = line ?? under.current;
+    if (!by) return;
+    const { left, top, bottom } = by.getBoundingClientRect();
     const width = ref.current?.offsetWidth ?? 0;
-    if (title) setAt({ left: Math.max(EDGE, Math.min(title.left, window.innerWidth - width - EDGE)), top: title.bottom + GAP });
-  }, [under]);
+    const room = (line ? top : window.innerHeight - bottom) - GAP - EDGE;
+    setAt({ left: Math.max(EDGE, Math.min(left, window.innerWidth - width - EDGE)), ...(line ? { bottom: window.innerHeight - top + GAP } : { top: bottom + GAP }), maxHeight: Math.max(0, Math.min(TALLEST, room)) });
+  }, [under, over]);
   useLayoutEffect(() => {
     if (phone) return;
     place();
-    ref.current?.focus({ preventScroll: true });
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [phone, place]);
+  // Hidden until it has its place, it can't take the focus before.
+  const placed = !!at;
+  useLayoutEffect(() => {
+    if (placed && !phone) ref.current?.focus({ preventScroll: true });
+  }, [placed, phone]);
   useEffect(() => {
     if (phone) return;
     // A menu or a dialog it opened is a part of it.
-    const over = (target: EventTarget | null) => target instanceof Element && !!target.closest(".menu-layer, dialog, .toast");
+    const within = (target: EventTarget | null) => target instanceof Element && !!target.closest(".menu-layer, dialog, .toast");
     const press = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (!ref.current?.contains(target) && !over(event.target)) onClose(false);
+      if (!ref.current?.contains(target) && !over?.current?.contains(target) && !within(event.target)) onClose(false);
     };
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || document.querySelector(".menu-layer, dialog[open]")) return;
@@ -547,7 +572,7 @@ export function AgentInfoWindow({ name, under, onClose, onUsage, ...about }: Abo
       window.removeEventListener("pointerdown", press, true);
       window.removeEventListener("keydown", key, true);
     };
-  }, [phone, onClose]);
+  }, [phone, over, onClose]);
   const usage = () => {
     onClose(false);
     onUsage();

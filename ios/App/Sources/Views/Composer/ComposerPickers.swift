@@ -450,7 +450,7 @@ private struct MentionChatRow: View {
             if feed.topic?.master == true {
                 ColumnIcon("crown", size: 15, weight: .medium)
             } else {
-                StateGlyph(state: feed.look.state, size: Quiet.Metrics.icon)
+                StateGlyph(state: feed.look.state, team: feed.look.team, size: Quiet.Metrics.icon)
             }
             VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                 HStack(spacing: 8) {
