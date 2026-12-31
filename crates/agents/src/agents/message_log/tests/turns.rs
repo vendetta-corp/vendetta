@@ -332,9 +332,9 @@ fn a_groups_turn_is_quiet_until_the_next_message_while_its_agent_is_a_member() {
     .unwrap();
     assert!(quiet(later));
     let mut agents = [
-        json!({"conversation_key": conversation(), "updated_ms": later}),
-        json!({"conversation_key": conversation(), "updated_ms": later, "flagged": true}),
-        json!({"conversation_key": "other", "updated_ms": later}),
+        json!({"state": "running", "conversation_key": conversation(), "updated_ms": later}),
+        json!({"state": "running", "conversation_key": conversation(), "updated_ms": later, "flagged": true}),
+        json!({"state": "running", "conversation_key": "other", "updated_ms": later}),
     ];
     turns::mark_quiet(&mut agents);
     assert_eq!(
@@ -364,6 +364,64 @@ fn a_groups_turn_is_quiet_until_the_next_message_while_its_agent_is_a_member() {
     })
     .unwrap();
     assert!(!quiet(later + 1));
+}
+
+/// A listing may show a turn before the log has read its prompt: the last it has is the group's.
+#[test]
+fn a_turn_whose_prompt_is_not_read_yet_is_no_groups() {
+    let chat = Chat::new("turn-unread");
+    group_members::update(|groups| {
+        groups.join(Membership {
+            group: "g".into(),
+            no: 1,
+            keeper: None,
+            place: Place::Own {},
+            conversation: conversation(),
+            process: "p".into(),
+            stopped: None,
+        })
+    })
+    .unwrap();
+    let transcript = chat.desk.folder.path().join("transcript");
+    let grows = |text: &str| std::fs::write(&transcript, text).unwrap();
+    let reads = || {
+        let read = (transcript.clone(), stamp(&transcript).unwrap());
+        ENDS.lock().unwrap().insert(key(), read);
+    };
+    let is_marked = |state: &str| {
+        let agent = json!({
+            "conversation_key": conversation(), "state": state, "updated_ms": 1_000,
+        });
+        // Its turn is over, too, when it left work in the background.
+        let mut left = agent.clone();
+        left["background"] = json!({"jobs": 1, "since_ms": 1});
+        let mut agents = [agent, left];
+        turns::mark_quiet(&mut agents);
+        let [quiet, left] = agents.map(|agent| agent["quiet"] == true);
+        (quiet, left)
+    };
+    // The group's turn, which writes on and on.
+    grows("1");
+    chat.write(&[message("one", &prompt(TURN))]);
+    reads();
+    grows("12");
+    assert_eq!(is_marked("running"), (true, false));
+    assert_eq!(is_marked("idle"), (false, false));
+    chat.write(&[reply("its")]);
+    reads();
+    assert_eq!(is_marked("running"), (true, true));
+    assert_eq!(is_marked("idle"), (true, true));
+
+    // The owner's next one, before the log has its prompt and after.
+    let is_alerted = || {
+        assert_eq!(is_marked("running"), (false, false));
+        assert_eq!(is_marked("idle"), (false, false));
+    };
+    grows("123");
+    is_alerted();
+    chat.write(&[message("own", "words"), reply("own reply")]);
+    reads();
+    is_alerted();
 }
 
 #[test]

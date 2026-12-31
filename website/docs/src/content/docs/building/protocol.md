@@ -853,7 +853,8 @@ quiet or not: Telegram and Discord get it without a sound, and the apps no push.
   turn the owner joins alerts), and when the update starts no turn within 60 s.
 - The worker keeps it in memory: after a restart it is false.
 - A turn of a [group](#group-members) is quiet here for as long as nothing else was said to its agent after it, also after
-  a restart: its reply alerts in the group. Its managers hear nothing of it.
+  a restart: its reply alerts in the group. Its managers hear nothing of it. Where that can't be told yet, as before
+  the message log has read the turn's prompt, it is not quiet.
 
 A final reply is quiet when the listing that first shows its turn over says
 `quiet: true`; any later listing says the same until the next turn starts, so a reply
