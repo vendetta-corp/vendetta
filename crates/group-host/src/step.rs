@@ -12,7 +12,7 @@ use vendetta_message_log::{Content, Entry, Log, NewFile};
 
 pub(crate) type SharedLog = Arc<Mutex<Log>>;
 
-const KINDS: [log::Kind; 3] = [log::Kind::Message, log::Kind::Reply, log::Kind::Notice];
+pub(crate) const KINDS: [log::Kind; 3] = [log::Kind::Message, log::Kind::Reply, log::Kind::Notice];
 
 pub(crate) fn lock(log: &Mutex<Log>) -> MutexGuard<'_, Log> {
     log.lock().unwrap_or_else(|poison| poison.into_inner())
@@ -89,6 +89,14 @@ fn row_of(row: log::Row) -> Option<Row> {
     })
 }
 
+/// The key of the row `re` that another answers, as every client of the log finds it.
+pub(crate) fn answered(log: &Log, chat: &str, re: Option<i64>) -> log::Result<Option<i64>> {
+    let Some(re) = re else { return Ok(None) };
+    let around = (re.saturating_sub(1), re.saturating_add(1));
+    let row = log.between(chat, &KINDS, around, 1)?.pop();
+    Ok(row.map(|row| row.key))
+}
+
 impl Host for Step<'_> {
     fn append(&mut self, row: &Draft) -> Result<i64, Failed> {
         let source = source_of(&row.source);
@@ -110,11 +118,7 @@ impl Host for Step<'_> {
             if kind == log::Kind::Reply && !log.has_room()? {
                 return Err(log::Error::DiskFull);
             }
-            // What it answers, as every client of the log finds it.
-            let about = match row.data.re {
-                Some(re) => log.between(chat, &KINDS, (re - 1, re + 1), 1)?,
-                None => Vec::new(),
-            };
+            let about = answered(log, chat, row.data.re)?;
             let entry = Entry {
                 source: source.clone(),
                 kind,
@@ -123,7 +127,7 @@ impl Host for Step<'_> {
                     at_ms: row.at_ms,
                     text: row.text.0.clone(),
                     data: Some(data),
-                    about: about.first().map(|row| row.key),
+                    about,
                     files,
                     ..Content::default()
                 },

@@ -112,10 +112,13 @@ impl<'a> Source<'a> {
 
     /// Whether the conversation may be read here.
     fn lets(&self, harness: &str, conversation: Option<&str>) -> bool {
+        // Beside its groups it has only what a worker brings of one that is not here yet.
+        if let Self::Keeper(_) = self {
+            return harness == GROUP;
+        }
         // Its keeper alone lists a group, while groups are on.
         if harness == GROUP {
             return match self {
-                Self::Keeper(_) => true,
                 Self::Own(_) => crate::agents::group_keeper::kept().is_some(),
                 _ => false,
             };

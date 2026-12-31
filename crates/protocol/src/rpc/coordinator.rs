@@ -29,10 +29,13 @@ use serde_json::Value;
 /// 18: running agents move (`waiting` state, `home_ready`, `home_waiting`). 19: what
 /// a worker's Master starts on now, when that changes (`master_start`). 20: the coordinator keeps
 /// group chats, and tells a worker what is new in them (`group_*`, `groups`, `chat_log`).
+/// 21: a worker brings it the groups it kept itself (`group_bring`, `group_hand_over`).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 20;
+pub const LINK_PROTOCOL: u32 = 21;
 /// The first link protocol over which a worker's app reaches the groups the coordinator keeps.
 pub const GROUPS_PROTOCOL: u32 = 20;
+/// The first link protocol over which a worker brings its own groups (`group_joining`).
+pub const JOINING_PROTOCOL: u32 = 21;
 /// A worker's call for what its owner's app reads of the coordinator's own message log:
 /// `{method, params}`, a `chat_log*` method and its own.
 pub const GROUP_LOG: &str = "group_log";
