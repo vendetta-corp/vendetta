@@ -13,6 +13,7 @@ use std::{
 use vendetta_agents::agents::history::Activity;
 #[cfg(test)]
 use vendetta_agents::agents::history::Entry;
+use vendetta_agents::agents::message_log::turns;
 use vendetta_agents::agents::relay::{self, Relay};
 use vendetta_base::settings::notifications::{Settings, visible};
 pub(super) struct Message {
@@ -583,11 +584,13 @@ impl Router<'_> {
         let feed = self.feed.filter(|_| devices && !unalerted).filter(|_| {
             scope.is_some_and(|scope| vendetta_agents::agents::command_feed::covered(kind, scope))
         });
-        // A manager's reply to a team update alerts nobody unless it flagged it.
+        // A manager's reply to a team update alerts nobody unless it flagged it, and one to a
+        // group alerts there.
         let quiet = happened.activity == Activity::Completed
             && (happened.quiet
                 || relay::quiet(&happened.key, chrono::Utc::now().timestamp_millis())
-                    && !relay::marked_after(&happened.key, happened.updated_ms));
+                    && !relay::marked_after(&happened.key, happened.updated_ms)
+                || turns::is_quiet(&happened.key, happened.updated_ms));
         // A manager that exits with members left, in no team itself, tells
         // the owner: nobody else hears of them now.
         if exited && manager.is_none() && !muted && !master {

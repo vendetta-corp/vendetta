@@ -454,6 +454,7 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     vendetta_agents::agents::homes::arrange(&mut agents, true);
     let now_ms = chrono::Utc::now().timestamp_millis();
     vendetta_agents::agents::relay::observe_quiet(&mut agents, now_ms);
+    vendetta_agents::agents::message_log::turns::mark_quiet(&mut agents);
     vendetta_agents::agents::idle_members::observe(&mut agents, now_ms);
     vendetta_agents::agents::annotations::mark(&mut agents);
     vendetta_agents::agents::waiting_deletions::mark(&mut agents);
@@ -892,6 +893,7 @@ fn place_in_teams(agents: &mut [Value]) {
         })
         .collect();
     vendetta_agents::agents::early_keys::follow(&keys);
+    vendetta_agents::agents::group_members::follow(agents);
     let teams = vendetta_agents::agents::teams::current();
     let stored = || {
         teams

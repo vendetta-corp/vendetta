@@ -1,0 +1,365 @@
+//! Tests for what came of a group's turn, by the log alone.
+
+use super::given::kept;
+use super::*;
+use crate::agents::group_members::{self, Groups, Membership};
+use crate::agents::message_log::{
+    inbox,
+    turns::{self, Came},
+};
+use vendetta_message_log::{Content, Entry, Source, State};
+use vendetta_protocol::{
+    group_prompt::{self, From, Prompt},
+    logged_key,
+    prompt_lines::Own,
+    rpc::groups::{Place, TurnEnd},
+};
+
+const TURN: &str = "7c1f09ab52e6d344";
+const LATER: &str = "8c1f09ab52e6d344";
+
+fn prompt(turn: &str) -> String {
+    group_prompt::write(&Prompt {
+        harness: "claude".into(),
+        turn: turn.into(),
+        title: "Plan".into(),
+        members: vec!["API".into(), "App".into()],
+        entries: vec![group_prompt::Entry {
+            from: From::Owner,
+            to_you: true,
+            at: "14:05".into(),
+            reply_to: None,
+            attached: 0,
+            cut: false,
+            text: "words".into(),
+        }],
+        ..Prompt::default()
+    })
+}
+
+fn conversation() -> String {
+    logged_key(&key().0, SESSION)
+}
+
+/// A row that the harness's transcript has.
+fn entry(id: &str, kind: Kind, text: &str, data: Value) -> Entry {
+    Entry {
+        source: Source {
+            id: id.into(),
+            part: 0,
+        },
+        kind,
+        request: None,
+        content: Content {
+            text: text.into(),
+            data: (!data.is_null()).then(|| data.to_string()),
+            at_ms: 100,
+            ..Content::default()
+        },
+    }
+}
+
+fn message(id: &str, text: &str) -> Entry {
+    entry(id, Kind::Message, text, Value::Null)
+}
+
+fn reply(id: &str) -> Entry {
+    entry(id, Kind::Reply, id, Value::Null)
+}
+
+fn notice(id: &str, what: &str) -> Entry {
+    entry(id, Kind::Notice, "", json!({"what": what}))
+}
+
+/// A member's chat, with its keeper.
+struct Chat {
+    keeper: Keeper,
+    id: String,
+    _desk: Desk,
+    _entered: vendetta_instance::Entered,
+}
+
+impl Chat {
+    fn new(name: &str) -> Self {
+        let desk = Desk::new(name);
+        let entered = desk.instance.enter();
+        let keeper = desk.keeper();
+        inbox::opened(&keeper.log);
+        let chat = inbox::chat_for(&key(), 1).unwrap();
+        keeper.log().put_chat(&chat).unwrap();
+        let id = chat.id;
+        Self {
+            keeper,
+            id,
+            _desk: desk,
+            _entered: entered,
+        }
+    }
+
+    fn write(&self, entries: &[Entry]) {
+        self.keeper.log().append(&self.id, entries, None).unwrap();
+    }
+
+    /// The turn's own message, given to its harness.
+    fn gives(&self, turn: &str) -> i64 {
+        inbox::accept(&key(), turn, &prompt(turn), &of("g", 1)).unwrap();
+        let mut log = self.keeper.log();
+        let row = log.sent(turn).unwrap().unwrap().key;
+        log.settle(&self.id, row, State::Given, None).unwrap();
+        row
+    }
+}
+
+fn of(group: &str, no: u32) -> inbox::Kept {
+    inbox::Kept {
+        group: Some(inbox::GroupTurn {
+            group: group.into(),
+            no,
+        }),
+        ..kept(false)
+    }
+}
+
+fn found(have: &[&str]) -> Option<turns::Turn> {
+    let have: Vec<String> = have.iter().map(|part| (*part).to_owned()).collect();
+    turns::find(TURN, &conversation(), &have).unwrap()
+}
+
+fn came() -> Came {
+    let found = found(&[]).unwrap();
+    assert_eq!(found.state, State::Read);
+    found.came
+}
+
+fn parts(came: &Came) -> Vec<&str> {
+    came.replies.iter().map(|reply| &*reply.part).collect()
+}
+
+#[test]
+fn a_turn_is_found_by_its_id_and_without_one_by_its_prompt() {
+    let chat = Chat::new("turn-found");
+    assert!(found(&[]).is_none());
+    let row = chat.gives(TURN);
+    let given = found(&[]).unwrap();
+    assert_eq!((given.state, given.unnamed), (State::Given, false));
+    assert_eq!(given.of.unwrap().no, 1);
+    assert_eq!(given.conversation, Some(conversation()));
+    let mut stored = message("stored", "as its harness has it");
+    stored.request = Some(TURN.into());
+    chat.write(&[stored, reply("answer")]);
+    assert_eq!(parts(&came()), ["answer/0"]);
+
+    // Its harness saves no ids.
+    chat.keeper.log().erase(&chat.id, row).unwrap();
+    let nowhere = found(&[]).unwrap();
+    assert_eq!((nowhere.state, nowhere.unnamed), (State::Given, true));
+    assert_eq!(nowhere.came, Came::default());
+    chat.write(&[message("typed", &prompt(TURN)), reply("late")]);
+    assert_eq!(parts(&came()), ["late/0"]);
+}
+
+/// Whatever its own row says, and wherever that stands.
+#[test]
+fn a_turn_whose_row_is_not_read_is_found_by_its_prompt() {
+    for (name, state, before) in [
+        ("turn-lost-before", State::MayHaveArrived, true),
+        ("turn-lost-after", State::MayHaveArrived, false),
+        ("turn-lost-given", State::Given, true),
+    ] {
+        let chat = Chat::new(name);
+        let row = chat.gives(TURN);
+        let settle = || {
+            let mut log = chat.keeper.log();
+            log.settle(&chat.id, row, state, None).unwrap();
+        };
+        if before {
+            settle();
+        }
+        let lost = found(&[]).unwrap();
+        let stands = if before { state } else { State::Given };
+        assert_eq!((lost.state, lost.came), (stands, Came::default()));
+        chat.write(&[message("typed", &prompt(TURN)), reply("first")]);
+        if !before {
+            settle();
+        }
+        chat.write(&[reply("later")]);
+        let turn = found(&[]).unwrap();
+        assert_eq!((turn.state, turn.of.unwrap().no), (State::Read, 1));
+        assert_eq!(parts(&turn.came), ["first/0", "later/0"], "{name}");
+        assert!(!turn.came.next && !turn.came.own_chat, "{name}");
+        chat.write(&[message("next", "words"), reply("not its")]);
+        assert_eq!(parts(&came()), ["first/0", "later/0"], "{name}");
+    }
+}
+
+#[test]
+fn a_turn_is_found_in_a_log_made_anew() {
+    let chat = Chat::new("turn-anew");
+    chat.write(&[
+        message("other", &prompt(LATER)),
+        reply("not its"),
+        message("one", &prompt(TURN)),
+        reply("its"),
+    ]);
+    let turn = found(&[]).unwrap();
+    assert!(turn.unnamed && turn.of.is_none());
+    assert_eq!(parts(&turn.came), ["its/0"]);
+}
+
+#[test]
+fn a_reply_is_the_turns_until_the_next_message_however_late() {
+    let chat = Chat::new("turn-late");
+    let interim = entry("on it", Kind::Reply, "on it", json!({"interim": true}));
+    chat.write(&[message("one", &prompt(TURN)), interim]);
+    assert_eq!(came(), Came::default());
+    chat.write(&[
+        reply("first"),
+        entry("tool", Kind::Tool, "", Value::Null),
+        // What Vendetta says to have it go on is no other message.
+        message("goes on", &format!("{} go on", Own::UsageLimit.line())),
+        message("goes on there", &format!("{} go on", Own::Moved.line())),
+        reply("later"),
+    ]);
+    let late = came();
+    assert_eq!(parts(&late), ["first/0", "later/0"]);
+    assert!(late.replied && !late.next && !late.own_chat);
+    chat.write(&[message("next", "words"), reply("not its")]);
+    let over = came();
+    assert_eq!(parts(&over), ["first/0", "later/0"]);
+    assert!(over.next && !over.own_chat);
+}
+
+#[test]
+fn an_answer_to_another_message_too_stays_in_the_agents_own_chat() {
+    let chat = Chat::new("turn-own-chat");
+    chat.write(&[
+        message("one", &prompt(TURN)),
+        message("steered", "words"),
+        reply("to both"),
+    ]);
+    let before = came();
+    assert!(before.own_chat && before.next && before.replies.is_empty());
+    drop(chat);
+
+    // One prompt was made of both.
+    let chat = Chat::new("turn-own-chat-joined");
+    let joined = format!("{}\n\nwords", prompt(TURN));
+    chat.write(&[message("one", &joined), reply("to both")]);
+    let joined = came();
+    assert!(joined.own_chat && !joined.replied && joined.replies.is_empty());
+}
+
+#[test]
+fn a_turn_ends_with_what_came_last() {
+    let chat = Chat::new("turn-ends");
+    chat.write(&[message("one", &prompt(TURN))]);
+    let mut at = 0;
+    let mut then = |what: Entry| {
+        at += 1;
+        let mut what = what;
+        what.source.id = format!("{at}");
+        chat.write(&[what]);
+        let came = came();
+        (came.end, came.replies.len())
+    };
+    assert_eq!(
+        then(notice("", "interrupted")),
+        (Some(TurnEnd::Interrupted), 0)
+    );
+    assert_eq!(then(notice("", "continued")), (None, 0));
+    let error = || entry("", Kind::Reply, "words", json!({"error": true}));
+    assert_eq!(then(error()), (Some(TurnEnd::Error), 0));
+    assert_eq!(then(reply("")), (None, 1));
+    // It was sent back to work: that was no last word.
+    assert_eq!(then(notice("", "sent_back")), (None, 0));
+    assert_eq!(then(reply("")), (None, 1));
+    assert_eq!(then(error()), (Some(TurnEnd::Error), 1));
+    // Interrupted before the next message, it answered nobody else.
+    let next = message("next", "words");
+    chat.write(&[next]);
+    assert!(!came().own_chat);
+}
+
+#[test]
+fn a_keeper_gets_the_replies_it_lacks_in_answers_of_a_bounded_size() {
+    let chat = Chat::new("turn-bounds");
+    let long = |id: &str| entry(id, Kind::Reply, &"\u{e9}".repeat(200 * 1024), Value::Null);
+    chat.write(&[
+        message("one", &prompt(TURN)),
+        long("a"),
+        long("b"),
+        reply("c"),
+    ]);
+    let first = found(&[]).unwrap().came;
+    assert_eq!(parts(&first), ["a/0", "b/0"]);
+    assert!(first.more && first.replies.iter().all(|reply| reply.cut));
+    assert!(first.replies[0].text.len() <= 256 * 1024);
+    let rest = found(&["a/0", "b/0"]).unwrap().came;
+    assert_eq!(parts(&rest), ["c/0"]);
+    assert!(!rest.more && !rest.replies[0].cut);
+    let none = found(&["c/0", "b/0", "a/0"]).unwrap().came;
+    assert!(none.replied && none.replies.is_empty());
+}
+
+#[test]
+fn a_groups_turn_is_quiet_until_the_next_message_while_its_agent_is_a_member() {
+    let chat = Chat::new("turn-quiet");
+    let quiet = |until| turns::is_quiet(&conversation(), until);
+    let member = |group: &str, no| Membership {
+        group: group.into(),
+        no,
+        keeper: None,
+        place: Place::Own {},
+        conversation: conversation(),
+        process: "p".into(),
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    let later = now + 60_000;
+    chat.gives(TURN);
+    // Nobody's member.
+    assert!(!quiet(later));
+    group_members::update(|groups| groups.join(member("g", 2))).unwrap();
+    // Another member's turn, of its agent before.
+    assert!(!quiet(later));
+    group_members::update(|groups| groups.join(member("h", 1))).unwrap();
+    assert!(!quiet(later));
+    group_members::update(|groups| {
+        *groups = Groups::default();
+        groups.join(member("g", 1))
+    })
+    .unwrap();
+    assert!(quiet(later));
+    let mut agents = [
+        json!({"conversation_key": conversation(), "updated_ms": later}),
+        json!({"conversation_key": conversation(), "updated_ms": later, "flagged": true}),
+        json!({"conversation_key": "other", "updated_ms": later}),
+    ];
+    turns::mark_quiet(&mut agents);
+    assert_eq!(
+        agents.each_ref().map(|agent| agent["quiet"] == true),
+        [true, false, false]
+    );
+
+    // The owner's own message ends that, for what comes after it.
+    let mut own = message("own", "words");
+    own.content.at_ms = later;
+    let mut stored = message("stored", "words");
+    stored.request = Some(TURN.into());
+    chat.write(&[stored, own]);
+    assert!(quiet(later - 1));
+    assert!(!quiet(later));
+    // A prompt known by its words alone is quiet too, but not with more in it.
+    let mut typed = message("typed", &prompt(LATER));
+    typed.content.at_ms = later + 1;
+    let mut more = message("more", &format!("{}\nwords", prompt(LATER)));
+    more.content.at_ms = later + 2;
+    chat.write(&[typed, more]);
+    assert!(quiet(later + 1));
+    assert!(!quiet(later + 2));
+    group_members::update(|groups| {
+        *groups = Groups::default();
+        Ok(())
+    })
+    .unwrap();
+    assert!(!quiet(later + 1));
+}

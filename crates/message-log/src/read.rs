@@ -183,6 +183,47 @@ impl Log {
         Ok(found)
     }
 
+    /// The first message of `chat` that has `words` in it, whoever wrote them, but for the row `not`.
+    pub fn first_with(&self, chat: &str, words: &str, not: Option<i64>) -> Result<Option<Row>> {
+        let found = rows(
+            &self.db,
+            "WHERE row.chat = ?1 AND row.kind = 'message' AND row.n IS NOT NULL
+                 AND NOT row.erased AND instr(row.text, ?2) > 0 AND row.key IS NOT ?3
+                 ORDER BY row.n LIMIT 1",
+            (chat_no(&self.db, chat)?, words, not),
+        )?;
+        Ok(found.into_iter().next())
+    }
+
+    /// The last `limit` messages of `chat` that are in their place, the newest first.
+    pub fn last_messages(&self, chat: &str, limit: usize) -> Result<Vec<Row>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        rows(
+            &self.db,
+            "WHERE row.chat = ?1 AND row.n IS NOT NULL AND row.kind = 'message'
+                 ORDER BY row.n DESC LIMIT ?2",
+            (chat_no(&self.db, chat)?, limit),
+        )
+    }
+
+    /// Up to `limit` rows of `chat` of one of `kinds`, by their numbers from after `after` until
+    /// before `before`.
+    pub fn between(
+        &self,
+        chat: &str,
+        kinds: &[Kind],
+        (after, before): (i64, i64),
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        rows(
+            &self.db,
+            "WHERE row.chat = ?1 AND row.n > ?2 AND row.n < ?3
+                 AND instr(?4, ' ' || row.kind || ' ') > 0 ORDER BY row.n LIMIT ?5",
+            (chat_no(&self.db, chat)?, after, before, named(kinds), limit),
+        )
+    }
+
     /// Whether `chat` has a notice of the kind `what` (in its data) from after `at_ms`.
     pub fn noticed_after(&self, chat: &str, what: &str, at_ms: i64) -> Result<bool> {
         let mut noticed = self.db.prepare_cached(
@@ -396,6 +437,15 @@ impl Log {
         });
         Ok(to.optional()?.unwrap_or_default())
     }
+}
+
+/// The names of `kinds`, a space around each.
+fn named(kinds: &[Kind]) -> String {
+    let names: String = kinds
+        .iter()
+        .map(|kind| format!("{} ", kind.as_str()))
+        .collect();
+    format!(" {names}")
 }
 
 pub(crate) fn one_more(limit: usize) -> i64 {

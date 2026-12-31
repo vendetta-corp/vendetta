@@ -643,6 +643,7 @@ fn written(
         files: args.files.clone(),
         recordings: args.recordings.clone(),
         after_turn: None,
+        group: None,
     };
     Ok(Ok((text, kept)))
 }
@@ -835,6 +836,7 @@ pub(crate) fn save_moved(conversation: &str, request: &str, text: &str) -> Resul
         given_ms: None,
         cancelled: false,
         after_turn: None,
+        group: None,
         starts_by: None,
         starts: Some(starts_after_all(conversation)),
         about: Vec::new(),
@@ -847,6 +849,50 @@ pub(crate) fn save_moved(conversation: &str, request: &str, text: &str) -> Resul
         text,
         &kept,
     )?;
+    Ok(())
+}
+
+/// Whether an agent runs `conversation`; an error where that is not known.
+pub(in crate::control::methods) fn runs(control: &mut Control, conversation: &str) -> Result<bool> {
+    Ok(running(control, conversation)?.is_some())
+}
+
+/// Saves a group's turn for the member in `conversation`, once under its id. With `starts` it
+/// starts an agent that has exited, as an owner's message does.
+pub(in crate::control::methods) fn accept_group(
+    control: &mut Control,
+    conversation: &str,
+    (turn, text): (&str, &str),
+    of: inbox::GroupTurn,
+    starts: bool,
+) -> Result<()> {
+    let (harness, session) =
+        vendetta_protocol::logged_identity(conversation).context("It names no conversation")?;
+    let starts = starts && !runs(control, conversation)?;
+    let kept = Kept {
+        origin: vendetta_protocol::prompt_lines::Own::Group.origin(),
+        owners: false,
+        command: false,
+        schedule: None,
+        naming: None,
+        to: None,
+        given_ms: None,
+        cancelled: false,
+        after_turn: None,
+        group: Some(of),
+        starts_by: None,
+        starts: starts.then(|| starts_after_all(conversation)),
+        about: Vec::new(),
+        files: Vec::new(),
+        recordings: Vec::new(),
+    };
+    queue::begins(conversation);
+    let key = (harness.to_owned(), session.to_owned());
+    match inbox::accept(&key, turn, text, &kept) {
+        Err(Error::DiskFull) => bail!(InputBlockReason::DiskFull),
+        saved => saved?,
+    };
+    inbox::changed();
     Ok(())
 }
 
@@ -911,6 +957,13 @@ pub(crate) fn hand_on(beat: &dyn Fn()) -> Result<()> {
         let settled = homes::elsewhere(&key).is_some_and(|home| {
             home.state == vendetta_protocol::rpc::homes::HomeState::Settled && !home.deleted
         });
+        // The keeper of its group gives that to its member there.
+        if settled && message.is_groups() {
+            if message.state == inbox::State::Waiting {
+                message.settle(inbox::State::Cancelled, Some("moved"))?;
+            }
+            continue;
+        }
         // The words still to come are sent here.
         if settled
             && message.state == inbox::State::Waiting
@@ -1270,7 +1323,7 @@ fn give_to_sandbox(message: &Message, again: bool) -> (Result<Sent>, Went, bool)
     let mut arguments = json!({
         "text": message.text,
         "origin": message.kept.origin,
-        "require_idle": message.is_queued(),
+        "require_idle": message.is_queued() || message.is_groups(),
     });
     if line.process.takes_given {
         arguments["given"] = json!(id);
@@ -1342,8 +1395,8 @@ fn give_here(
 ) -> (Result<Sent>, Went, bool) {
     let mut sending = Sending::kept(message.clone(), again);
     let sent = as_its_sender(control, message, |control| {
-        let arguments =
-            json!({"id": id, "text": message.text, "require_idle": message.is_queued()});
+        let require_idle = message.is_queued() || message.is_groups();
+        let arguments = json!({"id": id, "text": message.text, "require_idle": require_idle});
         deliver(control, "send_message", arguments, &mut sending)
     });
     let went = sending.went();
@@ -1587,6 +1640,9 @@ pub(super) fn pass(
     hearing::forget(&messages);
     let mut rests = LOOKS;
     let mut seen = HashSet::new();
+    // Those whose queue stands still, with nothing else before it: what comes behind that goes on.
+    let mut paused = HashSet::new();
+    let (groups, messages): (Vec<_>, Vec<_>) = messages.into_iter().partition(Message::is_groups);
     let (mut queued, messages): (Vec<_>, Vec<_>) =
         messages.into_iter().partition(Message::is_queued);
     // Behind all else, in its own order; what is being handed on before the rest.
@@ -1594,8 +1650,19 @@ pub(super) fn pass(
         let place = message.kept.after_turn.as_ref().map(|queued| queued.place);
         (message.state != inbox::State::Given, place)
     });
-    for message in messages.into_iter().chain(queued) {
+    for message in messages.into_iter().chain(queued).chain(groups) {
         let conversation = message.conversation_key();
+        if message.is_groups() {
+            let waits = message.state == inbox::State::Waiting;
+            // One whose member went on to another conversation goes to neither, and one being handed
+            // on is over soon.
+            if waits && !message.is_its_members() || !waits && message.kept.to.is_none() {
+                continue;
+            }
+            if paused.remove(&conversation) {
+                seen.remove(&conversation);
+            }
+        }
         if seen.contains(&conversation) || message.state == inbox::State::Given && !unread(&message)
         {
             continue;
@@ -1606,6 +1673,9 @@ pub(super) fn pass(
         if let Some(queued) = &message.kept.after_turn
             && (queued.paused || message.state == inbox::State::Given)
         {
+            if message.state != inbox::State::Given {
+                paused.insert(conversation.clone());
+            }
             seen.insert(conversation);
             continue;
         }
@@ -1682,6 +1752,9 @@ fn later(
         inbox::State::Given => true,
         _ => return,
     };
+    if !again && !message.is_its_members() {
+        return;
+    }
     // Whatever follows, it is not tried again at once.
     let before = ASKED.lock().unwrap().get(request).map(|asked| asked.now);
     asked(request, before.unwrap_or(Now::Waits(None)));
@@ -1743,7 +1816,7 @@ fn later(
         // Whether it runs is not known.
         Err(_) => return,
     };
-    if message.is_queued() {
+    if message.is_queued() || message.is_groups() && !again {
         if !queue::is_its_turn(&mut control, &claim.0, &id) {
             return asked(request, Now::Queued);
         }
@@ -1982,7 +2055,8 @@ fn next(starts: &Starts, sent_ms: i64, entry: Option<&Value>, now: i64) -> Next 
     })
 }
 
-/// What waits for `conversation` and starts its agent.
+/// What waits for `conversation` and starts its agent. A group's turn does only by itself, for its
+/// member.
 fn starting(conversation: &str) -> Vec<Message> {
     let mut messages = inbox::unsettled().unwrap_or_default();
     messages.retain(|message| {
@@ -1990,6 +2064,11 @@ fn starting(conversation: &str) -> Vec<Message> {
             && message.kept.starts.is_some()
             && message.conversation_key() == conversation
     });
+    if messages.iter().any(|message| !message.is_groups()) {
+        messages.retain(|message| !message.is_groups());
+    } else {
+        messages.retain(Message::is_its_members);
+    }
     messages
 }
 
@@ -2310,6 +2389,9 @@ pub(in crate::control::methods) fn stopped(control: &Control, conversation: &str
 /// agent is stopped for a move, so if the move is later given up they resume the agent here.
 pub(in crate::control::methods) fn moving_stopped(conversation: &str, process: &str) {
     for message in waiting_for(conversation) {
+        if message.is_groups() {
+            continue;
+        }
         let may_resume = message.kept.owners
             || (message.kept.origin.kind != OriginKind::Person && !is_team_update(&message.kept));
         if may_resume && message.kept.starts.is_none() && !message.is_queued() {
@@ -2484,6 +2566,7 @@ pub(super) mod tests {
                 files: Vec::new(),
                 recordings: Vec::new(),
                 after_turn: None,
+                group: None,
             };
             let key = (BRIDGED.to_owned(), CHAT.to_owned());
             inbox::accept(&key, request, &text, &kept).unwrap()
@@ -3051,6 +3134,169 @@ pub(super) mod tests {
         );
     }
 
+    /// The conversation [`past`] has, as a member of group `g`.
+    fn joined() -> String {
+        let conversation = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
+        in_group(1, &conversation);
+        conversation
+    }
+
+    fn in_group(no: u32, conversation: &str) {
+        use vendetta_agents::agents::group_members::{Membership, update};
+        let member = Membership {
+            group: "g".into(),
+            no,
+            keeper: None,
+            place: vendetta_protocol::rpc::groups::Place::Own {},
+            conversation: conversation.into(),
+            process: String::new(),
+        };
+        update(|groups| {
+            groups.members.retain(|member| member.no != no);
+            groups.join(member)
+        })
+        .unwrap();
+    }
+
+    /// A turn of member 1 of group `g`, which starts its agent or not.
+    fn turn(request: &str, starts: bool) -> Message {
+        let kept = json!({
+            "origin": Origin::owner(), "owners": false, "command": false,
+            "group": {"group": "g", "no": 1},
+        });
+        let mut kept: Kept = serde_json::from_value(kept).unwrap();
+        kept.starts = starts.then(|| Starts {
+            after: "before".into(),
+            times: 0,
+            at_ms: 0,
+        });
+        inbox::accept(&(BRIDGED.into(), CHAT.into()), request, "words", &kept).unwrap()
+    }
+
+    /// Which messages a pass tries, of those that are due.
+    fn tried(desk: &Desk) -> Vec<String> {
+        ASKED.lock().unwrap().clear();
+        pass(&desk.directory.path().join("no-tmux"), None, &mut true);
+        let giving = GIVING.0.lock().unwrap();
+        let limit = vendetta_protocol::scaled(Duration::from_secs(20));
+        let (giving, late) = (GIVING.1)
+            .wait_timeout_while(giving, limit, |giving| !giving.is_empty())
+            .unwrap();
+        assert!(!late.timed_out());
+        drop(giving);
+        let mut tried: Vec<_> = ASKED.lock().unwrap().keys().cloned().collect();
+        tried.sort();
+        tried
+    }
+
+    #[test]
+    fn a_groups_turn_goes_behind_all_else_and_a_queue_that_stands_is_not_before_it() {
+        let desk = Desk::new("group-order");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        let id = past(&mut owner, "before");
+        joined();
+        turn("turn", false);
+        turn("turn-2", false);
+        assert_eq!(tried(&desk), ["turn"]);
+        let mut send = |request: &str, after_turn: bool| {
+            let args = json!({
+                "id": id, "text": "words", "request": request, "after_turn": after_turn,
+            });
+            owner.call("send_message", args).unwrap()
+        };
+        send("queued", true);
+        assert_eq!(tried(&desk), ["queued"], "the queue is before it");
+        inbox::find("queued")
+            .unwrap()
+            .unwrap()
+            .pause_queue(true)
+            .unwrap();
+        assert_eq!(tried(&desk), ["turn"], "the queue stands");
+        send("owners", false);
+        assert_eq!(tried(&desk), ["owners"], "the owner's is before all");
+    }
+
+    /// After a `/clear` its agent runs another conversation: a turn for the one before goes to
+    /// neither, and starts nothing.
+    #[test]
+    fn a_groups_turn_waits_once_its_member_left_the_conversation_it_is_for() {
+        let desk = Desk::new("group-cleared");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        past(&mut owner, "before");
+        let conversation = joined();
+        turn("turn", true);
+        assert_eq!(starting(&conversation).len(), 1);
+        in_group(1, "another");
+        assert!(tried(&desk).is_empty());
+        assert!(starting(&conversation).is_empty());
+        let claim = Claim::take(&conversation).unwrap();
+        let socket = desk.directory.path().join("no-tmux");
+        later(&socket, None, &claim, "turn");
+        drop(claim);
+        assert_eq!(stands("turn"), (State::Waiting, None));
+        let kept = inbox::find("turn").unwrap().unwrap().kept;
+        assert_eq!(kept.starts.unwrap().times, 0);
+        // Nor where that can't be read.
+        in_group(1, &conversation);
+        assert_eq!(starting(&conversation).len(), 1);
+        let members = vendetta_protocol_rt::state_directory().join("group-members.json");
+        std::fs::write(members, "{").unwrap();
+        assert!(starting(&conversation).is_empty());
+        assert!(tried(&desk).is_empty());
+    }
+
+    /// What the owner sent starts the agent by itself: the tries of a group's turn are not its.
+    #[test]
+    fn a_groups_turn_starts_its_agent_only_where_no_message_does() {
+        let desk = Desk::new("group-starts");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        let id = past(&mut owner, "before");
+        let conversation = joined();
+        let requests = || {
+            let messages = starting(&conversation).into_iter();
+            messages.map(|message| message.request).collect::<Vec<_>>()
+        };
+        turn("waits", false);
+        assert!(requests().is_empty());
+        turn("turn", true);
+        assert_eq!(requests(), ["turn"]);
+        let args = json!({"id": id, "text": "go on", "request": "owners"});
+        owner.call("send_message", args).unwrap();
+        turn("later", true);
+        assert_eq!(requests(), ["owners"]);
+        // A Stop takes back both, as it does any message.
+        stopped(&owner, &conversation);
+        for request in ["turn", "owners", "waits"] {
+            assert_eq!(stands(request).0, State::Cancelled, "{request}");
+        }
+    }
+
+    /// Tried at most three times, over restarts, as for the owner's.
+    #[test]
+    fn a_groups_turn_whose_agent_never_starts_is_refused() {
+        let desk = Desk::new("group-starts-thrice");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        past(&mut owner, "before");
+        let conversation = joined();
+        desk.instance.set_var("VENDETTA_TEST_INBOX_STARTED_MS", "0");
+        turn("turn", true);
+        turn("waits", false);
+        let socket = desk.directory.path().join("no-tmux");
+        for _ in 0..=TRIES {
+            assert_eq!(stands("turn").0, State::Waiting);
+            ASKED.lock().unwrap().clear();
+            let claim = Claim::take(&conversation).unwrap();
+            later(&socket, None, &claim, "turn");
+        }
+        let not_started = Some(InputBlockReason::NotStarted);
+        assert_eq!(stands("turn"), (State::Refused, not_started));
+        assert_eq!(stands("waits").0, State::Waiting);
+    }
+
     /// What waited as its owner stopped the sandbox starts nothing and keeps its tries; a message
     /// sent after that does.
     #[test]
@@ -3306,6 +3552,7 @@ pub(super) mod tests {
             files: Vec::new(),
             recordings: Vec::new(),
             after_turn: None,
+            group: None,
         };
         for (request, log_first, cancelled) in [
             ("restart-first", false, false),

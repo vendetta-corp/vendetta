@@ -804,3 +804,47 @@ fn a_message_given_with_pictures_has_them_once_its_record_is_read() {
         assert_eq!(log.file(&row.files[0].hash).unwrap().unwrap(), b"1");
     }
 }
+
+#[test]
+fn a_chats_messages_are_found_by_their_words_and_its_rows_by_their_place() {
+    let (_folder, mut log) = log();
+    log.put_chat(&chat("b")).unwrap();
+    let kinds = [
+        ("one", Kind::Message),
+        ("one said", Kind::Reply),
+        ("two and one", Kind::Message),
+        ("noted", Kind::Notice),
+        ("thought", Kind::Thinking),
+    ];
+    let entries = kinds.map(|(id, kind)| entry(id, kind));
+    log.append("b", &[entry("other one", Kind::Message)], None)
+        .unwrap();
+    // One that waits is nowhere in the chat yet.
+    log.accept("a", &message("one that waits")).unwrap();
+    log.append("a", &entries, None).unwrap();
+    let place = |words: &str| log.first_with("a", words, None).unwrap().map(|row| row.n);
+    assert_eq!(place("one"), Some(Some(1)));
+    let first = log.first_with("a", "one", None).unwrap().unwrap().key;
+    let other = log.first_with("a", "one", Some(first)).unwrap();
+    assert_eq!(other.unwrap().n, Some(3));
+    assert_eq!(place("two"), Some(Some(3)));
+    // Not a reply's, nor one that only looks alike.
+    assert_eq!(place("said"), None);
+    assert_eq!(place("t%o"), None);
+
+    let last = |limit| {
+        let rows = log.last_messages("a", limit).unwrap();
+        rows.iter().map(|row| row.n).collect::<Vec<_>>()
+    };
+    assert_eq!(last(1), [Some(3)]);
+    assert_eq!(last(9), [Some(3), Some(1)]);
+
+    let between = |places, limit| {
+        let kinds = [Kind::Reply, Kind::Notice];
+        let rows = log.between("a", &kinds, places, limit).unwrap();
+        rows.iter().map(|row| row.n).collect::<Vec<_>>()
+    };
+    assert_eq!(between((1, i64::MAX), 9), [Some(2), Some(4)]);
+    assert_eq!(between((1, i64::MAX), 1), [Some(2)]);
+    assert_eq!(between((2, 4), 9), []);
+}

@@ -16,7 +16,7 @@ fn a_workers_host_is_its_own_and_contained() {
     let a = StandIn::join(&coordinator, "a");
     let c = StandIn::join(&coordinator, "c");
     let b = Worker::start("b", "icons = \"text\"\n");
-    b.join(&coordinator, "b");
+    let b_id = b.join(&coordinator, "b");
     let (link_a, link_c) = (
         a.link(&coordinator, refuse_all()),
         c.link(&coordinator, refuse_all()),
@@ -168,6 +168,18 @@ fn a_workers_host_is_its_own_and_contained() {
         json!({"worker": "e", "method": "list_agents", "params": {}}),
     ));
     assert!(other.contains("Not a call for the one it names"), "{other}");
+    // Nor by an agent's key what only a group's keeper asks: that is the coordinator itself.
+    let key = vendetta_protocol::conversation_key("", "fixture", 0, "", "s");
+    let key = vendetta_protocol::worker_key(&b_id, &key).unwrap();
+    for method in vendetta_protocol::rpc::groups::CALLS {
+        let params = json!({"agent": key, "group": "g", "no": 1, "turn": "7c1f09ab52e6d344"});
+        let call = json!({"key": key, "method": method, "params": params});
+        let other = error(link_c.call("fleet_call", call));
+        assert!(
+            other.contains("Not a call for the one it names"),
+            "{method}: {other}"
+        );
+    }
 
     // A removes the host it made.
     assert_eq!(

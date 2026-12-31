@@ -25,6 +25,7 @@ pub mod sandboxes;
 pub mod shared;
 #[cfg(test)]
 mod tests;
+pub mod turns;
 mod used;
 
 use crate::agents::{
@@ -395,6 +396,46 @@ fn stamp(path: &Path) -> Option<Stamp> {
     Some((metadata.len(), metadata.modified().ok()))
 }
 
+/// Transcripts as they were when last read to their end, where others see which are ([`is_read`]).
+#[derive(Default)]
+struct Ends(HashMap<Key, Stamp>);
+
+vendetta_instance::instance_local! {
+    static ENDS: Mutex<HashMap<Key, (PathBuf, Stamp)>> = Mutex::default();
+}
+
+impl Ends {
+    fn get(&self, key: &Key) -> Option<&Stamp> {
+        self.0.get(key)
+    }
+
+    fn insert(&mut self, key: Key, path: Option<PathBuf>, stamp: Stamp) {
+        let mut ends = ENDS.lock().unwrap();
+        match path {
+            Some(path) => ends.insert(key.clone(), (path, stamp)),
+            None => ends.remove(&key),
+        };
+        self.0.insert(key, stamp);
+    }
+
+    fn remove(&mut self, key: &Key) {
+        ENDS.lock().unwrap().remove(key);
+        self.0.remove(key);
+    }
+
+    #[cfg(test)]
+    fn clear(&mut self) {
+        ENDS.lock().unwrap().clear();
+        self.0.clear();
+    }
+}
+
+/// Whether the log has all that the conversation's transcript says now.
+fn is_read(key: &Key) -> bool {
+    let read = ENDS.lock().unwrap().get(key).cloned();
+    read.is_some_and(|(path, read)| stamp(&path) == Some(read))
+}
+
 /// A transcript being read again, by a reader that knows more forms than the one before. Only its
 /// end is saved, with the rows in their order: cut short, it starts over.
 struct Again {
@@ -416,7 +457,7 @@ struct Keeper {
     chats: HashMap<Key, Chat>,
     targets: BTreeMap<Key, Target>,
     /// Transcripts as they were when last read to their end.
-    read: HashMap<Key, Stamp>,
+    read: Ends,
     queue: VecDeque<Key>,
     /// When those read on are to be compared, and when each last was.
     checks: BTreeMap<Key, Instant>,
@@ -471,7 +512,7 @@ impl Keeper {
             log,
             told: 0,
             targets: BTreeMap::new(),
-            read: HashMap::new(),
+            read: Ends::default(),
             queue: VecDeque::new(),
             checks: BTreeMap::new(),
             checked: HashMap::new(),
@@ -1148,7 +1189,10 @@ impl Keeper {
 
     fn read_to_end(&mut self, key: &Key, stamp: Option<Stamp>) {
         self.unread.remove(key);
-        self.read.insert(key.clone(), stamp.unwrap_or_default());
+        let target = self.targets.get(key);
+        let path = target.and_then(|target| target.path.clone());
+        self.read
+            .insert(key.clone(), path, stamp.unwrap_or_default());
     }
 
     /// The conversation's chat in the log, made when it has none.

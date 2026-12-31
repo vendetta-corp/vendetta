@@ -2634,6 +2634,7 @@ fn a_message_that_may_have_arrived_is_not_unknown_when_it_is_cancelled() {
         files: Vec::new(),
         recordings: Vec::new(),
         after_turn: None,
+        group: None,
     };
     let chat = (agent.provider.to_string(), agent.session_id.clone());
     let sent = inbox::accept(&chat, "sent", "words", &kept).unwrap();
