@@ -211,13 +211,14 @@ struct GroupStrip: View {
     }
 }
 
-/// What a group's owner should know before the message goes: that it waits here, or that nobody will answer.
+/// What a group's owner should know before the message goes: that it waits here, who else reads it, or that nobody will answer.
 struct GroupNote: View {
     var note: String?
+    var readBy: String?
     var asksNobody: Bool
 
     var body: some View {
-        let says = [note, asksNobody ? GroupWords.kit.asksNobody : nil].compactMap { $0 }
+        let says = [note, readBy, asksNobody ? GroupWords.kit.asksNobody : nil].compactMap { $0 }
         if !says.isEmpty {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: note == nil ? "info.circle" : "clock").accessibilityHidden(true)
@@ -288,7 +289,7 @@ struct GroupSheet: View {
 
     var body: some View {
         let group = model.feed(topic).group ?? GroupView(
-            members: [], people: [], changes: false, leaves: false, asks: [], says: nil, stops: false, note: nil, closed: true, full: nil, fullOfPeople: nil)
+            members: [], people: [], changes: false, leaves: false, asks: [], says: nil, stops: false, note: nil, readBy: nil, closed: true, full: nil, fullOfPeople: nil)
         let works = group.note == nil
         NavigationStack {
             List {

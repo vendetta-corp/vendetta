@@ -329,6 +329,11 @@ impl State {
             .then(|| person.person.clone()),
             left: person.left,
         });
+        let there = group.members.iter().filter(|member| !member.left);
+        let shares = there.filter_map(|member| self.shares.get(self.chats.get(&member.agent)?));
+        let mut read_by: Vec<String> = shares.flatten().map(|to| to.name.clone()).collect();
+        read_by.sort_unstable();
+        read_by.dedup();
         wire::TopicGroup {
             you: wire::GROUP_OWNER,
             members: members.collect(),
@@ -338,6 +343,7 @@ impl State {
                 Some(Place::Sandbox { name, .. }) => Some(name.clone()),
                 _ => None,
             },
+            read_by,
             away: self.is_away(group),
             rests: group.rests.clone(),
             out_of_use: group.out_of_use.and_then(|why| {
@@ -389,6 +395,7 @@ impl State {
             people: people.collect(),
             asks: asks.collect(),
             sandbox: None,
+            read_by: Vec::new(),
             away: self.is_missing(&group.id),
             rests: None,
             out_of_use: None,
@@ -511,7 +518,15 @@ impl State {
     }
 
     fn put_group(&mut self, group: Group, counted: Option<u64>) -> Result<String> {
+        // The owner's mute is the group's, a person's their app's.
+        let muted = match &group {
+            Group::Chat(group) => Some(group.muted),
+            Group::Person(_) => None,
+        };
         if let Some(topic) = self.group_topic(group.id()) {
+            if let Some(muted) = muted {
+                self.mute_group(&topic, muted)?;
+            }
             let meta = self.persisted.topics.get_mut(&topic).expect("found above");
             let record = meta.group_chat.as_mut().expect("found by it");
             if record.group != group {
@@ -548,7 +563,7 @@ impl State {
             picture: None,
             unread: Vec::new(),
             master: false,
-            muted: false,
+            muted: muted == Some(true),
             snoozed_until_ms: None,
             settled: None,
             pr_settled: None,
@@ -557,6 +572,9 @@ impl State {
             group_chat: Some(GroupRecord { group, counted }),
         };
         self.persisted.topics.insert(id.clone(), topic.clone());
+        if topic.muted {
+            self.muted.insert(id.clone());
+        }
         self.save()?;
         self.emit_topic(&topic);
         self.sync_log(&id);

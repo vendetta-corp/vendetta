@@ -2199,6 +2199,9 @@ public struct WireTopicGroup: Codable, Equatable, Sendable {
 	public let asks: [WireGroupAsk]?
 	/// The sandbox its agents work in; absent for one of agents outside every sandbox.
 	public let sandbox: String?
+	/// For the owner, whom the project its agents work in is shared with, by display name: they read
+	/// those agents' own chats, with what the group asks them.
+	public let read_by: [String]?
 	/// Who keeps the group can't be reached: a message waits on the device, and nothing else can
 	/// be done with it.
 	public let away: Bool?
@@ -2207,12 +2210,13 @@ public struct WireTopicGroup: Codable, Equatable, Sendable {
 	/// Why nothing can be done with it but deleting it, as a sentence.
 	public let out_of_use: String?
 
-	public init(you: UInt32?, members: [WireGroupMember]?, people: [WireGroupPerson]?, asks: [WireGroupAsk]?, sandbox: String?, away: Bool?, rests: String?, out_of_use: String?) {
+	public init(you: UInt32?, members: [WireGroupMember]?, people: [WireGroupPerson]?, asks: [WireGroupAsk]?, sandbox: String?, read_by: [String]?, away: Bool?, rests: String?, out_of_use: String?) {
 		self.you = you
 		self.members = members
 		self.people = people
 		self.asks = asks
 		self.sandbox = sandbox
+		self.read_by = read_by
 		self.away = away
 		self.rests = rests
 		self.out_of_use = out_of_use

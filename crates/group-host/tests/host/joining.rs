@@ -309,6 +309,7 @@ fn a_group_goes_over_whole_whatever_stops_it_on_either_side() {
             let mut pair = Pair::new();
             let before = plain(pair.worker.rows());
             assert!(before.iter().any(|row| row.4.is_some()), "one answers");
+            pair.worker.ask(|groups| groups.mute(ID, true)).unwrap();
             assert!(pair.links(Some(stop)).1, "{at}");
             match restarts {
                 "worker" => pair.worker.restarts(),
@@ -337,6 +338,7 @@ fn a_group_goes_over_whole_whatever_stops_it_on_either_side() {
             assert!(pair.worker.rows().is_empty(), "{at}");
             assert!(pair.files().is_empty(), "{at}: {:?}", pair.files());
             assert!(pair.worker.groups.list().unwrap().groups.is_empty());
+            assert!(pair.coordinator.group().muted, "{at}");
             // One sent before, asked for again by the device that holds it, is the same row.
             let again = pair.coordinator.try_send("two", "@Web look").unwrap();
             assert_eq!(Some(again), before.last().unwrap().0, "{at}");

@@ -606,3 +606,13 @@ fn what_members_ask_counts_in_their_chats_or_once_in_the_group_while_one_has_non
     }
     assert_eq!(counted(AgentState::Idle, &[]), AgentState::Idle);
 }
+
+#[test]
+fn a_group_says_who_else_reads_what_it_asks() {
+    let says = |names: Value| shows(&group(json!({"read_by": names})), NOW).read_by;
+    assert_eq!(says(json!([])), None);
+    assert_eq!(
+        says(json!(["Ana", "Bo"])).unwrap(),
+        "Ana and Bo can read these agents' own chats, and what is asked of them here."
+    );
+}

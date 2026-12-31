@@ -474,6 +474,7 @@ impl<H: Home> Groups<H> {
             return;
         };
         let title = slot.view(id).title;
+        let is_muted = slot.keeper.as_ref().is_some_and(|of| of.group().muted);
         if slot.rests.as_ref() != Some(&text) {
             slot.rests = Some(text.clone());
             state.changed = true;
@@ -488,11 +489,13 @@ impl<H: Home> Groups<H> {
             eprintln!("Group {id} can't go to the coordinator: {why}. Not told: {error}");
             return;
         }
-        self.home.alert(Alert {
-            group: id.to_owned(),
-            title,
-            text,
-        });
+        if !is_muted {
+            self.home.alert(Alert {
+                group: id.to_owned(),
+                title,
+                text,
+            });
+        }
     }
 
     pub(crate) fn told(&self, id: &str) -> PathBuf {

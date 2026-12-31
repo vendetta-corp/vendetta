@@ -176,7 +176,7 @@ struct Composer: View {
                     NoteWarning(blocked: note.blocked)
                         .transition(.opacity)
                 }
-                if let group, !short { GroupNote(note: group.note, asksNobody: asksNobody).transition(.opacity) }
+                if let group, !short { GroupNote(note: group.note, readBy: group.readBy, asksNobody: asksNobody).transition(.opacity) }
                 // Where one row is all that fits over the keyboard, the tools stand beside the text, not under it.
                 let row = short ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
                 row {
