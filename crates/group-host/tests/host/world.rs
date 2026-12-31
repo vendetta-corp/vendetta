@@ -52,6 +52,8 @@ pub struct World {
     pub refuse: Option<(&'static str, &'static str)>,
     /// Calls of this method stay without an answer, and do nothing, for as long as it stands here.
     pub hangs: Option<&'static str>,
+    /// Such calls are taken up after that, however late.
+    pub late: bool,
     pub calls: Vec<(&'static str, Value)>,
     /// The worker each went to.
     pub asked_at: Vec<String>,
@@ -107,8 +109,10 @@ impl Home for Desk {
         if world.hangs == Some(method) {
             self.0.1.notify_all();
             let hangs = |world: &mut World| world.hangs == Some(method);
-            drop(self.0.1.wait_while(world, hangs).unwrap());
-            return Err("the link dropped".into());
+            world = self.0.1.wait_while(world, hangs).unwrap();
+            if !world.late {
+                return Err("the link dropped".into());
+            }
         }
         let answer = world.answer(method, &params);
         drop(world);

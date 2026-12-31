@@ -12,7 +12,8 @@ const CALLS: usize = 8;
 /// The member a call is about: its group and its number.
 pub(crate) type Of = (String, u32);
 
-/// The open calls, each with its worker's name.
+/// The open calls, each with its worker's name. One about no member tells the worker which groups
+/// there are.
 #[derive(Default)]
 pub(crate) struct Open(Vec<(String, Option<Of>)>);
 
@@ -22,6 +23,12 @@ impl Open {
         let its = |of: &Of| of.0 == group && of.1 == no;
         let mut calls = self.0.iter();
         calls.any(|(at, of)| at != line && of.as_ref().is_some_and(its))
+    }
+
+    /// Whether `line` may still take up a list of the groups. A member that joins there before that
+    /// would be put out by it, and its turn cancelled for good.
+    pub fn lists(&self, line: &str) -> bool {
+        self.0.iter().any(|(at, of)| at == line && of.is_none())
     }
 
     fn begins(&mut self, line: &str, of: Option<Of>) -> bool {

@@ -135,7 +135,8 @@ struct Line {
     waiting: VecDeque<(String, Call)>,
     running: usize,
     /// When it is told which groups there are, so that every other membership there ends. Nothing
-    /// else goes meanwhile: a member that joins just then would be left out.
+    /// else goes until that call is over, also one that nobody waits for any more: a member that
+    /// joins just then would be left out.
     kept: Option<Instant>,
     kept_goes: bool,
     kept_retry: Retry,
@@ -386,6 +387,8 @@ impl<H: Home> Groups<H> {
         let State { groups, lines, .. } = &mut *state;
         for (name, line) in lines.iter_mut().filter(|_| keeps) {
             let is_made = self.home.is_made(name);
+            // One that can't be read is named everywhere, by its id alone: nobody can tell where its
+            // members are, and a worker ends each membership in a group that it is not told of.
             let told = |slot: &Slot| {
                 let members = slot.keeper.iter().flat_map(|of| &of.group().members);
                 slot.keeper.is_none()
@@ -436,7 +439,7 @@ impl<H: Home> Groups<H> {
         groups: Option<&dyn Fn() -> Vec<String>>,
         now: Instant,
     ) {
-        while line.running < AT_ONCE && !line.kept_goes {
+        while line.running < AT_ONCE && !line.kept_goes && !self.open().lists(name) {
             if let Some(groups) = groups
                 && line.kept.is_some_and(|kept| kept <= now)
             {

@@ -90,6 +90,45 @@ fn a_member_that_moved_is_asked_only_once_its_old_worker_can_do_nothing_late() {
 }
 
 #[test]
+fn a_member_joins_only_once_no_older_list_can_put_it_out() {
+    let life = Life::of(&["Api", "Far"]);
+    life.instance.set_var("VENDETTA_TEST_GROUP_CALL_MS", "30");
+    life.until(|world| world.count("group_kept") == 1);
+    {
+        let mut world = life.shared.0.lock().unwrap();
+        world.agents.get_mut("test:Far").unwrap().line = "far".into();
+        (world.hangs, world.late) = (Some("group_kept"), true);
+    }
+    life.groups.connected("");
+    life.until(|world| world.count("group_kept") == 2);
+    life.create(&["Api", "Far"]).unwrap();
+    life.shared.0.lock().unwrap().down = true;
+    life.send("@Api @Far go");
+    // Nobody waits for that list any more by the time the other worker was tried so often.
+    let far = |world: &crate::world::World| {
+        let lines = world.asked_at.iter();
+        lines.filter(|line| *line == "far").count()
+    };
+    let before = far(&life.shared.0.lock().unwrap());
+    life.until(|world| far(world) >= before + 5);
+    let joined = |world: &crate::world::World| {
+        let mut calls = world.calls.iter().zip(&world.asked_at);
+        calls.any(|((_, params), line)| line.is_empty() && params.get("join").is_some())
+    };
+    assert!(!joined(&life.shared.0.lock().unwrap()));
+
+    // Its worker takes it up now, and it names no group.
+    {
+        let mut world = life.shared.0.lock().unwrap();
+        (world.hangs, world.down) = (None, false);
+    }
+    life.shared.1.notify_all();
+    assert!(life.asked("Api", 1).contains("go"));
+    let world = life.shared.0.lock().unwrap();
+    assert_eq!(world.agents["test:Api"].member, Some(1));
+}
+
+#[test]
 fn while_groups_are_kept_elsewhere_nothing_is_asked_or_due() {
     let life = Life::group_of(&["Api"]);
     let set = |elsewhere| life.shared.0.lock().unwrap().elsewhere = elsewhere;

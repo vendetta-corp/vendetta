@@ -77,7 +77,8 @@ answered. No `group_leave` a member goes out for it: that is for one taken out.
 
 A file that is damaged or of a newer build stays as it is and puts only its own group out of use. A log that cannot be opened puts all of the keeper's out of use, and they say so.
 
-**Who hears of them:** the owner's computers that speak the calls. A host Vendetta made is called for its own agents' groups alone, as `group_kept` for it lists no other.
+**Who hears of them:** the owner's computers that speak the calls. A host Vendetta made is called for its own agents' groups alone, as `group_kept` for it lists no other,
+but also each whose file can't be read, by its id alone: nobody can tell where the members of that one are, and one left out loses its members there.
 
 ### Joining and leaving a coordinator
 
@@ -171,7 +172,8 @@ coordinator passes on no such call of another worker, and agents, plugins, the a
   an older row here says `moved`. Until its log has read the whole transcript as it came, it answers an error for a turn it did not find, never `unknown` or
   `cancelled`. The keeper closes a given turn at `unknown`, and gives one again that was not.
 - Each call has a time limit, but is over only when it was answered or its link dropped. Until then the keeper neither joins nor asks that member at another computer:
-  a turn that arrives very late could else be given twice.
+  a turn that arrives very late could else be given twice. While a `group_kept` is not over, nothing else goes to that computer: taken up after a member joined, the older
+  list would end that membership and cancel its turn for good.
 - A worker of an older build answers no such call: its agents can't be added, with the reason `older`.
 - A computer forgets the membership of a chat that left it. An agent that is in the group under another number already is told with `is`: the keeper has that one leave there, then joins the new one.
 - The keeper reads when a member's listing changes, when a link comes back, some time after a call without an answer, and after its own start or failure. An idle group asks nothing.
