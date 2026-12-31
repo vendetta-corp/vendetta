@@ -118,6 +118,8 @@ pub(super) struct Observed {
     pub(super) transcripts: HashMap<String, Transcript>,
     /// The transcripts' folders nothing was written in since the last pass.
     pub(super) quiet: HashSet<PathBuf>,
+    /// Those a transcript changed in all the same: the watched one was moved away.
+    pub(super) moved: HashSet<PathBuf>,
     pub(super) history: Option<u64>,
     pub(super) history_changes: vendetta_base::file_wake::Changes,
     pub(super) deletions: Option<u64>,
@@ -250,6 +252,9 @@ pub(super) fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBo
             listed_watched = false;
             observed = Observed::default();
             hub.lock().unwrap().running.clear();
+        }
+        for folder in observed.moved.drain() {
+            wake.forget(&folder);
         }
         wake.watch(&observed.watched());
         let tick = swept.unwrap_or(started) + FILE_TICK;
@@ -420,6 +425,11 @@ pub(super) fn transcript_events(observed: &mut Observed) -> Vec<Event> {
             continue;
         };
         if transcript.stamp.replace(stamp) != Some(stamp) {
+            // A link's file is written elsewhere.
+            let folder = (transcript.looked.as_ref()).and_then(|(path, _)| path.parent());
+            observed
+                .moved
+                .extend(folder.and_then(|folder| observed.quiet.get(folder).cloned()));
             trace(format_args!("{key} changed"));
             // Read again now, which says anew what it still holds back.
             HELD.lock().unwrap().remove(key);
