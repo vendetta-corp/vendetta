@@ -100,6 +100,8 @@ struct LiveTurn {
     flight: Option<u64>,
     /// What a turn that waits waits for.
     waits: Option<TurnWait>,
+    /// What holds it up, also while it runs, and until when a limit does.
+    held_up: Option<(TurnWait, Option<i64>)>,
     /// How it stands was asked since the last look.
     asked: bool,
     /// So was the stop of one that is stopped.
@@ -162,9 +164,10 @@ impl Keeper {
         &self.group
     }
 
-    /// What a member's open turn waits for, as its worker said last.
-    pub fn waits_for(&self, turn: &str) -> Option<TurnWait> {
-        self.live.turns.get(turn)?.waits
+    /// What a member's open turn waits for, before it is given or while it runs, as its worker said
+    /// last; and until when, where that is a limit whose end is known.
+    pub fn waits_for(&self, turn: &str) -> Option<(TurnWait, Option<i64>)> {
+        self.live.turns.get(turn)?.held_up
     }
 
     /// Writes down a message of the owner's and gives its number. It is saved then, whatever
@@ -633,6 +636,7 @@ impl Keeper {
         }
         let live = self.live.turns.entry(id.clone()).or_default();
         let exited = live.waits == Some(TurnWait::Exited);
+        live.held_up = read.waits_for.map(|waits| (waits, read.resets_ms));
         live.waits =
             (read.state == TurnState::Waiting).then(|| read.waits_for.unwrap_or(TurnWait::Working));
         if flight.gives && read.state == TurnState::Unknown && of_now && !went_on {
@@ -787,7 +791,7 @@ impl Keeper {
                 let recalled = group.asks_in(&turn.id).any(|ask| ask.dropped)
                     // Made for the conversation before: what this one read is told by a new one.
                     || turn.upto < member.cleared_n
-                    || match self.waits_for(&turn.id) {
+                    || match self.live.turns.get(&turn.id).and_then(|live| live.waits) {
                         Some(TurnWait::Cleared) => true,
                         Some(TurnWait::Exited) => !group.starts(&turn.id),
                         _ => false,
