@@ -72,22 +72,21 @@ fn a_member_that_moved_is_asked_only_once_its_old_worker_can_do_nothing_late() {
         }
     }
     life.groups.connected("new");
-    // A look at ana's turn came to nothing by then, and another began.
-    life.until(|world| world.asked_at.iter().any(|line| line == "new"));
     life.send("@ben And you?");
-    life.until(|world| world.count("group_turn") >= 2);
     let asked_at_new = |world: &crate::world::World, name: &str| {
         let calls = world.calls.iter().zip(&world.asked_at);
-        let mut new = calls.filter(|(_, line)| *line == "new");
-        new.any(|((_, params), _)| params["agent"] == format!("test:{name}"))
+        let new = calls.filter(|(_, line)| *line == "new");
+        new.filter(|((_, params), _)| params["agent"] == format!("test:{name}"))
+            .count()
     };
-    life.until(|world| asked_at_new(world, "ben"));
-    assert!(!asked_at_new(&life.shared.0.lock().unwrap(), "ana"));
+    // Ana's was made first, and would be made again as often as ben's.
+    life.until(|world| asked_at_new(world, "ben") >= 3);
+    assert_eq!(asked_at_new(&life.shared.0.lock().unwrap(), "ana"), 0);
 
     life.shared.0.lock().unwrap().hangs = None;
     life.shared.1.notify_all();
     assert!(life.asked("ana", 1).contains("Build it"));
-    assert!(asked_at_new(&life.shared.0.lock().unwrap(), "ana"));
+    assert!(asked_at_new(&life.shared.0.lock().unwrap(), "ana") > 0);
 }
 
 #[test]
