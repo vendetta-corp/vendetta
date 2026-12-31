@@ -37,6 +37,21 @@ fn only_whom_a_message_names_or_answers_is_asked() {
 }
 
 #[test]
+fn a_message_that_answers_none_of_the_group_is_refused() {
+    let mut desk = Desk::of(&["Ann"]);
+    let last = desk.send("To nobody.");
+    for re in [i64::MIN, -1, 0, last + 1, i64::MAX] {
+        let send = Send {
+            re: Some(re),
+            ..desk.message("@Ann go")
+        };
+        let sent = desk.keeper.send(&mut desk.disk, &send);
+        assert_eq!(sent, Err(Refused::NoMessage), "{re}");
+    }
+    assert_eq!(desk.disk.rows.len() as i64, last);
+}
+
+#[test]
 fn a_message_sent_again_is_the_same_also_over_a_crash() {
     let mut desk = Desk::of(&["Ann"]);
     for (fails, written) in [

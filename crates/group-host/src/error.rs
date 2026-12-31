@@ -18,6 +18,7 @@ pub enum Error {
     AlreadyIn,
     OtherPlace,
     NotIn,
+    NoMessage,
     NotNow,
     /// This agent can be no member, and why.
     NoMember(String, NoMember),
@@ -43,6 +44,7 @@ impl fmt::Display for Error {
                 "group_other_place: Agents in a sandbox share a group only with others of that sandbox"
             }
             Self::NotIn => "group_not_in: This agent is not in the group",
+            Self::NoMessage => "group_no_message: The message that this answers is not in the group",
             Self::NotNow => "group_not_now: There is nothing to change about that message now",
             Self::NoMember(agent, why) => {
                 let why = match why {
@@ -73,6 +75,7 @@ impl From<Refused> for Error {
             Refused::AlreadyIn => Self::AlreadyIn,
             Refused::OtherPlace => Self::OtherPlace,
             Refused::NotIn => Self::NotIn,
+            Refused::NoMessage => Self::NoMessage,
             Refused::NotNow => Self::NotNow,
         }
     }
