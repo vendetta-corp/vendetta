@@ -235,17 +235,38 @@ impl Secrets {
             let now = Instant::now();
             served.extend(serving.into_iter().filter(waits).map(|claim| (claim, now)));
             drop(served);
-            if store.pending.told.as_ref() == Some(&told) {
+            let before = store.pending.clone();
+            let mut silent = std::mem::take(&mut store.pending.silent);
+            if let Some(before) = store.pending.told.take() {
+                silent.coordinator = before.coordinator.or(silent.coordinator);
+                silent.declared.extend(before.declared);
+                silent.providers.extend(before.providers);
+            }
+            // Only what waits, and neither told again nor out of the config.
+            let confirmed = &store.confirmed;
+            let waiting = |references: &mut Vec<ConfigReference>| {
+                references.retain(|found| !policy::confirmed_at(confirmed, found));
+                !references.is_empty()
+            };
+            silent.coordinator = silent
+                .coordinator
+                .filter(|_| told.coordinator.is_none())
+                .and_then(|mut found| waiting(&mut found).then_some(found));
+            silent.declared.retain(|plugin, references| {
+                let command = current.command(plugin);
+                references.retain(|found| found.command == command);
+                !told.declared.contains_key(plugin) && waiting(references)
+            });
+            silent.providers.retain(|claim| {
+                !told.providers.contains(claim)
+                    && claim.command == current.command(&claim.plugin)
+                    && !policy::provider_trusted(claim, &confirmed.providers)
+            });
+            store.pending.silent = silent;
+            store.pending.told = Some(told);
+            if store.pending == before {
                 return Ok(());
             }
-            // Who tells again replaces what they told: only silence drops it.
-            store.pending.untold |= (store.pending.told.as_ref()).is_some_and(|before| {
-                (before.coordinator.is_some() && told.coordinator.is_none())
-                    || (before.declared.keys()).any(|plugin| !told.declared.contains_key(plugin))
-                    || (before.providers.iter())
-                        .any(|claim| waits(claim) && !told.providers.contains(claim))
-            });
-            store.pending.told = Some(told);
             store.save_pending()
         })
     }
@@ -296,11 +317,11 @@ impl Secrets {
                 let mut dirty = false;
                 let was_denied = same(&store.pending.denied);
                 let was_alerted = same(&store.pending.alerted);
-                if hash.is_none() && store.pending.untold {
-                    return Ok((false, false));
-                }
-                if store.pending.untold {
-                    store.pending.untold = false;
+                if !store.pending.silent.is_empty() {
+                    if hash.is_none() {
+                        return Ok((false, false));
+                    }
+                    store.pending.silent = store::Told::default();
                     dirty = true;
                 }
                 if store.pending.denied.is_some() && !was_denied {

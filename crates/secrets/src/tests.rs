@@ -213,7 +213,7 @@ impl Providers for Fixture {
     }
 }
 
-const CONFIG: &str = r#"
+pub(crate) const CONFIG: &str = r#"
 [secrets]
 agent_vaults = ["test://Agents"]
 

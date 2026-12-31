@@ -1,7 +1,7 @@
 //! The question about config's secrets over a worker's restarts and updates,
 //! where providers, plugins and the coordinator tell what they read late.
 use super::*;
-use crate::tests::{APP, FakeOwnerAgents, Setup, setup};
+use crate::tests::{APP, CONFIG, FakeOwnerAgents, Setup, setup};
 use std::sync::atomic::Ordering;
 use vendetta_protocol::secrets::{ConfigReference, PluginReference};
 
@@ -345,5 +345,42 @@ fn a_question_nobody_told_for_a_while_comes_back_as_it_was() {
             setup.secrets.check_pending();
             assert_eq!((cards(&setup).len(), alerts(&setup)), (1, 2));
         }
+    }
+}
+
+/// Taken back by who asked it, or out of the config, it is a new question when
+/// it is asked again, also after a silence and a no.
+#[test]
+fn a_question_taken_back_and_asked_again_is_new() {
+    for (open, silent) in LATE.into_iter().flat_map(|o| [(o, false), (o, true)]) {
+        let mut setup = told(open);
+        let args = serde_json::json!({"request": cards(&setup)[0].id, "allow": false});
+        let args = serde_json::from_value(args).unwrap();
+        setup.secrets.decide(&APP(), &args).unwrap();
+        let config = setup.config.lock().unwrap().clone();
+        if silent {
+            setup.served.lock().unwrap().clear();
+            setup.restart();
+            let owner = Arc::new(FakeOwnerAgents::default());
+            owner.coordinator_told.store(true, Ordering::Relaxed);
+            setup.secrets.install_owner_agents(owner);
+            setup.secrets.late = Duration::ZERO;
+            setup.secrets.check_pending();
+        }
+        match open {
+            "provider" => {
+                setup.served.lock().unwrap().clear();
+                *setup.config.lock().unwrap() = CONFIG.to_owned();
+            }
+            "plugin" => setup.secrets.declare_plugin_references("notes", Vec::new()),
+            _ => setup.secrets.set_coordinator_references(Vec::new()),
+        }
+        setup.secrets.check_pending();
+        assert!(cards(&setup).is_empty(), "{open}, {silent}");
+        *setup.config.lock().unwrap() = config;
+        tell(&setup, open);
+        setup.secrets.check_pending();
+        let found = (cards(&setup).len(), alerts(&setup));
+        assert_eq!(found, (1, 2), "{open}, {silent}");
     }
 }

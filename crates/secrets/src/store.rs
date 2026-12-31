@@ -64,10 +64,10 @@ pub(crate) struct PendingState {
     pub denied: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub told: Option<Told>,
-    /// Whether the question went only as nobody told it again: it is the same
-    /// one once they do.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub untold: bool,
+    /// What of it nobody told again in time: the question that went with it is
+    /// the same one once they do.
+    #[serde(default, skip_serializing_if = "Told::is_empty")]
+    pub silent: Told,
 }
 
 /// What others told the worker last, which they tell late after a restart:
@@ -83,6 +83,12 @@ pub(crate) struct Told {
     /// The providers that wait for the owner.
     #[serde(default)]
     pub providers: Vec<ProviderClaim>,
+}
+
+impl Told {
+    pub(crate) fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 pub(crate) struct Store {
