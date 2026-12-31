@@ -51,6 +51,7 @@ The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the a
 - Behind `features.groups` as the server says it: off, no row, key, choice or help names one. Who is asked, what an ask says and what can be done about it, and who can join are the kit's (`crates/kit/src/group.rs`); `chat/group.rs` draws and takes the keys.
 - No key is a group's own: `.` on a message (with none selected, on the newest ask something can be done about) lets an agent answer, resends, or takes an ask back; Ctrl+X stops the group and never asks to end an agent; Alt+. → Agents adds, names, stops and takes out; New agent's Type makes one (`n`).
 - A member's question or approval is its own chat's card, drawn under the message that asked it and pressed there. A choice answered in words opens that chat.
+- While several members' cards wait, digits and Always allow answer only the selected card, and only that one shows its keys: the newest may stand above the one just read.
 - A group has no queue, terminal, slash commands, jobs or usage, and no "Working" line: what it is at stands over the message box.
 - Over the message box, before the message goes: that it asks nobody, or that the group can't be reached and the message waits.
 

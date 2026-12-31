@@ -118,6 +118,10 @@ fn answered(view: &mut ChatView, request: &Value, result: Result<Value, &str>) {
             json!({"type": "agents_result", "request": request, "ok": false, "message": why})
         }
     };
+    absorbed(view, frame);
+}
+
+fn absorbed(view: &mut ChatView, frame: Value) {
     let mut changed = super::super::model::Changed::default();
     view.absorb(Incoming::Frame(frame), &mut changed);
     view.settle(changed);
@@ -203,6 +207,114 @@ fn a_members_question_is_answered_where_it_was_asked() {
     assert_eq!(press_of["topic"], "t1", "{press_of}");
     assert_eq!(press_of["message"], "201", "{press_of}");
     assert_eq!(view.model.open.as_deref(), Some(GROUP));
+}
+
+/// The open approval `id` of the member whose chat is `topic`, which Always allow can answer.
+fn approval(id: &str, topic: &str, ts: i64) -> Value {
+    json!({"id": id, "topic": topic, "from": "agent", "ts": ts, "kind": "text", "format": "plain",
+        "text": "Approval needed",
+        "buttons": [[{"text": "Allow once", "data": format!("a:{id}:allow")},
+            {"text": "Deny", "data": format!("a:{id}:deny"), "role": "cancel"}]],
+        "always": {"data": format!("a:{id}:always"), "label": "Always allow", "says": "Bash(ls)"},
+        "approval": {"tool": "Bash", "title": format!("Request {id}"), "code": "ls",
+            "answerable": {"by": "now"}}})
+}
+
+/// What was pressed, by its chat and data, and forgets it.
+fn pressed(view: &mut ChatView) -> Vec<(String, String)> {
+    let sent = std::mem::take(&mut view.model.outbox);
+    let presses = sent.into_iter().filter(|frame| frame["type"] == "press");
+    let word = |value: &Value| value.as_str().unwrap().to_owned();
+    presses
+        .map(|frame| (word(&frame["topic"]), word(&frame["data"])))
+        .collect()
+}
+
+#[test]
+fn of_several_cards_a_key_answers_only_the_selected_one() {
+    let asks = json!([
+        ask(1, 0, 1, "given", json!({})),
+        ask(2, 1, 2, "given", json!({}))
+    ]);
+    let mut frame = two("approval", asks, json!({}));
+    let now = super::now_ms();
+    for (at, topic) in [(0, 1), (1, 2)] {
+        frame["topics"][topic]["state"] = json!("approval");
+        frame["topics"][4]["group_chat"]["members"][at]["waits_for"] = json!("approval");
+    }
+    // Copy's, the newest, stands over that of Photos.
+    let cards = [
+        approval("901", "t2", now - 9000),
+        approval("902", "t1", now),
+    ];
+    frame["messages"].as_array_mut().unwrap().extend(cards);
+    let mut view = opened(frame);
+    let shown = drawn(&mut view, 120, 60).join("\n");
+    let at = |words: &str| {
+        shown
+            .find(words)
+            .unwrap_or_else(|| panic!("{words}:\n{shown}"))
+    };
+    assert!(at("Request 902") < at("Request 901"), "{shown}");
+    assert_eq!(shown.matches("[Allow once]").count(), 2, "{shown}");
+    assert!(!shown.contains("1 [Allow once]") && !shown.contains("2 [Deny]"));
+    assert_eq!(shown.matches("[Always allow…]").count(), 2, "{shown}");
+    assert!(!shown.to_lowercase().contains("alt+a ["), "{shown}");
+    view.focus = Focus::Chat;
+    press(&mut view, KeyCode::Char('1'));
+    assert!(
+        drawn(&mut view, 120, 60)
+            .join("\n")
+            .contains("select one, then answer")
+    );
+    chord(&mut view, 'a', KeyModifiers::ALT);
+    assert!(view.dialog.is_none() && pressed(&mut view).is_empty());
+    assert_eq!(view.model.open.as_deref(), Some(GROUP));
+
+    // Upwards: the lower card, then the upper one.
+    for (topic, id, other) in [("t2", "901", "902"), ("t1", "902", "901")] {
+        while view.model.ui(GROUP).view.selected.as_deref() != Some(id) {
+            press(&mut view, KeyCode::Up);
+            drawn(&mut view, 120, 60);
+        }
+        let shown = drawn(&mut view, 120, 60).join("\n");
+        assert_eq!(shown.matches("1 [Allow once]").count(), 1, "{shown}");
+        let after = |id: &str| {
+            let card = &shown[shown.find(&format!("Request {id}")).unwrap()..];
+            card.lines()
+                .find(|line| line.contains("[Allow once]"))
+                .unwrap()
+        };
+        assert!(after(id).contains("1 [Allow once]"), "{shown}");
+        assert!(!after(other).contains("1 [Allow once]"), "{shown}");
+        press(&mut view, KeyCode::Char('1'));
+        let allows = (topic.to_owned(), format!("a:{id}:allow"));
+        assert_eq!(pressed(&mut view), [allows]);
+        chord(&mut view, 'a', KeyModifiers::ALT);
+        let Some(super::super::Dialog::Press { message, .. }) = &view.dialog else {
+            panic!("{:?}", view.dialog)
+        };
+        assert_eq!(message, id);
+        press(&mut view, KeyCode::Esc);
+        drawn(&mut view, 120, 60);
+    }
+
+    // Down past the last, none is selected again.
+    while view.model.ui(GROUP).view.selected.is_some() {
+        press(&mut view, KeyCode::Down);
+    }
+    let shown = drawn(&mut view, 120, 60).join("\n");
+    assert!(!shown.contains("1 [Allow once]"), "{shown}");
+
+    // One alone is answered as in any chat, once it stood there a moment.
+    let gone = json!({"type": "buttons_cleared", "seq": 11, "topic": "t1", "id": "902",
+        "answerable": {"by": "message", "reason": "exited"}});
+    absorbed(&mut view, gone);
+    let shown = drawn(&mut view, 120, 60).join("\n");
+    assert_eq!(shown.matches("1 [Allow once]").count(), 1, "{shown}");
+    press(&mut view, KeyCode::Char('1'));
+    let allows = ("t2".to_owned(), "a:901:allow".to_owned());
+    assert_eq!(pressed(&mut view), [allows]);
 }
 
 #[test]
@@ -386,10 +498,74 @@ fn a_group_is_made_of_picked_agents_and_opens() {
     let group = json!({"members": [member(1, "Reviewer", "t2")]});
     let made = topic_of(&topic, "Reviewer", "idle", group);
     let made = json!({"type": "topic", "seq": 11, "topic": made});
-    let mut changed = super::super::model::Changed::default();
-    view.absorb(Incoming::Frame(made), &mut changed);
-    view.settle(changed);
+    absorbed(&mut view, made);
     assert_eq!(view.model.open.as_deref(), Some(topic.as_str()));
+}
+
+/// Asks for a group of Review, called Reviews, and gives the request and the id.
+fn makes_reviews(view: &mut ChatView) -> (Value, String) {
+    view.new_group();
+    typed(view, "rev");
+    press(view, KeyCode::Char(' '));
+    press(view, KeyCode::Tab);
+    typed(view, "Reviews");
+    press(view, KeyCode::Enter);
+    let request = view.model.outbox.last().unwrap()["request"].clone();
+    let made = acted(view);
+    assert_eq!(made[0].0, "group_create");
+    (request, made[0].1["group"].as_str().unwrap().to_owned())
+}
+
+fn reviews() -> Value {
+    let group = json!({"members": [member(1, "Review", "t2")]});
+    topic_of("group-reviews", "Reviews", "idle", group)
+}
+
+#[test]
+fn a_new_group_whose_answer_was_lost_is_the_same_one_when_made_again() {
+    let mut view = opened(two("idle", json!([]), json!({})));
+    let (request, id) = makes_reviews(&mut view);
+    answered(&mut view, &request, Err("No answer came"));
+    press(&mut view, KeyCode::Esc);
+    assert!(view.dialog.is_none());
+    let (request, again) = makes_reviews(&mut view);
+    assert_eq!(again, id);
+    // Known to be made, the next of the same choices is another.
+    answered(&mut view, &request, Ok(json!({"topic": "group-reviews"})));
+    let (request, next) = makes_reviews(&mut view);
+    assert_ne!(next, id);
+    // One deleted meanwhile can't be made again by its id.
+    answered(&mut view, &request, Err("No answer came"));
+    press(&mut view, KeyCode::Esc);
+    absorbed(
+        &mut view,
+        json!({"type": "topic", "seq": 11, "topic": reviews()}),
+    );
+    absorbed(
+        &mut view,
+        json!({"type": "topic_deleted", "seq": 12, "topic": "group-reviews"}),
+    );
+    assert_ne!(makes_reviews(&mut view).1, next);
+}
+
+#[test]
+fn a_new_group_listed_late_opens_over_nothing() {
+    for late in [false, true] {
+        let mut view = opened(two("idle", json!([]), json!({})));
+        let (request, _) = makes_reviews(&mut view);
+        answered(&mut view, &request, Ok(json!({"topic": "group-reviews"})));
+        let (_, since) = view.model.wanted_topic.as_mut().unwrap();
+        if late {
+            *since -= std::time::Duration::from_secs(31);
+        }
+        absorbed(
+            &mut view,
+            json!({"type": "topic", "seq": 11, "topic": reviews()}),
+        );
+        let open = if late { GROUP } else { "group-reviews" };
+        assert_eq!(view.model.open.as_deref(), Some(open));
+        assert!(view.model.wanted_topic.is_none());
+    }
 }
 
 #[test]

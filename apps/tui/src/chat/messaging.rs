@@ -422,7 +422,8 @@ impl ChatView {
     }
 
     /// The open chat's card a digit answers, as last drawn: the selected
-    /// message's, else the newest.
+    /// message's, else the newest. Several in a group stand where each was asked, the newest
+    /// anywhere: then the selected alone.
     fn asking_card(&self) -> Option<&CardHit> {
         let open = self.model.open.as_deref()?;
         let drawn = self.drawn.as_ref().filter(|drawn| drawn.topic == open)?;
@@ -430,7 +431,21 @@ impl ChatView {
         let cards = &drawn.transcript.cards;
         selected
             .and_then(|id| cards.iter().find(|card| card.message == id))
-            .or_else(|| cards.iter().rev().find(|card| !card.choices.is_empty()))
+            .or_else(|| {
+                let mut newest = cards.iter().rev().filter(|_| !drawn.transcript.several);
+                newest.find(|card| !card.choices.is_empty())
+            })
+    }
+
+    /// No card is the one a key answers: true when that is as several ask, which it says.
+    fn asks_which(&mut self) -> bool {
+        let several = (self.drawn.as_ref())
+            .is_some_and(|drawn| drawn.transcript.several && !drawn.transcript.cards.is_empty());
+        if several {
+            let says = "Several cards wait: select one, then answer.";
+            self.model.toast = Some((says.into(), true));
+        }
+        several
     }
 
     /// Notes when the card a digit answers came to stand there, once drawn,
@@ -482,7 +497,7 @@ impl ChatView {
     }
 
     /// Picks a choice of the open chat's card by its number: the selected
-    /// message's card, else the newest. It answers only what is read: a card
+    /// message's card, else the newest ([`Self::asking_card`]). It answers only what is read: a card
     /// out of sight is shown first, one that just came waits a moment, and
     /// what allows a request not all on screen asks over all of it.
     pub(super) fn pick_card(&mut self, digit: char) -> bool {
@@ -498,7 +513,7 @@ impl ChatView {
             return true;
         }
         let Some(card) = self.asking_card().cloned() else {
-            return false;
+            return self.asks_which();
         };
         let Some(choice) = card.choices.get(index as usize - 1) else {
             return false;
@@ -595,7 +610,7 @@ impl ChatView {
             return true;
         }
         let Some(card) = self.asking_card().cloned() else {
-            return false;
+            return self.asks_which();
         };
         let Some(always) = card.always.clone() else {
             return false;
@@ -702,6 +717,7 @@ impl ChatView {
                 if next >= ids.len() as isize {
                     view.selected = None;
                     view.scroll = 0;
+                    self.generation += 1;
                     return;
                 }
                 next.max(0) as usize

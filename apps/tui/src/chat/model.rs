@@ -88,7 +88,8 @@ pub(crate) enum Pending {
     /// action, what its toast names (`agent_toasts`), and its arguments.
     Agent(String, String, ToastSubject, Value),
     /// A new group chat.
-    NewGroup,
+    /// By its id.
+    NewGroup(String),
     /// A plugin's item in the chat menu: the chat, the plugin.
     Plugin(String, String),
     /// Usage & context's read of a chat's agent.
@@ -220,7 +221,10 @@ pub(crate) struct Model {
     /// An agent whose chat to open once the app lists it: a new one.
     pub wanted: Option<(super::KeyNames, std::time::Instant)>,
     /// A chat to open once the app lists it: a group just made.
-    pub(super) wanted_topic: Option<String>,
+    pub(super) wanted_topic: Option<(String, std::time::Instant)>,
+    /// The id each new group's content was asked for by, until it is known to be made: the same
+    /// again is one group, however often its answer is lost and its dialog closed.
+    pub(super) group_ids: HashMap<String, String>,
     /// The open chat was opened and not seen since.
     pub opened: bool,
     /// Chats deleted while connected, for the chooser's rows to drop.
@@ -297,6 +301,7 @@ impl Model {
             force_restart: None,
             made_groups: Vec::new(),
             wanted_topic: None,
+            group_ids: HashMap::new(),
             tasks_asked: false,
             outbox: Vec::new(),
             toast: None,
@@ -669,6 +674,10 @@ impl Model {
                 self.move_checked.remove(id);
                 if let Some(topic) = self.chat.state.topics.get(id) {
                     self.deleted.push(super::ChatName::of(topic));
+                    if topic.group_chat.is_some() {
+                        // A deleted group's id makes none again.
+                        self.group_ids.clear();
+                    }
                 }
             }
         }
@@ -929,7 +938,10 @@ impl Model {
         }
         let mut changed = changed;
         match (&request.kind, outcome) {
-            (Pending::NewGroup, outcome) => {
+            (Pending::NewGroup(id), outcome) => {
+                if outcome.is_ok() {
+                    self.group_ids.retain(|_, it| it != id);
+                }
                 let made = outcome.map_err(|(message, ..)| message);
                 self.made_groups.push(made.and_then(|value| {
                     let topic = value["topic"].as_str().map(str::to_owned);
@@ -1203,7 +1215,7 @@ impl Model {
                             result: Err(offline),
                         });
                 }
-                Pending::NewGroup => self.made_groups.push(Err(offline)),
+                Pending::NewGroup(_) => self.made_groups.push(Err(offline)),
                 _ => self.toast = Some((offline, true)),
             }
             return;
@@ -1509,7 +1521,7 @@ impl Model {
     pub(super) fn make_group(&mut self, id: &str, title: &str, agents: Vec<Value>) {
         let args = json!({"group": id, "title": title, "agents": agents});
         self.request(
-            Pending::NewGroup,
+            Pending::NewGroup(id.to_owned()),
             json!({"type": "agents", "action": "group_create", "args": args}),
             false,
         );
@@ -1517,7 +1529,9 @@ impl Model {
 
     /// Whether a new group is on its way.
     pub(super) fn makes_group(&self) -> bool {
-        self.requests.values().any(|r| r.kind == Pending::NewGroup)
+        self.requests
+            .values()
+            .any(|r| matches!(r.kind, Pending::NewGroup(_)))
     }
 
     /// An agent action's answer, toasted in the kit's words, as the apps do.
@@ -1992,15 +2006,17 @@ impl Model {
 
     /// The chat waited for, once the app lists it; it is waited for 30 seconds.
     pub(super) fn take_wanted(&mut self) -> Option<String> {
-        let made = self
-            .wanted_topic
-            .take_if(|it| self.chat.state.topics.contains_key(it));
-        if made.is_some() {
-            return made;
+        let is_late =
+            |since: &std::time::Instant| since.elapsed() > std::time::Duration::from_secs(30);
+        self.wanted_topic.take_if(|(_, since)| is_late(since));
+        let topics = &self.chat.state.topics;
+        let made = (self.wanted_topic).take_if(|(topic, _)| topics.contains_key(topic));
+        if let Some((topic, _)) = made {
+            return Some(topic);
         }
         let (names, since) = self.wanted.as_ref()?;
         let topic = self.topic_of(names);
-        if topic.is_some() || since.elapsed() > std::time::Duration::from_secs(30) {
+        if topic.is_some() || is_late(since) {
             self.wanted = None;
         }
         topic

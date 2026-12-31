@@ -193,7 +193,7 @@ impl ChatView {
                 (Ok(topic), Some(Dialog::NewGroup(_))) => {
                     self.dialog = None;
                     self.model.toast = None;
-                    self.model.wanted_topic = Some(topic);
+                    self.model.wanted_topic = Some((topic, std::time::Instant::now()));
                     self.write_sought = true;
                     self.open_sought();
                 }
@@ -606,9 +606,6 @@ pub(crate) struct NewGroup {
     picked: Vec<(String, Option<String>)>,
     picker: Picker,
     field: Field,
-    /// The id each content was asked for by: the same again is one group, however often its answer
-    /// is lost.
-    ids: HashMap<String, String>,
     error: Option<String>,
 }
 
@@ -722,7 +719,7 @@ impl NewGroup {
             .map(|(at, (topic, _))| json!({"topic": topic, "name": self.name(at, model)}))
             .collect();
         let content = json!([title, agents]).to_string();
-        let id = match self.ids.get(&content) {
+        let id = match model.group_ids.get(&content) {
             Some(id) => id.clone(),
             None => match vendetta_protocol_rt::random_id() {
                 Ok(id) => id,
@@ -732,7 +729,7 @@ impl NewGroup {
                 }
             },
         };
-        self.ids.insert(content, id.clone());
+        model.group_ids.insert(content, id.clone());
         model.make_group(&id, &title, agents);
     }
 

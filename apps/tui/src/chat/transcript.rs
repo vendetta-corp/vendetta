@@ -91,6 +91,18 @@ pub(crate) struct TranscriptView {
     pub always_key: Option<String>,
 }
 
+impl TranscriptView {
+    /// Several cards of a group's members: the newest is not the lowest.
+    fn several(&self) -> bool {
+        self.member_cards.values().map(Vec::len).sum::<usize>() > 1
+    }
+
+    /// Whether a key answers the card of `message` as drawn.
+    fn takes_keys(&self, message: &Message) -> bool {
+        !self.several() || self.selected.as_ref() == Some(&message.id)
+    }
+}
+
 /// What a card was drawn from: a press here counts only until it changes.
 pub(crate) fn card_print(message: &Message) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -112,6 +124,8 @@ pub(crate) struct Transcript {
     pub lines: Vec<Line<'static>>,
     pub spans: Vec<(String, Range<usize>)>,
     pub cards: Vec<CardHit>,
+    /// Several cards ask in a group, each where it was asked: a key answers the selected one alone.
+    pub several: bool,
     /// When a clock it shows (the working row's time, a running timer)
     /// next reads differently: drawn again from then.
     pub changes_at: Option<i64>,
@@ -367,6 +381,7 @@ pub(crate) fn drawn(
         lines,
         spans,
         cards,
+        several: view.several(),
         changes_at,
         wanted,
         links,
@@ -604,6 +619,7 @@ impl Drawing<'_> {
                 message,
                 open,
                 buttons,
+                self.view.takes_keys(message),
                 self.view.always_key.as_deref(),
                 self.width,
             );
@@ -648,7 +664,14 @@ impl Drawing<'_> {
                 .get(&message.id)
                 .filter(|(print, _)| *print == card_print(message))
                 .map_or(&empty, |(_, set)| set);
-            let (lines, hit) = cards::question_card(message, page, toggled, buttons, self.width);
+            let (lines, hit) = cards::question_card(
+                message,
+                page,
+                toggled,
+                buttons,
+                self.view.takes_keys(message),
+                self.width,
+            );
             self.lines.extend(lines);
             self.card(hit, start);
             return false;
@@ -663,7 +686,8 @@ impl Drawing<'_> {
             let spanned = self.parts(message, start);
             self.marks(message);
             if !message.buttons.is_empty() && !self.view.read_only {
-                let (lines, hit) = cards::choice_buttons(message, self.width);
+                let (lines, hit) =
+                    cards::choice_buttons(message, self.view.takes_keys(message), self.width);
                 self.lines.extend(lines);
                 self.card(Some(hit), start);
             }
@@ -686,7 +710,8 @@ impl Drawing<'_> {
             self.text(group::CUT, dim());
         }
         if !message.buttons.is_empty() && !self.view.read_only {
-            let (lines, hit) = cards::choice_buttons(message, self.width);
+            let (lines, hit) =
+                cards::choice_buttons(message, self.view.takes_keys(message), self.width);
             self.lines.extend(lines);
             self.card(Some(hit), start);
         }
