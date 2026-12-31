@@ -27,12 +27,19 @@ fn try_ask<R: Request>(worker: &Worker, request: &R) -> Result<R::Reply> {
     })
 }
 
+/// What a call says while the log is behind the chat. Any other error is its answer.
+const NOT_READ: [&str; 2] = [
+    "group_log: ",
+    "The log has not read what this agent was told last",
+];
+
 /// What came of `request` once the log has read the chat: asked again until then, as the keeper does.
 fn once_read<R: Request>(worker: &Worker, request: &R) -> Result<R::Reply, String> {
     let started = std::time::Instant::now();
     loop {
         let came = try_ask(worker, request).map_err(|error| format!("{error:#}"));
-        let reads = matches!(&came, Err(error) if error.contains("group_log: "));
+        let behind = |error: &String| NOT_READ.iter().any(|said| error.contains(said));
+        let reads = came.as_ref().is_err_and(behind);
         if !reads || started.elapsed() > std::time::Duration::from_secs(15) {
             return came;
         }
