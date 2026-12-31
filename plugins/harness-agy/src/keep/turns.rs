@@ -60,6 +60,8 @@ pub(super) struct Turns {
     held: VecDeque<Held>,
     /// Oldest first: agy goes on with the last.
     sent: Vec<Sent>,
+    /// The messages the turn that runs, or ran last, has.
+    has: Vec<String>,
     /// The command that asked agy to stop, and until when it has to where no prompt is open.
     stopping: Option<(String, Instant)>,
     /// agy makes a summary of the conversation, and no reply began since.
@@ -96,6 +98,12 @@ impl Turns {
     /// Whether the owner asked agy to stop, and the turn is not over yet.
     pub(super) fn stops(&self) -> bool {
         self.stopping.is_some()
+    }
+
+    /// Whether what `command` names is not what runs: that has it alone.
+    pub(super) fn is_other(&self, command: &Value, runs: bool) -> bool {
+        let turn = command["turn"].as_str();
+        turn.is_some_and(|turn| !runs || self.has != [turn])
     }
 
     /// Whether agy has a prompt it has not answered.
@@ -192,6 +200,11 @@ impl Turns {
             // It ended for the next one, which goes on with its turn.
             if error.is_none() && result["stopReason"] == "end_turn" && result["usage"].is_null() {
                 self.read(desk, 0);
+            } else {
+                // It was over by itself: another began with those.
+                let sent = &self.sent;
+                self.has
+                    .retain(|has| sent.iter().any(|sent| sent.id == *has));
             }
             return None;
         }
@@ -234,6 +247,14 @@ impl Turns {
             params,
         );
         desk.out.push(line);
+        // Words of our own go on with the turn that was.
+        if self.given.fate(&message.id).is_some() {
+            // Beside a command left in the background too, it begins one.
+            if self.sent.is_empty() || !desk.running {
+                self.has.clear();
+            }
+            self.has.push(message.id.clone());
+        }
         desk.running = true;
         self.compacts = command_word(&message.text) == Some("compact");
         self.sent.push(Sent {
@@ -442,7 +463,7 @@ impl Turns {
         let mut fates: Vec<_> = self.given.all().rev().take(MAX_NOTED).collect();
         fates.reverse();
         json!({"sent": sent.collect::<Vec<_>>(), "fates": fates, "compacts": self.compacts,
-            "stopping": self.stops(), "commands": self.commands})
+            "stopping": self.stops(), "commands": self.commands, "has": self.has})
     }
 
     pub(super) fn restore(&mut self, desk: &mut Desk, noted: &Value) {
@@ -452,6 +473,7 @@ impl Turns {
         let stopping = noted["stopping"] == true;
         self.stopping = stopping.then(|| (String::new(), Instant::now() + STOPS));
         self.commands = serde_json::from_value(noted["commands"].clone()).unwrap_or_default();
+        self.has = serde_json::from_value(noted["has"].clone()).unwrap_or_default();
         for sent in noted["sent"].as_array().into_iter().flatten() {
             self.sent.push(Sent {
                 id: sent["id"].as_str().unwrap_or_default().to_owned(),

@@ -770,6 +770,7 @@ on a deployed coordinator — and every later deploy keeps it up to date:
 | Key or table | What it sets | Guide |
 | --- | --- | --- |
 | `[coordinator]` | The coordinator itself: where it listens and how workers reach it. | [The coordinator's config](/running/coordinator/#the-coordinators-config) |
+| `[features]` | Parts that are not ready for everyone yet, each off unless set. |  |
 | `[[placement]]` | The placement rules every joined worker takes instead of its own. | [Placement rules](/running/coordinator/#placement-rules) |
 | `[plugins.NAME]` | Plugins on the coordinator's computer: the eight the coordinator's process serves itself (`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`), and every other plugin, which runs on the worker of the coordinator's computer. | [Plugins](/running/plugins/) |
 | `[[shared]]` | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. | [Shared settings](/running/coordinator/#shared-settings) |

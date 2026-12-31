@@ -12,18 +12,24 @@ use super::{
 use crate::app::{Attachment, AttachmentKind, State, groups::Listed, ledger::Outcome};
 use crate::app_wire as wire;
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    path::PathBuf,
+    fs::File,
+    io::Read,
     sync::{Arc, MutexGuard, atomic::Ordering},
     thread,
     time::Duration,
 };
 use vendetta_groups::{Data, NoMember, Was};
+use vendetta_media::photo_cache::document_extension;
 use vendetta_protocol::{
     Topic,
-    rpc::{Request, group_chats as rpc},
+    rpc::{
+        Request, group_chats as rpc,
+        people::{MAX_STAGED_PIECE, StageAgentFile},
+    },
 };
 use vendetta_protocol_rt::{Answered, Client, unanswered};
 
@@ -36,12 +42,7 @@ const REST: Duration = Duration::from_secs(1);
 /// The group has trouble of its own, and gets over it or says so (`out_of_use`).
 const TROUBLE: [&str; 2] = ["group_unusable", "group_failed"];
 /// What there is no group chat behind: the switch is off, or this Vendetta has none.
-const NONE_HERE: [&str; 4] = [
-    "group_off",
-    "group_elsewhere",
-    "owner_only",
-    "Unknown method",
-];
+const NONE_HERE: [&str; 3] = ["group_off", "owner_only", "Unknown method"];
 
 const AWAY: &str = "The groups can't be reached";
 
@@ -130,6 +131,16 @@ fn took(shared: &Shared, mut state: MutexGuard<State>, listed: Listed) {
 
 fn call<R: Request>(shared: &Shared, asked: &R) -> Result<R::Reply> {
     client(shared)?.request_timeout(asked, CALL_TIMEOUT)
+}
+
+/// Whether nobody who has the groups answered: the worker did not, or not the coordinator it asks.
+pub(super) fn is_out_of_reach(error: &anyhow::Error) -> bool {
+    let is_away = || code(&error.to_string()) == "group_away";
+    !error.is::<Answered>() || unanswered(error) || is_away()
+}
+
+fn code(refusal: &str) -> &str {
+    refusal.split(':').next().unwrap_or_default()
 }
 
 /// [`call`] for the owner: a refusal is told in its sentence alone.
@@ -408,51 +419,63 @@ fn said(
         // What was refused before it goes first.
         ensure!(!state.groups_away() && !state.group_rests(&group), AWAY);
     }
-    let lost = |error: anyhow::Error| {
-        let mut state = shared.hub.lock();
+    let sent = message(shared, device, &group, client_id, send);
+    let sent = sent.map_err(|error| {
+        let asked = error.is::<Answered>() || error.is::<live_log::NotRead>() || unanswered(&error);
+        match asked {
+            true => error,
+            false => Refused(format!("{error:#}")).into(),
+        }
+    });
+    let sent = sent.and_then(|(mut new, attached)| {
+        let known = shared.hub.lock().groups.attached.get(client_id).cloned();
+        new.files = match known {
+            Some(files) => files,
+            None => attach(shared, &attached)?,
+        };
+        if !new.files.is_empty() {
+            let (id, files) = (client_id.to_owned(), new.files.clone());
+            shared.hub.lock().groups.attached.insert(id, files);
+        }
+        call(shared, &new)
+    });
+    let Err(error) = sent else {
+        shared.hub.lock().groups.attached.remove(client_id);
+        return Ok(());
+    };
+    if error.is::<Refused>() {
+        return Err(error);
+    }
+    let mut state = shared.hub.lock();
+    if is_out_of_reach(&error) || error.is::<live_log::NotRead>() {
         // A list asked for before knows nothing of this.
         state.groups.changes += 1;
         took(shared, state, Listed::Away);
-        error
-    };
-    let new = message(shared, device, group.clone(), client_id, send);
-    let new = new.map_err(
-        |error| match unanswered(&error) || error.is::<live_log::NotRead>() {
-            true => lost(error),
-            false => Refused(format!("{error:#}")).into(),
-        },
-    )?;
-    let sent = call(shared, &new);
-    // The log has its own copy; an answer that never came may still be reading these.
-    if sent
-        .as_ref()
-        .err()
-        .is_none_or(|error| error.is::<Answered>())
-    {
-        forget(new.files.iter().map(PathBuf::from));
+        return Err(error);
     }
-    sent.map(drop).map_err(|error| {
-        if !error.is::<Answered>() || unanswered(&error) {
-            return lost(error);
-        }
-        let text = error.to_string();
-        let trouble = TROUBLE.contains(&text.split(':').next().unwrap_or_default());
-        if trouble && !shared.hub.lock().group_is_lost(&group) {
-            let rest = vendetta_protocol::timer("GROUP_REST", REST);
-            shared.hub.lock().rest_group(group, rest);
-            return error;
-        }
-        Refused(sentence(shared, &text).unwrap_or(text)).into()
-    })
+    let text = error.to_string();
+    let goes_again = match code(&text) {
+        // What went ahead of it is there no more, as after a day: it goes anew.
+        "group_files" => state.groups.attached.remove(client_id).is_some(),
+        code => TROUBLE.contains(&code) && !state.group_is_lost(&group),
+    };
+    if goes_again {
+        state.rest_group(group, vendetta_protocol::timer("GROUP_REST", REST));
+        return Err(error);
+    }
+    state.groups.attached.remove(client_id);
+    drop(state);
+    Err(Refused(sentence(shared, &text).unwrap_or(text)).into())
 }
 
+/// The message but for its files, and those. Any error but one of who was asked is final.
 fn message(
     shared: &Shared,
     device: &str,
-    group: String,
+    group: &str,
     client_id: &str,
     send: wire::SendRequest,
-) -> Result<rpc::GroupSend> {
+) -> Result<(rpc::GroupSend, Vec<Attachment>)> {
     let topic = send.topic.as_deref();
     let re = match send.reply_to.as_deref() {
         Some(target) => {
@@ -476,52 +499,82 @@ fn message(
     let kinds: Vec<AttachmentKind> = attached.iter().map(|it| it.kind).collect();
     let mentions = send.mentions.as_deref().unwrap_or_default();
     let text = send.text.as_deref().unwrap_or_default();
-    Ok(rpc::GroupSend {
-        group,
+    let new = rpc::GroupSend {
+        group: group.to_owned(),
         client_id: client_id.to_owned(),
         text: with_references(shared, text, mentions, &kinds)?,
         re,
-        files: kept(shared, &attached)?,
-    })
+        files: Vec::new(),
+    };
+    Ok((new, attached))
 }
 
-/// Puts what is attached where whoever keeps the groups reads it from.
-fn kept(shared: &Shared, attached: &[Attachment]) -> Result<Vec<String>> {
-    if attached.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut cache = super::starting::file_cache(shared)?;
-    let mut paths = Vec::new();
-    for it in attached {
-        let name = it.file_name.as_deref();
-        let path = match &it.video {
-            Some(staged) => {
-                let video = it.kind == AttachmentKind::Video;
-                cache.put_file(staged.path(), video, &it.mime, name)
-            }
-            None => {
-                // Its type is told by its name.
-                let photo = format!("photo.{}", vendetta_media::file::extension(&it.mime));
-                let is_photo = it.kind == AttachmentKind::Photo;
-                cache.put_document(&it.bytes, if is_photo { Some(&photo) } else { name })
-            }
+/// Gives what is attached to who keeps the groups: where each file is there.
+fn attach(shared: &Shared, attached: &[Attachment]) -> Result<Vec<String>> {
+    let give = |it: &Attachment| {
+        let video = it.kind == AttachmentKind::Video;
+        let extension = match it.kind {
+            AttachmentKind::Photo => vendetta_media::file::extension(&it.mime),
+            AttachmentKind::Video if it.mime == "video/quicktime" => "mov",
+            AttachmentKind::Video => "mp4",
+            _ => document_extension(it.file_name.as_deref()),
         };
-        match path {
-            Ok(path) => paths.push(path),
-            Err(error) => {
-                forget(paths.into_iter());
-                return Err(error);
+        match &it.video {
+            Some(staged) => {
+                let file = File::open(staged.path()).map_err(|_| unreadable())?;
+                give(shared, file, staged.size(), video, extension)
             }
+            None => give(
+                shared,
+                &it.bytes[..],
+                it.bytes.len() as u64,
+                video,
+                extension,
+            ),
         }
-    }
-    let paths = paths.into_iter().map(|path| path.into_os_string());
-    let paths = paths.map(|path| path.into_string().map_err(|_| anyhow!("Invalid path")));
-    paths.collect()
+    };
+    attached.iter().map(give).collect()
 }
 
-fn forget(paths: impl Iterator<Item = PathBuf>) {
-    for path in paths {
-        let _ = std::fs::remove_file(path);
+fn unreadable() -> anyhow::Error {
+    Refused("An attached file can't be read. Attach it again".to_owned()).into()
+}
+
+/// One file of `size` bytes, piece by piece.
+fn give(
+    shared: &Shared,
+    mut file: impl Read,
+    size: u64,
+    video: bool,
+    extension: &str,
+) -> Result<String> {
+    let (mut upload, mut offset) = (None, 0);
+    loop {
+        let mut piece = vec![0; (size - offset).min(MAX_STAGED_PIECE as u64) as usize];
+        file.read_exact(&mut piece).map_err(|_| unreadable())?;
+        let given = call(
+            shared,
+            &rpc::GroupAttach {
+                file: StageAgentFile {
+                    id: String::new(),
+                    upload: upload.take(),
+                    offset,
+                    size,
+                    data: STANDARD.encode(&piece),
+                    video,
+                    extension: extension.to_owned(),
+                },
+            },
+        )?;
+        offset += piece.len() as u64;
+        if let Some(path) = given.path {
+            let path = path.into_os_string().into_string();
+            return path.map_err(|_| unreadable());
+        }
+        if offset >= size {
+            return Err(unreadable());
+        }
+        upload = Some(given.upload);
     }
 }
 

@@ -1,6 +1,7 @@
 //! Copies the log to the coordinator, on a thread of its own: what changed after the place the copy
 //! says it stands at, a batch at a time, so a break or a day offline needs nothing special. It
-//! sleeps until the log changes or the link comes up. A person's log goes to nobody.
+//! sleeps until the log changes or the link comes up. A person's log goes to nobody, and a group in
+//! no copy: its keeper alone has it.
 //!
 //! Deletions are told ahead of the rest, so they wait neither for a long first copy nor for room on
 //! a full disk. The harness's own files come last ([`super::files`]), and hold up nothing of the log
@@ -22,6 +23,7 @@ use std::{
 };
 use vendetta_base::link::{Link, ask, link};
 use vendetta_message_log::{Error, Gone, Log, Position, Stands, Sums, Want};
+use vendetta_protocol::rpc::group_chats::HARNESS as GROUP;
 
 /// What comes shortly after a change goes with it: a big read's, and what is being said now.
 const GATHER: Duration = Duration::from_secs(2);
@@ -370,7 +372,12 @@ pub(super) fn compare_copy(
     });
     let log = open()?;
     chats.extend(lock(&log).changed_after(from.as_ref()).map_err(failed)?);
-    let chats: Vec<String> = chats.into_iter().collect();
+    let chats: Vec<String> = {
+        let log = lock(&log);
+        // A group has no copy to compare.
+        let is_group = |chat: &String| log.chat(chat).is_ok_and(|chat| chat.harness == GROUP);
+        chats.into_iter().filter(|chat| !is_group(chat)).collect()
+    };
     let mut began = false;
     // Asked of no chat, it says where it stands.
     for part in chats
@@ -453,7 +460,8 @@ fn copy(link: &Arc<Link>, told_gone: &mut i64) -> std::result::Result<bool, Stop
                 pass.call("log_anew", json!({}))?
             }
             Err(error) => return Err(failed(error)),
-            Ok(step) if !step.changes.is_empty() => {
+            Ok(mut step) if !step.changes.is_empty() => {
+                step.leave_out(GROUP);
                 let step = serde_json::to_value(step).map_err(failed)?;
                 let before = stands.at.as_ref().map(|at| at.rev);
                 let stands = pass.call("log_copy", json!({ "changes": step }))?;
@@ -577,7 +585,12 @@ impl Pass<'_> {
                 return Ok(());
             };
             let last = last.rev;
-            self.ask("log_delete", json!({ "gone": gone }))?;
+            let gone: Vec<_> = (gone.into_iter())
+                .filter(|gone| gone.harness.as_deref() != Some(GROUP))
+                .collect();
+            if !gone.is_empty() {
+                self.ask("log_delete", json!({ "gone": gone }))?;
+            }
             *self.told_gone = last;
         }
     }

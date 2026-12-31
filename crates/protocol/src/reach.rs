@@ -552,10 +552,13 @@ const TABLE: &[(Reach, &[&str])] = &[
         ],
     ),
     (
-        Here("a worker joined to no coordinator keeps its groups itself, with its own agents"),
+        Here(
+            "the coordinator keeps the groups of the workers that joined it; one joined to none, its own",
+        ),
         &[
             "group_add",
             "group_ask_again",
+            "group_attach",
             "group_cancel_ask",
             "group_create",
             "group_delete",

@@ -173,7 +173,10 @@ impl Follower {
         }
         self.stands.retain(|worker, _| there.contains(worker));
         let known = shared.hub.lock().logged_workers(self.people);
-        for worker in known.iter().filter(|worker| !there.contains(*worker)) {
+        // Nothing but its log has a group's messages: the coordinator's keeps its chats meanwhile.
+        let waits = |worker: &str| worker == rpc::COORDINATOR && self.failing.contains(worker);
+        let gone = |worker: &&String| !there.contains(*worker) && !waits(worker);
+        for worker in known.iter().filter(gone) {
             shared.hub.lock().logs_listed(worker, Vec::new(), true);
             shared.hub.changed.notify_all();
         }
@@ -437,7 +440,9 @@ pub(super) fn replied_to(
     let limit = if people { QUOTED } else { super::CALL_TIMEOUT };
     let found = deadline::by(Instant::now() + limit, || log::call(shared, people, &asked));
     let found: rpc::OneLogRow = match found {
-        Err(error) if !error.is::<Answered>() => return Err(error.context(NotRead)),
+        Err(error) if super::groups::is_out_of_reach(&error) => {
+            return Err(error.context(NotRead));
+        }
         found => found?,
     };
     let row = found.row.context(GONE)?;

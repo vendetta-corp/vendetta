@@ -268,6 +268,16 @@ impl MessageLogs {
         Ok(())
     }
 
+    /// The room that is left for what is not kept here.
+    pub(super) fn room(&self) -> Room {
+        self.room
+    }
+
+    /// Tells those who read that a log has something new.
+    pub(super) fn tell(&self, worker: &str) {
+        self.readers.tell(worker);
+    }
+
     /// Whether the disk is to be looked at now.
     fn look(&self) -> bool {
         let mut looked = lock(&self.looked);
@@ -384,9 +394,7 @@ pub(super) fn call(
     method: &str,
     params: Value,
 ) -> Result<Value> {
-    if coordinator.message_logs.look() {
-        watch_disk(coordinator, id);
-    }
+    look_at_disk(coordinator, || coordinator.router.linked(id));
 
     if let "log_copy_of" | "log_copy_pieces" | "log_copy_part" = method {
         return giving::answer(coordinator, id, method, params);
@@ -415,9 +423,12 @@ pub(super) fn call(
     Ok(answer)
 }
 
-/// Tells the owner, through worker `id`, once when the coordinator's disk gets low and once when
-/// the copies stop.
-fn watch_disk(coordinator: &Coordinator, id: &str) {
+/// Tells the owner, through the worker at `link`, once when the coordinator's disk gets low and
+/// once when nothing new is kept.
+pub(super) fn look_at_disk(coordinator: &Coordinator, link: impl FnOnce() -> Option<Arc<Link>>) {
+    if !coordinator.message_logs.look() {
+        return;
+    }
     let logs = &coordinator.message_logs;
     let watch = Watch::new(&logs.folder, logs.room.accept);
     let (fill, free) = match watch.look() {
@@ -428,7 +439,7 @@ fn watch_disk(coordinator: &Coordinator, id: &str) {
             return;
         }
     };
-    let Some(link) = coordinator.router.linked(id) else {
+    let Some(link) = link() else {
         return;
     };
     let what = match fill {
@@ -436,8 +447,12 @@ fn watch_disk(coordinator: &Coordinator, id: &str) {
         _ => "Copies of chats are kept there until you delete them.",
     };
     let free = free as f64 / 1e9;
-    let text = format!("The coordinator has {free:.1} GB of disk left. {what}");
-    alert(link, text, move || {
+    let groups = match coordinator.groups.is_on() && fill == Fill::Full {
+        true => " Group chats take no messages.",
+        false => "",
+    };
+    let text = format!("The coordinator has {free:.1} GB of disk left. {what}{groups}");
+    alert(link, text, json!({"kind": "resources"}), move || {
         if let Err(error) = watch.told(fill) {
             eprintln!("Coordinator: that its disk is low is not noted: {error}");
         }
@@ -446,7 +461,12 @@ fn watch_disk(coordinator: &Coordinator, id: &str) {
 
 /// Alerts the owner through a worker, on a thread of its own: that worker may be waiting for an
 /// answer here. `then` runs once it did.
-fn alert(link: Arc<Link>, text: String, then: impl FnOnce() + Send + 'static) {
+pub(super) fn alert(
+    link: Arc<Link>,
+    text: String,
+    target: Value,
+    then: impl FnOnce() + Send + 'static,
+) {
     let spawned = vendetta_instance::Builder::new()
         .name("coordinator alert".into())
         .spawn(move || {
@@ -456,7 +476,7 @@ fn alert(link: Arc<Link>, text: String, then: impl FnOnce() + Send + 'static) {
                     json!({
                         "text": text,
                         "computer": "Coordinator",
-                        "target": { "kind": "resources" },
+                        "target": target,
                     }),
                     Duration::from_secs(20),
                 )

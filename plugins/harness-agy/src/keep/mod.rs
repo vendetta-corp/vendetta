@@ -580,6 +580,9 @@ impl Speaker for Keeper {
         let desk = &mut self.desk;
         let op = command["op"].as_str().unwrap_or_default();
         let retries = self.again.due().is_some();
+        if op == "interrupt" && self.turns.is_other(command, desk.running || retries) {
+            return desk.host.finish(Settlement::OtherTurn, None, None);
+        }
         if matches!(op, "submit" | "interrupt") {
             self.again.over();
         }

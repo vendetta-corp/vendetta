@@ -737,11 +737,12 @@ impl Message {
     }
 
     /// Whether its agent is still the member it is for: that may have gone on to another
-    /// conversation since. So it is for any that is no group's.
+    /// conversation since. So it is for any that is no group's, and for no group's while groups are
+    /// switched off.
     pub fn is_its_members(&self) -> bool {
-        (self.kept.group.as_ref()).is_none_or(|turn| {
-            crate::agents::group_members::is_in(&turn.group, turn.no, &self.conversation_key())
-        })
+        use crate::agents::group_members::{are_off, is_in};
+        (self.kept.group.as_ref())
+            .is_none_or(|turn| !are_off() && is_in(&turn.group, turn.no, &self.conversation_key()))
     }
 
     fn key(&self) -> super::Key {

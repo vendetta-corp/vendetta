@@ -551,6 +551,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
         // and other workers' gateways reached through it.
         super::proxies::sync();
         crate::tools::pipe::sync();
+        vendetta_agents::agents::group_keeper::follow_keeper();
         let has_pipes = prune_suspended();
         let Some((url, enrolled)) = target(path) else {
             super::leases::enrolled(None);
@@ -1489,6 +1490,8 @@ pub fn leave(config: Option<PathBuf>, keep_settings: bool) -> Result<()> {
         };
         vendetta_base::install::config::edit(&path, |_| Ok(after.clone())).context(context)?;
     }
+    let in_groups = vendetta_agents::agents::group_members::checked()
+        .is_ok_and(|groups| groups.members.iter().any(|member| member.keeper.is_some()));
     let told = match (&url, &enrolled) {
         (Some(url), Some(enrolled)) => one_exchange(
             url,
@@ -1528,7 +1531,14 @@ pub fn leave(config: Option<PathBuf>, keep_settings: bool) -> Result<()> {
         std::fs::remove_file(&file).with_context(|| format!("Remove {}", file.display()))?;
     }
     match told {
-        Ok(()) => println!("Left the coordinator; this worker works alone."),
+        Ok(()) => {
+            println!("Left the coordinator; this worker works alone.");
+            if in_groups {
+                println!(
+                    "The group chats stay with the coordinator; this computer's agents have left them."
+                );
+            }
+        }
         Err(error) => println!(
             "This worker works alone now, but the coordinator was not told ({error:#}). Unless it joins again, run `vendetta coordinator remove` there: its chats then go from every app."
         ),

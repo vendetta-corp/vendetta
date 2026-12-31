@@ -32,6 +32,8 @@ pub(crate) struct Groups {
     replied: HashMap<String, u64>,
     /// Until when a group that could not take a message takes none, by its id.
     resting: HashMap<String, Instant>,
+    /// Where the files are that went ahead of a message the group has not taken yet, by its id.
+    pub(crate) attached: HashMap<String, Vec<String>>,
 }
 
 impl Default for Groups {
@@ -42,6 +44,7 @@ impl Default for Groups {
             changes: 0,
             replied: HashMap::new(),
             resting: HashMap::new(),
+            attached: HashMap::new(),
         }
     }
 }

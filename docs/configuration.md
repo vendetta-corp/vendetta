@@ -275,6 +275,8 @@ says how to run and reach it. It takes these keys, and refuses any other section
 | `[coordinator] master_worker` | string |  | The worker that runs the Master, by name; the first enrolled when unset. |
 | `[coordinator] public_url` | string |  | The URL workers join with, as they reach it. |
 | `[coordinator] updates` | string | `"notify"` | `auto` starts a rollout when a release arrives; `notify` waits for you. |
+| `[features]` | table |  | Parts that are not ready for everyone yet, each off unless set. |
+| `[features] groups` | boolean | `false` | Group chats: one chat with several agents. Not ready yet. |
 | `[[placement]]` | list of table |  | The placement rules every joined worker takes instead of its own. |
 | `[[placement]] allow` | string or list of string |  | The harnesses it allows, as an exception to an earlier `deny`. |
 | `[[placement]] deny` | string or list of string |  | The harnesses it denies: an id, a list of ids, or `"*"` for all. |

@@ -135,7 +135,8 @@ impl Coordinator {
         self.stop_now()
     }
 
-    fn stop_now(&mut self) -> Result<()> {
+    /// As [`Self::stop`], its folders left to read.
+    pub(crate) fn stop_now(&mut self) -> Result<()> {
         let Some(running) = self.running.take() else {
             return Ok(());
         };

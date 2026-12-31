@@ -14,6 +14,8 @@ struct Kept {
     refuses: Option<String>,
     /// The same for the next call of this method alone.
     once: Option<(&'static str, String)>,
+    /// Whose log has the groups, and whether it can't be read now.
+    log: (&'static str, bool),
 }
 
 type Keeper = Arc<Mutex<Kept>>;
@@ -85,7 +87,24 @@ fn answer(kept: &mut Kept, method: &str, params: &Value) -> Reply {
         })
         .collect();
     Reply::Ok(match method {
-        "chat_log" => json!({"computers": [{"worker": "", "at": at, "failed": false}]}),
+        "chat_log" => {
+            let (worker, failed) = kept.log;
+            let mut computers = vec![json!({"worker": worker, "at": at, "failed": failed})];
+            if failed {
+                computers[0]["at"] = Value::Null;
+            }
+            if !worker.is_empty() {
+                let at = json!({"epoch": "own", "rev": 0, "seen": 0, "before": []});
+                computers.push(json!({"worker": "", "at": at, "failed": false}));
+            }
+            json!({"computers": computers})
+        }
+        "chat_log_chats" if params["worker"].as_str().unwrap_or_default() != kept.log.0 => {
+            json!({"chats": [], "more": false})
+        }
+        "chat_log_changes" if params["worker"].as_str().unwrap_or_default() != kept.log.0 => {
+            json!({"rows": [], "chats": [], "gone": [], "at": params["after"], "more": false})
+        }
         "chat_log_chats" => json!({"chats": chats, "more": false}),
         "chat_log_changes" => {
             json!({"rows": [], "chats": chats, "gone": [], "at": at, "more": false})
@@ -115,6 +134,13 @@ fn answer(kept: &mut Kept, method: &str, params: &Value) -> Reply {
             kept.groups.retain(|group| group["id"] != params["group"]);
             json!({})
         }
+        "group_attach" => {
+            let file = &params["file"];
+            let piece = STANDARD.decode(file["data"].as_str().unwrap()).unwrap();
+            let whole = file["offset"].as_u64().unwrap() + piece.len() as u64 == file["size"];
+            let path = format!("/staged/{}", file["extension"].as_str().unwrap());
+            json!({"id": "", "upload": "u", "path": whole.then_some(path)})
+        }
         "group_send" => json!({"n": 9}),
         _ if method.starts_with("group_") => group("Any"),
         _ => json!({}),
@@ -130,6 +156,7 @@ impl Desk {
             rows,
             refuses: None,
             once: None,
+            log: ("", false),
         }));
         let lists = Arc::new(Mutex::new(()));
         let (held, waits) = (keeper.clone(), lists.clone());
@@ -174,7 +201,9 @@ impl Desk {
     fn change(&self, how: impl FnOnce(&mut Kept)) {
         how(&mut self.keeper.lock().unwrap());
         self.worker.emit("groups");
-        self.worker.event(json!({"kind": "chat_log", "worker": ""}));
+        let worker = self.keeper.lock().unwrap().log.0;
+        self.worker
+            .event(json!({"kind": "chat_log", "worker": worker}));
     }
 
     /// What a device joining now gets, once `of` finds in it what it looks for.
@@ -412,9 +441,12 @@ fn what_the_owner_writes_goes_to_the_group_once() {
         (&sent["client_id"], &sent["text"], &sent["re"]),
         (&json!("one"), &json!("@Bo and you?"), &json!(2))
     );
-    let file = std::path::Path::new(sent["files"][0].as_str().unwrap());
-    assert!(file.to_string_lossy().ends_with(".txt"), "{file:?}");
-    assert!(!file.exists(), "the log has its own copy");
+    assert_eq!(sent["files"], json!(["/staged/txt"]));
+    let file = &desk.last("group_attach")["file"];
+    assert_eq!(
+        (&file["data"], &file["size"], &file["offset"]),
+        (&json!(data), &json!(4), &json!(0))
+    );
     // The same again, as after a dropped link.
     write(&mut socket, send);
     next_of(&mut socket, "sent");
@@ -539,6 +571,184 @@ fn a_message_the_group_could_not_save_goes_again_before_the_next() {
         let failed = next_of(&mut socket, "send_failed");
         assert_eq!(failed["reason"], Value::Null, "{trouble}: {failed}");
     }
+}
+
+/// Has `id` sent until the group takes it, as the device does after each rest.
+fn goes(socket: &mut Client, send: &Value) {
+    wait_for("not taken", || {
+        write(socket, send.clone());
+        loop {
+            let said = next(socket);
+            match said["type"].as_str() {
+                Some("sent") => return Some(()),
+                Some("send_failed") => {
+                    assert_eq!(said["reason"], "starting", "{said}");
+                    return None;
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
+/// What a joined worker answers while its coordinator restarts, or is out of reach.
+#[test]
+fn a_message_waits_until_the_coordinator_answers_again() {
+    for refusal in [
+        "group_away: The coordinator keeps the group chats, and is out of reach",
+        "group_failed: The coordinator is still starting. Try again",
+        "coordinator_busy: every channel of the link is in use; try again",
+    ] {
+        let desk = Desk::new(vec![group("Shop")], rows());
+        let (topic, mut socket) = desk.opened();
+        desk.away(false);
+        desk.keeper.lock().unwrap().once = Some(("group_send", refusal.into()));
+        write(&mut socket, hi(&topic, "a"));
+        write(&mut socket, hi(&topic, "b"));
+        is_kept(&mut socket, "a");
+        is_kept(&mut socket, "b");
+        assert_eq!(desk.taken(), ["a"], "{refusal}");
+        goes(&mut socket, &hi(&topic, "a"));
+        goes(&mut socket, &hi(&topic, "b"));
+        assert_eq!(desk.taken(), ["a", "a", "b"], "{refusal}");
+
+        // The list says the same for longer: the group stays, and takes nothing.
+        desk.change(|kept| kept.refuses = Some(refusal.into()));
+        desk.away(true);
+        write(&mut socket, hi(&topic, "c"));
+        is_kept(&mut socket, "c");
+        desk.keeper.lock().unwrap().refuses = None;
+        desk.away(false);
+        goes(&mut socket, &hi(&topic, "c"));
+    }
+}
+
+/// Neither gets better by waiting: the words go back to the owner, and the groups from the list.
+#[test]
+fn a_coordinator_without_groups_gives_the_message_back() {
+    for why in [
+        "Group chats are switched off on the coordinator",
+        "The coordinator needs an update to keep group chats",
+    ] {
+        let desk = Desk::new(vec![group("Shop")], rows());
+        let (topic, mut socket) = desk.opened();
+        desk.away(false);
+        let refusal = format!("group_off: {why}");
+        desk.keeper.lock().unwrap().once = Some(("group_send", refusal.clone()));
+        write(&mut socket, hi(&topic, "a"));
+        let failed = next_of(&mut socket, "send_failed");
+        let failed = (&failed["reason"], &failed["message"]);
+        assert_eq!(failed, (&Value::Null, &json!(why)));
+        desk.change(|kept| kept.refuses = Some(refusal));
+        desk.joined("still shown", |snapshot| {
+            (!snapshot.to_string().contains("group_chat")).then_some(())
+        });
+        // Its next link tells of the groups again.
+        desk.change(|kept| kept.refuses = None);
+        desk.chat("not back", |chat| chat["title"] == "Shop");
+    }
+}
+
+#[test]
+fn files_go_ahead_of_their_message_once() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let (topic, mut socket) = desk.opened();
+    desk.away(false);
+    let attached = |id: &str| {
+        let mut send = hi(&topic, id);
+        let data = STANDARD.encode(b"plan");
+        send["attachments"] = json!([
+            {"kind": "document", "mime": "text/plain", "file_name": "plan.txt", "data": data}]);
+        send
+    };
+    let went = || desk.worker.called("group_attach").len();
+    let starting = "group_failed: The coordinator is still starting. Try again";
+    let refuses = |method, with: &str| {
+        desk.keeper.lock().unwrap().once = Some((method, with.to_owned()));
+    };
+
+    // The coordinator goes before it has the file.
+    refuses("group_attach", "group_away: Out of reach");
+    write(&mut socket, attached("a"));
+    is_kept(&mut socket, "a");
+    assert!(desk.taken().is_empty());
+    goes(&mut socket, &attached("a"));
+    assert_eq!(went(), 2);
+
+    // It has the file, and not the message.
+    refuses("group_send", starting);
+    write(&mut socket, attached("b"));
+    is_kept(&mut socket, "b");
+    goes(&mut socket, &attached("b"));
+    assert_eq!(went(), 3, "it went twice");
+
+    // By the time the message goes again the file is gone.
+    refuses("group_send", starting);
+    write(&mut socket, attached("c"));
+    is_kept(&mut socket, "c");
+    refuses("group_send", "group_files: A file is not there any more");
+    goes(&mut socket, &attached("c"));
+    assert_eq!(went(), 5);
+    assert_eq!(desk.last("group_send")["files"], json!(["/staged/txt"]));
+
+    // A file that is refused is refused for good.
+    refuses("group_attach", "A file is 1 byte to 256 MiB");
+    write(&mut socket, attached("d"));
+    let failed = next_of(&mut socket, "send_failed");
+    assert_eq!(failed["reason"], Value::Null);
+    assert_eq!(failed["message"], "A file is 1 byte to 256 MiB");
+}
+
+#[test]
+fn a_group_the_coordinator_keeps_has_its_messages_from_there() {
+    let desk = Desk::new(vec![group("Shop")], Vec::new());
+    desk.change(|kept| {
+        kept.log = (vendetta_protocol::rpc::chat_log::COORDINATOR, false);
+        kept.rows = rows();
+    });
+    let log = json!({"worker": "coordinator", "chat": "g"});
+    desk.chat("no log", |chat| chat["log"] == log);
+    let (topic, mut socket) = desk.opened();
+    assert_eq!(desk.line(&topic, |_| true)["preview"], "Ada: Looked");
+    desk.away(false);
+
+    // Its log can't be read while it is out of reach: the chat still has its messages.
+    let lists = || desk.worker.called("chat_log").len();
+    let before = lists();
+    desk.change(|kept| kept.log.1 = true);
+    desk.worker
+        .event(json!({"kind": "chat_log", "worker": "another"}));
+    wait_for("not listed", || (lists() > before).then_some(()));
+    let computers = json!({"type": "log", "request": "l", "action": "computers", "args": {}});
+    write(&mut socket, computers);
+    let listed = next_of(&mut socket, "log_result");
+    let named = &listed["value"]["computers"][0];
+    assert_eq!(
+        (&named["name"], &named["failed"]),
+        (&json!("the coordinator"), &json!(true))
+    );
+    for refusal in [
+        "group_away: Out of reach",
+        "group_failed: The coordinator is still starting. Try again",
+    ] {
+        let mut reply = hi(&topic, "a");
+        reply["reply_to"] = json!("g.102");
+        desk.keeper.lock().unwrap().once = Some(("chat_log_row", refusal.into()));
+        wait_for("not asked for the row", || {
+            write(&mut socket, reply.clone());
+            is_kept(&mut socket, "a");
+            desk.keeper.lock().unwrap().once.is_none().then_some(())
+        });
+    }
+    assert!(desk.taken().is_empty());
+    let chat = desk.chat("gone", |_| true);
+    assert_eq!(chat["log"], log);
+
+    desk.change(|kept| {
+        kept.log.1 = false;
+        kept.rows.push(row(3, "reply", "Back", from(1, &[])));
+    });
+    desk.line(&topic, |line| line["preview"] == "Ada: Back");
 }
 
 /// The groups don't look away yet, and the worker's socket is gone already.

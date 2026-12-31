@@ -147,6 +147,8 @@ pub struct Coordinator {
     pub deletions: super::waiting_deletions::WaitingDeletions,
     /// The workers' message logs, copied.
     pub message_logs: Arc<super::message_logs::MessageLogs>,
+    /// The group chats, kept here.
+    pub groups: super::groups::Kept,
     /// Whether it runs an app of its own.
     pub runs_app: bool,
     /// Where that app is relayed to, while it is connected.
@@ -389,6 +391,7 @@ fn serve_with(join_own: Option<super::own_worker::JoinOwn>) -> Result<()> {
         message_logs: Arc::new(super::message_logs::MessageLogs::open(
             state.join("message-logs"),
         )?),
+        groups: super::groups::Kept::new(config.features.groups, &state),
         runs_app: vendetta_plugins::enabled_plugins(&super::plugins::plugins(&config)?)
             .any(|(name, _)| name == vendetta_plugins::APP),
         links_end: Default::default(),
@@ -420,6 +423,7 @@ fn serve_with(join_own: Option<super::own_worker::JoinOwn>) -> Result<()> {
     coordinator.settings.refresh(&coordinator.registry);
     super::plugin_secrets::settle(&coordinator)?;
     adopt_handover(&coordinator);
+    super::groups::start(&coordinator)?;
     let outgoing = Arc::new(Outgoing::default());
     outgoing.start("coord-events")?;
     let clients = Arc::new(Clients {
@@ -1079,6 +1083,7 @@ fn link(stream: TcpStream, coordinator: &Arc<Coordinator>, slot: Slot) -> Result
             let own = match coordinator
                 .registry
                 .leave(&worker_id, &token)
+                .map(|()| super::groups::worker_left(coordinator))
                 .and_then(|()| coordinator.leases.drop_worker(&worker_id))
                 .and_then(|()| drop_places(coordinator, &worker_id))
                 .and_then(|()| coordinator.credentials.drop_worker(&worker_id))
@@ -1230,6 +1235,9 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, mut params: Value)
     }
     if method.starts_with("log_") {
         return super::message_logs::call(coordinator, id, method, params);
+    }
+    if method.starts_with("group_") {
+        return super::groups::call(coordinator, id, method, params);
     }
     if method == "fleet_list" && contained {
         return Ok(json!({"workers": []}));
@@ -1633,6 +1641,7 @@ pub(super) fn remove_worker(coordinator: &Coordinator, id: &str, by_owner: bool)
         coordinator.registry.remove(id, by_owner)?,
         "No worker {id} is enrolled"
     );
+    super::groups::worker_left(coordinator);
     coordinator.deletions.worker_removed(id)?;
     if by_owner {
         coordinator.homes.worker_removed(id)?;

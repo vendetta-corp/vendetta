@@ -118,7 +118,7 @@ struct Noted {
 /// history knows it as deleted for a week still.
 pub fn forget(gone: &[String]) -> std::io::Result<()> {
     if let Some(groups) = super::group_keeper::kept() {
-        groups.gone(gone);
+        groups.gone(super::group_keeper::LINE, gone.iter().cloned());
     }
     let mut done = Ok(());
     // Also where no log is kept: their plugin writes them all the same.

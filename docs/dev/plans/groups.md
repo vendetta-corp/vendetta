@@ -56,7 +56,8 @@ waiting message: the inbox would look for an agent to give it to.
 - **Delete** goes to the keeper, never through `delete_agent`.
 
 **Apps:** the owner's show every group, at the coordinator as at each computer of theirs that joined it. A joined computer's worker passes the app's `group_*` calls
-and reads on over its link, and the coordinator checks them. `fleet_key` is of the group's id alone, so what is read on one app is read on the other.
+and reads on over its link (`group_log` for its log), and the coordinator checks them. Files of a message go up by `group_attach`, as the coordinator has no other
+way to take one. `fleet_key` is of the group's id alone, so what is read on one app is read on the other.
 
 | Row | Source | `data` |
 |---|---|---|
@@ -78,7 +79,12 @@ answered. No `group_leave` a member goes out for it: that is for one taken out.
 
 A file that is damaged or of a newer build stays as it is and puts only its own group out of use. A log that cannot be opened puts all of the keeper's out of use, and they say so.
 
+**Who hears of them:** the owner's computers that speak the calls. A host Vendetta made is called for its own agents' groups alone, as `group_kept` for it lists no other,
+but also each whose file can't be read, by its id alone: nobody can tell where the members of that one are, and one left out loses its members there.
+
 ### Joining and leaving a coordinator
+
+Until joining is built, a joined computer's own groups rest: no list shows them, their chats can be read in its own log, and it has them back when it leaves.
 
 A joined computer keeps no group. Its own go over at each link, one by one, until none is left; until then they can be read there and nothing of them runs.
 
@@ -100,7 +106,7 @@ Turns keep their ids, so the inbox gives each once. A computer that leaves befor
 - **A member's computer:** the message is saved; its ask waits for the link.
 - **The keeper:** the message waits on the device (kit `chat/held.rs`) and goes at each connection under its `client_id`, in order, until its row is there; `send:ID` makes
   that one row, however late. A joined computer's app, and a person's, is told that the group is `away` while a link to the
-  keeper is down: the composer stays, and the kit holds.
+  keeper is down (`group_away`): the composer stays, and the kit holds.
   A send that reaches the app plugin meanwhile is refused as `starting`, and the kit holds it again.
 - Nothing between them keeps a message or calls it saved. Buttons and `vendetta group` are refused. What can be read is what the device has.
 
@@ -164,10 +170,14 @@ coordinator passes on no such call of another worker, and agents, plugins, the a
 - `group_read` answers about the turn it names and nothing else: no other row, title or count of that chat.
 - `group_turn` for a conversation that the member no longer has gives nothing unless its turn is known: `unknown`, with the present `conversation`.
 - `group_stop` cancels a turn that waits, also one that has not arrived, and that for good. With `only_waiting`, which the keeper asks
-  with to write a turn anew, one that was given goes on. Without, one that runs is interrupted only while the last message of the chat is the group's and nothing else went in with it, and one its harness still holds is withdrawn, or is an error until it has begun: the keeper asks again. At a question it stays, and waits for the owner.
+  with to write a turn anew, one that was given goes on. Without, one that runs is interrupted only while the last message of the chat is the group's and nothing else went in with it, by its name where its harness knows its messages, so that what was typed there since goes on, and one its harness still holds is withdrawn, or is an error until it has begun: the keeper asks again. At a question it stays, and waits for the owner.
 - **After a move** the worker looks for a turn in the chat's transcript first, and only then in its own inbox: one that was given elsewhere is that one, also where
   an older row here says `moved`. Until its log has read the whole transcript as it came, it answers an error for a turn it did not find, never `unknown` or
   `cancelled`. The keeper closes a given turn at `unknown`, and gives one again that was not.
+- Each call has a time limit, but is over only when it was answered or its link dropped. Until then the keeper neither joins nor asks that member at another computer:
+  a turn that arrives very late could else be given twice. While a `group_kept` is not over, nothing else goes to that computer: taken up after a member joined, the older
+  list would end that membership and cancel its turn for good.
+- A worker of an older build answers no such call: its agents can't be added, with the reason `older`.
 - A computer forgets the membership of a chat that left it. An agent that is in the group under another number already is told with `is`: the keeper has that one leave there, then joins the new one.
 - The keeper reads when a member's listing changes, when a link comes back, some time after a call without an answer, and after its own start or failure. An idle group asks nothing.
   A stop that the worker answered is made again only after a read finds the turn still open.
@@ -291,7 +301,10 @@ quiet, members, asks, count and Stop. Dropped, as the inbox and the log do it: t
   - **a.** Crate `group-host`, which worker and coordinator share: the log, the files, the calls and when it looks. Nothing runs it yet.
   - **b.** The worker's part of it, the owner's `group_*` (`docs/protocol.md`), alerts, the switch. Rows K of 1 to 4, 7, 13, 18, 20, 23 to 25, 28, 29, 31, 32, 35, 36, 39
     to 41 and 44.
-- **2c. The coordinator as keeper,** its log, joining and leaving. The other rows K, with a nightly test of a coordinator, two workers and a sandbox.
+- **2c. The coordinator as keeper.**
+  - **a.** Its log, the calls over its links, the owner's `group_*` at every computer, leaving and being removed. Rows K of 8, 9, 47, 49 to 51, with a nightly test of a
+    coordinator, two workers and a sandbox.
+  - **b.** Joining: a computer's own groups go over. Rows 45 and 46, and in the nightly test a computer that joins with a group of its own.
 - **3. People.** Their calls and limits; rows P.
 - **4. Web.**
   - **a.** The wire, the app plugin and the kit: a group is a chat of the list, its actions, held messages, and in `crates/kit/src/group.rs` the words of

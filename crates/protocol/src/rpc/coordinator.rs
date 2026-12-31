@@ -27,9 +27,15 @@ use serde_json::Value;
 /// (`home_about`'s `marks` and `launch`), and the messages that waited for it (`take_waiting`).
 /// 17: a worker's `plugin_offers` list (services, UI contributions, page names).
 /// 18: running agents move (`waiting` state, `home_ready`, `home_waiting`). 19: what
-/// a worker's Master starts on now, when that changes (`master_start`).
+/// a worker's Master starts on now, when that changes (`master_start`). 20: the coordinator keeps
+/// group chats, and tells a worker what is new in them (`group_*`, `groups`, `chat_log`).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 19;
+pub const LINK_PROTOCOL: u32 = 20;
+/// The first link protocol over which a worker's app reaches the groups the coordinator keeps.
+pub const GROUPS_PROTOCOL: u32 = 20;
+/// A worker's call for what its owner's app reads of the coordinator's own message log:
+/// `{method, params}`, a `chat_log*` method and its own.
+pub const GROUP_LOG: &str = "group_log";
 /// The first link protocol that tells a worker's [`MasterStart`] after its hello.
 pub const MASTER_START_PROTOCOL: u32 = 19;
 /// The first link protocol that tells a worker's `plugin_offers` list.

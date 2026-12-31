@@ -42,6 +42,23 @@ export class Rows {
   }
 }
 
+// The messages that the turn that runs, or ran last, began with or took since: by the ids Vendetta
+// gave them under, null for one that came another way.
+export class Turn {
+  has = [];
+  over = true;
+  took(ids) {
+    if (this.over) this.has = [];
+    this.over = false;
+    this.has.push(...ids);
+  }
+  // What wakes Claude by itself goes on with what it was told last.
+  wakes() { this.over = false; }
+  // One that began with no message told here.
+  starts() { if (this.over) this.took([null]); }
+  is(id) { return this.has.length === 1 && this.has[0] === id; }
+}
+
 // Which of a tool result's messages the last `count` are: others may have joined it before them.
 export const joinedParts = (content, prompts) => {
   let part = content.filter(isSteered).length;

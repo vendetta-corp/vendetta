@@ -4,11 +4,12 @@
 use super::*;
 use std::time::{Duration, Instant};
 use vendetta_agents::agents::{
+    group_keeper::Here,
     message_log,
     owner::Owner,
     prompts::{Origin, OriginKind},
 };
-use vendetta_protocol::rpc::people::StageAgentFile;
+use vendetta_protocol::rpc::group_chats::*;
 
 const GROUP: &str = "7c1f09ab52e6d344";
 const WORDS: &str = "SECRET_WORDS";
@@ -37,12 +38,17 @@ impl Desk {
     fn keeps(&self) {
         message_log::begin();
         message_log::start().unwrap();
-        let here = Here::new(
-            self.directory.path().join("no-tmux"),
-            Default::default(),
-            Box::new(|_| ()),
-            Box::new(|_| ()),
-        );
+        self.keeps_groups();
+    }
+
+    /// The same once the message log is open.
+    fn keeps_groups(&self) {
+        let here = Here {
+            tmux_socket: self.directory.path().join("no-tmux"),
+            scans: Default::default(),
+            publish: Box::new(|_| ()),
+            tell: Box::new(|_| ()),
+        };
         group_keeper::start(here, || std::sync::mpsc::channel().1).unwrap();
     }
 
@@ -63,6 +69,7 @@ fn calls() -> Vec<(&'static str, Value)> {
         json!({"group": GROUP, "agent": "a"}),
         json!({"group": GROUP, "no": 1}),
         json!({"group": GROUP, "name": "Launch"}),
+        json!({"file": {"id": "", "offset": 0, "size": 1, "data": "YQ==", "extension": "txt"}}),
         json!({"group": GROUP, "client_id": "one", "text": WORDS}),
         json!({"group": GROUP}),
         member.clone(),
@@ -117,7 +124,7 @@ fn a_worker_that_keeps_no_groups_says_why() {
     std::fs::create_dir_all(&folder).unwrap();
     let enrolled = json!({"worker_id": "one", "token": "t"}).to_string();
     std::fs::write(folder.join("enrollment.json"), enrolled).unwrap();
-    all_refused("joined", desk.owner(), "group_elsewhere");
+    all_refused("joined", desk.owner(), "group_away");
 }
 
 /// The socket answers before the keeper runs.
@@ -127,7 +134,28 @@ fn a_worker_whose_keeper_does_not_run_yet_says_that_it_is_starting() {
     let _entered = desk.instance.enter();
     group_keeper::begin();
     all_refused("starting", desk.owner(), "worker_starting: ");
-    desk.keeps();
+    message_log::begin();
+    message_log::start().unwrap();
+    // Joined, it says already that the coordinator has a log which can't be read yet.
+    let folder = vendetta_base::enrollment::directory();
+    std::fs::create_dir_all(&folder).unwrap();
+    let enrollment = folder.join("enrollment.json");
+    let enrolled = json!({"worker_id": "one", "token": "t"}).to_string();
+    std::fs::write(&enrollment, enrolled).unwrap();
+    // The log opens on a thread of its own.
+    let end = Instant::now() + Duration::from_secs(20);
+    let logs = loop {
+        match desk.owner().call("chat_log", json!({})) {
+            Ok(logs) => break logs,
+            Err(error) => assert!(Instant::now() < end, "{error:#}"),
+        }
+        std::thread::yield_now();
+    };
+    let logs = logs["computers"].as_array().unwrap();
+    let its = logs.iter().find(|log| log["worker"] == "coordinator");
+    assert_eq!(its.unwrap()["failed"], true);
+    std::fs::remove_file(enrollment).unwrap();
+    desk.keeps_groups();
     let listed = desk.owner().call("group_list", json!({})).unwrap();
     assert_eq!(listed, json!({"groups": []}));
 }
@@ -172,18 +200,9 @@ fn a_message_sent_again_needs_its_files_no_more() {
         std::thread::yield_now();
     }
 
-    let staged = StageAgentFile {
-        id: String::new(),
-        upload: None,
-        offset: 0,
-        size: 3,
-        data: String::new(),
-        video: false,
-        extension: "txt".into(),
-    };
-    let folder = uploads::folder();
-    let staged = uploads::stage(&folder, &staged, "", b"abc", std::time::SystemTime::now());
-    let file = staged.unwrap().path.unwrap();
+    let piece = json!({"id": "", "offset": 0, "size": 3, "data": "YWJj", "extension": "txt"});
+    let staged = owner.call("group_attach", json!({"file": piece})).unwrap();
+    let file = staged["path"].as_str().unwrap().to_owned();
     let send = json!({"group": GROUP, "client_id": "one", "text": "", "files": [file]});
     let sent = owner.call("group_send", send.clone()).unwrap();
     std::fs::remove_file(&file).unwrap();

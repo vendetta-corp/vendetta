@@ -251,6 +251,7 @@ export const register = on => {
     bridge.limit = null;
     bridge.authFailed = false;
     bridge.state = 'running';
+    bridge.turn.starts();
     // Before any wait: the prompt that starts it may be in meanwhile, and what
     // was held behind that one is this turn's.
     bridge.currentTurn = e.turnId;
@@ -277,6 +278,7 @@ export const register = on => {
     readiness.activity();
     bridge.activity++;
     bridge.turnOver = e.turnId;
+    bridge.turn.over = true;
     bridge.reply.lost();
     bridge.approved.turnEnded(e.reason);
     await bind(api);

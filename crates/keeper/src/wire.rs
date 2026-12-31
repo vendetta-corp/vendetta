@@ -104,6 +104,8 @@ pub enum Settlement {
     /// A Send now interrupt left unsent: the prompts it was for already
     /// joined the running turn, which goes on with them.
     Taken,
+    /// An interrupt left unsent: the turn it named is not the one that runs.
+    OtherTurn,
     /// A Send now interrupt that ended the turn just after it took its prompt.
     ReadAndStopped,
 }
@@ -154,6 +156,9 @@ pub enum Operation {
         /// Send now's prompt, by the command id the harness accepted it under.
         #[serde(default)]
         prompt: Option<String>,
+        /// Only while the message of this command id alone has the turn.
+        #[serde(default)]
+        turn: Option<String>,
         /// The owner's own: ends a turn that waits on an approval too.
         #[serde(default)]
         approval: bool,

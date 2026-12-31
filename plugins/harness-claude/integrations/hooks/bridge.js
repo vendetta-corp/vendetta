@@ -6,7 +6,8 @@ import { executable, version as modVersion } from './host.js';
 import { generateTitle } from './titles.js';
 import { localCommand, answerCommand, refusal } from './answers.js';
 import { LiveReply } from './live.js';
-import { PLAIN, Rows, joinedParts, same, steering } from './rows.js';
+import { continues, isContinuation } from './continuation.js';
+import { PLAIN, Rows, Turn, joinedParts, same, steering } from './rows.js';
 
 const MAX_HELD = 16;
 // A command still running this long with no dialog (/compact compacting) is
@@ -741,6 +742,8 @@ export class NativeBridge {
     this.joining = null;
     // The turn a held prompt last joined.
     this.joinedTurn = null;
+    // What the turn that runs was told.
+    this.turn = new Turn();
   }
   cleared(id) {
     if (this.named === id) this.namedNext = true;
@@ -779,6 +782,7 @@ export class NativeBridge {
   invalidate() {
     this.epoch++;
     this.currentTurn = null;
+    this.turn = new Turn();
     this.taking = null;
     this.sending = new Set();
     this.cancellation?.timer?.cancel();
@@ -1250,7 +1254,10 @@ export class NativeBridge {
     } catch { /* Not told: Claude's own listing comes with a typed prompt. */ }
   }
   inputEntered(e, result) {
-    if (result?.drop === undefined) this.typed(e);
+    if (result?.drop !== undefined) return;
+    this.typed(e);
+    // Typed over a turn, it joins that; any other's row tells.
+    if (this.currentTurn !== null && e.origin?.kind !== 'plugin' && e.origin?.kind !== 'task-notification') this.turn.took([null]);
   }
   // A prompt or command of the person's lifts a stop, typed at the prompt or
   // sent from Claude's own apps; a task's notification or a schedule does not.
@@ -1536,6 +1543,12 @@ export class NativeBridge {
   }
   rowStored(api, e, row) {
     const ids = this.rows.stored(e);
+    if (e.agentId === undefined) {
+      const own = isContinuation(e.origin);
+      if (own ? continues(e.message.content[0]?.text) : e.origin?.kind === 'task-notification') this.turn.wakes();
+      // A reminder of a rename starts no turn.
+      else if (!own) this.turn.took(ids ?? [null]);
+    }
     if (ids) this.tellRow(api, row, ids.map((id, part) => ({ id, part })));
   }
   start(api) {
@@ -2130,7 +2143,12 @@ export class NativeBridge {
   // A call whose permission dialog is open ends so too, unanswered, which closes
   // the dialog: a subagent's as well, with or without a main turn. Only for a
   // command that says so (`approval`): any other may have met a dialog on its way.
+  // One that names its turn, by the message that began it, ends no other.
   async interrupt(api, command, socket) {
+    if (command.turn !== undefined) {
+      await this.joining;
+      if (!this.turn.is(command.turn)) return this.settle(api, command, 'other_turn', socket);
+    }
     const turnId = this.currentTurn;
     const blocking = [...this.tools.values()].some(t => t.tool === 'AskUserQuestion');
     const asking = this.asking();
@@ -2561,7 +2579,10 @@ export class NativeBridge {
     // A held command never joins as text: it runs once the turn ends.
     const turnId = this.currentTurn;
     const joining = this.takeHeld(api, prompt => !commandOf(prompt)).catch(() => [])
-      .then(held => { if (held.length) this.joinedTurn = turnId; return held; });
+      .then(held => {
+        if (held.length) { this.joinedTurn = turnId; this.turn.took(held.map(({ id }) => id)); }
+        return held;
+      });
     this.joining = joining;
     const held = await joining;
     if (this.joining === joining) this.joining = null;
