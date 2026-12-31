@@ -4,7 +4,7 @@ import * as chat from "../../kit/chatState";
 import { Endpoints, type WorkerAddress } from "../../kit/connect";
 import { type Fault, faultName, faultPlaces, frameName, kindOf } from "../../kit/faults";
 import { setKnownHarnesses } from "../../kit/harnesses";
-import { parseHarnesses, withHarnesses } from "../../kit/launch";
+import { defaultsMissing, parseHarnesses, withHarnesses } from "../../kit/launch";
 import { arr, obj } from "../../kit/models";
 import { parseProjectFiles } from "../../kit/projectFiles";
 import * as kit from "../../kit/rust";
@@ -462,9 +462,12 @@ export class ConnectionSlice {
       // Pushed whenever a file is found, edited, or trusted, or a declared agent's state changes.
       if (event.type === "project_files") this.projectFiles = parseProjectFiles(event.files);
       if (event.type === "snapshot" || event.type === "welcome" || event.type === "harnesses") {
+        const before = this.harnesses;
         this.harnesses = parseHarnesses(event.harnesses);
         setKnownHarnesses(this.harnesses);
         if (this.launchOptions) this.launchOptions = withHarnesses(this.launchOptions, this.harnesses);
+        // One that only now runs says what it starts with.
+        if (event.type === "harnesses" && defaultsMissing(this.launchOptions, before, this.harnesses, this.ownWorkerName())) void this.refreshLaunchOptions();
       }
       if (event.type === "upload_status") this.videoUploads.status(event as unknown as Wire.UploadStatus);
       if (event.type === "snapshot" || event.type === "welcome") {

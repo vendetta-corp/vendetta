@@ -20,7 +20,7 @@ import { PhotoEditor } from "./PhotoEditor";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 import { PlacePicker } from "./Places";
 import { type NewAgentPicks, useChosenProject, useNewAgent, useProjectRows } from "./newAgentForm";
-import { ChoicePicker, teamDefaults } from "./TeamChoices";
+import { ChoicePicker } from "./TeamChoices";
 import { HostPick, LoginMenu, MenuButton, ProjectOption, ProjectSquare, ProviderMenu, RunName, HeadlessPick } from "./picks";
 import { finePointer } from "./viewport";
 
@@ -132,7 +132,7 @@ export function NewChat({ project: from, draft, inTeam: joins, onClose }: { proj
 
   const project = useChosenProject(projects, picked, projects && defaultProject(projects, from), from !== undefined);
   const managing = kind === "manager";
-  const { form, provider, choices, choice, team, picked: picks, lostPlace, runs, pickPlace, runName, nameRun, pickProvider, pickHeadless, pickLogin, setChoice, setTeam } = useNewAgent({ project, manager: managing, back: resumed?.picks });
+  const { form, provider, choices, choice, team, picked: picks, lostPlace, runs, pickPlace, runName, nameRun, pickProvider, pickHeadless, pickLogin, setChoice, setTeam } = useNewAgent({ project, manager: managing, inTeam, back: resumed?.picks });
   const rowOf = useProjectRows(projects, provider, form.provider, managing);
   const after = idleWords(options?.ephemeral_after_ms ?? 30 * 60_000);
   const filled = !!text.trim() || attachments.length > 0;
@@ -329,7 +329,7 @@ export function NewChat({ project: from, draft, inTeam: joins, onClose }: { proj
           <div className="new-chat__agent" role="group" aria-label="Agent">
             <ProviderMenu form={form} onChange={pickProvider} />
             {form.logins.length > 1 && <LoginMenu logins={form.logins} onPick={pickLogin} />}
-            {choices && <ChoicePicker key={choices.provider} quiet provider={choices} choice={choice} onChange={setChoice} onModelEnter={toMessage} />}
+            {choices && <ChoicePicker key={choices.provider} quiet provider={choices} efforts={form.efforts} start={form.default} choice={choice} onChange={setChoice} onModelEnter={toMessage} />}
           </div>
           <HeadlessPick form={form} disabled={busy !== null} onChange={pickHeadless} />
           {managing && choices && (
@@ -337,7 +337,7 @@ export function NewChat({ project: from, draft, inTeam: joins, onClose }: { proj
               <span className="new-chat__whose" aria-hidden>
                 Its team runs on
               </span>
-              <ChoicePicker key={`team-${choices.provider}`} quiet provider={choices} choice={team} onChange={setTeam} onModelEnter={toMessage} names={{ model: "Team model", effort: "Team effort" }} defaults={teamDefaults(choices, options, project?.group ? undefined : project?.name)} />
+              <ChoicePicker key={`team-${choices.provider}`} quiet team provider={choices} efforts={form.team_efforts} start={form.team_default} choice={team} onChange={setTeam} onModelEnter={toMessage} names={{ model: "Team model", effort: "Team effort" }} />
             </div>
           )}
         </div>

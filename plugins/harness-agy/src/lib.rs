@@ -43,9 +43,11 @@ mod subagents;
 mod tail;
 mod usage;
 
-use anyhow::Result;
+use crate::cached::Cached;
+use anyhow::{Result, ensure};
 use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     io::BufRead,
     path::{Path, PathBuf},
     time::Duration,
@@ -55,6 +57,7 @@ use vendetta_harness::{
     ParseContext, Plugin, ProgressItem, Reported, ResumeTarget, SessionLayout, SessionState,
     TurnEvent, Unattended, UsageRecords, complete_line, owned,
     wire::{Asks, Decided, Noted},
+    wire::{DefaultsRequest, ModelsRequest, OfferedModel, StartDefault},
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, ProviderId, Services,
@@ -133,7 +136,19 @@ const SWITCHES: &[&str] = &[
 ];
 
 /// What `agy models` printed, read at most every ten minutes.
-static MODELS: cached::Cached = cached::Cached::new(&["models"], Duration::from_secs(600));
+static MODELS: Cached = Cached::new(|| cached::run(&["models"]), Duration::from_secs(600));
+
+/// The model agy starts on, as `/model` says without a turn, read at most
+/// every minute.
+static START_MODEL: Cached = Cached::new(|| start_model(&[]), Duration::from_secs(60));
+
+/// The effort agy starts each of its models at, read at most every ten minutes.
+static EFFORTS: Cached = Cached::new(model_efforts, Duration::from_secs(600));
+
+/// What the last reading of `cached` printed; empty before the first.
+fn read(cached: &'static Cached) -> String {
+    cached.get().map(|read| read.text).unwrap_or_default()
+}
 
 pub struct Agy;
 
@@ -370,16 +385,10 @@ impl Plugin for Agy {
         Some(format!("--effort={effort}"))
     }
 
-    /// A model whose id names its effort (`gemini-4-neon-medium`) takes no
-    /// `--effort`, which agy ignores for it: the effort picks the id of that
-    /// model at that effort when `agy models` lists one.
-    fn choice_arguments(&self, model: Option<&str>, effort: Option<&str>) -> Vec<String> {
-        let listed = |id: &str| {
-            MODELS
-                .get()
-                .is_some_and(|read| models(&read.text).iter().any(|model| model.id == id))
-        };
-        choice_arguments(model, effort, listed)
+    /// A model picked alone starts at its own effort, named: without a terminal
+    /// agy would keep the effort of the model before it.
+    fn choice_arguments(&self, model: Option<&str>, effort: Option<&str>) -> Result<Vec<String>> {
+        choice_arguments(model, effort, &models(&read(&MODELS)), &read(&EFFORTS))
     }
 
     fn prepare(&self, cwd: &Path) -> Result<()> {
@@ -394,17 +403,25 @@ impl Plugin for Agy {
     }
 
     /// `agy models`, as its picker names them.
-    fn models(
-        &self,
-        request: &vendetta_harness::wire::ModelsRequest,
-    ) -> Vec<vendetta_harness::wire::OfferedModel> {
+    fn models(&self, request: &ModelsRequest) -> Vec<OfferedModel> {
         if request.renewed {
             MODELS.renew();
         }
-        MODELS
-            .get()
-            .map(|read| models(&read.text))
-            .unwrap_or_default()
+        models(&read(&MODELS))
+    }
+
+    /// Never sure at a start: `/model` in any terminal changes agy's default,
+    /// and a model named without its effort may start at another one.
+    fn start_defaults(&self, request: &DefaultsRequest) -> Vec<StartDefault> {
+        if request.starting {
+            return Vec::new();
+        }
+        vec![start_default(
+            request,
+            &read(&MODELS),
+            &read(&START_MODEL),
+            &read(&EFFORTS),
+        )]
     }
 
     /// In a terminal its built-ins, which are typed; without one what its server said it takes.
@@ -767,17 +784,11 @@ pub fn request(content: &str) -> String {
         .to_owned()
 }
 
-/// The efforts agy's model ids end in.
+/// The efforts agy's model ids end in, lowest first.
 const ID_EFFORTS: &[&str] = &["none", "low", "medium", "high", "xhigh", "max"];
 
-/// `model` without the effort its id ends in, for one that names it.
-fn without_effort(model: &str) -> Option<&str> {
-    let (base, effort) = split_choice(model);
-    effort.map(|_| base)
-}
-
-/// A model as `agy models` lists it (`gemini-4-neon-medium`), as agy's server takes it: the model
-/// and the effort its id ends in, where it names one.
+/// A model as `agy models` and the transcript have it (`gemini-4-neon-medium`), as `--model`,
+/// `--effort` and agy's server take it: the model and the effort its id ends in, where it names one.
 fn split_choice(model: &str) -> (&str, Option<&str>) {
     model
         .rsplit_once('-')
@@ -785,7 +796,7 @@ fn split_choice(model: &str) -> (&str, Option<&str>) {
         .map_or((model, None), |(base, effort)| (base, Some(effort)))
 }
 
-/// The other way round: as the list, and the transcript, has what the server runs.
+/// The other way round, as a saved launch keeps both in one.
 fn joined_choice(model: &str, effort: Option<&str>) -> String {
     match effort {
         Some(effort) => format!("{model}-{effort}"),
@@ -793,37 +804,53 @@ fn joined_choice(model: &str, effort: Option<&str>) -> String {
     }
 }
 
-/// `--model` and `--effort` for a launch, the effort folded into a model id
-/// that names one: the id at that effort where `listed` has it, else the
-/// model as asked.
-pub fn choice_arguments(
+/// `--model` and `--effort` for a launch; as agy does, it refuses an id that
+/// names an effort beside another one, and an effort `listed` doesn't have for
+/// the model.
+/// `efforts` is what [`model_efforts`] read.
+fn choice_arguments(
     model: Option<&str>,
     effort: Option<&str>,
-    listed: impl Fn(&str) -> bool,
-) -> Vec<String> {
-    let Some(model) = model else {
-        return effort
-            .map(|effort| format!("--effort={effort}"))
-            .into_iter()
-            .collect();
+    listed: &[OfferedModel],
+    efforts: &str,
+) -> Result<Vec<String>> {
+    let (model, named) = match model.map(split_choice) {
+        Some((model, named)) => (Some(model), named),
+        None => (None, None),
     };
-    match without_effort(model) {
-        Some(base) => {
-            let chosen = effort
-                .map(|effort| format!("{base}-{effort}"))
-                .filter(|id| listed(id))
-                .unwrap_or_else(|| model.to_owned());
-            vec![format!("--model={chosen}")]
-        }
-        None => std::iter::once(format!("--model={model}"))
-            .chain(effort.map(|effort| format!("--effort={effort}")))
-            .collect(),
+    let efforts: Value = serde_json::from_str(efforts).unwrap_or_default();
+    let own = model.and_then(|model| efforts[model].as_str());
+    if let (Some(effort), Some(named)) = (effort, named) {
+        ensure!(
+            effort == named,
+            "The model names the effort {named}, not {effort}"
+        );
     }
+    let effort = effort.or(named);
+    let known = listed.iter().find(|known| model == Some(&known.id));
+    if let (Some(effort), Some(known)) = (effort, known) {
+        let takes = known.efforts.as_deref().unwrap_or_default();
+        ensure!(!takes.is_empty(), "{} takes no effort", known.name);
+        ensure!(
+            takes.iter().any(|taken| taken == effort),
+            "{}'s effort is one of {}",
+            known.name,
+            takes.join(", ")
+        );
+    }
+    Ok(model
+        .map(|model| format!("--model={model}"))
+        .into_iter()
+        .chain(effort.or(own).map(|effort| format!("--effort={effort}")))
+        .collect())
 }
 
-/// `agy models`' lines: each model's id and name, tab apart.
-pub fn models(text: &str) -> Vec<vendetta_harness::wire::OfferedModel> {
-    text.lines()
+/// `agy models`' lines, each a tagged id and its name, tab apart, as its
+/// models with the efforts they are listed at.
+pub fn models(text: &str) -> Vec<OfferedModel> {
+    let mut models = Vec::<OfferedModel>::new();
+    let lines = text
+        .lines()
         .filter_map(|line| line.split_once('\t'))
         .map(|(id, name)| (id.trim(), name.trim()))
         .filter(|(id, name)| {
@@ -834,14 +861,109 @@ pub fn models(text: &str) -> Vec<vendetta_harness::wire::OfferedModel> {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
         })
-        .take(64)
-        .map(|(id, name)| vendetta_harness::wire::OfferedModel {
-            id: id.into(),
-            name: name.chars().take(128).collect(),
-            login: None,
-            source: None,
-        })
-        .collect()
+        .take(64);
+    for (tag, name) in lines {
+        let (id, effort) = split_choice(tag);
+        let at = models.iter().position(|model| model.id == id);
+        let at = at.unwrap_or_else(|| {
+            models.push(OfferedModel {
+                name: name_without(name, effort).chars().take(128).collect(),
+                efforts: Some(Vec::new()),
+                ..OfferedModel::named_by_id(id)
+            });
+            models.len() - 1
+        });
+        let efforts = models[at].efforts.get_or_insert_default();
+        efforts.extend(effort.map(str::to_owned));
+        efforts.sort_by_key(|effort| ID_EFFORTS.iter().position(|known| known == effort));
+        efforts.dedup();
+    }
+    models
+}
+
+/// `name` without the `(High)` that says its id's `effort`.
+fn name_without<'a>(name: &'a str, effort: Option<&str>) -> &'a str {
+    let without = || {
+        let (base, said) = name.strip_suffix(')')?.rsplit_once(" (")?;
+        said.eq_ignore_ascii_case(effort?).then_some(base)
+    };
+    without().unwrap_or(name)
+}
+
+/// What `/model` prints for a start with `arguments`, without a turn.
+fn start_model(arguments: &[&str]) -> Option<String> {
+    let asks = ["-p", "/model", "--output-format", "json"];
+    cached::run(&[arguments, &asks].concat())
+}
+
+/// The effort agy starts each listed model at, by its id, as JSON.
+fn model_efforts() -> Option<String> {
+    let listed = MODELS.get().map(|read| read.text);
+    let listed = models(&listed.or_else(|| cached::run(&["models"]))?);
+    let efforts: serde_json::Map<String, Value> = std::thread::scope(|scope| {
+        let asked: Vec<_> = listed
+            .iter()
+            .filter(|model| model.efforts.as_ref().is_some_and(|all| !all.is_empty()))
+            .map(|model| {
+                scope.spawn(|| Some((model.id.clone(), start_model(&["--model", &model.id])?)))
+            })
+            .collect();
+        asked
+            .into_iter()
+            .filter_map(|asked| asked.join().ok()?)
+            .filter_map(|(id, said)| {
+                let mut said: Value = serde_json::from_str(&said).ok()?;
+                Some((id, said["command"]["data"]["effort"].take()))
+            })
+            .filter(|(_, effort)| effort.is_string())
+            .collect()
+    });
+    (!efforts.is_empty()).then(|| Value::Object(efforts).to_string())
+}
+
+/// What agy starts with, by what `agy models`, `/model` and [`model_efforts`]
+/// said: the configured arguments' model and effort, else those `/model` names.
+fn start_default(
+    request: &DefaultsRequest,
+    listed: &str,
+    start: &str,
+    efforts: &str,
+) -> StartDefault {
+    let listed = models(listed);
+    let start: Value = serde_json::from_str(start).unwrap_or_default();
+    let start = &start["command"]["data"];
+    let mut efforts: BTreeMap<String, String> = serde_json::from_str(efforts).unwrap_or_default();
+    let own = start["id"].as_str().filter(|id| !id.is_empty());
+    let configured = request.flag(&["--model"]).map(split_choice);
+    let asked = request.flag(&["--effort"]);
+    let Some((model, tagged)) = configured.or(own.map(split_choice)) else {
+        return StartDefault {
+            efforts,
+            ..StartDefault::default()
+        };
+    };
+    let known = listed.iter().find(|offered| offered.id == model);
+    let label = || {
+        let (own, effort) = split_choice(own?);
+        (own == model).then(|| name_without(start["label"].as_str().unwrap_or(model), effort))
+    };
+    let name = known.map(|known| known.name.as_str()).or_else(label);
+    let takes = |effort: &&str| {
+        known
+            .and_then(|known| known.efforts.as_ref())
+            .is_none_or(|all| all.iter().any(|taken| taken == effort))
+    };
+    // A configured id's effort holds beside `--effort`, as without a terminal.
+    let named = configured.and_then(|(_, effort)| effort);
+    if let Some(effort) = named.or(asked.filter(takes)).or(tagged) {
+        efforts.insert(model.to_owned(), effort.to_owned());
+    }
+    StartDefault {
+        model: Some(model.to_owned()),
+        name: Some(name.unwrap_or(model).to_owned()),
+        efforts,
+        ..StartDefault::default()
+    }
 }
 
 /// Antigravity CLI's agents and their state, from its plugin's hooks.

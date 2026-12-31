@@ -1931,7 +1931,7 @@ its mark from that worker's `run` in `workers`, as the kit's `PlaceView.run` is 
 (`project_set`: sets each field given, `name` without ` · `, `color` 0 to 11, `default_place` one of its
 `places`, or `auto`, which ends `pinned`; replies `{}`, and a `projects` event and the group's `group` event follow),
 `options` (`launch_options`, replied as
-`{default_provider, ephemeral_after_ms, providers:[{provider, models:[{id, name, login?, source?}], team:{model?, effort?}, logins?:[{provider, source, label, signed_out?}], default_login?:{provider, source}}], project_teams?, placement?, headless?}`:
+`{default_provider, ephemeral_after_ms, providers:[{provider, models:[{id, name, login?, source?, efforts?}], team:{model?, effort?}, logins?:[{provider, source, label, signed_out?}], default_login?:{provider, source}}], project_teams?, placement?, headless?, defaults?}`:
 what `create` may take, `project_teams` (`{PROJECT: {PROVIDER: {model?, effort?}}}`) a
 project's team settings where its workflows set others than `team`; its efforts are the [harness](#harnesses)'s, and a running agent of one
 with `changes_model_live` takes `set_choice`. `logins` is every login a new agent of the
@@ -1951,7 +1951,9 @@ lists the harnesses that can run headless on each computer, with `true` when hea
 that computer's default (`[harnesses.PROVIDER] headless`) and `false` when regular is;
 absent for an older worker or a harness that cannot run headless, so the form hides the
 Regular / Headless choice there and sends `placement` (`"headless"` or `"tmux"`) whenever
-the choice is shown), `history` (`list_history`,
+the choice is shown), and `defaults` ([`launch_options`](protocol.md)'s, `host` for this worker) what an agent there
+starts with when nobody picks: the form shows it and sends what it left out as `create`'s
+`shown: {model?, effort?}`), `history` (`list_history`,
 replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,muted,kept,ephemeral,deletes_ms?,avatar?}]`,
 live agents first with running ones leading, then by recent activity; an entry
 with an app chat carries it as `topic`; `avatar` is the picture its chat would show,

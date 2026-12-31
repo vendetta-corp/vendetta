@@ -57,6 +57,39 @@ final class NewAgentFormTests: XCTestCase {
         XCTAssertEqual(form.shown.runs, "codex")
     }
 
+    /// The model and effort it starts with are chosen from the start; untouched they go along as `shown`, not
+    /// as a pick, and a team's own come before the harness's.
+    func testTheModelAndEffortItStartsWithAreChosenFromTheStart() throws {
+        var options = try JSON.parse(#"""
+            {"default_provider": "claude", "ephemeral_after_ms": 0,
+             "providers": [{"provider": "claude", "team": {}, "models": [
+                 {"id": "opus", "name": "Opus 5.5"}, {"id": "haiku", "name": "Haiku 5.5", "efforts": []}]}],
+             "defaults": {"vm": {"claude": [{"model": "opus", "efforts": {"opus": "high"}}]}}}
+            """#)
+        var known = try known([shop])
+        known.options = try XCTUnwrap(LaunchOptions(options, harnesses: known.harnesses))
+        var form = NewAgentForm(opened: "shop")
+        form.know(known)
+        let choices = try XCTUnwrap(form.choices)
+        XCTAssertEqual(form.models(choices).selected, "opus")
+        XCTAssertEqual(form.efforts()?.selected, "high")
+        XCTAssertNil(form.create["model"])
+        XCTAssertEqual(form.create["shown"], ["model": "opus", "effort": "high"])
+        form.agentPick.model = "haiku"
+        XCTAssertNil(form.efforts(), "a model without efforts asks for none")
+        XCTAssertEqual(form.create["model"], "haiku")
+        form.agentPick.model = nil
+        form.joins = TeamChoices(["claude": LaunchPick(effort: "low")])
+        XCTAssertEqual(form.efforts()?.selected, "low")
+        // Where nothing is known it says so.
+        options = try JSON.parse(#"{"default_provider": "claude", "ephemeral_after_ms": 0, "providers": [{"provider": "claude", "team": {}, "models": []}]}"#)
+        known.options = try XCTUnwrap(LaunchOptions(options, harnesses: known.harnesses))
+        form.joins = nil
+        form.know(known)
+        XCTAssertEqual(form.models(try XCTUnwrap(form.choices)).value, "Chosen by Claude")
+        XCTAssertNil(form.create["shown"])
+    }
+
     /// Opened beside an agent, it starts on that one's host; another project starts on its own default.
     func testAnotherProjectStartsOnItsOwnDefault() throws {
         var form = try form(place: "mac")

@@ -444,6 +444,28 @@ fn led(world: &World, work: &Path) -> (Agent, Agent, Agent, Agent) {
     (manager, a, c, d)
 }
 
+/// The fixture doesn't say what it starts with: the owner's start keeps to
+/// what was shown, a manager's to the team's.
+#[test]
+fn a_start_keeps_to_the_defaults_its_owner_was_shown_and_a_managers_to_its_teams() {
+    let (world, work) = world();
+    let (manager, ..) = led(&world, &work);
+    let options = world.call("launch_options", json!({})).unwrap();
+    assert_eq!(options["defaults"]["host"]["fixture"][0], json!({}));
+    let start = json!({"provider": "fixture", "cwd": work, "project": "work",
+                       "shown": {"model": "shown-model", "effort": "low"}});
+    let own = world.call("create_agent", start.clone()).unwrap();
+    let args = world.created(&own).args();
+    for arg in ["--thinking=low", "--model=shown-model"] {
+        assert!(args.contains(&arg.to_owned()), "{args:?}");
+    }
+    let member = world.call_as(&manager, "create_agent", start).unwrap();
+    let args = world.created(&member).args();
+    for arg in ["--thinking=high", "--model=team-model"] {
+        assert!(args.contains(&arg.to_owned()), "{args:?}");
+    }
+}
+
 #[test]
 fn a_managers_agents_join_its_team_muted_on_its_choices_and_it_deletes_only_its_own() {
     let (world, work) = world();

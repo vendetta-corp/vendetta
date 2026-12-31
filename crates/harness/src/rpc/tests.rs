@@ -339,6 +339,7 @@ impl Harness for Echo {
                 name: id.to_uppercase(),
                 login: None,
                 source: None,
+                efforts: Some(vec!["low".into()]),
             })
             .collect())
     }

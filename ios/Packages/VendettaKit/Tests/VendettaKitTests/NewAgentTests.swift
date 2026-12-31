@@ -153,9 +153,6 @@ final class NewAgentTests: XCTestCase {
     func testDefaultsNameTheConfigsFallback() {
         XCTAssertEqual(LaunchPick.defaultLabel("high"), "Default (high)")
         XCTAssertEqual(LaunchPick.defaultLabel(nil), "Default")
-        let claude = options.choices(for: "claude")
-        XCTAssertEqual(LaunchPick.defaultLabel(claude?.team.effort), "Default (high)")
-        XCTAssertEqual(LaunchPick.defaultLabel(claude?.team.model), "Default")
     }
 
     /// `team_choices` and `set_team_choice` answer every provider's choice; a
@@ -176,12 +173,14 @@ final class NewAgentTests: XCTestCase {
             TeamChoices.set(topic: "t-lead", provider: "claude", LaunchPick(effort: "max")),
             ["topic": "t-lead", "provider": "claude", "effort": "max"])
         XCTAssertEqual(TeamChoices.set(topic: "t-lead", provider: "omp", LaunchPick()), ["topic": "t-lead", "provider": "omp"])
-        let fallback = options.choices(for: "claude")?.team
-        XCTAssertEqual(choices.summary("claude", fallback: fallback), "opus, high effort (default)")
-        XCTAssertEqual(choices.summary("codex", fallback: WireLaunchChoice(model: nil, effort: nil)), "its default model, high effort")
+        func fallback(_ model: String?, _ effort: String?) -> KitStartDefault {
+            KitStartDefault(model: model, modelLabel: "Sonnet 5.5", effort: effort, effortLabel: "")
+        }
+        XCTAssertEqual(choices.summary("claude", fallback: fallback(nil, "high")), "opus, high effort (default)")
+        XCTAssertEqual(choices.summary("codex", fallback: fallback(nil, nil)), "its default model, high effort")
         XCTAssertEqual(
-            TeamChoices().summary("opencode", fallback: WireLaunchChoice(model: "sonnet", effort: nil)),
-            "sonnet (default), its default effort")
+            TeamChoices().summary("opencode", fallback: fallback("claude-sonnet-5-5", nil)),
+            "Sonnet 5.5 (default), its default effort")
     }
 
     /// A change shows at once, the worker's answer replaces every choice, and a
@@ -452,15 +451,37 @@ final class NewAgentTests: XCTestCase {
              "project_teams": {"shop": {"claude": {"effort": "high"}}}}
             """#)
         let options = try XCTUnwrap(LaunchOptions(json))
-        let claude = try XCTUnwrap(options.choices(for: "claude"))
-        XCTAssertEqual(options.team(claude, in: "shop"), WireLaunchChoice(model: nil, effort: "high"))
-        XCTAssertEqual(options.team(claude, in: "web"), WireLaunchChoice(model: "sonnet", effort: nil))
-        XCTAssertEqual(options.team(claude, in: nil), WireLaunchChoice(model: "sonnet", effort: nil))
+        func team(_ project: String) -> KitStartDefault { options.offer("claude", team: project, own: nil).default }
+        XCTAssertEqual([team("shop").model, team("shop").effort], [nil, "high"])
+        XCTAssertEqual([team("web").model, team("web").effort], ["sonnet", nil])
+        XCTAssertEqual([team("").model, team("").effort], ["sonnet", nil])
+    }
+
+    /// What runs with nothing picked is the menu's marked entry; only one not known or not listed has words
+    /// of its own, and a team's Default always.
+    func testAMenuMarksWhatRunsWithNothingPicked() {
+        let opus = WireLaunchModel(id: "opus", name: "Opus 5.5", login: nil, source: nil, efforts: nil)
+        let choices = LaunchChoices(provider: "claude", models: [opus], team: WireLaunchChoice(model: nil, effort: nil))
+        func start(_ model: String?, _ label: String) -> KitStartDefault {
+            KitStartDefault(model: model, modelLabel: label, effort: "high", effortLabel: "high")
+        }
+        func menu(_ picked: String?, _ start: KitStartDefault, team: Bool = false) -> [String?] {
+            let menu = LaunchMenu.models(choices, picked: picked, start: start, team: team)
+            return [menu.value, menu.selected] + menu.items.map(\.name)
+        }
+        XCTAssertEqual(menu(nil, start("opus", "Opus 5.5")), ["Opus 5.5", "opus", "Opus 5.5"])
+        XCTAssertEqual(menu(nil, start(nil, "Chosen by Claude")), ["Chosen by Claude", nil, "Chosen by Claude", "Opus 5.5"])
+        XCTAssertEqual(menu(nil, start("house", "house")), ["house", nil, "house", "Opus 5.5"])
+        XCTAssertEqual(menu("mine", start("opus", "Opus 5.5")), ["mine", "mine", "Opus 5.5", "mine"])
+        XCTAssertEqual(menu(nil, start("opus", "Opus 5.5"), team: true), ["Default (Opus 5.5)", nil, "Default (Opus 5.5)", "Opus 5.5"])
+        XCTAssertEqual(menu("opus", start(nil, "Chosen by Claude"), team: true), ["Opus 5.5", "opus", "Default", "Opus 5.5"])
+        let efforts = LaunchMenu.efforts(["low", "high"], picked: nil, start: start("opus", "Opus 5.5"))
+        XCTAssertEqual([efforts.value, efforts.selected] + efforts.items.map(\.id), ["high", "high", "low", "high"])
     }
 
     func testARunningAgentsModelChangesWhereItsProviderTakesIt() {
         let team = WireLaunchChoice(model: nil, effort: nil)
-        let claude = LaunchChoices(provider: "claude", models: [WireLaunchModel(id: "opus", name: "Opus (latest)", login: nil, source: nil)], efforts: ["low"], live: true, team: team)
+        let claude = LaunchChoices(provider: "claude", models: [WireLaunchModel(id: "opus", name: "Opus (latest)", login: nil, source: nil, efforts: nil)], efforts: ["low"], live: true, team: team)
         let codex = LaunchChoices(provider: "codex", models: [], efforts: ["low"], live: false, team: team)
         XCTAssertTrue(AgentChoice.offered(Topic(id: "t", title: "Fix", state: .running), claude))
         XCTAssertTrue(AgentChoice.offered(Topic(id: "t", title: "Fix", state: .idle), claude))

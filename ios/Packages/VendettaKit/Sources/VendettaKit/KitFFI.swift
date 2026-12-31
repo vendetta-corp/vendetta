@@ -10670,6 +10670,92 @@ public func FfiConverterTypeKitKeptCopy_lower(_ value: KitKeptCopy) -> RustBuffe
 
 
 /**
+ * What a harness's menus offer outside a new agent's form: a running agent's,
+ * or a manager's team.
+ */
+public struct KitLaunchOffer {
+    /**
+     * What runs where nothing is picked.
+     */
+    public var `default`: KitStartDefault
+    /**
+     * The efforts of the model picked, else of that one.
+     */
+    public var efforts: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * What runs where nothing is picked.
+         */`default`: KitStartDefault, 
+        /**
+         * The efforts of the model picked, else of that one.
+         */efforts: [String]) {
+        self.`default` = `default`
+        self.efforts = efforts
+    }
+}
+
+#if compiler(>=6)
+extension KitLaunchOffer: Sendable {}
+#endif
+
+
+extension KitLaunchOffer: Equatable, Hashable {
+    public static func ==(lhs: KitLaunchOffer, rhs: KitLaunchOffer) -> Bool {
+        if lhs.`default` != rhs.`default` {
+            return false
+        }
+        if lhs.efforts != rhs.efforts {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(`default`)
+        hasher.combine(efforts)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitLaunchOffer: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitLaunchOffer {
+        return
+            try KitLaunchOffer(
+                default: FfiConverterTypeKitStartDefault.read(from: &buf), 
+                efforts: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitLaunchOffer, into buf: inout [UInt8]) {
+        FfiConverterTypeKitStartDefault.write(value.`default`, into: &buf)
+        FfiConverterSequenceString.write(value.efforts, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitLaunchOffer_lift(_ buf: RustBuffer) throws -> KitLaunchOffer {
+    return try FfiConverterTypeKitLaunchOffer.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitLaunchOffer_lower(_ value: KitLaunchOffer) -> RustBuffer {
+    return FfiConverterTypeKitLaunchOffer.lower(value)
+}
+
+
+/**
  * A model and effort picked; none is the provider's own default.
  */
 public struct KitLaunchPick {
@@ -13424,6 +13510,19 @@ public struct KitNewAgent {
     public var pick: KitLaunchPick
     public var team: KitLaunchPick
     /**
+     * What it starts with for what `pick` leaves out.
+     */
+    public var `default`: KitStartDefault
+    /**
+     * The efforts of the model it starts with; empty shows no effort.
+     */
+    public var efforts: [String]
+    /**
+     * The same of its team, for what `team` leaves out.
+     */
+    public var teamDefault: KitStartDefault
+    public var teamEfforts: [String]
+    /**
      * The Regular / Headless choice; none when not offered for this launch.
      */
     public var headless: KitHeadless?
@@ -13480,6 +13579,15 @@ public struct KitNewAgent {
          * The harness's models offered there, by index.
          */models: [UInt32], pick: KitLaunchPick, team: KitLaunchPick, 
         /**
+         * What it starts with for what `pick` leaves out.
+         */`default`: KitStartDefault, 
+        /**
+         * The efforts of the model it starts with; empty shows no effort.
+         */efforts: [String], 
+        /**
+         * The same of its team, for what `team` leaves out.
+         */teamDefault: KitStartDefault, teamEfforts: [String], 
+        /**
          * The Regular / Headless choice; none when not offered for this launch.
          */headless: KitHeadless?, 
         /**
@@ -13510,6 +13618,10 @@ public struct KitNewAgent {
         self.models = models
         self.pick = pick
         self.team = team
+        self.`default` = `default`
+        self.efforts = efforts
+        self.teamDefault = teamDefault
+        self.teamEfforts = teamEfforts
         self.headless = headless
         self.note = note
         self.notes = notes
@@ -13565,6 +13677,18 @@ extension KitNewAgent: Equatable, Hashable {
         if lhs.team != rhs.team {
             return false
         }
+        if lhs.`default` != rhs.`default` {
+            return false
+        }
+        if lhs.efforts != rhs.efforts {
+            return false
+        }
+        if lhs.teamDefault != rhs.teamDefault {
+            return false
+        }
+        if lhs.teamEfforts != rhs.teamEfforts {
+            return false
+        }
         if lhs.headless != rhs.headless {
             return false
         }
@@ -13600,6 +13724,10 @@ extension KitNewAgent: Equatable, Hashable {
         hasher.combine(models)
         hasher.combine(pick)
         hasher.combine(team)
+        hasher.combine(`default`)
+        hasher.combine(efforts)
+        hasher.combine(teamDefault)
+        hasher.combine(teamEfforts)
         hasher.combine(headless)
         hasher.combine(note)
         hasher.combine(notes)
@@ -13631,6 +13759,10 @@ public struct FfiConverterTypeKitNewAgent: FfiConverterRustBuffer {
                 models: FfiConverterSequenceUInt32.read(from: &buf), 
                 pick: FfiConverterTypeKitLaunchPick.read(from: &buf), 
                 team: FfiConverterTypeKitLaunchPick.read(from: &buf), 
+                default: FfiConverterTypeKitStartDefault.read(from: &buf), 
+                efforts: FfiConverterSequenceString.read(from: &buf), 
+                teamDefault: FfiConverterTypeKitStartDefault.read(from: &buf), 
+                teamEfforts: FfiConverterSequenceString.read(from: &buf), 
                 headless: FfiConverterOptionTypeKitHeadless.read(from: &buf), 
                 note: FfiConverterString.read(from: &buf), 
                 notes: FfiConverterSequenceString.read(from: &buf), 
@@ -13654,6 +13786,10 @@ public struct FfiConverterTypeKitNewAgent: FfiConverterRustBuffer {
         FfiConverterSequenceUInt32.write(value.models, into: &buf)
         FfiConverterTypeKitLaunchPick.write(value.pick, into: &buf)
         FfiConverterTypeKitLaunchPick.write(value.team, into: &buf)
+        FfiConverterTypeKitStartDefault.write(value.`default`, into: &buf)
+        FfiConverterSequenceString.write(value.efforts, into: &buf)
+        FfiConverterTypeKitStartDefault.write(value.teamDefault, into: &buf)
+        FfiConverterSequenceString.write(value.teamEfforts, into: &buf)
         FfiConverterOptionTypeKitHeadless.write(value.headless, into: &buf)
         FfiConverterString.write(value.note, into: &buf)
         FfiConverterSequenceString.write(value.notes, into: &buf)
@@ -18183,6 +18319,107 @@ public func FfiConverterTypeKitSlashCommandList_lift(_ buf: RustBuffer) throws -
 #endif
 public func FfiConverterTypeKitSlashCommandList_lower(_ value: KitSlashCommandList) -> RustBuffer {
     return FfiConverterTypeKitSlashCommandList.lower(value)
+}
+
+
+/**
+ * What the unpicked model and effort of a form are, by id and in words.
+ */
+public struct KitStartDefault {
+    /**
+     * None while it is not known: then its menu begins with `model_label`.
+     */
+    public var model: String?
+    /**
+     * "Claude Opus 5.5", "Chosen by OMP", "Depends on the computer".
+     */
+    public var modelLabel: String
+    public var effort: String?
+    public var effortLabel: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * None while it is not known: then its menu begins with `model_label`.
+         */model: String?, 
+        /**
+         * "Claude Opus 5.5", "Chosen by OMP", "Depends on the computer".
+         */modelLabel: String, effort: String?, effortLabel: String) {
+        self.model = model
+        self.modelLabel = modelLabel
+        self.effort = effort
+        self.effortLabel = effortLabel
+    }
+}
+
+#if compiler(>=6)
+extension KitStartDefault: Sendable {}
+#endif
+
+
+extension KitStartDefault: Equatable, Hashable {
+    public static func ==(lhs: KitStartDefault, rhs: KitStartDefault) -> Bool {
+        if lhs.model != rhs.model {
+            return false
+        }
+        if lhs.modelLabel != rhs.modelLabel {
+            return false
+        }
+        if lhs.effort != rhs.effort {
+            return false
+        }
+        if lhs.effortLabel != rhs.effortLabel {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(model)
+        hasher.combine(modelLabel)
+        hasher.combine(effort)
+        hasher.combine(effortLabel)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitStartDefault: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitStartDefault {
+        return
+            try KitStartDefault(
+                model: FfiConverterOptionString.read(from: &buf), 
+                modelLabel: FfiConverterString.read(from: &buf), 
+                effort: FfiConverterOptionString.read(from: &buf), 
+                effortLabel: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitStartDefault, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.model, into: &buf)
+        FfiConverterString.write(value.modelLabel, into: &buf)
+        FfiConverterOptionString.write(value.effort, into: &buf)
+        FfiConverterString.write(value.effortLabel, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitStartDefault_lift(_ buf: RustBuffer) throws -> KitStartDefault {
+    return try FfiConverterTypeKitStartDefault.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitStartDefault_lower(_ value: KitStartDefault) -> RustBuffer {
+    return FfiConverterTypeKitStartDefault.lower(value)
 }
 
 
@@ -33477,6 +33714,20 @@ public func launchDefaultLabel(fallback: String?) -> String  {
     )
 })
 }
+/**
+ * Whether to ask the options again now `before` became `harnesses`
+ * (`start_defaults::missing`); all are JSON.
+ */
+public func launchDefaultsMissing(options: String, before: String, harnesses: String, own: String?) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_launch_defaults_missing(
+        FfiConverterString.lower(options),
+        FfiConverterString.lower(before),
+        FfiConverterString.lower(harnesses),
+        FfiConverterOptionString.lower(own),$0
+    )
+})
+}
 public func launchDeletionOutcome(deleted: [DeletedChat], waiting: [WaitingChat], stayed: [StayedChat]) -> AgentToast  {
     return try!  FfiConverterTypeAgentToast_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_launch_deletion_outcome(
@@ -33497,6 +33748,22 @@ public func launchModelProblem(typed: String) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_launch_model_problem(
         FfiConverterString.lower(typed),$0
+    )
+})
+}
+/**
+ * What `provider` offers beside `model`, and runs where nothing is picked
+ * (`start_defaults::offer`); `options` and `harnesses` are JSON.
+ */
+public func launchOffer(options: String, harnesses: String, provider: String, model: String?, team: String?, own: String?) -> KitLaunchOffer  {
+    return try!  FfiConverterTypeKitLaunchOffer_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_launch_offer(
+        FfiConverterString.lower(options),
+        FfiConverterString.lower(harnesses),
+        FfiConverterString.lower(provider),
+        FfiConverterOptionString.lower(model),
+        FfiConverterOptionString.lower(team),
+        FfiConverterOptionString.lower(own),$0
     )
 })
 }
@@ -36211,6 +36478,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_launch_default_label() != 17944) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_func_launch_defaults_missing() != 45927) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_func_launch_deletion_outcome() != 43692) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -36218,6 +36488,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_launch_model_problem() != 63724) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_launch_offer() != 32620) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_launch_place_title() != 6726) {

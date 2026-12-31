@@ -74,16 +74,6 @@ pub(crate) fn launchable() -> Vec<String> {
     with(|harnesses| harnesses.launchable().map(|h| h.id.to_string()).collect())
 }
 
-/// The efforts a provider's launch takes, lowest first.
-pub(crate) fn efforts(id: &str) -> Vec<String> {
-    with(|harnesses| {
-        harnesses
-            .get(id)
-            .map(|harness| harness.efforts.clone())
-            .unwrap_or_default()
-    })
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     /// The worker's harnesses as shipped, for unit tests.

@@ -430,6 +430,7 @@ fn command_result(under: &[&str]) -> Typed {
     if ["Invalid", "Unknown", "Error", "Failed", "Usage"]
         .iter()
         .any(|refusal| said.starts_with(refusal))
+        || said.starts_with("Effort isn't adjustable")
     {
         Typed::Rejected(said.chars().take(300).collect())
     } else {
@@ -871,6 +872,20 @@ mod tests {
             typed(&refused, "/model x"),
             Some(Typed::Rejected(
                 "Invalid model \"x\" (available: gemini-4-neon-high, gemini-4-neon-low)".into()
+            ))
+        );
+        assert_eq!(
+            typed(
+                &screen(
+                    "> hi\n> /effort\n  \u{23bf}  Effort isn't adjustable for Orchestrator (Carbon).",
+                    ">",
+                    &[],
+                    IDLE
+                ),
+                "/effort high"
+            ),
+            Some(Typed::Rejected(
+                "Effort isn't adjustable for Orchestrator (Carbon).".into()
             ))
         );
         assert_eq!(

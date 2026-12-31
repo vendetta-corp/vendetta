@@ -25,7 +25,7 @@ pub(super) fn choice_for(
     let manager_key = manager_key(spec, store, folder);
     vendetta_agents::agents::harnesses::team_choice(
         &spec.provider,
-        chosen,
+        &[chosen],
         manager_key
             .as_deref()
             .and_then(|key| teams.choice(key, spec.provider.as_str())),

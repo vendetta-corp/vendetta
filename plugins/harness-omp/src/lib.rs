@@ -184,6 +184,12 @@ impl Plugin for Omp {
     ) -> Vec<vendetta_harness::wire::OfferedModel> {
         models::offered(request)
     }
+    fn start_defaults(
+        &self,
+        request: &vendetta_harness::wire::DefaultsRequest,
+    ) -> Vec<vendetta_harness::wire::StartDefault> {
+        vec![models::start_default(request)]
+    }
     fn effort_argument(&self, effort: &str) -> Option<String> {
         Some(format!("--thinking={effort}"))
     }

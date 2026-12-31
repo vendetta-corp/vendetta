@@ -500,7 +500,8 @@ fn the_model_and_effort_change_while_it_runs() {
     }
     assert_eq!(talk.fate(FIRST), Some(Delivery::Read));
     let running = talk.keeper.desk.host.own.running.clone().unwrap();
-    assert_eq!(running.model, "gemini-4-neon-high");
+    assert_eq!(running.model, "gemini-4-neon");
+    assert_eq!(running.effort.as_deref(), Some("high"));
     talk.submit(NEXT, "/clear");
     assert!(talk.sent().is_empty());
 }

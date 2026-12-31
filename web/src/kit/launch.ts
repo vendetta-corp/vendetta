@@ -30,7 +30,7 @@ function parseModels(value: unknown): LaunchModel[] {
     if (!id) return [];
     const login = isProvider(m.login) ? m.login : undefined;
     const source = isSource(m.source) ? m.source : undefined;
-    return [{ id, name: optional(m.name) ?? id, ...(login ? { login } : {}), ...(source ? { source } : {}) }];
+    return [{ id, name: optional(m.name) ?? id, ...(login ? { login } : {}), ...(source ? { source } : {}), ...(Array.isArray(m.efforts) ? { efforts: strings(m.efforts) } : {}) }];
   });
 }
 
@@ -113,6 +113,27 @@ function parseHeadless(value: unknown): { headless: NonNullable<Wire.LaunchOptio
   return Object.keys(headless).length ? { headless } : undefined;
 }
 
+/** Per place, per harness that says so, what it starts with when nothing is picked. */
+function parseDefaults(value: unknown): { defaults: NonNullable<Wire.LaunchOptions["defaults"]> } | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const defaults: NonNullable<Wire.LaunchOptions["defaults"]> = {};
+  for (const [place, harnesses] of Object.entries(value as Record<string, unknown>)) {
+    if (!harnesses || typeof harnesses !== "object" || Array.isArray(harnesses)) continue;
+    const said: Record<string, Wire.StartDefault[]> = {};
+    for (const [harness, list] of Object.entries(harnesses as Record<string, unknown>)) said[harness] = (Array.isArray(list) ? list : []).map(parseDefault);
+    defaults[place] = said;
+  }
+  return Object.keys(defaults).length ? { defaults } : undefined;
+}
+
+function parseDefault(value: unknown): Wire.StartDefault {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  const [folder, model, name, effort] = [raw.folder, raw.model, raw.name, raw.effort].map(optional);
+  const login = parseLogin(raw.login);
+  const efforts = Object.fromEntries(Object.entries(raw.efforts && typeof raw.efforts === "object" ? raw.efforts : {}).filter((e): e is [string, string] => !!optional(e[1])));
+  return { ...(folder ? { folder } : {}), ...(login ? { login } : {}), ...(model ? { model } : {}), ...(name ? { name } : {}), ...(effort ? { effort } : {}), ...(Object.keys(efforts).length ? { efforts } : {}) };
+}
+
 /** Whether `provider` can run headless on `worker` (or `"host"` when unset), per `launch_options.headless`. */
 export function canHeadlessOn(
   options: LaunchOptions | undefined,
@@ -162,7 +183,7 @@ function parseChoice(value: unknown): Wire.LaunchChoice {
 
 /** `agents options`, keeping only well-formed providers, with what `harnesses` say of each. */
 export function parseLaunchOptions(value: unknown, harnesses: readonly Wire.Harness[] = []): LaunchOptions {
-  const raw = (value ?? {}) as { default_provider?: unknown; ephemeral_after_ms?: unknown; providers?: unknown; project_teams?: unknown; placement?: unknown; headless?: unknown };
+  const raw = (value ?? {}) as { default_provider?: unknown; ephemeral_after_ms?: unknown; providers?: unknown; project_teams?: unknown; placement?: unknown; headless?: unknown; defaults?: unknown };
   const providers = (Array.isArray(raw.providers) ? raw.providers : []).flatMap((entry): LaunchProvider[] => {
     const p = (entry ?? {}) as Record<string, unknown>;
     if (typeof p.provider !== "string" || !p.provider) return [];
@@ -178,6 +199,7 @@ export function parseLaunchOptions(value: unknown, harnesses: readonly Wire.Harn
       ...(parseProjectTeams(raw.project_teams) ?? {}),
       ...(parsePlacement(raw.placement) ?? {}),
       ...(parseHeadless(raw.headless) ?? {}),
+      ...(parseDefaults(raw.defaults) ?? {}),
     },
     harnesses,
   );
@@ -196,10 +218,22 @@ function parseProjectTeams(value: unknown): { project_teams: Record<string, Reco
   return Object.keys(project_teams).length ? { project_teams } : undefined;
 }
 
-/** What a manager's agents of `provider` run on in `project` when its team chose nothing: that project's workflows' team settings. */
-export function projectTeam(options: LaunchOptions | undefined, provider: LaunchProvider, project: string | undefined): Wire.LaunchChoice {
-  return (project !== undefined && options?.project_teams?.[project]?.[provider.provider]) || provider.team;
+/** What runs where nothing is picked: each part's id, none while it is not known, and in words. */
+export interface StartWith {
+  model: string | null;
+  model_label: string;
+  effort: string | null;
+  effort_label: string;
 }
+
+/** What `provider` offers beside `model`, on the app's `own` computer; for a manager's team, in the project `team` names, empty for none. */
+export function launchOffer(options: LaunchOptions | undefined, harnesses: readonly Wire.Harness[], provider: string, { model, team, own }: { model?: string; team?: string; own?: string }): { default: StartWith; efforts: string[] } {
+  return JSON.parse(kit.launchOffer(JSON.stringify(options ?? null), JSON.stringify(harnesses), provider, model, team, own)) as { default: StartWith; efforts: string[] };
+}
+
+/** Whether the options are worth asking again now `before` became `harnesses`: one that only now runs had not said what it starts with. */
+export const defaultsMissing = (options: LaunchOptions | undefined, before: readonly Wire.Harness[], harnesses: readonly Wire.Harness[], own?: string): boolean =>
+  !!options && kit.launchDefaultsMissing(JSON.stringify(options), JSON.stringify(before), JSON.stringify(harnesses), own);
 
 /** Each provider's efforts and live changes, as its harness now says; none for a provider no harness has. */
 export function withHarnesses(options: LaunchOptions, harnesses: readonly Wire.Harness[]): LaunchOptions {

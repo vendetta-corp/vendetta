@@ -441,11 +441,11 @@ struct NewAgentSheet: View {
         }
         if let choices = form.choices {
             layout {
-                ModelChoice(title: "Model", id: "new-agent-model", choices: choices, model: $form.agentPick.model) {
+                ModelChoice(title: "Model", id: "new-agent-model", menu: form.models(choices), pick: { form.agentPick.model = $0 }) {
                     typeModel(form.agentPick.model, of: choices, team: false)
                 }
-                if !choices.efforts.isEmpty {
-                    EffortChoice(title: "Effort", id: "new-agent-effort", choices: choices, effort: $form.agentPick.effort)
+                if let efforts = form.efforts() {
+                    EffortChoice(title: "Effort", id: "new-agent-effort", menu: efforts) { form.agentPick.effort = $0 }
                 }
             }
         }
@@ -457,21 +457,17 @@ struct NewAgentSheet: View {
     @ViewBuilder
     private var teamChoices: some View {
         if let choices = form.choices {
-            // The project's workflows decide Default.
-            let team = form.teamDefault
             let layout = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
             layout {
                 ModelChoice(
-                    title: "Team model", id: "new-agent-team-model", choices: choices, fallback: team?.model,
-                    model: $form.teamPick.model
+                    title: "Team model", id: "new-agent-team-model", menu: form.models(choices, team: true),
+                    pick: { form.teamPick.model = $0 }
                 ) {
                     typeModel(form.teamPick.model, of: choices, team: true)
                 }
-                if !choices.efforts.isEmpty {
-                    EffortChoice(
-                        title: "Team effort", id: "new-agent-team-effort", choices: choices, fallback: team?.effort,
-                        effort: $form.teamPick.effort)
+                if let efforts = form.efforts(team: true) {
+                    EffortChoice(title: "Team effort", id: "new-agent-team-effort", menu: efforts) { form.teamPick.effort = $0 }
                 }
             }
         }
@@ -777,43 +773,35 @@ struct TypesModel: ViewModifier {
     }
 }
 
-/// A model menu: Default, named after `fallback` when there is one, the
-/// provider's suggested models, one typed before, and Other… to type one.
+/// A model menu, with Other… to type one.
 struct ModelChoice: View {
     var title: String
     var id: String
-    var choices: LaunchChoices
-    var fallback: String?
-    @Binding var model: String?
+    var menu: LaunchMenu
+    var pick: (String?) -> Void
     var other: () -> Void
 
     var body: some View {
-        let unset = LaunchPick.defaultLabel(fallback)
-        SteadyChoice(title: title, value: model.map(choices.name) ?? unset, id: id) {
-            var offered: [(String, String?)] = [(unset, nil)] + choices.models.map { ($0.name, $0.id) }
-            if let typed = model, !choices.suggests(typed) { offered.append((choices.name(typed), typed)) }
-            let picks = offered.map { name, id in UIAction(title: name, state: model == id ? .on : .off) { _ in model = id } }
-            return [UIMenu(options: .displayInline, children: picks), UIAction("Other…", symbol: "keyboard", run: other)]
+        SteadyChoice(title: title, value: menu.value, id: id) {
+            [UIMenu(options: .displayInline, children: menu.actions(pick)), UIAction("Other…", symbol: "keyboard", run: other)]
         }
     }
 }
 
-/// An effort menu: Default, named after `fallback` when there is one, and
-/// the provider's efforts, lowest first.
 struct EffortChoice: View {
     var title: String
     var id: String
-    var choices: LaunchChoices
-    var fallback: String?
-    @Binding var effort: String?
+    var menu: LaunchMenu
+    var pick: (String?) -> Void
 
     var body: some View {
-        let unset = LaunchPick.defaultLabel(fallback)
-        SteadyChoice(title: title, value: effort ?? unset, id: id) {
-            ([(unset, nil)] + choices.efforts.map { ($0, $0) }).map { (name: String, id: String?) in
-                UIAction(title: name, state: effort == id ? .on : .off) { _ in effort = id }
-            }
-        }
+        SteadyChoice(title: title, value: menu.value, id: id) { menu.actions(pick) }
+    }
+}
+
+extension LaunchMenu {
+    @MainActor fileprivate func actions(_ pick: @escaping (String?) -> Void) -> [UIAction] {
+        items.map { item in UIAction(title: item.name, state: item.id == selected ? .on : .off) { _ in pick(item.id) } }
     }
 }
 
@@ -839,11 +827,9 @@ struct TeamChoicesSheet: View {
         NavigationStack {
             List {
                 if editor.saved != nil, let options = model.launchOptions {
-                    // Its project's workflows decide Default.
-                    let project = model.state.topics[topic]?.group.flatMap { model.state.groups[$0] }.flatMap { $0.sharedBy == nil ? $0.name : nil }
                     ForEach(options.providers, id: \.provider) { choices in
                         provider(
-                            choices, team: options.team(choices, in: project),
+                            choices, offered: offer(options, choices.provider, editor.shown(choices.provider).model),
                             last: choices.provider == options.providers.last?.provider, manager: name)
                     }
                 } else if let failure {
@@ -880,8 +866,14 @@ struct TeamChoicesSheet: View {
         }
     }
 
+    /// What a harness offers beside `picked`, and what Default is there: its project's workflows decide that.
+    private func offer(_ options: LaunchOptions, _ provider: String, _ picked: String?) -> KitLaunchOffer {
+        let project = model.state.topics[topic]?.group.flatMap { model.state.groups[$0] }.flatMap { $0.sharedBy == nil ? $0.name : nil }
+        return options.offer(provider, model: picked, team: project ?? "", own: model.ownWorkerName)
+    }
+
     /// One provider's model and effort, side by side; the last says what they are for.
-    private func provider(_ choices: LaunchChoices, team: WireLaunchChoice, last: Bool, manager: String) -> some View {
+    private func provider(_ choices: LaunchChoices, offered: KitLaunchOffer, last: Bool, manager: String) -> some View {
         let name = choices.provider
         let shown = editor.shown(name)
         let layout = typeSize.isAccessibilitySize
@@ -889,17 +881,19 @@ struct TeamChoicesSheet: View {
         return Section {
             layout {
                 ModelChoice(
-                    title: "Model", id: "team-model-\(name)", choices: choices, fallback: team.model,
-                    model: Binding { editor.shown(name).model } set: { change(name, LaunchPick(model: $0, effort: editor.shown(name).effort)) }
+                    title: "Model", id: "team-model-\(name)",
+                    menu: .models(choices, picked: shown.model, start: offered.default, team: true),
+                    pick: { change(name, LaunchPick(model: $0, effort: editor.shown(name).effort)) }
                 ) {
                     typedModel.text = shown.model.flatMap { choices.suggests($0) ? nil : $0 } ?? ""
                     typingFor = name
                     typingModel = true
                 }
-                if !choices.efforts.isEmpty {
+                if !offered.efforts.isEmpty {
                     EffortChoice(
-                        title: "Effort", id: "team-effort-\(name)", choices: choices, fallback: team.effort,
-                        effort: Binding { editor.shown(name).effort } set: { change(name, LaunchPick(model: editor.shown(name).model, effort: $0)) })
+                        title: "Effort", id: "team-effort-\(name)",
+                        menu: .efforts(offered.efforts, picked: shown.effort, start: offered.default, team: true)
+                    ) { change(name, LaunchPick(model: editor.shown(name).model, effort: $0)) }
                 }
             }
             .disabled(editor.isSending(name))
@@ -937,6 +931,10 @@ struct TeamChoicesSheet: View {
     /// Sends one provider's whole pair; the answer brings every choice. An
     /// unknown outcome reads the choices again.
     private func change(_ provider: String, _ pick: LaunchPick) {
+        var pick = pick
+        // An effort the model does not take goes with the one it was picked for.
+        if let effort = pick.effort, let options = model.launchOptions,
+            !offer(options, provider, pick.model).efforts.contains(effort) { pick.effort = nil }
         guard editor.change(provider, to: pick) else { return }
         Haptics.select()
         Task {

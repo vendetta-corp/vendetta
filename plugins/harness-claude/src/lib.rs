@@ -6,6 +6,7 @@ mod beside;
 mod blocker;
 mod commands;
 mod composer;
+mod defaults;
 mod models;
 pub mod open;
 mod quiet;
@@ -353,6 +354,13 @@ impl Plugin for Claude {
         request: &vendetta_harness::wire::ModelsRequest,
     ) -> Vec<vendetta_harness::wire::OfferedModel> {
         models::offered(request)
+    }
+
+    fn start_defaults(
+        &self,
+        request: &vendetta_harness::wire::DefaultsRequest,
+    ) -> Vec<vendetta_harness::wire::StartDefault> {
+        defaults::of(request)
     }
 
     fn sign_in(

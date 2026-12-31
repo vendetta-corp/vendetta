@@ -12,6 +12,7 @@ use vendetta_app_wire::{AUTO, LaunchModel, PlaceKind, ProjectPlace, RunKind, Sta
 use vendetta_kit::agent_toasts::refused;
 use vendetta_kit::launch::{self, KitLaunchPick, LaunchProject, PlaceView, RunWords};
 use vendetta_kit::new_agent::{KitNewAgent, NewAgentAsk, cannot_start, cannot_use};
+use vendetta_kit::start_defaults::KitLaunchOffer;
 use vendetta_protocol::Profile;
 use vendetta_protocol::rpc::projects::{HOST, ListedProject};
 
@@ -164,12 +165,25 @@ enum Input {
     Request,
 }
 
-/// The suggested one of `models` after `current`, or before it; the
-/// provider's default, empty, is first. A typed model leaves the list where
-/// it starts.
-fn cycled_model(models: &[LaunchModel], current: &str, backwards: bool) -> String {
-    let mut choices = vec![""];
-    choices.extend(models.iter().map(|model| model.id.as_str()));
+/// The one of `ids` after `current`, or before it. Empty picks none, which
+/// starts `default`: it stands where that one is listed, else first. A typed
+/// one leaves the list where it starts.
+fn cycled_pick<'a>(
+    ids: impl IntoIterator<Item = &'a String>,
+    default: Option<&str>,
+    current: &str,
+    backwards: bool,
+) -> String {
+    let unpicked = |id: &'a str| if Some(id) == default { "" } else { id };
+    let mut choices: Vec<&str> = ids.into_iter().map(|id| unpicked(id)).collect();
+    if !choices.contains(&"") {
+        choices.insert(0, "");
+    }
+    let current = if Some(current) == default {
+        ""
+    } else {
+        current
+    };
     let count = choices.len();
     let next = match choices.iter().position(|choice| *choice == current) {
         Some(index) => cycled(index, count, backwards),
@@ -197,23 +211,9 @@ fn cycled_provider(providers: Vec<String>, current: &str, backwards: bool) -> St
         .unwrap_or_else(|| current.to_owned())
 }
 
-/// A provider's effort, 1-based; 0 is its default.
-fn effort_name(provider: &str, effort: usize) -> Option<String> {
-    effort
-        .checked_sub(1)
-        .and_then(|index| crate::harnesses::efforts(provider).into_iter().nth(index))
-}
-
-/// `effort`'s place among `provider`'s efforts, 1-based; 0 when it has none
-/// such.
-fn effort_index(provider: &str, effort: Option<&str>) -> usize {
-    effort
-        .and_then(|effort| {
-            crate::harnesses::efforts(provider)
-                .iter()
-                .position(|known| known == effort)
-        })
-        .map_or(0, |index| index + 1)
+/// The models' ids.
+fn ids(models: &[LaunchModel]) -> impl Iterator<Item = &String> {
+    models.iter().map(|model| &model.id)
 }
 
 /// A typed model, refused as the kit refuses it.
@@ -224,22 +224,19 @@ fn checked_model(model: &str) -> anyhow::Result<Option<&str>> {
     Ok(Some(model.trim()).filter(|model| !model.is_empty()))
 }
 
-/// "Default", naming the workflows' team setting when there is one.
-fn team_default(fallback: Option<&str>) -> String {
-    fallback.map_or_else(
-        || "Default".to_owned(),
-        |value| format!("Default ({value})"),
-    )
+/// What a team's agents run with where its manager chose nothing: "Default",
+/// naming what that is where it is known.
+fn team_default(id: Option<&String>, label: &str) -> String {
+    id.map_or_else(|| "Default".to_owned(), |_| format!("Default ({label})"))
 }
 
-/// An empty model field's text: its default, and when focused that one may
-/// be typed.
-fn default_model(fallback: Option<&str>, focused: bool) -> String {
-    let default = team_default(fallback);
+/// An empty model field's text: what it starts with, and when focused that
+/// one may be typed.
+fn or_type(label: String, focused: bool) -> String {
     if focused {
-        format!("{default} · or type one")
+        format!("{label} · or type one")
     } else {
-        default
+        label
     }
 }
 
@@ -257,16 +254,16 @@ pub struct Dialog {
     cwd: String,
     profiles: Vec<Profile>,
     profile: usize,
-    /// The model, typed or picked from the provider's suggestions; empty is
-    /// the provider's default.
+    /// The model, typed or picked from the provider's suggestions; empty
+    /// leaves it to the provider.
     model: String,
-    /// The provider's effort, 1-based; 0 is its default.
-    effort: usize,
+    /// The effort; empty leaves it to the provider.
+    effort: String,
     /// A new manager's team model for the provider; empty leaves it to
     /// the workflows' team setting.
     team_model: String,
-    /// A new manager's team effort, 1-based; 0 leaves it to the workflows.
-    team_effort: usize,
+    /// A new manager's team effort; empty leaves it to the workflows.
+    team_effort: String,
     /// The login picked; `None` is the default on the place.
     login: Option<crate::launch_options::Pick>,
     /// The owner's choice of headless (`Some(true)` = Headless, `Some(false)` = Regular);

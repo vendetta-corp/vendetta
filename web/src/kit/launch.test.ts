@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vitest";
-import { choiceOffered, loginsLine, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, launchKey, launchPlace, launchProjects, sharedProjects, CHATS_PROJECT, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, projectTeam, providerChoices, rankProjects, sameChoice, shortPath, modelName, namingFrom, suggests, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
+import { choiceOffered, loginsLine, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, defaultsMissing, launchKey, launchOffer, launchPlace, launchProjects, sharedProjects, CHATS_PROJECT, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, modelName, namingFrom, suggests, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
 
 const harness = (id: string, efforts: string[], capabilities: string[] = []) => ({ id, name: id, capabilities: ["launch", ...capabilities], efforts, launchable: true, running: true });
 const harnesses = [
@@ -156,13 +156,24 @@ describe("a manager's team model and effort", () => {
       providers: [{ provider: "claude", models: [], team: { model: "sonnet" } }],
       project_teams: { shop: { claude: { effort: "high" } }, bad: "x" },
     });
-    const claude = parsed.providers[0];
-    expect(projectTeam(parsed, claude, "shop")).toEqual({ effort: "high" });
-    expect(projectTeam(parsed, claude, "web")).toEqual({ model: "sonnet" });
-    expect(projectTeam(parsed, claude, undefined)).toEqual({ model: "sonnet" });
+    const team = (project: string) => launchOffer(parsed, harnesses, "claude", { team: project }).default;
+    expect([team("shop").model, team("shop").effort]).toEqual([null, "high"]);
+    expect([team("web").model, team("").model]).toEqual(["sonnet", "sonnet"]);
     expect(parsed.project_teams).toEqual({ shop: { claude: { effort: "high" } } });
   });
 
+
+  it("reads what each harness starts with and the efforts of each model, dropping malformed parts", () => {
+    const models = [{ id: "big", name: "Big", efforts: ["low", "high", 3] }, { id: "small", name: "Small", efforts: [] }];
+    const said = { model: "big", efforts: { big: "high", small: 1 }, folder: "", login: { provider: "claude", source: "own" } };
+    const parsed = parseLaunchOptions({ providers: [{ provider: "claude", models, team: {} }], defaults: { desk: { claude: [said] }, broken: 3 } }, harnesses);
+    expect(parsed.providers[0].models.map((m) => m.efforts)).toEqual([["low", "high"], []]);
+    expect(parsed.defaults).toEqual({ desk: { claude: [{ model: "big", efforts: { big: "high" }, login: { provider: "claude", source: "own" } }] } });
+    // One that only now runs, and had not said it, is asked.
+    const codex = parseLaunchOptions({ providers: [{ provider: "codex", models: [], team: {} }], defaults: { host: {} } }, harnesses);
+    const down = harnesses.map((h) => ({ ...h, running: false }));
+    expect([defaultsMissing(codex, down, harnesses), defaultsMissing(codex, harnesses, harnesses)]).toEqual([true, false]);
+  });
 
   it("reads each provider's choice, dropping empty parts and providers with none", () => {
     expect(parseTeamChoices({ choices: { claude: { model: "opus", effort: null }, codex: { effort: "high" }, omp: {}, opencode: { model: "" } } })).toEqual({ claude: { model: "opus" }, codex: { effort: "high" } });

@@ -78,6 +78,45 @@ pub fn new_agent_form(ask: &str, options: &str, harnesses: &str) -> String {
     .unwrap_or_default()
 }
 
+/// What `provider` offers beside `model`, and runs where nothing is picked
+/// (`start_defaults::offer`); `options` and `harnesses` are JSON.
+#[wasm_bindgen(js_name = launchOffer)]
+pub fn launch_offer(
+    options: &str,
+    harnesses: &str,
+    provider: &str,
+    model: Option<String>,
+    team: Option<String>,
+    own: Option<String>,
+) -> String {
+    let offer = crate::start_defaults::offer(
+        crate::logins::parse(options).as_ref(),
+        &crate::harnesses::read(harnesses),
+        provider,
+        model.as_deref(),
+        team.as_deref(),
+        own.as_deref(),
+    );
+    serde_json::to_string(&offer).unwrap_or_default()
+}
+
+/// Whether to ask the options again now `before` became `harnesses`
+/// (`start_defaults::missing`); all are JSON.
+#[wasm_bindgen(js_name = launchDefaultsMissing)]
+pub fn launch_defaults_missing(
+    options: &str,
+    before: &str,
+    harnesses: &str,
+    own: Option<String>,
+) -> bool {
+    crate::start_defaults::missing(
+        crate::logins::parse(options).as_ref(),
+        &crate::harnesses::read(before),
+        &crate::harnesses::read(harnesses),
+        own.as_deref(),
+    )
+}
+
 /// The logins a running agent can go on with (`logins::running`), as JSON;
 /// `agent`, a `Running`, and `options` are JSON.
 #[wasm_bindgen(js_name = runningLogins)]

@@ -11,6 +11,8 @@ struct Flag {
     setting: Option<String>,
     /// The one-letter name its harness declares for it, as `-m`.
     short: Option<String>,
+    /// It gives the model, not the effort.
+    model: bool,
 }
 
 #[derive(Clone)]
@@ -34,7 +36,71 @@ pub(super) fn still_taken(provider: &str, own: Vec<String>) -> Vec<String> {
     kept
 }
 
+/// `model` as `provider`'s harness writes it, without the effort its id may name.
+pub(crate) fn model_apart(provider: &str, model: &str) -> Result<Option<String>> {
+    let choice = crate::agents::harnesses::Choice {
+        model: Some(model.to_owned()),
+        effort: None,
+    };
+    let written = crate::agents::harnesses::arguments(provider, &choice)?;
+    Ok(ChoiceFlags::of(provider)?.parts().0.value(&written))
+}
+
 impl ChoiceFlags {
+    /// Those that give the model, and those that give the effort.
+    fn parts(self) -> (Self, Self) {
+        let (models, efforts) = self.0.into_iter().partition(|flag| flag.model);
+        (Self(models), Self(efforts))
+    }
+
+    /// `kept`, flags that stay beside `own`, a launch's own arguments, as they
+    /// fit those: where `own` picks an effort alone, a model among them is
+    /// written without the effort its id may name; where it picks a model
+    /// alone, an effort that model doesn't take goes.
+    pub(crate) fn fitting(
+        self,
+        provider: &str,
+        kept: Vec<String>,
+        own: &[String],
+    ) -> Result<Vec<String>> {
+        use crate::agents::harnesses::{Choice, arguments, takes};
+        let (models, efforts) = self.parts();
+        match (models.value(own), efforts.value(own)) {
+            (None, Some(_)) => {
+                let Some(model) = models.value(&kept) else {
+                    return Ok(kept);
+                };
+                let choice = Choice {
+                    model: Some(model),
+                    effort: None,
+                };
+                let (mut written, _) = models.split(&arguments(provider, &choice)?);
+                written.extend(models.split(&kept).1);
+                Ok(written)
+            }
+            (Some(model), None)
+                if efforts
+                    .value(&kept)
+                    .is_some_and(|effort| !takes(provider, &model, &effort)) =>
+            {
+                Ok(efforts.split(&kept).1)
+            }
+            _ => Ok(kept),
+        }
+    }
+
+    /// The value the last of these flags in `arguments` gives.
+    fn value(&self, mut arguments: &[String]) -> Option<String> {
+        let mut last = None;
+        while !arguments.is_empty() {
+            let found = self.found(arguments);
+            let taken = found.as_ref().map_or(1, |(taken, _)| *taken);
+            last = found.and_then(|(_, value)| value).or(last);
+            arguments = &arguments[taken..];
+        }
+        last
+    }
+
     /// Those `provider`'s harness starts a picked model and effort with.
     pub(crate) fn of(provider: &str) -> Result<Self> {
         let harness = vendetta_base::harnesses::get(provider);
@@ -55,12 +121,16 @@ impl ChoiceFlags {
             .as_ref()
             .is_none_or(|harness| harness.declaration.refusals.model.is_none())
             .then_some("model");
-        // Apart: a harness may write both as one model.
-        let written = [choice(model, None)?, choice(None, effort)?].concat();
         let shorts = harness
             .map(|harness| harness.declaration.short_flags.clone())
             .unwrap_or_default();
-        Ok(Self::written(&written, &shorts))
+        // Apart: a harness may write both as one model.
+        let mut flags = Self::written(&choice(model, None)?, &shorts).0;
+        for flag in &mut flags {
+            flag.model = true;
+        }
+        flags.extend(Self::written(&choice(None, effort)?, &shorts).0);
+        Ok(Self(flags))
     }
 
     /// Those `written`, a harness's `--name=value` arguments, are, with their
@@ -79,6 +149,7 @@ impl ChoiceFlags {
                             |short| matches!(short.as_bytes(), [b'-', letter] if *letter != b'-'),
                         )
                         .cloned(),
+                    model: false,
                 })
                 .collect(),
         )
@@ -87,6 +158,11 @@ impl ChoiceFlags {
     /// How many of `arguments`' first are one of these flags: `--name=value`,
     /// `--name value`, `-n value`, `-nvalue`, or `-n=value`.
     pub(crate) fn leads(&self, arguments: &[String]) -> Option<usize> {
+        self.found(arguments).map(|(taken, _)| taken)
+    }
+
+    /// [`Self::leads`], with the value given.
+    fn found(&self, arguments: &[String]) -> Option<(usize, Option<String>)> {
         let first = arguments.first()?;
         self.0.iter().find_map(|flag| {
             let joined = first
@@ -103,14 +179,11 @@ impl ChoiceFlags {
                 }
                 None => return None,
             };
-            flag.setting
-                .as_ref()
-                .is_none_or(|setting| {
-                    value
-                        .and_then(|value| value.strip_prefix(setting.as_str()))
-                        .is_some_and(|rest| rest.starts_with('='))
-                })
-                .then_some(length.min(arguments.len()))
+            let value = match &flag.setting {
+                Some(setting) => Some(value?.strip_prefix(setting.as_str())?.strip_prefix('=')?),
+                None => value,
+            };
+            Some((length.min(arguments.len()), value.map(str::to_owned)))
         })
     }
 
