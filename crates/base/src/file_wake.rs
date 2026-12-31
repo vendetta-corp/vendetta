@@ -349,7 +349,7 @@ mod linux {
             self
         }
 
-        pub(super) fn forget(&mut self, directory: &Path) {
+        pub(super) fn forget(&mut self, directory: &std::path::Path) {
             if let Some(watch) = self.watches.remove(directory) {
                 unsafe { libc::inotify_rm_watch(self.fd.as_raw_fd(), watch) };
             }
