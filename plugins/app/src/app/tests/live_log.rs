@@ -531,22 +531,144 @@ fn a_queue_is_shown_as_the_log_has_it() {
     assert!(!desk.hub.lock().owner_not_done(&chat));
 }
 
+/// The state with the group and its log, whose newest row is `n`.
+fn list_group(state: &mut State, n: u64) {
+    let chat = kept("log", n, n.cast_signed() * 1_000, "words");
+    let key = vendetta_protocol::logged_key("group", "00000000000000a1");
+    state.logs_listed("", vec![(key, chat)], false);
+}
+
+fn a_group() -> vendetta_protocol::rpc::group_chats::GroupChat {
+    let group = json!({"id": "00000000000000a1", "title": "Shop", "created_ms": 1,
+        "members": [], "asks": []});
+    serde_json::from_value(group).unwrap()
+}
+
+/// Looks at the group's rows as the plugin does, all of them replies; gives those looked at.
+fn count_replies(state: &mut State) -> Vec<u64> {
+    let mut looked = Vec::new();
+    for group in state.uncounted_groups() {
+        let kept = state.kept_of(&group.topic).unwrap().n;
+        let rows: Vec<_> = (group.counted + 1..=kept)
+            .map(|n| crate::app::groups::GroupRow {
+                n,
+                at_ms: n.cast_signed() * 1_000,
+                is_reply: true,
+            })
+            .collect();
+        state.count_group(&group.topic, &group.log, &rows);
+        looked.extend(rows.iter().map(|row| row.n));
+    }
+    looked
+}
+
+fn group_line(state: &State, topic: &str) -> (u32, u64, u64) {
+    let line = state.log_line(topic).unwrap();
+    (line.unread, line.read_n, line.newest_n)
+}
+
+/// A group looked at up to row 3, with nothing unread.
+fn read_group(state: &mut State) -> String {
+    list_group(state, 3);
+    let listed = crate::app::groups::Listed::All(vec![a_group()]);
+    state.groups_listed(listed).unwrap();
+    let topic = state.group_topic("00000000000000a1").unwrap();
+    assert_eq!(group_line(state, &topic), (0, 3, 3));
+    topic
+}
+
+#[test]
+fn replies_that_land_in_a_group_while_the_app_is_off_are_unread() {
+    let desk = Desk::new();
+    let topic = read_group(&mut desk.hub.lock());
+
+    let again = Hub::open(desk._directory.path().to_path_buf()).unwrap();
+    let mut state = again.lock();
+    list_group(&mut state, 5);
+    assert_eq!(count_replies(&mut state), [4, 5]);
+    assert_eq!(group_line(&state, &topic).0, 2);
+    // Neither the same list again nor another start counts them once more.
+    list_group(&mut state, 5);
+    assert!(count_replies(&mut state).is_empty());
+    assert_eq!(group_line(&state, &topic).0, 2);
+    drop(state);
+    let again = Hub::open(desk._directory.path().to_path_buf()).unwrap();
+    let mut state = again.lock();
+    list_group(&mut state, 5);
+    assert!(count_replies(&mut state).is_empty());
+    assert_eq!(group_line(&state, &topic).0, 2);
+    // Read up to the newest, nothing is unread, after a start neither.
+    let upto = *state.topic(&topic).unwrap().unread.last().unwrap();
+    state.mark_reads(&[(Some(topic.clone()), upto)]).unwrap();
+    assert_eq!(group_line(&state, &topic), (0, 5, 5));
+    drop(state);
+    let again = Hub::open(desk._directory.path().to_path_buf()).unwrap();
+    let mut state = again.lock();
+    list_group(&mut state, 5);
+    assert!(count_replies(&mut state).is_empty());
+    assert_eq!(group_line(&state, &topic), (0, 5, 5));
+}
+
+#[test]
+fn a_reply_that_lands_while_a_group_s_log_is_gone_is_unread() {
+    let desk = Desk::new();
+    let mut state = desk.hub.lock();
+    let topic = read_group(&mut state);
+    state.logs_listed("", Vec::new(), true);
+    assert!(state.topic_log(&topic).is_none());
+    list_group(&mut state, 4);
+    assert_eq!(count_replies(&mut state), [4]);
+    assert_eq!(group_line(&state, &topic).0, 1);
+    // Gone and back with nothing new, it counts nothing twice.
+    state.logs_listed("", Vec::new(), true);
+    list_group(&mut state, 4);
+    assert!(count_replies(&mut state).is_empty());
+    assert_eq!(group_line(&state, &topic).0, 1);
+}
+
+#[test]
+fn the_first_reply_in_a_group_just_made_is_unread_though_the_log_had_it_before() {
+    let desk = Desk::new();
+    let mut state = desk.hub.lock();
+    let none = crate::app::groups::Listed::All(Vec::new());
+    state.groups_listed(none).unwrap();
+    list_group(&mut state, 1);
+    let topic = state.group_made(a_group()).unwrap();
+    assert_eq!(count_replies(&mut state), [1]);
+    assert_eq!(group_line(&state, &topic).0, 1);
+}
+
+/// The device saw the row before the app looked at it.
+#[test]
+fn a_reply_a_device_read_before_it_was_looked_at_stays_read() {
+    let desk = Desk::new();
+    let mut state = desk.hub.lock();
+    let topic = read_group(&mut state);
+    list_group(&mut state, 5);
+    let row = RowRead {
+        log_chat: "log".into(),
+        n: 5,
+        at_ms: 5_000,
+    };
+    let read = ReadTo {
+        topic: Some(topic.clone()),
+        upto: 5_000_005,
+        row: Some(row),
+    };
+    state.read_to(&[read]).unwrap();
+    assert_eq!(count_replies(&mut state), [4, 5]);
+    assert_eq!(group_line(&state, &topic), (0, 5, 5));
+}
+
 /// The log has the group before it is listed, and a reply lands before anyone looked at its rows.
 #[test]
 fn a_reply_that_lands_as_a_group_is_first_listed_is_looked_at() {
     let desk = Desk::new();
-    let group = serde_json::from_value(json!({"id": "00000000000000a1", "title": "Shop",
-        "created_ms": 1, "members": [], "asks": []}));
-    let key = vendetta_protocol::logged_key("group", "00000000000000a1");
     let mut state = desk.hub.lock();
-    let list = |state: &mut State, n| {
-        let chat = kept("log", n, 1_000, "words");
-        state.logs_listed("", vec![(key.clone(), chat)], false);
-    };
-    list(&mut state, 2);
-    let listed = crate::app::groups::Listed::All(vec![group.unwrap()]);
+    list_group(&mut state, 2);
+    let listed = crate::app::groups::Listed::All(vec![a_group()]);
     state.groups_listed(listed).unwrap();
-    list(&mut state, 3);
+    list_group(&mut state, 3);
     let uncounted = state.uncounted_groups();
     assert_eq!(uncounted.len(), 1, "it was taken as read");
     assert_eq!(uncounted[0].counted, 2);
