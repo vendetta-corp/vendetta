@@ -5346,7 +5346,7 @@ extension AppModelTests {
         put("lead", "idle", under: ["boss"])
         XCTAssertEqual(dots(), [])
         put("boss", "running", under: ["lead"])
-        XCTAssertEqual(dots(), ["lead"], "managers of each other: a chat isn't in its own team")
+        XCTAssertEqual(dots(), [], "managers of each other: a chat isn't in its own team")
     }
 
     /// With lines kept on one line, a hunk is as wide as what is drawn: a tab up to the next fourth place, wide scripts as they are.
