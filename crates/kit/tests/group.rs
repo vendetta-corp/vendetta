@@ -2,7 +2,7 @@
 //! which agents can join.
 use serde_json::{Value, json};
 use vendetta_app_wire::{GroupInvite, Harness, TopicGroup};
-use vendetta_kit::group::{self, ASKS_NOBODY, AskAction, Joins};
+use vendetta_kit::group::{self, ASKS_NOBODY, AskAction, GroupView, Joins};
 use vendetta_kit::models::{Message, Topic};
 use vendetta_kit::{row_look, rows};
 
@@ -23,6 +23,11 @@ fn group(value: Value) -> TopicGroup {
     serde_json::from_value(full).unwrap()
 }
 
+/// With every member's own chat here.
+fn shows(group: &TopicGroup, now_ms: i64) -> GroupView {
+    group::view(group, |_| true, now_ms)
+}
+
 fn ask(state: &str, from: u32, why: Option<&str>, again: bool) -> Value {
     json!({"row": 7, "from": from, "member": 2, "state": state, "why": why, "again": again})
 }
@@ -35,7 +40,7 @@ fn said(
     again: bool,
 ) -> (String, Option<AskAction>, bool) {
     let group = group(json!({"asks": [ask(state, from, why, again)]}));
-    let mut asks = group::view(&group, NOW).asks;
+    let mut asks = shows(&group, NOW).asks;
     let line = asks.remove(0);
     assert_eq!((line.row, line.member), (7, 2));
     (line.words, line.action, line.cancels)
@@ -95,7 +100,7 @@ fn each_ask_says_how_it_stands_and_offers_what_can_be_done() {
     // Answered here: the answer says it. One this app doesn't know says nothing.
     for state in ["answered", "a new state"] {
         let group = group(json!({"asks": [ask(state, 0, None, true)]}));
-        assert!(group::view(&group, NOW).asks.is_empty(), "{state}");
+        assert!(shows(&group, NOW).asks.is_empty(), "{state}");
     }
 }
 
@@ -104,7 +109,7 @@ fn what_holds_a_member_up_is_said_at_its_ask_and_in_its_row() {
     let words = |waits_for: &str, state: &str| {
         let mut group = group(json!({"asks": [ask(state, 0, None, false)]}));
         group.members[1].waits_for = Some(waits_for.into());
-        let view = group::view(&group, NOW);
+        let view = shows(&group, NOW);
         (view.asks[0].words.clone(), view.members[1].words.clone())
     };
     let both = |ask: &str, row: &str| (ask.to_owned(), row.to_owned());
@@ -129,17 +134,37 @@ fn what_holds_a_member_up_is_said_at_its_ask_and_in_its_row() {
 }
 
 #[test]
+fn a_member_whose_chat_is_not_here_is_gone_only_while_the_group_is_reached() {
+    let words = |more: Value| {
+        let mut group = group(more);
+        // Whose chat it is isn't known here.
+        group.members[1].topic = None;
+        let view = group::view(&group, |own| own != "t1", NOW);
+        [0, 1].map(|at| view.members[at].words.clone())
+    };
+    let both = |says: &str| [says.to_owned(), says.to_owned()];
+    assert_eq!(words(json!({})), both("Its chat is gone"));
+    assert_eq!(words(json!({"away": true})), both("Can't be reached now"));
+    // A person hears nothing of another's chats.
+    assert_eq!(words(json!({"you": 4})), both(""));
+    assert_eq!(
+        shows(&group(json!({"away": true})), NOW).members[0].words,
+        ""
+    );
+}
+
+#[test]
 fn stop_shows_while_something_waits_or_runs_and_nothing_is_offered_while_the_group_is_away() {
-    assert!(!group::view(&group(json!({})), NOW).stops);
+    assert!(!shows(&group(json!({})), NOW).stops);
     let held = json!({"asks": [ask("held", 1, None, false), ask("unanswered", 0, None, true)]});
     let mut one = group(held);
-    let view = group::view(&one, NOW);
+    let view = shows(&one, NOW);
     assert!(view.stops && view.note.is_none() && !view.closed);
     assert_eq!(view.members.len(), 2, "who left has no row");
     one.members[0].busy = true;
-    assert!(group::view(&one, NOW).members[0].stops);
+    assert!(shows(&one, NOW).members[0].stops);
     one.away = true;
-    let away = group::view(&one, NOW);
+    let away = shows(&one, NOW);
     assert!(!away.stops && !away.members[0].stops && !away.closed);
     assert!(away.note.unwrap().contains("can't be reached"));
     assert!(
@@ -148,12 +173,12 @@ fn stop_shows_while_something_waits_or_runs_and_nothing_is_offered_while_the_gro
             .all(|ask| ask.action.is_none() && !ask.cancels)
     );
     one.rests = Some("It needs an update.".into());
-    let rests = group::view(&one, NOW);
+    let rests = shows(&one, NOW);
     assert_eq!(rests.note.as_deref(), Some("It needs an update."));
     assert!(!rests.closed && !rests.stops, "what is written waits");
     one.away = false;
     one.out_of_use = Some("Its messages are gone.".into());
-    let closed = group::view(&one, NOW);
+    let closed = shows(&one, NOW);
     assert!(closed.closed && !closed.stops);
     assert_eq!(closed.note.as_deref(), Some("Its messages are gone."));
 }
@@ -235,7 +260,7 @@ fn dees(asks: Value) -> TopicGroup {
 #[test]
 fn a_person_is_offered_nothing_that_is_the_owners() {
     let says = |state: &str, why: Option<&str>, again: bool| {
-        let view = group::view(&dees(json!([ask(state, 4, why, again)])), NOW);
+        let view = shows(&dees(json!([ask(state, 4, why, again)])), NOW);
         let line = view.asks.into_iter().next().unwrap();
         assert_eq!(line.card, None);
         (line.words, line.action, line.cancels)
@@ -255,7 +280,7 @@ fn a_person_is_offered_nothing_that_is_the_owners() {
 
     let mut group = dees(json!([ask("given", 4, None, false)]));
     let row = |group: &TopicGroup| {
-        let view = group::view(group, NOW);
+        let view = shows(group, NOW);
         (view.asks[0].words.clone(), view.members[1].words.clone())
     };
     group.members[1].waits_for = Some("owner".into());
@@ -264,7 +289,7 @@ fn a_person_is_offered_nothing_that_is_the_owners() {
     group.members[1].waits_for = Some("turn".into());
     assert_eq!(row(&group).1, "Waits its turn");
 
-    let view = group::view(&group, NOW);
+    let view = shows(&group, NOW);
     assert!(!view.changes && view.leaves && view.stops);
     let people: Vec<_> = (view.people.iter())
         .map(|row| (row.no, row.name.as_str(), row.words.as_str()))
@@ -272,7 +297,7 @@ fn a_person_is_offered_nothing_that_is_the_owners() {
     let there = [(0, "The owner", ""), (4, "Dee", "You"), (6, "Fay", "")];
     assert_eq!(people, there);
     group.away = true;
-    assert!(!group::view(&group, NOW).leaves);
+    assert!(!shows(&group, NOW).leaves);
     // No chat of theirs is any of the group's.
     let titles = ["Notes".to_owned(), "Bo".to_owned()];
     assert_eq!(group::read_as_members(&group, &titles), [0, 1]);
@@ -381,7 +406,7 @@ fn a_person_is_added_with_what_that_means_said() {
     );
     let dee = group.people[0].clone();
     group.people = vec![dee; 32];
-    assert!(group::view(&group, NOW).full_of_people.is_some());
+    assert!(shows(&group, NOW).full_of_people.is_some());
     let why = group::invites(&group, &people)[0].why.clone();
     assert_eq!(why.as_deref(), Some("A group has 32 people at most"));
 }
@@ -514,7 +539,7 @@ fn a_member_that_asks_the_owner_has_its_card_under_the_newest_message_it_answers
     let given = |row: u64| json!({"row": row, "from": 0, "member": 2, "state": "given"});
     let mut group = group(json!({"asks": [given(7), given(9)]}));
     let cards = |group: &TopicGroup| -> Vec<Option<String>> {
-        let asks = group::view(group, NOW).asks;
+        let asks = shows(group, NOW).asks;
         asks.into_iter().map(|ask| ask.card).collect()
     };
     assert_eq!(cards(&group), [None, None], "it only works");
@@ -532,7 +557,7 @@ fn a_member_that_asks_the_owner_has_its_card_under_the_newest_message_it_answers
 #[test]
 fn a_group_says_first_what_waits_for_the_owner() {
     let ask = |member: u32, state: &str| json!({"row": 7, "from": 0, "member": member, "state": state, "why": "error"});
-    let says = |asks: Value| group::view(&group(json!({"asks": asks})), NOW).says;
+    let says = |asks: Value| shows(&group(json!({"asks": asks})), NOW).says;
     assert_eq!(says(json!([])), None);
     assert_eq!(says(json!([ask(1, "unanswered")])), None, "it is over");
     assert_eq!(says(json!([ask(1, "given")])).unwrap(), "Ana is answering");

@@ -60,7 +60,7 @@ pub struct MemberRow {
     /// Its own chat, which has its picture and which a tap opens.
     pub topic: Option<String>,
     pub harness: String,
-    /// What it is at for the group; empty while that is nothing.
+    /// What it is at for the group, or that its chat isn't here; empty while that is nothing.
     pub words: String,
     /// Stop for it alone.
     pub stops: bool,
@@ -407,11 +407,22 @@ fn line(group: &TopicGroup, ask: &GroupAsk, now_ms: i64) -> Option<AskLine> {
     })
 }
 
-fn row(member: &GroupMember, works: bool, now_ms: i64) -> MemberRow {
+fn row(
+    group: &TopicGroup,
+    member: &GroupMember,
+    is_here: impl Fn(&str) -> bool,
+    now_ms: i64,
+) -> MemberRow {
     let words = match held_up(member, now_ms) {
         Some(words) => alone(&words),
         None if member.busy => "Answering".into(),
-        None => String::new(),
+        // Another's agents have no chat here to say anything of.
+        None if group.you != GROUP_OWNER || member.topic.as_deref().is_some_and(is_here) => {
+            String::new()
+        }
+        // Which chat it is, only its keeper knows.
+        None if group.away => "Can't be reached now".into(),
+        None => "Its chat is gone".into(),
     };
     MemberRow {
         no: member.no,
@@ -419,16 +430,16 @@ fn row(member: &GroupMember, works: bool, now_ms: i64) -> MemberRow {
         topic: member.topic.clone(),
         harness: member.harness.clone(),
         words,
-        stops: works && member.busy,
+        stops: !group.away && group.out_of_use.is_none() && member.busy,
     }
 }
 
-/// The group as its chat shows it now.
-pub fn view(group: &TopicGroup, now_ms: i64) -> GroupView {
+/// The group as its chat shows it now; `is_here`: whether the app has that chat of a member's.
+pub fn view(group: &TopicGroup, is_here: impl Fn(&str) -> bool, now_ms: i64) -> GroupView {
     let works = !group.away && group.out_of_use.is_none();
     let is_in = |member: &&GroupMember| !member.left;
     let members: Vec<MemberRow> = (group.members.iter().filter(is_in))
-        .map(|member| row(member, works, now_ms))
+        .map(|member| row(group, member, &is_here, now_ms))
         .collect();
     let open = |ask: &GroupAsk| is_waiting(ask) || ask.state == "given";
     let mut asks: Vec<AskLine> = (group.asks.iter())

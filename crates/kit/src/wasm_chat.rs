@@ -925,8 +925,7 @@ impl WebChatEngine {
     /// A group's chat as it stands now, as JSON (`group::GroupView`); none for another chat.
     #[wasm_bindgen(js_name = groupView)]
     pub fn group_view(&self, topic: &str, now_ms: f64) -> Option<String> {
-        let group = self.chat.group_of(Some(topic))?;
-        serde_json::to_string(&crate::group::view(group, now_ms as i64)).ok()
+        serde_json::to_string(&self.chat.group_view(topic, now_ms as i64)?).ok()
     }
 
     /// Whether `text`, a reply to the message `reply` or to none, asks no one of the group

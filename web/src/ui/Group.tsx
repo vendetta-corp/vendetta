@@ -287,8 +287,6 @@ function Person({ topic, person, changes, onConfirm }: { topic: string; person: 
 
 function Member({ topic, member, changes, onConfirm }: { topic: string; member: MemberRow; changes: boolean; onConfirm: (c: Confirmation) => void }) {
   const own = useApp((s) => (member.topic ? s.state.topics[member.topic] : undefined));
-  /** Another keeps the group: their agents' chats are not told of here. */
-  const guest = useApp((s) => !!s.state.topics[topic]?.groupChat?.you);
   const title = useApp((s) => (member.topic && s.state.topics[member.topic] ? chat.displayName(s.state, member.topic) : undefined));
   const [stopping, setStopping] = useState(false);
   const menu = useMenu();
@@ -300,7 +298,7 @@ function Member({ topic, member, changes, onConfirm }: { topic: string; member: 
   };
   const items = changing(topic, member, "What it wrote stays here, and it keeps its own chat.", onConfirm);
   // What it is at for the group, else which chat goes by another name here.
-  const says = member.words || (title && title !== member.name ? title : !own && !guest ? "Its chat is gone" : undefined);
+  const says = member.words || (title !== member.name ? title : undefined);
   return (
     <li ref={setRow} className="item">
       <span className="item__lead">{own && <TopicGlyph topic={own} />}</span>

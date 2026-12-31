@@ -1404,7 +1404,7 @@ impl ChatEngine {
 
     /// A group's chat as it stands now (`group::view`); none for another chat.
     pub fn group_view(&self, topic: &str, now_ms: i64) -> Option<GroupView> {
-        self.with(|chat| Some(group::view(chat.group_of(Some(topic))?, now_ms)))
+        self.with(|chat| chat.group_view(topic, now_ms))
     }
 
     /// Whether `text`, a reply to the message `reply` or to none, asks no one of the group
