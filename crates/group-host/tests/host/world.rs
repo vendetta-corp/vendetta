@@ -4,7 +4,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
@@ -40,6 +40,8 @@ pub struct Turn {
 pub struct World {
     pub log: Option<Arc<Mutex<Log>>>,
     pub agents: BTreeMap<String, Agent>,
+    /// The workers that left for good.
+    pub left: BTreeSet<String>,
     /// The worker answers nothing.
     pub down: bool,
     /// The groups are kept elsewhere now.
@@ -84,6 +86,18 @@ impl Home for Desk {
     fn line(&self, agent: &str) -> String {
         let world = self.0.0.lock().unwrap();
         (world.agents.get(agent)).map_or_else(String::new, |agent| agent.line.clone())
+    }
+
+    fn listed_as(&self, agent: &str) -> String {
+        agent.to_owned()
+    }
+
+    fn is_made(&self, line: &str) -> bool {
+        line.starts_with("made")
+    }
+
+    fn has_left(&self, line: &str) -> bool {
+        self.0.0.lock().unwrap().left.contains(line)
     }
 
     fn ask(&self, line: &str, method: &'static str, params: Value) -> Result<Value, String> {

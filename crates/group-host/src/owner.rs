@@ -136,6 +136,7 @@ impl<H: Home> Groups<H> {
             return Err(Error::NoMember(key.clone(), calls::no_member(why)));
         }
         let place = match state.place.filter(|_| state.ok).ok_or_else(unreachable)? {
+            wire::Place::Own {} if self.home.is_made(&line) => Place::Host { worker: line },
             wire::Place::Own {} => Place::Own {},
             wire::Place::Sandbox { name, created_ms } => Place::Sandbox {
                 worker: line,

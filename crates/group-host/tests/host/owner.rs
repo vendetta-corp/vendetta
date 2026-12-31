@@ -3,7 +3,7 @@
 use crate::world::{Agent, ID, Life, agent};
 use vendetta_group_host::Error;
 use vendetta_groups::NoMember;
-use vendetta_protocol::rpc::group_chats::{AskEnd, AskIs};
+use vendetta_protocol::rpc::group_chats::{AskEnd, AskIs, GroupAsk};
 
 #[test]
 fn a_group_is_made_once_however_often_it_is_asked_for() {
@@ -181,4 +181,56 @@ fn a_deleted_group_is_gone_for_good_also_for_a_worker_that_was_away() {
     life.until(|world| world.agents["test:Api"].member.is_none());
     life.restarts();
     assert!(life.groups.list().unwrap().groups.is_empty());
+}
+
+#[test]
+fn the_agents_of_a_computer_that_leaves_are_out_and_what_waits_for_them_is_over() {
+    let mut life = Life::of(&["Api", "Web"]);
+    let web = |change: fn(&mut Agent)| {
+        change(
+            life.shared
+                .0
+                .lock()
+                .unwrap()
+                .agents
+                .get_mut("test:Web")
+                .unwrap(),
+        );
+    };
+    web(|agent| agent.line = "other".into());
+    life.create(&["Api", "Web"]).unwrap();
+    life.until(|world| world.agents.values().all(|agent| agent.member.is_some()));
+    life.send("@Api @Web How far?");
+    life.asked("Web", 1);
+    let next = life.send("@Web And now?");
+
+    // Its log is not open just then: they are out once it is.
+    life.dies();
+    life.shared.0.lock().unwrap().left.insert("other".into());
+    life.lives();
+    let group = life.until_group(|group| group.members[1].left);
+    assert!(!group.members[0].left);
+    let of_web = |ask: &&GroupAsk| (ask.row, ask.member) == (next, 2);
+    let of_web = group.asks.iter().find(of_web).unwrap();
+    assert_eq!(
+        (of_web.state, of_web.why),
+        (AskIs::Cancelled, Some(AskEnd::Left))
+    );
+    life.asked("Api", 1);
+}
+
+#[test]
+fn an_agent_on_a_host_vendetta_made_is_in_no_group_with_others() {
+    let life = Life::of(&["Api", "Far"]);
+    let far = |line: &str| {
+        let mut world = life.shared.0.lock().unwrap();
+        world.agents.get_mut("test:Far").unwrap().line = line.into();
+    };
+    far("made");
+    assert_eq!(life.create(&["Api", "Far"]).unwrap_err(), Error::OtherPlace);
+    life.create(&["Far"]).unwrap();
+    // Another made host is another place too, and an own computer the same one.
+    far("made-2");
+    let added = life.ask(|groups| groups.add(ID, &agent("Api")));
+    assert_eq!(added.unwrap_err(), Error::OtherPlace);
 }

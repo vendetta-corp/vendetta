@@ -106,7 +106,8 @@ impl<H: Home> Groups<H> {
             if self.home.line(agent) != line {
                 continue;
             }
-            let is = now.get(agent.as_str()).map(|agent| Seen::of(agent));
+            let key = self.home.listed_as(agent);
+            let is = now.get(key.as_str()).map(|agent| Seen::of(agent));
             if is != *seen {
                 came.woken.insert(agent.clone());
                 *seen = is;

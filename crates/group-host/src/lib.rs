@@ -62,6 +62,12 @@ pub trait Home: Send + Sync + 'static {
     fn wrote(&self);
     /// The name of the worker that runs an agent, or ran it last: calls to one go together.
     fn line(&self, agent: &str) -> String;
+    /// The key that worker lists the agent by.
+    fn listed_as(&self, agent: &str) -> String;
+    /// Whether Vendetta made the host that a worker is on.
+    fn is_made(&self, line: &str) -> bool;
+    /// Whether a worker left for good: none of its agents is a member any more.
+    fn has_left(&self, line: &str) -> bool;
     /// Makes a call to a worker. Back with an answer, or with an error once none can come any more
     /// and the call does nothing there after that, however long this takes.
     fn ask(&self, line: &str, method: &'static str, params: Value) -> Result<Value, String>;
@@ -543,7 +549,10 @@ impl<H: Home> Groups<H> {
         self.wake_members(&mut state, now, |agent| {
             came.woken.contains(agent) || came.connected.contains(&self.home.line(agent))
         });
-        self.remove_gone(&mut state, &came.gone);
+        self.take_out(&mut state, NoMember::Gone, |agent| {
+            came.gone.contains(agent)
+        });
+        self.take_out_left(&mut state);
         // Its calls would only pile up.
         if !self.home.keeps() {
             return self.done(state);
@@ -568,19 +577,33 @@ impl<H: Home> Groups<H> {
         }
     }
 
-    /// Takes the members out whose chats were deleted.
-    fn remove_gone(&self, state: &mut State, gone: &HashSet<String>) {
+    /// Takes the members out whose workers left, before this is back: afterwards nothing may tell
+    /// any more where they ran.
+    pub fn workers_left(&self) {
+        let mut state = self.state();
+        self.take_out_left(&mut state);
+        self.done(state);
+    }
+
+    fn take_out_left(&self, state: &mut State) {
+        self.take_out(state, NoMember::Computer, |agent| {
+            self.home.has_left(&self.home.line(agent))
+        });
+    }
+
+    /// Takes the members out whose conversations `which` names.
+    fn take_out(&self, state: &mut State, why: NoMember, which: impl Fn(&str) -> bool) {
         let mut out = Vec::new();
         for (id, slot) in &state.groups {
             let group = slot.keeper.as_ref().map(Keeper::group);
             let agents = group.into_iter().flat_map(|group| group.agents());
-            let agents = agents.filter(|member| gone.contains(&member.agent));
+            let agents = agents.filter(|member| which(&member.agent));
             out.extend(agents.map(|member| (id.clone(), member.no)));
         }
         for (id, no) in out {
             // One that fails is told so by its worker when it is asked next.
             let _ = self.step(state, &id, Vec::new(), |keeper, step| {
-                keeper.remove(step, no, Some(NoMember::Gone))
+                keeper.remove(step, no, Some(why))
             });
         }
     }

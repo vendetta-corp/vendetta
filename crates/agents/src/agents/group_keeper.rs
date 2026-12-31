@@ -66,6 +66,18 @@ impl Home for Here {
         LINE.to_owned()
     }
 
+    fn listed_as(&self, agent: &str) -> String {
+        agent.to_owned()
+    }
+
+    fn is_made(&self, _line: &str) -> bool {
+        false
+    }
+
+    fn has_left(&self, _line: &str) -> bool {
+        false
+    }
+
     fn ask(&self, _line: &str, method: &'static str, params: Value) -> Result<Value, String> {
         let open = handle::Open {
             scans: Some(self.scans.clone()),
