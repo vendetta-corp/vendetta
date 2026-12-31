@@ -148,5 +148,10 @@ for (const width of [1600, 900]) {
     await expect.poll(placed).toEqual({ gap: 6, left: 0, inside: true });
     await line.click();
     await expect(about).toHaveCount(0);
+    await line.click();
+    await expect(about).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(about).toHaveCount(0);
+    await expect(line).toBeFocused();
   });
 }

@@ -456,6 +456,7 @@ final class AppModelTests: XCTestCase {
             _ = model.hasHomeUnreadChats
             _ = model.colorTarget("shop", group: nil, in: model.homeListing)
             _ = model.homeListing.pins.pinned(project: "shop")
+            _ = model.pins.pinned(agent: "t-coach")
             _ = model.homeListing.groups["shop"]?.shared
             _ = model.summaries["shop"]
             _ = model.feed("t-lead").topic?.title
@@ -5344,6 +5345,8 @@ extension AppModelTests {
         put("a", "idle", under: ["lead"])
         put("lead", "idle", under: ["boss"])
         XCTAssertEqual(dots(), [])
+        put("boss", "running", under: ["lead"])
+        XCTAssertEqual(dots(), ["lead"], "managers of each other: a chat isn't in its own team")
     }
 
     /// With lines kept on one line, a hunk is as wide as what is drawn: a tab up to the next fourth place, wide scripts as they are.

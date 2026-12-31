@@ -188,6 +188,7 @@ final class AppModel {
             if homeCovered { regroup() } else if homeListing != listing { homeListing = listing }
             placeDeclared()
             if listing.groups != oldValue.groups { offerProjects() }
+            if listing.pins != pins { pins = listing.pins }
             // Pins, managers' names and voice are in every row's menu.
             refreshMenus(feeds.keys)
             warmRows()
@@ -621,7 +622,8 @@ final class AppModel {
     /// What a new agent can run with; nil until the server lists it.
     var launchOptions: LaunchOptions?
     /// The owner's pinned chats and projects, as the server keeps them for every device.
-    var pins: Pins { listing.pins }
+    /// Set only when they change: every row and title reads them.
+    private(set) var pins = Pins()
     var schedules: SchedulerStatus?
     /// How many times that list was asked for and answered: an open schedule then reads its runs.
     var schedulesRead = 0

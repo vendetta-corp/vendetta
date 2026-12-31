@@ -1,6 +1,6 @@
 // The message box: text with drafts, attachments, queue mode, and voice notes.
 import { ArrowUp, Camera, ImagePlus, ListPlus, Maximize2, Minimize2, Paperclip, Plus, Square, UsersRound, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pasteReaches, readPaste } from "../kit/clipboard";
 import { type SlashCommand, matchCommands, slashQuery } from "../kit/commands";
 import { displayName, key as chatKey, quote } from "../kit/chatState";
@@ -28,7 +28,7 @@ import { QuickVoiceNote, RecordingBar, VoiceButton, VoiceModeButton } from "./co
 export { AttachmentTray, QuickVoiceNote, RecordingBar, VoiceButton, attachAll, prepareFiles };
 
 /** What the next turn runs on and how full the agent's context is: one button, which opens the agent's details over itself. */
-function ComposerFacts({ topic, running, onDetails }: { topic: string; running: boolean; onDetails: (over: HTMLElement) => void }) {
+function ComposerFacts({ topic, running, line, onDetails }: { topic: string; running: boolean; line: RefObject<HTMLButtonElement | null>; onDetails: () => void }) {
   const facts = useAgentFacts(topic, running);
   const mode = useApp((s) => s.state.topics[topic]?.permissionMode);
   if (!facts?.supported) return null;
@@ -41,7 +41,7 @@ function ComposerFacts({ topic, running, onDetails }: { topic: string; running: 
   if (!setting.length && percent === undefined) return null;
   const label = [...setting.map(({ text }) => text), ...(percent === undefined ? [] : [contextLabel(percent)])].join(", ");
   return (
-    <button type="button" className="composer__facts" aria-haspopup="dialog" aria-label={label} title={percent === undefined ? undefined : contextLine(facts.context)} onClick={(event) => onDetails(event.currentTarget)}>
+    <button ref={line} type="button" className="composer__facts" aria-haspopup="dialog" aria-label={label} title={percent === undefined ? undefined : contextLine(facts.context)} onClick={onDetails}>
       {setting.length > 0 && (
         <span className="composer__setting">
           {setting.map(({ part, text }, i) => (
@@ -69,6 +69,7 @@ export function Composer({
   running,
   pending,
   clearPending,
+  line,
   onDetails,
 }: {
   topic?: string;
@@ -81,7 +82,9 @@ export function Composer({
   pending: Outgoing[];
   clearPending: () => void;
   /** Its model and context open the agent's details over what was pressed. */
-  onDetails: (over: HTMLElement) => void;
+  /** The line under the text, which opens its agent's details. */
+  line: RefObject<HTMLButtonElement | null>;
+  onDetails: () => void;
 }) {
   const [text, setText] = useState(() => store.draft(topic));
   const [attachments, setAttachments] = useState<Outgoing[]>([]);
@@ -512,7 +515,7 @@ export function Composer({
       </div>
       <div className={cx("composer__row", running && "is-running")}>
         {!recording && <Button variant="ghost" size="sm" label="Attach" icon={<Plus size={17} />} onClick={attachMenu.fromButton} className="composer__attach" />}
-        {topic && !recording && !noting && <ComposerFacts topic={topic} running={running} onDetails={onDetails} />}
+        {topic && !recording && !noting && <ComposerFacts topic={topic} running={running} line={line} onDetails={onDetails} />}
         <span className="composer__gap" />
         {/* While Alt is held over an empty box: the key that reaches it from outside, or Esc that leaves it once inside. */}
         {!recording && !text && !expanded && hintsShown && (

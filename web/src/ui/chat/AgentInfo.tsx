@@ -521,7 +521,7 @@ export function AgentInfoWindow({
   /** The title it stands under. */
   under: RefObject<HTMLElement | null>;
   /** The composer's line, when that opened it: it stands over that, and a press there is left to it. */
-  over?: HTMLElement;
+  over?: RefObject<HTMLElement | null>;
   onClose: (refocus: boolean) => void;
   onUsage: () => void;
 }) {
@@ -530,28 +530,33 @@ export function AgentInfoWindow({
   const [at, setAt] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number }>();
   const { topic, info } = about;
   const place = useCallback(() => {
-    const by = over ?? under.current;
-    // The composer's line is gone while it records: the window stays where it was.
-    if (!by?.isConnected) return;
+    // The composer's line is gone while it records: the title is always there.
+    const line = over?.current;
+    const by = line ?? under.current;
+    if (!by) return;
     const { left, top, bottom } = by.getBoundingClientRect();
     const width = ref.current?.offsetWidth ?? 0;
-    const room = (over ? top : window.innerHeight - bottom) - GAP - EDGE;
-    setAt({ left: Math.max(EDGE, Math.min(left, window.innerWidth - width - EDGE)), ...(over ? { bottom: window.innerHeight - top + GAP } : { top: bottom + GAP }), maxHeight: Math.min(TALLEST, room) });
+    const room = (line ? top : window.innerHeight - bottom) - GAP - EDGE;
+    setAt({ left: Math.max(EDGE, Math.min(left, window.innerWidth - width - EDGE)), ...(line ? { bottom: window.innerHeight - top + GAP } : { top: bottom + GAP }), maxHeight: Math.max(0, Math.min(TALLEST, room)) });
   }, [under, over]);
   useLayoutEffect(() => {
     if (phone) return;
     place();
-    ref.current?.focus({ preventScroll: true });
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [phone, place]);
+  // Hidden until it has its place, it can't take the focus before.
+  const placed = !!at;
+  useLayoutEffect(() => {
+    if (placed && !phone) ref.current?.focus({ preventScroll: true });
+  }, [placed, phone]);
   useEffect(() => {
     if (phone) return;
     // A menu or a dialog it opened is a part of it.
     const within = (target: EventTarget | null) => target instanceof Element && !!target.closest(".menu-layer, dialog, .toast");
     const press = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (!ref.current?.contains(target) && !over?.contains(target) && !within(event.target)) onClose(false);
+      if (!ref.current?.contains(target) && !over?.current?.contains(target) && !within(event.target)) onClose(false);
     };
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || document.querySelector(".menu-layer, dialog[open]")) return;

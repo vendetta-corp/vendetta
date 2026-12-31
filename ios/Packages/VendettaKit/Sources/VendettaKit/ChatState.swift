@@ -256,10 +256,13 @@ public struct ChatState: Codable, Equatable, Sendable {
     public var teamsAtWork: Set<String> {
         var found: Set<String> = []
         for topic in topics.values where topic.state.working {
+            // Managers can manage each other: a chat isn't in its own team.
+            var seen: Set<String> = [topic.id]
             var above = topic.managers
             while let id = above.popLast() {
-                if found.insert(id).inserted { above += topics[id]?.managers ?? [] }
+                if seen.insert(id).inserted { above += topics[id]?.managers ?? [] }
             }
+            found.formUnion(seen.subtracting([topic.id]))
         }
         return found
     }
