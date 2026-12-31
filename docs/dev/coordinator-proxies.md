@@ -36,5 +36,6 @@ and `plugins/{claude-proxy,git-proxy}/AGENTS.md` first.
 - A worker keeps a proxy's reports only from the side running it now, the Claude proxy's two apart.
 - Codex and agy are TCP-only: they go through the worker's loopback bridge (`people::login_bridge`).
 - `people::proxies::launch_environment` is never kept in the saved launch.
+- The coordinator tells its login's limits and account marks to the owner's workers only, never a person's.
 - Only bytes and the proxies' own files cross: a worker never holds a token or a shared server's
   definition; the coordinator's proxy adds them.

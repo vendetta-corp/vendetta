@@ -12,10 +12,9 @@ const SAME: i64 = 60_000;
 /// How far two computers' clocks may.
 const CLOCKS: i64 = 5 * 60_000;
 
-/// `harness_limits`' answer: what the other computers read, and this one's name.
+/// `harness_limits`' answer: what the other computers read.
 #[derive(Clone, Debug, Default)]
 pub struct Elsewhere {
-    computer: String,
     readings: Vec<AgyReading>,
 }
 
@@ -29,7 +28,6 @@ impl Elsewhere {
         };
         let workers = answer["workers"].as_array().into_iter().flatten();
         Self {
-            computer: name(answer).unwrap_or_default(),
             readings: workers.map(reading).collect(),
         }
     }
@@ -41,7 +39,6 @@ impl Elsewhere {
 
     /// Puts what still holds beside this computer's own.
     pub fn add_to(&self, snapshot: &mut UsageSnapshot) {
-        snapshot.computer.clone_from(&self.computer);
         let now = snapshot.as_of_ms;
         let mut readings = self.readings.clone();
         for reading in &mut readings {
@@ -55,21 +52,18 @@ impl Elsewhere {
 
 /// One card's login.
 struct Login {
-    computers: Vec<String>,
-    /// Those whose agy itself read it.
+    /// The computers whose agy itself read it.
     agy_of: Vec<String>,
     harnesses: Vec<String>,
     limits: Vec<LimitWindow>,
 }
 
-/// One card for each Antigravity login, with the computers that read it, this
-/// one's first.
-pub fn logins(snapshot: &UsageSnapshot) -> Vec<(Vec<String>, AgyUsage)> {
+/// One for each Antigravity login, this computer's first.
+pub fn logins(snapshot: &UsageSnapshot) -> Vec<AgyUsage> {
     let here = &snapshot.agy;
     let mut logins = Vec::new();
     if !here.tiers.is_empty() {
         logins.push(Login {
-            computers: vec![snapshot.computer.clone()],
             agy_of: Vec::new(),
             harnesses: here.harnesses.clone(),
             limits: here.tiers.iter().flat_map(|t| t.limits.clone()).collect(),
@@ -83,7 +77,6 @@ pub fn logins(snapshot: &UsageSnapshot) -> Vec<(Vec<String>, AgyUsage)> {
         } = reading;
         let at = card_of(&logins, reading).unwrap_or_else(|| {
             logins.push(Login {
-                computers: Vec::new(),
                 agy_of: Vec::new(),
                 harnesses: Vec::new(),
                 limits: limits.clone(),
@@ -91,9 +84,6 @@ pub fn logins(snapshot: &UsageSnapshot) -> Vec<(Vec<String>, AgyUsage)> {
             logins.len() - 1
         });
         let login = &mut logins[at];
-        if !login.computers.contains(computer) {
-            login.computers.push(computer.clone());
-        }
         if harness == ANTIGRAVITY {
             login.agy_of.push(computer.clone());
         }
@@ -105,10 +95,7 @@ pub fn logins(snapshot: &UsageSnapshot) -> Vec<(Vec<String>, AgyUsage)> {
     }
     logins
         .into_iter()
-        .map(|login| {
-            let agy = agy_from_limits(login.limits, login.harnesses);
-            (login.computers, agy)
-        })
+        .map(|login| agy_from_limits(login.limits, login.harnesses))
         .collect()
 }
 
