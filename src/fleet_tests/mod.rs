@@ -25,6 +25,7 @@ mod delete_turns;
 mod dialogs;
 mod fleet_places;
 mod fleet_projects;
+mod groups;
 mod harness_limits;
 mod held_replies;
 mod homes;
@@ -160,6 +161,37 @@ impl Coordinator {
         }
     }
 
+    /// Stops it, does `meanwhile`, and starts it on a copy of its state, `extra` its config:
+    /// the workers that joined it link to that one.
+    pub(crate) fn restart(
+        &mut self,
+        extra: &str,
+        variables: &[(&str, &str)],
+        meanwhile: impl FnOnce(),
+    ) {
+        let state = vendetta_coordinator::coordinator::state_directory;
+        let from = self.world.run(state);
+        self.world.stop_now().unwrap();
+        self.cut();
+        meanwhile();
+        let again = crate::world::coordinator::Coordinator::start_on(
+            "coordinator-again",
+            extra,
+            variables,
+            |to| {
+                std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+                assert!(!to.exists());
+                let mut copy = std::process::Command::new("cp");
+                assert!(copy.arg("-R").args([&from, to]).status().unwrap().success());
+            },
+        );
+        self.direct = again.url();
+        let listens = self.direct.trim_start_matches("http://").parse().unwrap();
+        *self.relay.inner.lock().unwrap() = listens;
+        self.world = again;
+        self.restore();
+    }
+
     pub(crate) fn call(&self, method: &str, params: Value) -> Value {
         self.world
             .call(method, params)
@@ -201,6 +233,8 @@ impl Coordinator {
 /// A loopback TCP relay to the coordinator's listener that can be cut.
 struct Relay {
     address: std::net::SocketAddr,
+    /// Where the coordinator listens.
+    inner: Mutex<std::net::SocketAddr>,
     cut: AtomicBool,
     held: AtomicBool,
     older: AtomicUsize,
@@ -213,6 +247,7 @@ impl Relay {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let relay = Arc::new(Self {
             address: listener.local_addr().unwrap(),
+            inner: Mutex::new(inner),
             cut: AtomicBool::new(false),
             held: AtomicBool::new(false),
             older: AtomicUsize::new(0),
@@ -231,6 +266,7 @@ impl Relay {
                     shared.older.fetch_sub(1, Ordering::AcqRel);
                     continue;
                 }
+                let inner = *shared.inner.lock().unwrap();
                 let Ok(inner) = TcpStream::connect(inner) else {
                     continue;
                 };

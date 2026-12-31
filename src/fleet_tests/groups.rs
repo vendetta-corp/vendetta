@@ -1,0 +1,531 @@
+//! Group chats that the coordinator keeps for the workers that joined it: one over two computers,
+//! read and written at the coordinator's app and at a worker's, over cut links, restarts, and
+//! workers that go; and who is refused.
+
+use super::{
+    contained::{key, made},
+    served::bridge,
+    *,
+};
+use vendetta_protocol::{
+    Event, logged_key,
+    prompt_lines::Own as Line,
+    rpc::{
+        chat_log::COORDINATOR,
+        coordinator::{GROUP_LOG, GROUPS_PROTOCOL},
+        group_chats::{AskIs, GroupChat, GroupChats, HARNESS, OWNERS},
+    },
+    worker_key,
+};
+use vendetta_protocol_rt::Client;
+
+const GROUP: &str = "7c1f09ab52e6d344";
+const ON: &str = "[features]\ngroups = true\n";
+const QUICK: &[(&str, &str)] = &[
+    ("INBOX_AGAIN", "100"),
+    ("INBOX_RARELY", "100"),
+    ("GROUP_SETTLE", "500"),
+    ("GROUP_RETRY", "100"),
+    ("GROUP_AGAIN", "100"),
+    ("GROUP_RARELY", "500"),
+    ("AGENT_SCAN", "100"),
+    ("COORDINATOR_POLL", "100"),
+];
+
+/// A coordinator that keeps groups, with an app.
+struct Keeper {
+    coordinator: Coordinator,
+    toml: String,
+    socket: PathBuf,
+    _scratch: tempfile::TempDir,
+}
+
+impl Keeper {
+    fn start(plugins: &str) -> Self {
+        let scratch = vendetta_layers_testing::tempdir().unwrap();
+        let (app, socket) = bridge(scratch.path(), "app", None);
+        let toml = format!("{ON}{app}{plugins}");
+        Self {
+            coordinator: Coordinator::start(&toml),
+            toml,
+            socket,
+            _scratch: scratch,
+        }
+    }
+
+    /// Restarts it, and does `meanwhile` while it is gone.
+    fn restart(&mut self, variables: &[(&str, &str)], meanwhile: impl FnOnce()) {
+        let (toml, socket) = (self.toml.clone(), self.socket.clone());
+        self.coordinator.restart(&toml, variables, || {
+            std::fs::remove_file(socket).unwrap();
+            meanwhile();
+        });
+        self.serves();
+    }
+
+    fn serves(&self) {
+        wait(
+            || "the coordinator's app is served".into(),
+            || self.ask("group_list", json!({})).ok(),
+        );
+    }
+}
+
+/// Who may call for the owner: the coordinator's app, or the owner at a worker.
+trait Owner {
+    fn ask(&self, method: &str, params: Value) -> Result<Value>;
+
+    fn does(&self, method: &str, params: Value) -> Value {
+        self.ask(method, params)
+            .unwrap_or_else(|error| panic!("{method}: {error:#}"))
+    }
+
+    /// Sends `text` and gives its number.
+    fn send(&self, id: &str, text: &str) -> i64 {
+        let new = json!({"group": GROUP, "client_id": id, "text": text});
+        self.does("group_send", new)["n"].as_i64().unwrap()
+    }
+
+    fn group(&self) -> GroupChat {
+        let listed: GroupChats =
+            serde_json::from_value(self.does("group_list", json!({}))).unwrap();
+        listed.groups.into_iter().next().expect("the group")
+    }
+
+    /// Waits until the ask of `member` in message `row` is `state`.
+    fn asked(&self, (row, member): (i64, u32), state: AskIs) -> GroupChat {
+        let last = std::cell::RefCell::new(GroupChat::default());
+        wait(
+            || format!("{member} in {row} is {state:?}: {:?}", last.borrow().asks),
+            || {
+                let now = self.group();
+                let mut asks = now.asks.iter();
+                let ask = asks.find(|ask| (ask.row, ask.member) == (row, member));
+                let is = ask.is_some_and(|ask| ask.state == state);
+                *last.borrow_mut() = now.clone();
+                is.then_some(now)
+            },
+        )
+    }
+
+    /// The messages and replies of the group: who said it, and what.
+    fn said(&self) -> Vec<(u64, String)> {
+        let listed = self.does("chat_log_chats", json!({"worker": COORDINATOR}));
+        let key = logged_key(HARNESS, GROUP);
+        let mut chats = listed["chats"].as_array().unwrap().iter();
+        let chat = chats
+            .find(|chat| chat["conversation"] == key)
+            .expect("its chat");
+        let page = json!({"worker": COORDINATOR, "chat": chat["id"]});
+        let page = self.does("chat_log_page", page);
+        let rows = page["rows"].as_array().unwrap().iter();
+        rows.filter(|row| row["kind"] != "notice")
+            .map(|row| {
+                let text = row["text"].as_str().unwrap().to_owned();
+                (row["data"]["from"].as_u64().unwrap(), text)
+            })
+            .collect()
+    }
+
+    /// What its `chat_log` says of the coordinator's own log: whether that can't be read now.
+    fn log_failed(&self) -> Option<bool> {
+        let logs = self.does("chat_log", json!({}));
+        let mut logs = logs["computers"].as_array().unwrap().iter();
+        let own = logs.find(|log| log["worker"] == COORDINATOR)?;
+        Some(own["failed"] == true)
+    }
+}
+
+impl Owner for Keeper {
+    /// As its app does: for a chat's words on a connection of its own kind.
+    fn ask(&self, method: &str, params: Value) -> Result<Value> {
+        let plugin = match method.starts_with("chat_log") {
+            true => "message-log",
+            false => "app",
+        };
+        Client::connect(&self.socket, plugin)?.call(method, params)
+    }
+}
+
+/// A joined worker with one agent at rest.
+struct Place {
+    worker: Worker,
+    id: String,
+    agent: crate::world::Agent,
+    /// Its agent's conversation, as this worker names it.
+    own: String,
+}
+
+impl Owner for Place {
+    fn ask(&self, method: &str, params: Value) -> Result<Value> {
+        self.worker.try_owner(method, params)
+    }
+}
+
+impl Place {
+    fn join(coordinator: &Coordinator, name: &str) -> Self {
+        let worker = Worker::start(name, ON);
+        let id = worker.join(coordinator, name);
+        let (agent, own) = super::message_logs::agent(&worker, name, "OWN_BEFORE");
+        Self {
+            worker,
+            id,
+            agent,
+            own,
+        }
+    }
+
+    /// Its agent, as everyone else names it.
+    fn key(&self) -> String {
+        worker_key(&self.id, &self.own).unwrap()
+    }
+
+    /// Until its owner is answered by the keeper.
+    fn linked(&self) {
+        wait(
+            || "its keeper answers".into(),
+            || self.ask("group_list", json!({})).ok(),
+        );
+    }
+
+    fn taken(&self) -> Vec<String> {
+        let mut taken = self.agent.received();
+        taken.retain(|text| text.starts_with(Line::Group.line()));
+        taken
+    }
+
+    /// Its agent took its `nth` turn, which says `text`, and works on it.
+    fn works(&self, nth: usize, text: &str) {
+        wait(
+            || format!("turn {nth} arrives: {:?}", self.taken()),
+            || (self.taken().len() == nth).then_some(()),
+        );
+        let prompt = self.taken().pop().unwrap();
+        assert!(prompt.contains(text), "{prompt}");
+        self.worker.0.prompt_record(&self.agent, &prompt);
+        let running = json!({"state": "running", "detail": "Working"});
+        self.worker.0.status(&self.agent, running);
+        self.worker.0.seen_running(&self.agent);
+    }
+
+    fn answers(&self, text: &str) {
+        self.worker.0.answer_record(&self.agent, text);
+        let idle = json!({"state": "idle", "detail": "Done"});
+        self.worker.0.status(&self.agent, idle);
+    }
+
+    /// Asks as its own agent would.
+    fn as_agent(&self, method: &str, params: Value) -> Result<Value> {
+        self.worker.0.as_agent(&self.agent, method, params)
+    }
+}
+
+/// A group of the agents of `a` and `b`, made at `a`'s app.
+fn create(a: &Place, b: &Place) -> GroupChat {
+    let agents = json!([{"agent": a.own, "name": "api"}, {"agent": b.key(), "name": "web"}]);
+    let new = json!({"group": GROUP, "title": "Launch", "agents": agents});
+    serde_json::from_value(a.does("group_create", new)).unwrap()
+}
+
+fn world() -> (Keeper, Place, Place) {
+    timers(QUICK);
+    let keeper = Keeper::start("");
+    let a = Place::join(&keeper.coordinator, "a");
+    let b = Place::join(&keeper.coordinator, "b");
+    keeper.serves();
+    (keeper, a, b)
+}
+
+fn agents(group: &GroupChat) -> Vec<&str> {
+    let members = group.members.iter();
+    members.map(|member| member.agent.as_str()).collect()
+}
+
+fn own(who: u64, text: &str) -> (u64, String) {
+    (who, text.to_owned())
+}
+
+fn refused(who: &str, answer: Result<Value>, with: &str) {
+    // Not with the answer: it has a chat's words.
+    assert!(answer.is_err(), "{who} was answered");
+    let error = format!("{:#}", answer.unwrap_err());
+    assert!(error.contains(with), "{who}: {error}");
+}
+
+#[test]
+fn a_group_over_two_computers_is_one_at_every_app_and_goes_on_over_a_cut_link() {
+    let (keeper, a, b) = world();
+    let made = create(&a, &b);
+    // Each app names an agent as the lists there do.
+    assert_eq!(agents(&made), [&*a.own, &*b.key()]);
+    assert_eq!(agents(&b.group()), [&*a.key(), &*b.own]);
+    assert_eq!(agents(&keeper.group()), [&*a.key(), &*b.key()]);
+
+    let first = b.send("first", "@api How far is it?");
+    a.works(1, "How far is it?");
+    a.answers("Nearly. @web, is the page done?");
+    a.asked((first, 1), AskIs::Answered);
+    b.works(1, "is the page done?");
+
+    // Its links go while a turn runs.
+    keeper.coordinator.cut();
+    let away = || {
+        let error = a.ask("group_list", json!({})).err()?;
+        error.to_string().starts_with("group_away").then_some(())
+    };
+    wait(|| "a says that the keeper is away".into(), away);
+    let late = json!({"group": GROUP, "client_id": "late", "text": "@api And now?"});
+    refused("away", a.ask("group_send", late), "group_away");
+    assert_eq!(a.log_failed(), Some(true));
+    b.answers("WEB_REPLY");
+    keeper.coordinator.restore();
+    let all = [
+        own(0, "@api How far is it?"),
+        own(1, "Nearly. @web, is the page done?"),
+        own(2, "WEB_REPLY"),
+    ];
+    wait(
+        || "the reply that was said meanwhile".into(),
+        || (keeper.said() == all).then_some(()),
+    );
+    // The same words at each app once they are linked again, and each turn was given once.
+    for place in [&a, &b] {
+        wait(
+            || "its link is back".into(),
+            || (place.log_failed() == Some(false)).then_some(()),
+        );
+        assert_eq!(place.said(), all);
+        assert_eq!(place.taken().len(), 1);
+    }
+    let second = a.send("second", "@api And now?");
+    assert_eq!(a.send("second", "@api And now?"), second);
+    a.works(2, "And now?");
+    a.answers("NOW");
+    keeper.asked((second, 1), AskIs::Answered);
+
+    // No copy of a computer's log has any of it.
+    let copies = super::message_logs::Copies(&keeper.coordinator);
+    wait(
+        || "both logs are copied".into(),
+        || copies.holds("OWN_BEFORE").then_some(()),
+    );
+    let logs = keeper.does("chat_log", json!({}));
+    for log in logs["computers"].as_array().unwrap() {
+        if log["worker"] != COORDINATOR {
+            let chats = keeper.does("chat_log_chats", json!({"worker": log["worker"]}));
+            let mut chats = chats["chats"].as_array().unwrap().iter();
+            assert!(chats.all(|chat| chat["harness"] != HARNESS));
+        }
+    }
+
+    b.does("group_delete", json!({"group": GROUP}));
+    for listed in [
+        keeper.does("group_list", json!({})),
+        a.does("group_list", json!({})),
+    ] {
+        assert_eq!(listed, json!({"groups": []}));
+    }
+}
+
+#[test]
+fn a_restart_of_the_coordinator_at_any_step_of_a_turn_does_each_thing_once() {
+    let (mut keeper, a, b) = world();
+    create(&a, &b);
+    // Just written; then given, and answered while it is gone; then answered, and asking on.
+    let first = keeper.send("first", "@api How far is it?");
+    keeper.restart(&[], || {});
+    a.works(1, "How far is it?");
+    keeper.asked((first, 1), AskIs::Given);
+    keeper.restart(&[], || a.answers("Nearly. @web, is the page done?"));
+    keeper.asked((first, 1), AskIs::Answered);
+    keeper.restart(&[], || {});
+    b.works(1, "is the page done?");
+    b.answers("WEB_REPLY");
+    let all = [
+        own(0, "@api How far is it?"),
+        own(1, "Nearly. @web, is the page done?"),
+        own(2, "WEB_REPLY"),
+    ];
+    wait(
+        || format!("each once: {:?}", keeper.said()),
+        || (keeper.said() == all).then_some(()),
+    );
+    assert_eq!([a.taken().len(), b.taken().len()], [1, 1]);
+    a.linked();
+    assert_eq!(a.send("first", "@api How far is it?"), first);
+    assert_eq!(a.said(), all);
+}
+
+#[test]
+fn agents_other_plugins_and_made_hosts_ask_for_no_group_and_hear_of_none() {
+    timers(QUICK);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (webhooks, other) = bridge(scratch.path(), "webhooks", None);
+    let keeper = Keeper::start(&webhooks);
+    let owners = StandIn::join(&keeper.coordinator, "owners");
+    let link = owners.link(&keeper.coordinator, refuse_all());
+    let lab = made(&keeper.coordinator, &owners, &link, "lab");
+    let of_lab = lab.link(&keeper.coordinator, refuse_all());
+    let (a, b) = (
+        Place::join(&keeper.coordinator, "a"),
+        Place::join(&keeper.coordinator, "b"),
+    );
+    keeper.serves();
+    create(&a, &b);
+    keeper.send("first", "@api How far is it?");
+    a.works(1, "How far is it?");
+
+    let webhooks = wait(
+        || "the other plugin connects".into(),
+        || Client::connect(&other, "webhooks").ok(),
+    );
+    let read = json!({"worker": COORDINATOR});
+    for method in OWNERS.iter().copied() {
+        let params = json!({"group": GROUP});
+        refused("an agent", a.as_agent(method, params.clone()), "owner_only");
+        let plugin = webhooks.call(method, params.clone());
+        refused("another plugin", plugin, "is not served");
+        refused(
+            "a made host",
+            of_lab.call(method, params),
+            "provisioned_host",
+        );
+    }
+    for method in ["chat_log", "chat_log_chats"] {
+        let asked = json!({"method": method, "params": read});
+        refused("an agent", a.as_agent(method, read.clone()), "owner_only");
+        let plugin = webhooks.call(method, read.clone());
+        refused("another plugin", plugin, "is not served");
+        refused(
+            "a made host",
+            of_lab.call(GROUP_LOG, asked),
+            "provisioned_host",
+        );
+    }
+    // An owner's computer reads the groups over its link, and no other computer's log.
+    let asked = |worker: &str| json!({"method": "chat_log_chats", "params": {"worker": worker}});
+    let groups = link.call(GROUP_LOG, asked(COORDINATOR)).unwrap();
+    assert_eq!(groups["chats"].as_array().unwrap().len(), 1);
+    for worker in [&b.id, ""] {
+        let copy = link.call(GROUP_LOG, asked(worker));
+        refused("an owner's worker", copy, "owner_only");
+    }
+    // Its own link heard that there is a group; the made host's did not.
+    let told = |link: &Linked| {
+        let log = Event::ChatLog {
+            worker: COORDINATOR.into(),
+        };
+        let events = link.events.lock().unwrap();
+        [Event::Groups, log].map(|event| events.contains(&event))
+    };
+    wait(
+        || "its own link is told".into(),
+        || (told(&link) == [true; 2]).then_some(()),
+    );
+    assert_eq!(told(&of_lab), [false; 2]);
+}
+
+#[test]
+fn a_worker_that_goes_takes_its_agents_out_and_the_group_stays() {
+    let (keeper, a, b) = world();
+    let c = Place::join(&keeper.coordinator, "c");
+    create(&a, &b);
+    c.does(
+        "group_add",
+        json!({"group": GROUP, "agent": c.own, "name": "docs"}),
+    );
+    // `web` has its own work, so that its turn waits.
+    b.worker.0.prompt_record(&b.agent, "Go on");
+    let running = json!({"state": "running", "detail": "Working"});
+    b.worker.0.status(&b.agent, running);
+    b.worker.0.seen_running(&b.agent);
+    let first = keeper.send("first", "@api @web How far is it?");
+    a.works(1, "How far is it?");
+
+    b.worker.0.leave_coordinator().unwrap();
+    let group = keeper.asked((first, 2), AskIs::Cancelled);
+    let left = |group: &GroupChat| -> Vec<u32> {
+        let gone = group.members.iter().filter(|one| one.left);
+        gone.map(|one| one.no).collect()
+    };
+    assert_eq!(left(&group), [2]);
+    // It works alone, and shows its own groups: none.
+    wait(
+        || "b keeps its own groups".into(),
+        || {
+            let listed = b.ask("group_list", json!({})).ok()?;
+            (listed == json!({"groups": []})).then_some(())
+        },
+    );
+    a.answers("NEARLY");
+    keeper.asked((first, 1), AskIs::Answered);
+
+    // Joined again it is in no group until it is added, as a new member.
+    let id = b.worker.join(&keeper.coordinator, "b");
+    b.linked();
+    assert_eq!(left(&b.group()), [2]);
+    b.does(
+        "group_add",
+        json!({"group": GROUP, "agent": b.own, "name": "page"}),
+    );
+    b.answers("OWN_REPLY");
+    let second = keeper.send("second", "@page And now?");
+    b.works(1, "And now?");
+    b.answers("NOW");
+    let group = keeper.asked((second, 4), AskIs::Answered);
+    assert_eq!(group.members[3].agent, worker_key(&id, &b.own).unwrap());
+
+    // Another is removed while its agent works on a turn.
+    let third = keeper.send("third", "@api Go on");
+    a.works(2, "Go on");
+    keeper.asked((third, 1), AskIs::Given);
+    let remove = json!({"id": a.id});
+    keeper.coordinator.call("coordinator_remove", remove);
+    let group = c.asked((third, 1), AskIs::Cancelled);
+    assert_eq!(left(&group), [1, 2]);
+    let words = c.said();
+    assert!(words.contains(&own(1, "NEARLY")), "{words:?}");
+    assert!(!words.contains(&own(2, "OWN_REPLY")), "{words:?}");
+}
+
+#[test]
+fn a_worker_of_an_older_build_has_no_members_and_says_why() {
+    timers(QUICK);
+    let keeper = Keeper::start("");
+    let old = StandIn::join(&keeper.coordinator, "old");
+    let unknown: Answer = Arc::new(|method, _| anyhow::bail!("Unknown method {method}"));
+    let link = old.link_speaking(&keeper.coordinator, GROUPS_PROTOCOL - 1, unknown);
+    let a = Place::join(&keeper.coordinator, "a");
+    keeper.serves();
+    let agents = json!([{"agent": a.own}, {"agent": key(&old.id, "agent")}]);
+    let new = json!({"group": GROUP, "title": "Launch", "agents": agents});
+    refused("an older worker", a.ask("group_create", new), "older");
+    let none = a.does("group_list", json!({}));
+    assert_eq!(none, json!({"groups": []}));
+    // Nor is it told of groups.
+    assert!(!link.events.lock().unwrap().contains(&Event::Groups));
+}
+
+#[test]
+fn a_full_coordinator_takes_no_message_and_still_deletes() {
+    let (mut keeper, a, b) = world();
+    create(&a, &b);
+    keeper.send("first", "@api How far is it?");
+    a.works(1, "How far is it?");
+    let full = u64::MAX.to_string();
+    keeper.restart(&[("VENDETTA_TEST_LOG_ROOM", &full)], || {});
+    a.linked();
+    let new = json!({"group": GROUP, "client_id": "second", "text": "And now?"});
+    refused("a full disk", a.ask("group_send", new), "group_no_room");
+    let told = || {
+        let alerts = a.worker.call("alerts", json!({})).to_string();
+        alerts.matches("The coordinator has").count()
+    };
+    wait(
+        || "the owner is told".into(),
+        || (told() == 1).then_some(()),
+    );
+    a.does("group_delete", json!({"group": GROUP}));
+    let none = keeper.does("group_list", json!({}));
+    assert_eq!(none, json!({"groups": []}));
+}

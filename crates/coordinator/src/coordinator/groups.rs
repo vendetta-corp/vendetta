@@ -425,7 +425,13 @@ pub(super) fn call(
     let params = params["params"].take();
     match asked.as_str() {
         "chat_log" => Ok(serde_json::to_value(log(coordinator).context(OFF)?)?),
-        _ => read(coordinator, &asked, params),
+        _ => {
+            ensure!(
+                reading::worker(&params) == COORDINATOR,
+                "owner_only: a computer's copy is read at the coordinator's own app"
+            );
+            read(coordinator, &asked, params)
+        }
     }
 }
 

@@ -247,6 +247,11 @@ impl Worker {
         })
     }
 
+    /// `vendetta coordinator leave`.
+    pub(crate) fn leave_coordinator(&self) -> Result<()> {
+        self.run(|| crate::worker::coordinator::leave(Some(self.config.clone()), false))
+    }
+
     /// Its id once it is linked to `coordinator` as `name`.
     pub(crate) fn linked_to(
         &self,
