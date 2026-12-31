@@ -621,6 +621,8 @@ pub fn chats_deleted(coordinator: &Coordinator, caller: &str, params: &Value) ->
         "{}: too many deleted chats of worker {caller} wait",
         vendetta_protocol::rpc::hosts::PROVISIONED_HOST
     );
+    let own = deleted.iter().map(|one| one.conversation.clone());
+    super::groups::chats_deleted(coordinator, caller, own);
     let deleted: Vec<_> = deleted
         .into_iter()
         .filter_map(|one| {

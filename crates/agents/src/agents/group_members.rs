@@ -6,7 +6,10 @@
 use super::{kept::Store, message_log::inbox};
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use vendetta_protocol::rpc::groups::Place;
 
 /// The most memberships there are here.
@@ -48,6 +51,20 @@ pub struct Groups {
 vendetta_instance::instance_local! {
     static GROUPS: Store<Groups> =
         Store::new("group-members.json", "group-members.lock", "group memberships");
+}
+
+vendetta_instance::instance_local! {
+    static OFF: AtomicBool = const { AtomicBool::new(false) };
+}
+
+/// Says at the worker's start whether groups are switched on here (`[features] groups`).
+pub fn switch(on: bool) {
+    OFF.store(!on, Ordering::Release);
+}
+
+/// Whether nothing of a group is given here: its memberships and what waits for them stay.
+pub fn are_off() -> bool {
+    OFF.load(Ordering::Acquire)
 }
 
 /// The memberships; an error when they can't be read, so that nobody is taken for no member.
@@ -103,24 +120,19 @@ pub fn forget(which: impl Fn(&Membership) -> bool) -> Result<()> {
     })
 }
 
-/// Has the memberships that `from` keeps be kept by `to`: a coordinator by the id it knows this
-/// worker by, or this worker itself. Done again it changes nothing.
-pub fn change_keeper(from: Option<&str>, to: Option<&str>) -> Result<()> {
-    let is_froms = |known: &Membership| known.keeper.as_deref() == from;
-    if from == to || !checked()?.members.iter().any(is_froms) {
+/// Has the memberships of `group` be kept by `to`: a coordinator by the id it knows this worker by,
+/// or this worker itself. Done again it changes nothing.
+pub fn change_keeper(group: &str, to: Option<&str>) -> Result<()> {
+    let changes = |known: &Membership| known.group == group && known.keeper.as_deref() != to;
+    if !checked()?.members.iter().any(changes) {
         return Ok(());
     }
     update(|groups| {
-        for known in groups.members.iter_mut().filter(|known| is_froms(known)) {
+        for known in groups.members.iter_mut().filter(|known| changes(known)) {
             known.keeper = to.map(str::to_owned);
         }
         Ok(())
     })
-}
-
-/// Ends all that the coordinator which knew this worker as `id` kept here, once this left it.
-pub fn leave_keeper(id: &str) -> Result<()> {
-    end(|known| known.keeper.as_deref() == Some(id))
 }
 
 /// Takes back the turns that wait here for the members `whose` picks.

@@ -1134,12 +1134,12 @@ fn send_now(
     held: bool,
     waits: bool,
     command: Option<&str>,
-) -> vendetta_agents::agents::interactive::SendNow<'_> {
-    use vendetta_agents::agents::interactive::SendNow;
+) -> vendetta_agents::agents::interactive::Ends<'_> {
+    use vendetta_agents::agents::interactive::Ends;
     match command {
-        _ if !held || waits => SendNow::No,
-        Some(command) => SendNow::Prompt(command),
-        None => SendNow::Held,
+        _ if !held || waits => Ends::Any,
+        Some(command) => Ends::ForPrompt(command),
+        None => Ends::ForHeld,
     }
 }
 
@@ -1149,6 +1149,10 @@ pub(super) fn interrupt_agent(
     arguments: Value,
 ) -> Result<Value> {
     let args: InterruptAgent = serde_json::from_value(arguments)?;
+    ensure!(
+        args.held.is_none() || args.turn.is_none(),
+        "Send now names no turn"
+    );
     let reject = |reason: InputBlockReason| {
         Ok(serde_json::to_value(Interrupted {
             id: args.id.clone(),
@@ -1204,6 +1208,7 @@ pub(super) fn interrupt_agent(
         use vendetta_agents::agents::{interactive, message_log::inbox};
         // Send now names its prompt to a Mod or a keeper, which tells one
         // still held from one the turn took.
+        let tells = agent.headless || vendetta_agents::agents::harness::of(&agent).has_mod;
         let mut command = None;
         let waits = args.held.as_deref().is_some_and(inbox::waits);
         if let Some(prompt) = args.held.as_ref().filter(|_| !waits) {
@@ -1215,19 +1220,23 @@ pub(super) fn interrupt_agent(
                 Some(Err(vendetta_agents::agents::prompts::NotWithdrawn::Read)) => {
                     return reject(InputBlockReason::Taken);
                 }
-                Some(Ok((target, held)))
-                    if target.pid == agent.pid
-                        && (agent.headless
-                            || vendetta_agents::agents::harness::of(&agent).has_mod) =>
-                {
+                Some(Ok((target, held))) if target.pid == agent.pid && tells => {
                     command = Some(held);
                 }
                 _ => {}
             }
         }
-        let send_now = send_now(args.held.is_some(), waits, command.as_deref());
-        match interactive::interrupt(&agent, start, send_now, approval) {
+        // One that knows its messages knows which began the turn.
+        let knows = agent.headless || vendetta_agents::agents::harness::of(&agent).saves_messages;
+        let ends = match args.turn.as_deref().filter(|_| knows) {
+            Some(turn) => interactive::Ends::Turn(turn),
+            None => send_now(args.held.is_some(), waits, command.as_deref()),
+        };
+        match interactive::interrupt(&agent, start, ends, approval) {
             Ok(()) => {}
+            Err(error) if error.is::<interactive::OtherTurn>() => {
+                return reject(InputBlockReason::NotRunning);
+            }
             Err(error) if error.is::<interactive::Taken>() => {
                 return reject(InputBlockReason::Taken);
             }
@@ -1576,18 +1585,18 @@ pub(super) fn notify_reply(control: &mut Control, _name: &str, arguments: Value)
 #[cfg(test)]
 mod tests {
     use super::send_now;
-    use vendetta_agents::agents::interactive::SendNow;
+    use vendetta_agents::agents::interactive::Ends;
 
     #[test]
     fn send_now_of_a_message_that_still_waits_here_just_ends_the_turn() {
-        assert!(matches!(send_now(true, true, None), SendNow::No));
+        assert!(matches!(send_now(true, true, None), Ends::Any));
         // Given before, and waiting again.
-        assert!(matches!(send_now(true, true, Some("a")), SendNow::No));
+        assert!(matches!(send_now(true, true, Some("a")), Ends::Any));
         assert!(matches!(
             send_now(true, false, Some("a")),
-            SendNow::Prompt("a")
+            Ends::ForPrompt("a")
         ));
-        assert!(matches!(send_now(true, false, None), SendNow::Held));
-        assert!(matches!(send_now(false, false, None), SendNow::No));
+        assert!(matches!(send_now(true, false, None), Ends::ForHeld));
+        assert!(matches!(send_now(false, false, None), Ends::Any));
     }
 }

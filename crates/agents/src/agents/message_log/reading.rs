@@ -41,6 +41,8 @@ const WAIT: Duration = Duration::from_secs(5);
 pub enum Source<'a> {
     Own(&'a Log),
     Copy(&'a Copied),
+    /// The coordinator's own, of the groups it keeps.
+    Keeper(&'a Log),
     /// This worker's own, for a person: of the conversations they may read, and of each row what
     /// [`shared::row`] leaves. Its places have the word ([`Shares::given`]) in their epochs: one from
     /// before the shares changed is none of this log's, so its chats are read anew.
@@ -52,6 +54,7 @@ macro_rules! of {
         match $source {
             Self::Own($log) => $read,
             Self::Copy($log) => $read,
+            Self::Keeper($log) => $read,
             Self::Shared($log, ..) => $read,
         }
     };
@@ -65,7 +68,7 @@ impl<'a> Source<'a> {
 
     pub fn place(&self) -> vendetta_message_log::Result<Option<LogPlace>> {
         let at = match self {
-            Self::Own(log) | Self::Shared(log, ..) => Some(log.position()?),
+            Self::Own(log) | Self::Keeper(log) | Self::Shared(log, ..) => Some(log.position()?),
             Self::Copy(copy) => copy.position()?,
         };
         Ok(at.map(|at| place(self.told(at))))
@@ -96,7 +99,7 @@ impl<'a> Source<'a> {
     /// How many logs its computer lost are read here with it.
     pub fn earlier(&self) -> vendetta_message_log::Result<u32> {
         match self {
-            Self::Own(_) | Self::Shared(..) => Ok(0),
+            Self::Own(_) | Self::Keeper(_) | Self::Shared(..) => Ok(0),
             Self::Copy(copy) => copy.lost(),
         }
     }
@@ -110,10 +113,12 @@ impl<'a> Source<'a> {
     /// Whether the conversation may be read here.
     fn lets(&self, harness: &str, conversation: Option<&str>) -> bool {
         // Its keeper alone lists a group, while groups are on.
-        if harness == GROUP
-            && !(matches!(self, Self::Own(_)) && crate::agents::group_keeper::kept().is_some())
-        {
-            return false;
+        if harness == GROUP {
+            return match self {
+                Self::Keeper(_) => true,
+                Self::Own(_) => crate::agents::group_keeper::kept().is_some(),
+                _ => false,
+            };
         }
         let Self::Shared(_, shares, _) = self else {
             return true;
@@ -386,7 +391,8 @@ pub fn shared_changed(stood: &mut Option<Position>, shares: &dyn Shares) -> Resu
     })
 }
 
-fn wait(log: &Arc<Mutex<Log>>) -> Result<MutexGuard<'_, Log>> {
+/// The log, for a reader, who waits a moment for it.
+pub fn wait(log: &Arc<Mutex<Log>>) -> Result<MutexGuard<'_, Log>> {
     let until = Instant::now() + vendetta_protocol::scaled(WAIT);
     loop {
         match log.try_lock() {

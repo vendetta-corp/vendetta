@@ -25,6 +25,7 @@ mod delete_turns;
 mod dialogs;
 mod fleet_places;
 mod fleet_projects;
+mod groups;
 mod harness_limits;
 mod held_replies;
 mod homes;
@@ -160,6 +161,36 @@ impl Coordinator {
         }
     }
 
+    /// Stops it, does `meanwhile`, and starts it on a copy of its state, `extra` its config:
+    /// the workers that joined it link to that one.
+    pub(crate) fn restart(
+        &mut self,
+        extra: &str,
+        variables: &[(&str, &str)],
+        meanwhile: impl FnOnce(),
+    ) {
+        let state = vendetta_coordinator::coordinator::state_directory;
+        let from = self.world.run(state);
+        self.world.stop_now().unwrap();
+        self.cut();
+        meanwhile();
+        let again = crate::world::coordinator::Coordinator::start_on(
+            "coordinator-again",
+            extra,
+            variables,
+            |to| {
+                std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+                assert!(!to.exists());
+                copy_state(&from, to);
+            },
+        );
+        self.direct = again.url();
+        let listens = self.direct.trim_start_matches("http://").parse().unwrap();
+        *self.relay.inner.lock().unwrap() = listens;
+        self.world = again;
+        self.restore();
+    }
+
     pub(crate) fn call(&self, method: &str, params: Value) -> Value {
         self.world
             .call(method, params)
@@ -198,9 +229,33 @@ impl Coordinator {
     }
 }
 
+/// Copies a coordinator's folder, but for the files it was still writing: links that end write
+/// `workers.json` once more, each time a new file that then takes its place.
+fn copy_state(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        if name.to_string_lossy().contains(".tmp.") {
+            continue;
+        }
+        let (from, to) = (entry.path(), to.join(name));
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            copy_state(&from, &to);
+        } else if kind.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(&from).unwrap(), &to).unwrap();
+        } else if kind.is_file() {
+            std::fs::copy(&from, &to).unwrap();
+        }
+    }
+}
+
 /// A loopback TCP relay to the coordinator's listener that can be cut.
 struct Relay {
     address: std::net::SocketAddr,
+    /// Where the coordinator listens.
+    inner: Mutex<std::net::SocketAddr>,
     cut: AtomicBool,
     held: AtomicBool,
     older: AtomicUsize,
@@ -213,6 +268,7 @@ impl Relay {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let relay = Arc::new(Self {
             address: listener.local_addr().unwrap(),
+            inner: Mutex::new(inner),
             cut: AtomicBool::new(false),
             held: AtomicBool::new(false),
             older: AtomicUsize::new(0),
@@ -231,6 +287,7 @@ impl Relay {
                     shared.older.fetch_sub(1, Ordering::AcqRel);
                     continue;
                 }
+                let inner = *shared.inner.lock().unwrap();
                 let Ok(inner) = TcpStream::connect(inner) else {
                     continue;
                 };

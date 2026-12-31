@@ -825,38 +825,63 @@ fn memberships_go_to_another_keeper_and_end_with_it() {
     let _entered = desk.instance.enter();
     desk.begin(&[SESSION]);
     let agent = key(SESSION);
-    desk.keeper()
-        .call("group_member", join(&agent, "g", 1))
-        .unwrap();
-    read(
-        &mut desk.keeper(),
-        "group_turn",
-        turn_of(&agent, "g", 1, TURN),
-    );
+    let (group, mut keeper) = ("00000000000000aa", desk.keeper());
+    keeper.call("group_member", join(&agent, group, 1)).unwrap();
+    read(&mut keeper, "group_turn", turn_of(&agent, group, 1, TURN));
     let asks = |mut keeper: Control| {
-        let read = keeper.call("group_read", read_of(&agent, "g", 1, TURN));
+        let read = keeper.call("group_read", read_of(&agent, group, 1, TURN));
         read.map(|read| read["state"] == "waiting")
             .unwrap_or_default()
     };
-    enroll(Some("one"));
-    assert!(!asks(desk.coordinator()));
-    for _ in 0..2 {
-        group_members::change_keeper(None, Some("one")).unwrap();
-        assert!(asks(desk.coordinator()));
+    let follow = vendetta_agents::agents::group_keeper::follow_keeper;
+    let file = vendetta_protocol_rt::state_directory().join(format!("groups/{group}.json"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "{}").unwrap();
+    for left in [false, true] {
+        enroll(Some("one"));
+        follow();
+        assert!(!asks(desk.coordinator()));
+        for _ in 0..2 {
+            group_members::change_keeper(group, Some("one")).unwrap();
+            assert!(asks(desk.coordinator()));
+        }
+        if left {
+            std::fs::remove_file(&file).unwrap();
+        }
+        enroll(None);
+        follow();
+        // While its file is here the group is this worker's again.
+        assert_eq!(asks(desk.keeper()), !left);
     }
-    // Back, and out again.
-    enroll(None);
-    group_members::change_keeper(Some("one"), None).unwrap();
-    assert!(asks(desk.keeper()));
-    group_members::leave_keeper("one").unwrap();
-    assert!(asks(desk.keeper()));
-    group_members::change_keeper(None, Some("one")).unwrap();
-    for _ in 0..2 {
-        group_members::leave_keeper("one").unwrap();
-        assert!(group_members::checked().unwrap().members.is_empty());
-        let row = inbox::find(TURN).unwrap().unwrap();
-        assert_eq!(row.state, State::Cancelled);
+    assert!(group_members::checked().unwrap().members.is_empty());
+    let row = inbox::find(TURN).unwrap().unwrap();
+    assert_eq!(row.state, State::Cancelled);
+}
+
+#[test]
+fn nothing_of_a_group_is_given_or_joined_while_groups_are_off() {
+    let desk = Desk::new("group-off");
+    let _entered = desk.instance.enter();
+    desk.begin(&[SESSION]);
+    let (agent, mut keeper) = (key(SESSION), desk.keeper());
+    keeper.call("group_member", join(&agent, "g", 1)).unwrap();
+    read(&mut keeper, "group_turn", turn_of(&agent, "g", 1, TURN));
+    let given = || inbox::find(TURN).unwrap().unwrap().is_its_members();
+    assert!(given());
+    group_members::switch(false);
+    assert!(!given());
+    for (method, params) in [
+        ("group_member", json!({ "agent": agent })),
+        ("group_turn", turn_of(&agent, "g", 1, "7c1f09ab52e6d345")),
+    ] {
+        let refused = refusal(&mut keeper, method, params);
+        assert!(refused.starts_with("group_off:"), "{refused}");
     }
+    // It waits as it did, for when they are on again.
+    let still = read(&mut keeper, "group_read", read_of(&agent, "g", 1, TURN));
+    assert_eq!(still.state, TurnState::Waiting);
+    group_members::switch(true);
+    assert!(given());
 }
 
 #[test]

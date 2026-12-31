@@ -4,7 +4,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
@@ -18,6 +18,8 @@ pub const ID: &str = "00000000000000aa";
 
 #[derive(Default)]
 pub struct Agent {
+    /// The worker it runs on.
+    pub line: String,
     /// The number it is a member as.
     pub member: Option<u64>,
     pub sandbox: Option<String>,
@@ -38,13 +40,23 @@ pub struct Turn {
 pub struct World {
     pub log: Option<Arc<Mutex<Log>>>,
     pub agents: BTreeMap<String, Agent>,
+    /// The workers that left for good.
+    pub left: BTreeSet<String>,
     /// The worker answers nothing.
     pub down: bool,
+    /// The groups are kept elsewhere now.
+    pub elsewhere: bool,
     /// The answer to the next call of this method is lost on its way, the call is not.
     pub lose: Option<&'static str>,
     /// The next call of this method is refused so.
     pub refuse: Option<(&'static str, &'static str)>,
+    /// Calls of this method stay without an answer, and do nothing, for as long as it stands here.
+    pub hangs: Option<&'static str>,
+    /// Such calls are taken up after that, however late.
+    pub late: bool,
     pub calls: Vec<(&'static str, Value)>,
+    /// The worker each went to.
+    pub asked_at: Vec<String>,
     pub alerts: Vec<Alert>,
     pub changes: usize,
     /// The bytes of all files that members were given.
@@ -63,25 +75,45 @@ impl Desk {
 }
 
 impl Home for Desk {
+    fn keeps(&self) -> bool {
+        !self.0.0.lock().unwrap().elsewhere
+    }
+
     fn log(&self) -> Option<Arc<Mutex<Log>>> {
         self.0.0.lock().unwrap().log.clone()
     }
 
     fn wrote(&self) {}
 
-    fn line(&self, _agent: &str) -> String {
-        String::new()
+    fn line(&self, agent: &str) -> String {
+        let world = self.0.0.lock().unwrap();
+        (world.agents.get(agent)).map_or_else(String::new, |agent| agent.line.clone())
     }
 
-    fn ask(
-        &self,
-        _line: &str,
-        method: &'static str,
-        params: Value,
-        _limit: Duration,
-    ) -> Result<Value, String> {
+    fn listed_as(&self, agent: &str) -> String {
+        agent.to_owned()
+    }
+
+    fn is_made(&self, line: &str) -> bool {
+        line.starts_with("made")
+    }
+
+    fn has_left(&self, line: &str) -> bool {
+        self.0.0.lock().unwrap().left.contains(line)
+    }
+
+    fn ask(&self, line: &str, method: &'static str, params: Value) -> Result<Value, String> {
         let mut world = self.0.0.lock().unwrap();
         world.calls.push((method, params.clone()));
+        world.asked_at.push(line.to_owned());
+        if world.hangs == Some(method) {
+            self.0.1.notify_all();
+            let hangs = |world: &mut World| world.hangs == Some(method);
+            world = self.0.1.wait_while(world, hangs).unwrap();
+            if !world.late {
+                return Err("the link dropped".into());
+            }
+        }
         let answer = world.answer(method, &params);
         drop(world);
         self.0.1.notify_all();
@@ -208,7 +240,7 @@ pub struct Life {
     pub folder: tempfile::TempDir,
     pub shared: Shared,
     pub groups: Arc<Groups<Desk>>,
-    instance: Arc<Instance>,
+    pub instance: Arc<Instance>,
 }
 
 impl Life {
@@ -426,6 +458,8 @@ impl Life {
 
 impl Drop for Life {
     fn drop(&mut self) {
+        self.shared.0.lock().unwrap().hangs = None;
+        self.shared.1.notify_all();
         self.instance.end();
         self.groups.connected("");
     }

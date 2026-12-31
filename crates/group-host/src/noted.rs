@@ -23,8 +23,8 @@ pub(crate) struct Noted {
 pub(crate) struct Came {
     /// The conversations to look at now.
     pub woken: HashSet<String>,
-    /// Those whose chats were deleted.
-    pub gone: HashSet<String>,
+    /// Those whose chats were deleted, by worker, as that lists them.
+    pub gone: HashMap<String, HashSet<String>>,
     pub connected: HashSet<String>,
     pub log_opened: bool,
 }
@@ -106,7 +106,8 @@ impl<H: Home> Groups<H> {
             if self.home.line(agent) != line {
                 continue;
             }
-            let is = now.get(agent.as_str()).map(|agent| Seen::of(agent));
+            let key = self.home.listed_as(agent);
+            let is = now.get(key.as_str()).map(|agent| Seen::of(agent));
             if is != *seen {
                 came.woken.insert(agent.clone());
                 *seen = is;
@@ -154,9 +155,12 @@ impl<H: Home> Groups<H> {
         });
     }
 
-    /// The chats of these conversations were deleted.
-    pub fn gone(&self, agents: &[String]) {
-        self.note(|noted| noted.came.gone.extend(agents.iter().cloned()));
+    /// The chats of these conversations of a worker were deleted, by the keys it lists them by.
+    pub fn gone(&self, line: &str, agents: impl IntoIterator<Item = String>) {
+        self.note(|noted| {
+            let gone = noted.came.gone.entry(line.to_owned()).or_default();
+            gone.extend(agents);
+        });
     }
 
     /// The log was opened, or opened anew.

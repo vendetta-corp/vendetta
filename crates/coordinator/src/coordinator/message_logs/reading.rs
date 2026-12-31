@@ -2,7 +2,7 @@
 //! its own, which goes to no worker. No other plugin, person or worker does.
 
 use super::{MessageLogs, lock};
-use crate::coordinator::{plugins::Taken, serve::Coordinator, waiting_deletions};
+use crate::coordinator::{groups, plugins::Taken, serve::Coordinator, waiting_deletions};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -18,7 +18,7 @@ use vendetta_message_log::Error;
 use vendetta_protocol::{
     Event, Frame, Subscribe, Topic, Welcome,
     rpc::{
-        chat_log::{ChatLog, ChatLogs, LogComputer},
+        chat_log::{COORDINATOR, ChatLog, ChatLogs, LogComputer},
         coordinator::WorkerState,
         deletions::DELETED_LATER,
         teams::{AgentDeleted, DeleteAgent},
@@ -175,6 +175,7 @@ fn computers(coordinator: &Coordinator, params: Value) -> Result<Value> {
             earlier,
         });
     }
+    computers.extend(groups::log(coordinator));
     Ok(serde_json::to_value(ChatLogs { computers })?)
 }
 
@@ -213,6 +214,9 @@ fn changed_ms(logs: &MessageLogs, worker: &str) -> i64 {
 fn read(coordinator: &Coordinator, method: &str, params: Value) -> Result<Value> {
     let logs = &coordinator.message_logs;
     let worker = worker(&params).to_owned();
+    if worker == COORDINATOR {
+        return groups::read(coordinator, method, params);
+    }
     known(logs, &worker)?;
     logs.with(&worker, |copied| {
         answer(&Source::Copy(copied), method, params)

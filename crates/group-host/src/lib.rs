@@ -14,6 +14,7 @@ mod error;
 mod files;
 mod follow;
 mod noted;
+mod open;
 mod owner;
 mod step;
 mod view;
@@ -26,7 +27,7 @@ use noted::Noted;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard, Weak},
     time::{Duration, Instant},
 };
@@ -52,20 +53,24 @@ fn limit() -> Duration {
 
 /// The process that keeps the groups.
 pub trait Home: Send + Sync + 'static {
+    /// Whether the groups are kept here now. While they are not, nothing is asked of anyone and
+    /// nothing is due; [`Groups::connected`] has them go on.
+    fn keeps(&self) -> bool;
     /// The message log, or None while it is not open. Doesn't wait for it.
     fn log(&self) -> Option<SharedLog>;
     /// The log has new rows.
     fn wrote(&self);
     /// The name of the worker that runs an agent, or ran it last: calls to one go together.
     fn line(&self, agent: &str) -> String;
-    /// Makes a call to a worker, and is back by `limit`, with an error if need be.
-    fn ask(
-        &self,
-        line: &str,
-        method: &'static str,
-        params: Value,
-        limit: Duration,
-    ) -> Result<Value, String>;
+    /// The key that worker lists the agent by.
+    fn listed_as(&self, agent: &str) -> String;
+    /// Whether Vendetta made the host that a worker is on.
+    fn is_made(&self, line: &str) -> bool;
+    /// Whether a worker left for good: none of its agents is a member any more.
+    fn has_left(&self, line: &str) -> bool;
+    /// Makes a call to a worker. Back with an answer, or with an error once none can come any more
+    /// and the call does nothing there after that, however long this takes.
+    fn ask(&self, line: &str, method: &'static str, params: Value) -> Result<Value, String>;
     /// A group changed, came or went.
     fn changed(&self);
     fn alert(&self, alert: Alert);
@@ -85,6 +90,7 @@ pub struct Groups<H> {
     folder: PathBuf,
     state: Mutex<State>,
     noted: Mutex<Noted>,
+    open: Mutex<open::Open>,
     wake: Condvar,
     me: Weak<Self>,
 }
@@ -129,7 +135,8 @@ struct Line {
     waiting: VecDeque<(String, Call)>,
     running: usize,
     /// When it is told which groups there are, so that every other membership there ends. Nothing
-    /// else goes meanwhile: a member that joins just then would be left out.
+    /// else goes until that call is over, also one that nobody waits for any more: a member that
+    /// joins just then would be left out.
     kept: Option<Instant>,
     kept_goes: bool,
     kept_retry: Retry,
@@ -143,6 +150,7 @@ impl<H: Home> Groups<H> {
             folder,
             state: Mutex::default(),
             noted: Mutex::default(),
+            open: Mutex::default(),
             wake: Condvar::new(),
             me: me.clone(),
         });
@@ -177,15 +185,8 @@ impl<H: Home> Groups<H> {
 
     fn read_folder(&self, state: &mut State) {
         let now = Instant::now();
-        let names = match std::fs::read_dir(&self.folder) {
-            Ok(entries) => entries
-                .map(|entry| Ok(entry?.file_name()))
-                .collect::<std::io::Result<Vec<_>>>(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => Err(error),
-        };
-        let names = match names {
-            Ok(names) => names,
+        let ids = match kept_in(&self.folder) {
+            Ok(ids) => ids,
             Err(error) => {
                 eprintln!("The folder of the groups can't be read: {error}");
                 state.read_again = Some(state.read_retry.after(now));
@@ -194,10 +195,9 @@ impl<H: Home> Groups<H> {
         };
         state.read = true;
         state.read_again = None;
-        let ids = names.iter().filter_map(|name| name.to_str());
-        let ids = ids.filter_map(|name| name.strip_suffix(".json"));
-        for id in ids.filter(|id| is_group_id(id)) {
-            state.groups.insert(id.to_owned(), self.read_group(id, now));
+        for id in ids {
+            let slot = self.read_group(&id, now);
+            state.groups.insert(id, slot);
         }
     }
 
@@ -383,10 +383,22 @@ impl<H: Home> Groups<H> {
     fn done(&self, mut state: MutexGuard<'_, State>) {
         let now = Instant::now();
         let state_read = state.read;
+        let keeps = self.home.keeps();
         let State { groups, lines, .. } = &mut *state;
-        let kept: Option<Vec<&String>> = state_read.then(|| groups.keys().collect());
-        for (name, line) in lines.iter_mut() {
-            self.go_on(name, line, kept.as_deref(), now);
+        for (name, line) in lines.iter_mut().filter(|_| keeps) {
+            let is_made = self.home.is_made(name);
+            // One that can't be read is named everywhere, by its id alone: nobody can tell where its
+            // members are, and a worker ends each membership in a group that it is not told of.
+            let told = |slot: &Slot| {
+                let members = slot.keeper.iter().flat_map(|of| &of.group().members);
+                slot.keeper.is_none()
+                    || (members.into_iter()).any(|member| self.home.line(&member.agent) == *name)
+            };
+            let kept = || {
+                let named = groups.iter().filter(|(_, slot)| !is_made || told(slot));
+                named.map(|(id, _)| id.clone()).collect()
+            };
+            self.go_on(name, line, state_read.then_some(&kept), now);
         }
         let mut changed = std::mem::take(&mut state.changed);
         for (id, slot) in &mut state.groups {
@@ -397,8 +409,12 @@ impl<H: Home> Groups<H> {
             }
         }
         self.note(|noted| {
-            noted.watch(state.watched());
-            noted.due = state.next_due(now);
+            noted.watch(if keeps {
+                state.watched()
+            } else {
+                Default::default()
+            });
+            noted.due = keeps.then(|| state.next_due(now)).flatten();
         });
         let wrote = std::mem::take(&mut state.wrote);
         let alerts = std::mem::take(&mut state.alerts);
@@ -414,10 +430,16 @@ impl<H: Home> Groups<H> {
         }
     }
 
-    /// Makes as many of a line's calls as may run at once. `groups` are all there are, where
-    /// that is known.
-    fn go_on(&self, name: &str, line: &mut Line, groups: Option<&[&String]>, now: Instant) {
-        while line.running < AT_ONCE && !line.kept_goes {
+    /// Makes as many of a line's calls as may run at once. `groups` says which there are, where
+    /// that is known: a host that Vendetta made hears of its own agents' alone.
+    fn go_on(
+        &self,
+        name: &str,
+        line: &mut Line,
+        groups: Option<&dyn Fn() -> Vec<String>>,
+        now: Instant,
+    ) {
+        while line.running < AT_ONCE && !line.kept_goes && !self.open().lists(name) {
             if let Some(groups) = groups
                 && line.kept.is_some_and(|kept| kept <= now)
             {
@@ -425,10 +447,9 @@ impl<H: Home> Groups<H> {
                     line.kept = None;
                     line.kept_goes = true;
                     line.running += 1;
-                    let groups = groups.iter().map(|id| (*id).clone()).collect();
-                    let (method, params) = calls::typed(&GroupKept { groups });
+                    let (method, params) = calls::typed(&GroupKept { groups: groups() });
                     self.on_a_thread(name, move |it, line| {
-                        let came = it.home.ask(line, method, params, limit());
+                        let came = it.ask(line, None, method, params, limit());
                         it.told_kept(line, came.is_ok());
                     });
                 }
@@ -436,8 +457,14 @@ impl<H: Home> Groups<H> {
             }
             // What gives, stops or joins goes ahead of what only asks.
             let first = |(_, call): &(String, Call)| !matches!(call.what, What::Read { .. });
-            let at = line.waiting.iter().position(first).unwrap_or(0);
-            let Some((group, call)) = line.waiting.remove(at) else {
+            let at = {
+                let open = self.open();
+                let free = |(group, call): &(String, Call)| !open.elsewhere(name, group, call.no);
+                let mut all = line.waiting.iter();
+                let ahead = all.position(|one| first(one) && free(one));
+                ahead.or_else(|| line.waiting.iter().position(free))
+            };
+            let Some((group, call)) = at.and_then(|at| line.waiting.remove(at)) else {
                 return;
             };
             line.running += 1;
@@ -463,7 +490,8 @@ impl<H: Home> Groups<H> {
         let mut call = call.clone();
         self.give_files(line, group, &mut call)?;
         let (method, params) = calls::request(group, &call);
-        let came = self.home.ask(line, method, params, limit());
+        let of = Some((group.to_owned(), call.no));
+        let came = self.ask(line, of, method, params, limit());
         if let (Err(said), What::Turn { turn, .. }) = (&came, &call.what)
             && said.starts_with("group_files:")
         {
@@ -542,7 +570,15 @@ impl<H: Home> Groups<H> {
         self.wake_members(&mut state, now, |agent| {
             came.woken.contains(agent) || came.connected.contains(&self.home.line(agent))
         });
-        self.remove_gone(&mut state, &came.gone);
+        self.take_out(&mut state, NoMember::Gone, |agent| {
+            let gone = came.gone.get(&self.home.line(agent));
+            gone.is_some_and(|gone| gone.contains(&self.home.listed_as(agent)))
+        });
+        self.take_out_left(&mut state);
+        // Its calls would only pile up.
+        if !self.home.keeps() {
+            return self.done(state);
+        }
 
         let ids: Vec<String> = state.groups.keys().cloned().collect();
         for id in ids {
@@ -563,19 +599,33 @@ impl<H: Home> Groups<H> {
         }
     }
 
-    /// Takes the members out whose chats were deleted.
-    fn remove_gone(&self, state: &mut State, gone: &HashSet<String>) {
+    /// Takes the members out whose workers left, before this is back: afterwards nothing may tell
+    /// any more where they ran.
+    pub fn workers_left(&self) {
+        let mut state = self.state();
+        self.take_out_left(&mut state);
+        self.done(state);
+    }
+
+    fn take_out_left(&self, state: &mut State) {
+        self.take_out(state, NoMember::Computer, |agent| {
+            self.home.has_left(&self.home.line(agent))
+        });
+    }
+
+    /// Takes the members out whose conversations `which` names.
+    fn take_out(&self, state: &mut State, why: NoMember, which: impl Fn(&str) -> bool) {
         let mut out = Vec::new();
         for (id, slot) in &state.groups {
             let group = slot.keeper.as_ref().map(Keeper::group);
             let agents = group.into_iter().flat_map(|group| group.agents());
-            let agents = agents.filter(|member| gone.contains(&member.agent));
+            let agents = agents.filter(|member| which(&member.agent));
             out.extend(agents.map(|member| (id.clone(), member.no)));
         }
         for (id, no) in out {
             // One that fails is told so by its worker when it is asked next.
             let _ = self.step(state, &id, Vec::new(), |keeper, step| {
-                keeper.remove(step, no, Some(NoMember::Gone))
+                keeper.remove(step, no, Some(why))
             });
         }
     }
@@ -660,6 +710,21 @@ impl Slot {
         shown.out_of_use = self.out_of_use;
         shown
     }
+}
+
+/// The ids of the groups whose files are in `folder`.
+pub fn kept_in(folder: &Path) -> std::io::Result<Vec<String>> {
+    let entries = match std::fs::read_dir(folder) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut ids = Vec::new();
+    for entry in entries {
+        let name = entry?.file_name();
+        let id = name.to_str().and_then(|name| name.strip_suffix(".json"));
+        ids.extend(id.filter(|id| is_group_id(id)).map(str::to_owned));
+    }
+    Ok(ids)
 }
 
 /// The group's chat in the log, made or given its title where it has none, and whether the log has

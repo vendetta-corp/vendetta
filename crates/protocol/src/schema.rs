@@ -101,6 +101,7 @@ pub fn typed_methods() -> Vec<Typed> {
         typed::<rpc::teams::DeleteAgent>(),
         typed::<rpc::group_chats::GroupAdd>(),
         typed::<rpc::group_chats::GroupAskAgain>(),
+        typed::<rpc::group_chats::GroupAttach>(),
         typed::<rpc::group_chats::GroupCancelAsk>(),
         typed::<rpc::group_chats::GroupCreate>(),
         typed::<rpc::group_chats::GroupDelete>(),

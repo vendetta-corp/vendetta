@@ -63,6 +63,7 @@ const TOPICS: &[Topic] = &[
     Topic::Ui,
     Topic::Services,
     Topic::Harnesses,
+    Topic::Groups,
     Topic::Resync,
 ];
 
@@ -367,6 +368,22 @@ fn welcome(coordinator: &Coordinator, method: &str, params: &Value) -> Result<Va
     })?)
 }
 
+/// Groups are for the admin's devices alone.
+fn may_ask_for_groups(plugin: &str, what: &str) -> Result<()> {
+    ensure!(
+        plugins::speaks_for_devices(plugin),
+        "owner_only: {what} is for the owner's app, not the {plugin} plugin"
+    );
+    Ok(())
+}
+
+fn may_follow(plugin: &str, topics: &[Topic]) -> Result<()> {
+    match topics.contains(&Topic::Groups) {
+        true => may_ask_for_groups(plugin, "the topic of groups"),
+        false => Ok(()),
+    }
+}
+
 impl App {
     /// Request `id`'s answer, or `None` when the rest's worker answers it.
     fn answer(&mut self, id: u64, method: &str, mut params: Value) -> Result<Option<Value>> {
@@ -377,6 +394,11 @@ impl App {
         }
         if method == "subscribe" {
             return self.subscribe(id, params);
+        }
+        if vendetta_protocol::rpc::group_chats::OWNERS.contains(&method) {
+            // The admin's devices alone, and no worker is asked for it.
+            may_ask_for_groups(&self.plugin, method)?;
+            return super::groups::answer(&coordinator, None, method, params).map(Some);
         }
         if LISTS.contains(&method) && whole(method, &params) {
             return Ok(Some(self.list(method, &params)));
@@ -879,6 +901,7 @@ impl App {
 
     fn subscribe(&mut self, id: u64, params: Value) -> Result<Option<Value>> {
         let asked: Subscribe = serde_json::from_value(params)?;
+        may_follow(&self.plugin, &asked.topics)?;
         let (here, rest): (Vec<Topic>, Vec<Topic>) =
             (asked.topics.into_iter()).partition(|topic| TOPICS.contains(topic));
         self.coordinator.subscribers.follow(&self.conduit, here);
@@ -1194,5 +1217,21 @@ pub(super) fn marks_changed(coordinator: &Coordinator) {
     if news {
         coordinator.subscribers.publish(&Event::Agents);
         coordinator.subscribers.publish(&Event::History);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn of_groups_the_app_alone_is_told() {
+        let topics = [Topic::Agents, Topic::Groups];
+        assert!(may_follow("app", &topics).is_ok());
+        for plugin in ["ntfy", "telegram", "discord", "webhooks"] {
+            let refused = may_follow(plugin, &topics).unwrap_err().to_string();
+            assert!(refused.starts_with("owner_only: "), "{plugin}: {refused}");
+            assert!(may_follow(plugin, &[Topic::Agents]).is_ok());
+        }
     }
 }

@@ -256,6 +256,9 @@ enum Operation<'a> {
         /// Send now's prompt, by the command id a Mod accepted it under.
         #[serde(skip_serializing_if = "Option::is_none")]
         prompt: Option<&'a str>,
+        /// Only while the message of this command id alone has the turn.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        turn: Option<&'a str>,
         /// The owner's own: ends a turn that waits on an approval too.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         approval: bool,
@@ -309,6 +312,18 @@ impl std::fmt::Display for Taken {
 }
 
 impl std::error::Error for Taken {}
+
+/// An interrupt its bridge left unsent: the turn it named is not the one that runs.
+#[derive(Debug)]
+pub struct OtherTurn;
+
+impl std::fmt::Display for OtherTurn {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Another turn runs")
+    }
+}
+
+impl std::error::Error for OtherTurn {}
 
 /// A Send now interrupt that ended the turn just after it took its prompt,
 /// which may have no answer.
@@ -931,25 +946,27 @@ pub fn withdraw(agent: &Agent, start: &str, command: &str) -> Result<()> {
     client.withdraw(command)
 }
 
-/// What a Send now interrupt is for.
+/// What an interrupt is for.
 #[derive(Clone, Copy, Debug)]
-pub enum SendNow<'a> {
-    /// A plain interrupt.
-    No,
-    /// Whatever the bridge holds.
-    Held,
-    /// One prompt a Mod or a keeper holds, by the command id it accepted it under.
-    Prompt(&'a str),
+pub enum Ends<'a> {
+    /// The turn that runs.
+    Any,
+    /// Send now, of whatever the bridge holds.
+    ForHeld,
+    /// Send now, of one prompt a Mod or a keeper holds, by the command id it accepted it under.
+    ForPrompt(&'a str),
+    /// The turn that this message alone began, by that id; else [`OtherTurn`], and nothing is sent.
+    Turn(&'a str),
 }
 
 /// Ends the agent's running turn natively. Send now: only while a prompt its
 /// bridge holds still waits; else [`Taken`], and nothing is sent.
 /// One that waits on an approval, only where `approval` says the owner ends it so.
-pub fn interrupt(agent: &Agent, start: &str, send_now: SendNow, approval: bool) -> Result<()> {
+pub fn interrupt(agent: &Agent, start: &str, ends: Ends, approval: bool) -> Result<()> {
     directory()
         .and_then(|directory| Client::new(agent, start, directory))
         .map_err(|_| rejection("Native interrupt target is unavailable"))?
-        .interrupt(send_now, approval)
+        .interrupt(ends, approval)
 }
 
 /// Ends what conversation `session_id` runs on its harness's shared server,
@@ -1187,7 +1204,7 @@ impl Client {
         Ok(())
     }
 
-    fn interrupt(&self, send_now: SendNow, approval: bool) -> Result<()> {
+    fn interrupt(&self, ends: Ends, approval: bool) -> Result<()> {
         // Nothing is sent while the bridge is unreachable or a question is open.
         self.inspect()
             .ok()
@@ -1195,9 +1212,13 @@ impl Client {
             .filter(|inspection| inspection.question.is_none())
             .ok_or_else(|| rejection("Native interrupt preflight was rejected"))?;
         let response = self.send(Operation::Interrupt {
-            held: !matches!(send_now, SendNow::No),
-            prompt: match send_now {
-                SendNow::Prompt(prompt) => Some(prompt),
+            held: matches!(ends, Ends::ForHeld | Ends::ForPrompt(_)),
+            prompt: match ends {
+                Ends::ForPrompt(prompt) => Some(prompt),
+                _ => None,
+            },
+            turn: match ends {
+                Ends::Turn(turn) => Some(turn),
                 _ => None,
             },
             approval,
@@ -1437,6 +1458,9 @@ impl Client {
             };
             if response.rejected == Some(true) && response.error.as_deref() == Some("taken") {
                 return Err(anyhow::Error::new(Taken));
+            }
+            if response.rejected == Some(true) && response.error.as_deref() == Some("other_turn") {
+                return Err(anyhow::Error::new(OtherTurn));
             }
             if response.error.as_deref() == Some("read_and_stopped") {
                 return Err(anyhow::Error::new(ReadAndStopped));

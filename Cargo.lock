@@ -4885,6 +4885,7 @@ dependencies = [
  "tungstenite",
  "vendetta-agents",
  "vendetta-base",
+ "vendetta-group-host",
  "vendetta-handover",
  "vendetta-instance",
  "vendetta-kit",

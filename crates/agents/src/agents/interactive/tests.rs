@@ -736,7 +736,7 @@ fn interrupts_with_one_acknowledgement_and_never_over_a_question() {
         fixture.response(None, None),
         fixture.response(None, Some(true)),
     ]);
-    fixture.client.interrupt(SendNow::No, false).unwrap();
+    fixture.client.interrupt(Ends::Any, false).unwrap();
     let requests = server.join().unwrap();
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[1]["op"], "interrupt");
@@ -744,7 +744,7 @@ fn interrupts_with_one_acknowledgement_and_never_over_a_question() {
 
     let fixture = Fixture::new();
     let server = fixture.serve(vec![fixture.response(Some(question()), None)]);
-    let error = fixture.client.interrupt(SendNow::No, false).unwrap_err();
+    let error = fixture.client.interrupt(Ends::Any, false).unwrap_err();
     assert!(rejected(&error));
     assert_eq!(
         server.join().unwrap().len(),
@@ -759,7 +759,7 @@ fn interrupts_with_one_acknowledgement_and_never_over_a_question() {
     idle["error"] = json!("idle");
     let server = fixture.serve(vec![fixture.response(None, None), idle]);
     assert!(rejected(
-        &fixture.client.interrupt(SendNow::No, false).unwrap_err()
+        &fixture.client.interrupt(Ends::Any, false).unwrap_err()
     ));
     server.join().unwrap();
 
@@ -768,7 +768,7 @@ fn interrupts_with_one_acknowledgement_and_never_over_a_question() {
         fixture.response(None, None),
         fixture.response(None, None),
     ]);
-    let error = fixture.client.interrupt(SendNow::No, false).unwrap_err();
+    let error = fixture.client.interrupt(Ends::Any, false).unwrap_err();
     assert!(
         !rejected(&error),
         "an unacknowledged interrupt is uncertain"
@@ -783,11 +783,25 @@ fn interrupts_with_one_acknowledgement_and_never_over_a_question() {
     taken["rejected"] = json!(true);
     taken["error"] = json!("taken");
     let server = fixture.serve(vec![fixture.response(None, None), taken]);
-    let error = fixture.client.interrupt(SendNow::Held, false).unwrap_err();
+    let error = fixture.client.interrupt(Ends::ForHeld, false).unwrap_err();
     assert!(error.is::<Taken>());
     let requests = server.join().unwrap();
     assert_eq!(requests[1]["op"], "interrupt");
     assert_eq!(requests[1]["held"], true);
+
+    // One that names its turn: another runs, and goes on.
+    let fixture = Fixture::new();
+    let mut other = fixture.response(None, None);
+    other["ok"] = json!(false);
+    other["rejected"] = json!(true);
+    other["error"] = json!("other_turn");
+    let server = fixture.serve(vec![fixture.response(None, None), other]);
+    let turn = "a".repeat(32);
+    let error = fixture.client.interrupt(Ends::Turn(&turn), true);
+    assert!(error.unwrap_err().is::<OtherTurn>());
+    let requests = server.join().unwrap();
+    assert_eq!(requests[1]["turn"], turn);
+    assert_eq!(requests[1]["held"], Value::Null);
 }
 
 #[test]

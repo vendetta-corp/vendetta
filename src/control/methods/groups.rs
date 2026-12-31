@@ -6,9 +6,8 @@
 mod tests;
 
 use super::conversation::inbox as giving;
-use super::{Control, Method, uploads};
+use super::{Control, Method};
 use anyhow::{Context, Result, bail, ensure};
-use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -19,10 +18,10 @@ use vendetta_agents::agents::{
     group_members::{self, Membership},
     harness, history, homes, kept,
     message_log::{
-        attached,
         inbox::{self, State},
         turns::{self, Turn},
     },
+    staged,
 };
 use vendetta_base::enrollment;
 use vendetta_people::people::sandboxes::route::groups as sandboxes;
@@ -185,7 +184,7 @@ impl Control {
     }
 
     fn listed_by(&mut self, field: &str, key: &str) -> Result<Option<Value>> {
-        let listing = self.call("list_agents", json!({}))?;
+        let listing = self.call_local("list_agents", json!({}))?;
         let mut agents = listing["agents"].as_array().into_iter().flatten();
         Ok(agents
             .find(|agent| !key.is_empty() && agent[field] == key)
@@ -199,7 +198,7 @@ impl Control {
                 return Ok(Some(agent));
             }
         }
-        let listing = self.call("list_history", json!({"conversation_key": key}))?;
+        let listing = self.call_local("list_history", json!({"conversation_key": key}))?;
         let mut entries = listing["entries"].as_array().into_iter().flatten();
         Ok(entries
             .find(|entry| entry["conversation_key"] == key)
@@ -393,6 +392,11 @@ fn of(member: &Membership) -> inbox::GroupTurn {
     }
 }
 
+/// The files that were staged for turn `turn`.
+fn files_of<'a>(group: &'a str, no: u32, turn: &'a str) -> staged::Turn<'a> {
+    staged::Turn { group, no, turn }
+}
+
 /// Files are this computer's, and an agent in a sandbox has none of them.
 fn takes_files(member: &Membership) -> Result<()> {
     ensure!(
@@ -412,8 +416,18 @@ fn was_before(asked: &Value, member: &Membership) -> bool {
         && (process == member.process || last.as_deref() == Some(&*member.conversation))
 }
 
+/// Refuses what would have an agent take part while groups are switched off here.
+fn are_on() -> Result<()> {
+    ensure!(
+        !group_members::are_off(),
+        "group_off: Group chats are switched off on this computer"
+    );
+    Ok(())
+}
+
 fn group_member(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     let keeper = control.keeper(name)?;
+    are_on()?;
     let args: GroupMember = serde_json::from_value(arguments)?;
     ensure!(
         worker_identity(&args.agent).is_none() && !args.agent.is_empty(),
@@ -497,6 +511,7 @@ fn group_member(control: &mut Control, name: &str, arguments: Value) -> Result<V
 fn group_turn(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     let args: GroupTurn = serde_json::from_value(arguments)?;
     let member = control.member(name, &args.agent, &args.group, args.no)?;
+    are_on()?;
     ensure!(group_prompt::turn_id(&args.turn), "Not a turn's id");
     ensure!(
         args.text.len() <= group_prompt::MAX_PROMPT
@@ -520,7 +535,7 @@ fn group_turn(control: &mut Control, name: &str, arguments: Value) -> Result<Val
             "The prompt of this turn does not name its files"
         );
         ensure!(
-            attached::are_kept(&args.files),
+            files_of(&args.group, args.no, &args.turn).has(&staged::folder(), &args.files),
             "group_files: a file of this turn is not here: stage them again"
         );
     }
@@ -607,19 +622,28 @@ impl Control {
             turns::is_read_within(&read.conversation, limit),
             "The log has not read what this agent was told last"
         );
-        if !turns::is_last(&read.conversation, turn)? {
+        let Some(last) = turns::last(&read.conversation, turn)? else {
             // What runs is another's, and this one may still come after it.
             let found = turns::find(turn, &read.conversation, &[])?;
             ensure!(found.is_none_or(|found| found.begun), NOT_BEGUN);
             return Ok(());
+        };
+        // Named to its harness, which knows of what was typed there since.
+        let mut ends = json!({"id": agent["id"], "approval": true});
+        if let Some(id) = last.id {
+            ends["turn"] = json!(id);
         }
-        let ends = json!({"id": agent["id"], "approval": true});
-        let ended: Interrupted = serde_json::from_value(self.call("interrupt_agent", ends)?)?;
+        let ended: Interrupted = serde_json::from_value(self.call_local("interrupt_agent", ends)?)?;
+        // Looked at again, once the log has what came: not of one that rests, as at a limit.
+        let ran = agent["state"] == "running" || agent["state"] == "approval";
         ensure!(
             ended.interrupt_sent
-                || read.state != TurnState::Given
-                || ended.reason != Some(InputBlockReason::NotRunning),
-            NOT_BEGUN
+                || ended.reason != Some(InputBlockReason::NotRunning)
+                || (!ran && read.state != TurnState::Given),
+            match read.state {
+                TurnState::Given => NOT_BEGUN,
+                _ => "This turn does not run any more, or another runs in its place",
+            }
         );
         Ok(())
     }
@@ -638,15 +662,8 @@ fn group_file(control: &mut Control, name: &str, arguments: Value) -> Result<Val
     let member = control.member(name, &args.agent, &args.group, args.no)?;
     ensure!(group_prompt::turn_id(&args.turn), "Not a turn's id");
     takes_files(&member)?;
-    let piece = (STANDARD.decode(&args.file.data)).context("A piece that is not base64")?;
-    let whose = format!("group:{}:{}:{}", args.group, args.no, args.turn);
-    let staged = uploads::stage(
-        &uploads::folder(),
-        &args.file,
-        &whose,
-        &piece,
-        SystemTime::now(),
-    )?;
+    let of = files_of(&args.group, args.no, &args.turn);
+    let staged = of.stage(&staged::folder(), &args.file, SystemTime::now())?;
     Ok(serde_json::to_value(staged)?)
 }
 

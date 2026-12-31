@@ -18,6 +18,9 @@ pub fn log_person(worker: &str) -> Option<&str> {
 
 const PERSON: &str = "person:";
 
+/// The `worker` of the coordinator's own log, which has the group chats it keeps.
+pub const COORDINATOR: &str = "coordinator";
+
 /// The kind of a row of a shared chat that stays with its sharer: only its place is told.
 pub const WITHHELD: &str = "withheld";
 
@@ -40,7 +43,8 @@ pub struct ChatLogs {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LogComputer {
-    /// Its worker's id; empty for a worker with no coordinator. `person:NAME` for what they share.
+    /// Its worker's id; empty for a worker with no coordinator. `person:NAME` for what they share,
+    /// `coordinator` for the coordinator's own.
     pub worker: String,
     /// Where its log stands; none in a copy that has nothing yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
