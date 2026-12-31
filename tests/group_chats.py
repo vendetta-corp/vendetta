@@ -765,7 +765,7 @@ def the_switch(w):
     runs = w.say(f'@Ada {SAID}-runs DOES hold switch')
     w.stand(runs, Ada='given')
     w.device.wait(lambda: 'switch' in w.model.held, lambda: f'Ada does not begin{w.why()}')
-    waits = w.say(f'@Ada {SAID}-queued')
+    waits = w.say(f'@Ada {SAID}-unasked')
     w.stand(waits, Ada='waiting')
     before = w.said()
 
@@ -783,12 +783,12 @@ def the_switch(w):
             w.model.until('switch').set()
             w.device.write(w.agents['Ada'], f'{SAID}-meanwhile')
             w.own('Ada', f'ALONE HEARD {SAID}-meanwhile')
-            assert asked('queued') == 0, w.model.turns
+            assert asked('unasked') == 0, w.model.turns
     w.device.wait(lambda: w.chat() and not w.chat().get('away'), w.why)
     w.stand(runs, Ada='answered')
     w.stand(waits, Ada='answered')
     assert w.said()[:len(before)] == before, (before, w.said())
-    assert len(w.replies('Ada', runs)) == 2 and (asked('runs'), asked('queued')) == (1, 1), w.why()
+    assert len(w.replies('Ada', runs)) == 2 and (asked('runs'), asked('unasked')) == (1, 1), w.why()
     row = w.say(f'@Ada {SAID}-on')
     w.stand(row, Ada='answered')
 
