@@ -201,7 +201,7 @@ In the list:
 | Alt+. | The chat's actions: snooze (an hour, tonight, tomorrow morning, or a time you type as `18:30` or `2026-12-24 09:00`), settle, and unsnooze or unsettle; pin, mute, keep, rename, move to another linked computer (idle or mid-turn, with **Move now** mid-turn and **Stay on NAME** while it waits or moves), picture, managers, usage, team model and effort, restart, plugins' items |
 | g, then a letter | A plugin page, by the letter the web app gives it |
 | Ctrl+t | Connect to the coordinator or another computer |
-| n | New agent in the selected project |
+| n | New agent in the selected project, or a [group chat](groups.md) with **Type** at Group |
 
 **A** puts **All chats** in the list's place: every chat with an agent, of any age, also one whose
 agent is gone or left with `/clear`. Connected to the coordinator these are the chats of all your
@@ -243,8 +243,8 @@ and effort, and `l` restarts an agent on another login.
 Reading: ↑/↓ select a message, PgUp/PgDn and the wheel scroll, End jumps to the newest.
 `.` on a message lists what to do with it: copy its text, a code block, or a link, open a
 link, read it in full, reply; on your own, **Send now** or **Cancel** while it waits, and
-**Send again** (it says when it may run twice) or **Discard** when it failed. Shift+C
-copies at once. `f` finds words: `n` older, `N` newer, Esc closes.
+**Send again** (it says when it may run twice) or **Discard** when it failed; in a
+[group](groups.md), what each agent was asked there. Shift+C copies at once. `f` finds words: `n` older, `N` newer, Esc closes.
 
 ## Preview
 

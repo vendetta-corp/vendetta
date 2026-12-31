@@ -155,6 +155,11 @@ Your agents can add, update, and remove people, share projects, and turn skills 
 off. Claude, Git, Voice, MCP servers, and passwords act with your credentials, so only
 you change them, from your own terminal.
 
+## In a group chat
+
+You can add a person to a [group chat](groups.md#people) with your agents: they read it in their app and
+ask the agents in it, without seeing the agents' own chats or your projects. That shares nothing else.
+
 ## Their own Master
 
 On unless you turn it off (`people update ana --master off`). Without it, they have no

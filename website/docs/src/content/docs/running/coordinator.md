@@ -197,7 +197,8 @@ them go too.
 
 A worker that joins again, after `leave` or `remove`, is the same worker: the coordinator
 knows it by its identity key and gives it back its id and name, so the apps' chats of its
-agents are its own again, never doubled. While it is gone, its agents are not listed.
+agents are its own again, never doubled. While it is gone, its agents are not listed. Its agents and people are also out of their
+[group chats](/using/groups/), and stay out until you add them again.
 
 A worker a [host](/running/hosts/) runs is marked as made by its parent worker: that worker
 alone can invite it and remove it, and `vendetta host destroy` does both.
@@ -690,6 +691,8 @@ Everything else keeps working on each worker:
 - Teams, mutes, schedules, and projects still show from each worker's copy. Changing
   them, a project's name, or its trust needs the coordinator; teams, mutes, and projects
   refuse with `coordinator_unreachable` until it is back.
+- [Group chats](/using/groups/#when-a-computer-is-away) are kept on the coordinator: what you write in one waits
+  in the app until it is back.
 - No worker starts a Master that is not already its own ([The Master](#the-master)).
 
 ## Update every host

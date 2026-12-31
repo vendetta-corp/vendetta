@@ -4,7 +4,8 @@ Agents Vendetta starts run in native panes inside one pinned **Agents** tab (win
 per project, on your tmux server. Agents you start by hand stay where they are and are
 listed within 2 seconds. The chooser, `vendetta agent create`, schedules, messaging, the
 apps, and the Master all use the same launcher, unless you ask for a
-[terminal window](chooser.md#without-a-terminal) instead.
+[terminal window](chooser.md#without-a-terminal) instead. Several agents can share one chat with you:
+[Group chats](groups.md).
 
 - **`n`** in the chooser opens a form seeded with the selected project and folder, and
   the `[harnesses] default` provider: an omp or Claude profile, a model and effort
@@ -356,7 +357,7 @@ ephemeral_after = "30m" # 1m to 6d; ephemeral conversations, even with enabled =
 
 A pattern matches anywhere in the name unless anchored: `"^coach$"` is that project
 alone. Auto-delete leaves kept and skipped conversations, live agents, those a message
-still waits for, those a schedule reuses or targets, the Master, members of a group chat, a
+still waits for, those a schedule reuses or targets, the Master, members of a [group chat](groups.md), a
 manager whose team has members, and a member whose manager runs. `after` stays under the history's seven
 days, which a pass needs to see a conversation. The worker runs a pass soon after the
 setting changes, then every ten minutes. Exited rows it will delete say when ("deletes

@@ -26,6 +26,9 @@ the host. The apps read a chat's history from it.
 **Chat.** A conversation as the apps show it: messages, the agent's replies, its state, and
 what it asks.
 
+**Group chat.** One chat with several agents, and with people you add. An agent answers there when it
+is named with `@` or replied to, and keeps its own chat. See [Group chats](/using/groups/).
+
 **State.** What an agent needs right now: working, a question, an approval, ready, unknown, or
 exited.
 
