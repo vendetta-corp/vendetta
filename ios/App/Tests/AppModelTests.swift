@@ -5320,6 +5320,32 @@ extension AppModelTests {
         XCTAssertEqual(model.teamStates("boss"), ["question", "running"])
     }
 
+    /// A manager's ring has the dot while anyone beneath it works, at any depth and in its own turn too, and loses it as they end.
+    func testAManagersMarkFollowsItsTeam() {
+        let model = model()
+        var state = ChatState()
+        func put(_ id: String, _ status: String, under managers: [String] = []) {
+            _ = state.apply(["type": "topic", "seq": .number(Double(state.seq + 1)), "topic": [
+                "id": .string(id), "title": .string(id), "state": .string(status), "group": "g", "master": false,
+                "manager": .bool(id == "boss" || id == "lead"), "managers": .array(managers.map(JSON.string)), "read": "0", "created_ms": 0, "muted": false, "kept": false,
+                "ephemeral": false, "reload_pending": false,
+            ]])
+            model.replace(state)
+        }
+        func dots() -> [String] { ["boss", "lead", "a"].filter { model.feed($0).look.team } }
+        put("boss", "running")
+        put("lead", "running", under: ["boss"])
+        put("a", "idle", under: ["lead"])
+        XCTAssertEqual(dots(), ["boss"])
+        put("a", "running", under: ["lead"])
+        XCTAssertEqual(dots(), ["boss", "lead"])
+        put("lead", "team_working", under: ["boss"])
+        XCTAssertEqual(dots(), ["boss", "lead"])
+        put("a", "idle", under: ["lead"])
+        put("lead", "idle", under: ["boss"])
+        XCTAssertEqual(dots(), [])
+    }
+
     /// With lines kept on one line, a hunk is as wide as what is drawn: a tab up to the next fourth place, wide scripts as they are.
     func testALinesWidthIsWhatIsDrawn() {
         let one = Code.width("0")

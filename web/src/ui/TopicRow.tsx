@@ -4,7 +4,7 @@ import { memo, useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type Topic, unreachableWorker } from "../kit/models";
 import { reach, rowLook } from "../kit/rowLook";
-import type { TeamFold } from "../kit/teams";
+import { type TeamFold, teamWorks } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { ChatMarks, ChatPicture, type Confirmation, PlaceLine, Spinner, UnreadBadge, cx, usePlace, TopicGlyph } from "./common";
 import { rowRight } from "../kit/lists";
@@ -129,6 +129,7 @@ export const TopicRow = memo(function TopicRow({
   const muting = useApp((s) => s.muting.has(topic.id));
   const keeping = useApp((s) => s.keeping.has(topic.id));
   const team_updating = useApp((s) => s.teamUpdating.has(topic.id));
+  const team_works = useApp((s) => teamWorks(s.state, topic.id));
   const look = rowLook({
     state: topic.state,
     ...reach(topic, away),
@@ -136,6 +137,7 @@ export const TopicRow = memo(function TopicRow({
     kept: !!topic.kept,
     unread: unreadCount,
     starting: !!topic.start,
+    team_works,
     ...(topic.declared?.failed ? { failed: topic.declared.failed } : {}),
     ...(topic.deletion ? { deletion: topic.deletion } : {}),
     busy: { deleting, stopping, force_stopping, restarting, interrupting, renaming, muting, keeping, team_updating },

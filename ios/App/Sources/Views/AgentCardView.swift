@@ -449,7 +449,7 @@ struct CardBody: View, Equatable {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            StateGlyph(state: state, size: Quiet.Metrics.icon).frame(minHeight: 21 * min(scale, 2))
+            StateGlyph(state: state, team: agent.topic.map { model.feed($0).look.team } ?? false, size: Quiet.Metrics.icon).frame(minHeight: 21 * min(scale, 2))
             VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                 head
                 if ended { if replyExpanded { reply.padding(.vertical, 4) } } else { line }

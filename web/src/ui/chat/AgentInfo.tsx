@@ -422,7 +422,7 @@ function Notes({ info }: { info: Topic }) {
 /** What it is at, in words and since when, with what it asks, the step in hand or how long it has said nothing; of one ready or ended, when it last did something. */
 function State({ topic, info }: { topic: string; info: Topic }) {
   const strip = useStrip(topic);
-  const { state, dimmed } = useShown(info);
+  const { state, team, dimmed } = useShown(info);
   const doing = useStrip(topic, { doing: true });
   const { ask } = useRowWords(info);
   const active = useApp((s) => chat.activity(s.state, info));
@@ -434,7 +434,7 @@ function State({ topic, info }: { topic: string; info: Topic }) {
   return (
     <div className={cx("about__state", dimmed && "is-dimmed")}>
       <ChatPicture avatar={info.avatar} size={32} />
-      <StateGlyph state={state} size={16} />
+      <StateGlyph state={state} team={team} size={16} />
       {info.start ? <StartStatus start={info.start} /> : <strong>{words}</strong>}
       {strip?.sinceMs ? <Since ms={strip.sinceMs} className="about__since" /> : (!strip || state === "exited") && active > 0 && <span className="about__since">last active {ago(active) === "now" ? "just now" : `${ago(active)} ago`}</span>}
       {says && says !== words && <p className="about__says">{says}</p>}

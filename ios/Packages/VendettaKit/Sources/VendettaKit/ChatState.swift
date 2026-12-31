@@ -252,6 +252,18 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     public init() {}
 
+    /// The managers with anyone at work beneath them, at any depth.
+    public var teamsAtWork: Set<String> {
+        var found: Set<String> = []
+        for topic in topics.values where topic.state.working {
+            var above = topic.managers
+            while let id = above.popLast() {
+                if found.insert(id).inserted { above += topics[id]?.managers ?? [] }
+            }
+        }
+        return found
+    }
+
     public static func == (a: ChatState, b: ChatState) -> Bool {
         a.epoch == b.epoch && a.seq == b.seq && a.groups == b.groups && a.topics == b.topics && a.messages == b.messages
             && a.rootRead == b.rootRead && a.personalHub == b.personalHub && a.narration == b.narration

@@ -415,7 +415,7 @@ function AgentCardBody({ agent, cardKey, lane, tree, answers, actions, focused, 
       onContextMenu={hasItems ? menu.fromContext : undefined}
       onPointerDown={hasItems ? menu.fromHold : undefined}
     >
-      <StateGlyph state={state} size={16} />
+      <StateGlyph state={state} team={shown.team} size={16} />
       <div className="dash-card__body">
         <div className="dash-card__head">
           <ChatPicture avatar={topic?.avatar} />

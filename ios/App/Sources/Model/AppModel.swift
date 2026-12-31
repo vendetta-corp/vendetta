@@ -773,6 +773,8 @@ final class AppModel {
 
     /// What each row was last drawn from, so only rows whose facts changed go to the kit.
     @ObservationIgnored var lookFacts: [String: RowLook.Facts] = [:]
+    /// Managers with anyone at work beneath them, by chat (`ChatState.teamsAtWork`).
+    @ObservationIgnored var teamsAtWork: Set<String> = []
     /// What each chat's header mark was last worked out from.
     @ObservationIgnored var headerFacts: [String: RowLook.Facts] = [:]
 

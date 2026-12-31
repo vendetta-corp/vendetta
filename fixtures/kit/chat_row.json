@@ -4,118 +4,123 @@
     {
       "name": "a ready chat with nothing unread",
       "facts": { "state": "idle" },
-      "look": { "state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": null, "spoken": "Ready" }
+      "look": { "state": "idle", "tone": "ready", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": null, "spoken": "Ready" }
     },
     {
       "name": "one unread is the dot alone; muted is read out",
       "facts": { "state": "running", "unread": 1, "muted": true },
-      "look": { "state": "running", "tone": "live", "ring": true, "dimmed": false, "unread": true, "count": null, "mark": null, "spoken": "Working, muted, 1 unread" }
+      "look": { "state": "running", "tone": "live", "team": false, "ring": true, "dimmed": false, "unread": true, "count": null, "mark": null, "spoken": "Working, muted, 1 unread" }
     },
     {
       "name": "from two unread the count shows, past 99 as 99+",
       "facts": { "state": "question", "unread": 120 },
-      "look": { "state": "question", "tone": "ask", "ring": true, "dimmed": false, "unread": true, "count": "99+", "mark": null, "spoken": "Question waiting, 120 unread" }
+      "look": { "state": "question", "tone": "ask", "team": false, "ring": true, "dimmed": false, "unread": true, "count": "99+", "mark": null, "spoken": "Question waiting, 120 unread" }
     },
     {
       "name": "out of reach: its state is unknown, no ring, dimmed",
       "facts": { "state": "approval", "away": true, "unread": 2 },
-      "look": { "state": "unknown", "tone": "quiet", "ring": false, "dimmed": true, "unread": true, "count": "2", "mark": null, "spoken": "Unknown, 2 unread" }
+      "look": { "state": "unknown", "tone": "quiet", "team": false, "ring": false, "dimmed": true, "unread": true, "count": "2", "mark": null, "spoken": "Unknown, 2 unread" }
     },
     {
       "name": "a sandbox down: its state is unknown, dimmed",
       "facts": { "state": "running", "sandbox_down": true },
-      "look": { "state": "unknown", "tone": "quiet", "ring": false, "dimmed": true, "unread": false, "count": null, "mark": null, "spoken": "Unknown" }
+      "look": { "state": "unknown", "tone": "quiet", "team": false, "ring": false, "dimmed": true, "unread": false, "count": null, "mark": null, "spoken": "Unknown" }
     },
     {
       "name": "a share not linked reads the same",
       "facts": { "state": "question", "unlinked": true },
-      "look": { "state": "unknown", "tone": "quiet", "ring": false, "dimmed": true, "unread": false, "count": null, "mark": null, "spoken": "Unknown" }
+      "look": { "state": "unknown", "tone": "quiet", "team": false, "ring": false, "dimmed": true, "unread": false, "count": null, "mark": null, "spoken": "Unknown" }
     },
     {
       "name": "one that ended stays ended, whatever became of its sandbox",
       "facts": { "state": "exited", "sandbox_down": true },
-      "look": { "state": "exited", "tone": "quiet", "ring": true, "dimmed": true, "unread": false, "count": null, "mark": null, "spoken": "Ended" }
+      "look": { "state": "exited", "tone": "quiet", "team": false, "ring": true, "dimmed": true, "unread": false, "count": null, "mark": null, "spoken": "Ended" }
     },
     {
       "name": "starting shows the start mark before anything on its way",
       "facts": { "state": "starting", "starting": true, "busy": { "renaming": true } },
-      "look": { "state": "starting", "tone": "quiet", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "start" }, "spoken": "Starting…" }
+      "look": { "state": "starting", "tone": "quiet", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "start" }, "spoken": "Starting…" }
     },
     {
       "name": "a failed start warns",
       "facts": { "state": "exited", "failed": "crash_loop", "busy": { "deleting": true } },
-      "look": { "state": "exited", "tone": "quiet", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "failed", "label": "Failed to start: kept exiting" }, "spoken": "Ended" }
+      "look": { "state": "exited", "tone": "quiet", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "failed", "label": "Failed to start: kept exiting" }, "spoken": "Ended" }
     },
     {
       "name": "a start not known to have worked warns in words too",
       "facts": { "state": "exited", "failed": "start_uncertain" },
-      "look": { "state": "exited", "tone": "quiet", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "failed", "label": "Failed to start: its start was not confirmed" }, "spoken": "Ended" }
+      "look": { "state": "exited", "tone": "quiet", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "failed", "label": "Failed to start: its start was not confirmed" }, "spoken": "Ended" }
     },
     {
       "name": "deleting before stopping before restarting",
       "facts": { "state": "running", "busy": { "deleting": true, "stopping": true, "restarting": true } },
-      "look": { "state": "running", "tone": "live", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Deleting" }, "spoken": "Working" }
+      "look": { "state": "running", "tone": "live", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Deleting" }, "spoken": "Working" }
     },
     {
       "name": "stopping",
       "facts": { "state": "running", "busy": { "stopping": true, "renaming": true } },
-      "look": { "state": "running", "tone": "live", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Stopping" }, "spoken": "Working" }
+      "look": { "state": "running", "tone": "live", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Stopping" }, "spoken": "Working" }
     },
     {
       "name": "a row's force stop reads as stopping",
       "facts": { "state": "running", "busy": { "force_stopping": true, "restarting": true } },
-      "look": { "state": "running", "tone": "live", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Stopping" }, "spoken": "Working" }
+      "look": { "state": "running", "tone": "live", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Stopping" }, "spoken": "Working" }
     },
     {
       "name": "a header's force stop",
       "facts": { "state": "running", "header": true, "busy": { "force_stopping": true, "restarting": true } },
-      "look": { "state": "running", "tone": "live", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Force stopping" }, "spoken": "Working" }
+      "look": { "state": "running", "tone": "live", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Force stopping" }, "spoken": "Working" }
     },
     {
       "name": "a row leaves interrupting out",
       "facts": { "state": "running", "busy": { "interrupting": true, "renaming": true } },
-      "look": { "state": "running", "tone": "live", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Renaming" }, "spoken": "Working" }
+      "look": { "state": "running", "tone": "live", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Renaming" }, "spoken": "Working" }
     },
     {
       "name": "a header's interrupt",
       "facts": { "state": "running", "header": true, "busy": { "interrupting": true, "renaming": true } },
-      "look": { "state": "running", "tone": "live", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Interrupting" }, "spoken": "Working" }
+      "look": { "state": "running", "tone": "live", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Interrupting" }, "spoken": "Working" }
     },
     {
       "name": "renaming before muting",
       "facts": { "state": "team_working", "busy": { "renaming": true, "muting": true } },
-      "look": { "state": "team_working", "tone": "live", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Renaming" }, "spoken": "Team working" }
+      "look": { "state": "team_working", "tone": "live", "team": true, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Renaming" }, "spoken": "Team working" }
     },
     {
       "name": "muting",
       "facts": { "state": "idle", "busy": { "muting": true, "keeping": true } },
-      "look": { "state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Muting" }, "spoken": "Ready" }
+      "look": { "state": "idle", "tone": "ready", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Muting" }, "spoken": "Ready" }
     },
     {
       "name": "muting a muted chat unmutes it",
       "facts": { "state": "idle", "muted": true, "busy": { "muting": true } },
-      "look": { "state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Unmuting" }, "spoken": "Ready, muted" }
+      "look": { "state": "idle", "tone": "ready", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Unmuting" }, "spoken": "Ready, muted" }
     },
     {
       "name": "keeping a kept chat lets it go",
       "facts": { "state": "idle", "kept": true, "busy": { "keeping": true } },
-      "look": { "state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "No longer keeping" }, "spoken": "Ready" }
+      "look": { "state": "idle", "tone": "ready", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "No longer keeping" }, "spoken": "Ready" }
     },
     {
       "name": "changing team updates shows pending",
       "facts": { "state": "idle", "busy": { "team_updating": true } },
-      "look": { "state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Changing team updates" }, "spoken": "Ready" }
+      "look": { "state": "idle", "tone": "ready", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "busy", "label": "Changing team updates" }, "spoken": "Ready" }
     },
     {
       "name": "no state known",
       "facts": {},
-      "look": { "state": "unknown", "tone": "quiet", "ring": false, "dimmed": false, "unread": false, "count": null, "mark": null, "spoken": "Unknown" }
+      "look": { "state": "unknown", "tone": "quiet", "team": false, "ring": false, "dimmed": false, "unread": false, "count": null, "mark": null, "spoken": "Unknown" }
     },
-    {"name": "a deletion that waits for its computer", "facts": {"state": "idle", "away": true, "deletion": {"state": "waits", "text": "Will be deleted when mini is back", "instead": true}}, "look": {"state": "unknown", "tone": "quiet", "ring": false, "dimmed": true, "unread": false, "count": null, "mark": {"kind": "deletes", "label": "Will be deleted when mini is back"}, "spoken": "Unknown"}},
-    {"name": "what is on its way comes before it", "facts": {"state": "idle", "deletion": {"state": "waits", "text": "Will be deleted when mini is back", "instead": true}, "busy": {"muting": true}}, "look": {"state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": {"kind": "busy", "label": "Muting"}, "spoken": "Ready"}},
-    {"name": "its computer is deleting it", "facts": {"state": "idle", "deletion": {"state": "sent", "text": "mini is deleting it", "instead": true}}, "look": {"state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": {"kind": "busy", "label": "mini is deleting it"}, "spoken": "Ready"}},
-    {"name": "its computer kept it", "facts": {"state": "idle", "deletion": {"state": "refused", "text": "Not deleted: it is working", "instead": false}}, "look": {"state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": {"kind": "failed", "label": "Not deleted: it is working"}, "spoken": "Ready"}},
-    {"name": "a header leaves it to the note at the message box", "facts": {"state": "idle", "header": true, "deletion": {"state": "waits", "text": "Will be deleted when mini is back", "instead": true}}, "look": {"state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": null, "spoken": "Ready"}}
+    {"name": "a deletion that waits for its computer", "facts": {"state": "idle", "away": true, "deletion": {"state": "waits", "text": "Will be deleted when mini is back", "instead": true}}, "look": {"state": "unknown", "tone": "quiet", "team": false, "ring": false, "dimmed": true, "unread": false, "count": null, "mark": {"kind": "deletes", "label": "Will be deleted when mini is back"}, "spoken": "Unknown"}},
+    {"name": "what is on its way comes before it", "facts": {"state": "idle", "deletion": {"state": "waits", "text": "Will be deleted when mini is back", "instead": true}, "busy": {"muting": true}}, "look": {"state": "idle", "tone": "ready", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": {"kind": "busy", "label": "Muting"}, "spoken": "Ready"}},
+    {"name": "its computer is deleting it", "facts": {"state": "idle", "deletion": {"state": "sent", "text": "mini is deleting it", "instead": true}}, "look": {"state": "idle", "tone": "ready", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": {"kind": "busy", "label": "mini is deleting it"}, "spoken": "Ready"}},
+    {"name": "its computer kept it", "facts": {"state": "idle", "deletion": {"state": "refused", "text": "Not deleted: it is working", "instead": false}}, "look": {"state": "idle", "tone": "ready", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": {"kind": "failed", "label": "Not deleted: it is working"}, "spoken": "Ready"}},
+    {"name": "a header leaves it to the note at the message box", "facts": {"state": "idle", "header": true, "deletion": {"state": "waits", "text": "Will be deleted when mini is back", "instead": true}}, "look": {"state": "idle", "tone": "ready", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": null, "spoken": "Ready"}},
+    {"name": "a manager that waits for its team: the dot in the ring", "facts": {"state": "team_working", "team_works": true}, "look": {"state": "team_working", "tone": "live", "team": true, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": null, "spoken": "Team working"}},
+    {"name": "a manager at work itself while its team works has the same dot", "facts": {"state": "running", "team_works": true}, "look": {"state": "running", "tone": "live", "team": true, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": null, "spoken": "Working"}},
+    {"name": "a manager that starts while its team works has it too", "facts": {"state": "starting", "team_works": true}, "look": {"state": "starting", "tone": "quiet", "team": true, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": null, "spoken": "Starting…"}},
+    {"name": "a manager that asks keeps its sign", "facts": {"state": "question", "team_works": true}, "look": {"state": "question", "tone": "ask", "team": false, "ring": true, "dimmed": false, "unread": false, "count": null, "mark": null, "spoken": "Question waiting"}},
+    {"name": "a manager out of reach: nothing is known of its work", "facts": {"state": "running", "team_works": true, "away": true}, "look": {"state": "unknown", "tone": "quiet", "team": false, "ring": false, "dimmed": true, "unread": false, "count": null, "mark": null, "spoken": "Unknown"}}
   ],
   "teams": [
     { "name": "open, one member", "members": ["running"], "folded": false, "summary": "1 member", "action": "Collapse team", "counts": [], "spoken": "1 working" },

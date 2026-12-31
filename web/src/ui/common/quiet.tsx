@@ -2,7 +2,8 @@
 import { ChevronRight, Crown } from "lucide-react";
 import { type ReactNode } from "react";
 import { type AgentState, type Topic, stateLabel, unreachableWorker } from "../../kit/models";
-import { reach, rowLook } from "../../kit/rowLook";
+import { type RowLook, reach, rowLook } from "../../kit/rowLook";
+import { teamWorks } from "../../kit/teams";
 import { useApp } from "../../model/store";
 import { cx } from "./controls";
 
@@ -36,13 +37,13 @@ const SIGN: Partial<Record<AgentState, ReactNode>> = {
   idle: <path className="state-dot__sign" d="m4.9 8.2 2.1 2.1 4.1-4.4" />,
 };
 
-/** An agent's state: one circle, its tone and its sign. At work an arc turns, about a dot when it is the manager's team
- * that works; a starting agent's turns in grey, and one that is gone leaves the circle. */
-export function StateGlyph({ state, size = 14 }: { state: AgentState; size?: number }) {
+/** An agent's state: one circle, its tone and its sign. At work an arc turns, about a dot while its team
+ * works too (`team`, the kit's `RowLook.team`); a starting agent's turns in grey, and one that is gone leaves the circle. */
+export function StateGlyph({ state, team = state === "team_working", size = 14 }: { state: AgentState; team?: boolean; size?: number }) {
   const turning = state === "running" || state === "team_working" || state === "starting";
   return (
     <span
-      className={cx("state-dot", `tone-${stateTone[state]}`, turning && "is-turning", state === "starting" && "is-starting", state === "team_working" && "is-team")}
+      className={cx("state-dot", `tone-${stateTone[state]}`, turning && "is-turning", state === "starting" && "is-starting", turning && team && "is-team")}
       style={{ width: size, height: size }}
       role="img"
       aria-label={stateLabel[state]}
@@ -58,7 +59,7 @@ export function StateGlyph({ state, size = 14 }: { state: AgentState; size?: num
           <>
             {state !== "starting" && <circle className="state-dot__track" cx={8} cy={8} r={6.6} />}
             {turning && <path className="state-dot__arc" d="M8 1.4a6.6 6.6 0 0 1 6.6 6.6" />}
-            {state === "team_working" && <circle className="state-dot__core" cx={8} cy={8} r={2.6} />}
+            {turning && team && <circle className="state-dot__core" cx={8} cy={8} r={2.6} />}
           </>
         )}
       </svg>
@@ -70,16 +71,17 @@ export function StateGlyph({ state, size = 14 }: { state: AgentState; size?: num
  * What a chat shows wherever it is named, as the kit decides it for its row: its state, unknown and dimmed while its
  * host, its sandbox or its share is out of reach. `state`, where the caller knows better than the chat.
  */
-export function useShown(topic: Topic | undefined, state: AgentState = topic?.start ? "starting" : (topic?.state ?? "unknown")): { state: AgentState; dimmed: boolean } {
+export function useShown(topic: Topic | undefined, state: AgentState = topic?.start ? "starting" : (topic?.state ?? "unknown")): Pick<RowLook, "state" | "team" | "dimmed"> {
   const away = useApp((s) => !!unreachableWorker(topic, s.endpoints));
-  return rowLook({ state, ...reach(topic, away), header: true });
+  const team_works = useApp((s) => !!topic && teamWorks(s.state, topic.id));
+  return rowLook({ state, ...reach(topic, away), team_works, header: true });
 }
 
 /** An agent's state in a list or beside its name; the Master's crown while it is ready. */
 export function TopicGlyph({ topic, state, size = 16 }: { topic: Topic; state?: AgentState; size?: number }) {
-  const own = useShown(topic).state;
-  const shown = state ?? own;
-  return topic.master && shown === "idle" ? <Crown size={size} className="row__crown" aria-label="Ready" /> : <StateGlyph state={shown} size={size} />;
+  const look = useShown(topic, state);
+  const shown = state ?? look.state;
+  return topic.master && shown === "idle" ? <Crown size={size} className="row__crown" aria-label="Ready" /> : <StateGlyph state={shown} team={look.team} size={size} />;
 }
 
 /**

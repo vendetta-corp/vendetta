@@ -94,7 +94,7 @@ private struct ChatTitleWords: View {
         VStack(spacing: 1) {
             HStack(spacing: 6) {
                 if let info = feed.topic {
-                    StateGlyph(state: model.headState(info), size: 14)
+                    StateGlyph(state: model.headState(info), team: feed.look.team, size: 14)
                     if let picture = info.picture { TitlePicture(picture: picture, size: 18) }
                 }
                 Text(title).font(.system(size: name, weight: .semibold)).foregroundStyle(Quiet.ink)
