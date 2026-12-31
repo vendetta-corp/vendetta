@@ -142,7 +142,9 @@ def main():
             state = root / 'coordinator/vendetta-coordinator'
 
             def shared():
-                return {name: said for (owner, name), said in copied(state).items() if owner.startswith('folder:')}
+                # Claude may write its index of them, too.
+                return {name: said for (owner, name), said in copied(state).items()
+                        if owner.startswith('folder:') and name != 'MEMORY.md'}
 
             def own():
                 """By chat, what it has: its transcript whole, as `transcript`, and its plans."""
