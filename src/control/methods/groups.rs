@@ -54,6 +54,9 @@ const STOP_READS: Duration = Duration::from_secs(3);
 /// How many turns are followed so at most.
 const FOLLOWED: usize = 1024;
 
+/// Why a stop is asked for again.
+const NOT_BEGUN: &str = "This turn has not begun yet";
+
 vendetta_instance::instance_local! {
     /// Since when the agent of a turn was found at rest, its transcript read, and nothing of the
     /// turn's in it.
@@ -570,6 +573,12 @@ impl Control {
                 }
                 TurnState::Cancelled | TurnState::Refused => return Ok(StopState::Cancelled),
                 TurnState::Given | TurnState::Running if !only_waiting => {
+                    // One that its harness holds would begin once the turn that runs is over.
+                    if read.state == TurnState::Given
+                        && giving::cancel(self, turn)?.is_some_and(|taken| taken.cancelled)
+                    {
+                        return Ok(StopState::Cancelled);
+                    }
                     self.interrupt_turn(member, turn, &read)?;
                     return Ok(StopState::Given);
                 }
@@ -599,6 +608,9 @@ impl Control {
             "The log has not read what this agent was told last"
         );
         if !turns::is_last(&read.conversation, turn)? {
+            // What runs is another's, and this one may still come after it.
+            let found = turns::find(turn, &read.conversation, &[])?;
+            ensure!(found.is_none_or(|found| found.begun), NOT_BEGUN);
             return Ok(());
         }
         let ends = json!({"id": agent["id"], "approval": true});
@@ -607,7 +619,7 @@ impl Control {
             ended.interrupt_sent
                 || read.state != TurnState::Given
                 || ended.reason != Some(InputBlockReason::NotRunning),
-            "This turn has not begun yet"
+            NOT_BEGUN
         );
         Ok(())
     }

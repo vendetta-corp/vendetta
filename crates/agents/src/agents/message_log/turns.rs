@@ -45,6 +45,8 @@ pub struct Turn {
     pub of: Option<inbox::GroupTurn>,
     /// Its harness has it under no id: only its text can tell that it arrived.
     pub unnamed: bool,
+    /// Its prompt has its place in the transcript: its agent has begun it.
+    pub begun: bool,
     pub came: Came,
 }
 
@@ -109,6 +111,7 @@ pub fn find(turn: &str, conversation: &str, have: &[String]) -> Result<Option<Tu
         why: unread.and_then(|row| row.why.clone()),
         of: of.and_then(|kept: Kept| kept.group),
         unnamed: row.as_ref().is_none_or(|row| row.erased),
+        begun: prompt.as_ref().is_some_and(|prompt| prompt.n.is_some()),
         came: Came::default(),
     };
     if let Some(prompt) = prompt {
@@ -291,24 +294,32 @@ pub fn was_quiet(conversation: &str, updated_ms: i64) -> bool {
     is_read_within(conversation, limit) && is_quiet(conversation, updated_ms)
 }
 
-/// The last message the agent in `conversation` was given by `until_ms`.
+/// The last message the agent in `conversation` was given by `until_ms`. One without a place in the
+/// transcript counts only while the log has not read all of that: its harness may hold it until the
+/// turn that runs is over.
 fn last_until(conversation: &str, until_ms: i64) -> Result<Option<Row>, Error> {
     let Some((harness, session)) = logged_identity(conversation) else {
         return Ok(None);
     };
+    let is_read = is_read(conversation);
     let log = log()?;
     let log = lock(&log);
     let Some(chat) = log.chat_of(harness, session)? else {
         return Ok(None);
     };
-    let mut rows = log.open_messages(&chat.id)?;
-    rows.retain(|row| row.n.is_none() && row.state == Some(State::Given));
-    rows.reverse();
-    rows.extend(log.last_messages(&chat.id, LAST)?);
     let at = |row: &Row| {
         let kept = kept_in(row.data.as_deref());
         kept.and_then(|kept| kept.given_ms).unwrap_or(row.at_ms)
     };
+    let mut rows = log.last_messages(&chat.id, LAST)?;
+    if !is_read {
+        let mut given = log.open_messages(&chat.id)?;
+        given.retain(|row| row.n.is_none() && row.state == Some(State::Given));
+        for row in given {
+            let before = rows.iter().position(|before| at(before) <= at(&row));
+            rows.insert(before.unwrap_or(rows.len()), row);
+        }
+    }
     rows.retain(|row| !row.erased && begins(row) && at(row) <= until_ms);
     let mut rows = rows.into_iter().peekable();
     while let Some(row) = rows.next() {
@@ -320,10 +331,10 @@ fn last_until(conversation: &str, until_ms: i64) -> Result<Option<Row>, Error> {
     Ok(None)
 }
 
-/// Whether `turn`, and nothing else, was said last to the agent in `conversation`.
+/// Whether `turn`, and nothing else, was said last to the agent in `conversation`, which has begun it.
 pub fn is_last(conversation: &str, turn: &str) -> Result<bool, Error> {
     let last = last_until(conversation, i64::MAX)?;
-    Ok(last.is_some_and(|row| group_prompt::is_whole(turn, &row.text)))
+    Ok(last.is_some_and(|row| row.n.is_some() && group_prompt::is_whole(turn, &row.text)))
 }
 
 /// Whether `row` is the prompt of a group's turn and nothing more, and whose that is while its row

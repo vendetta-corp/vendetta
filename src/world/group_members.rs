@@ -496,6 +496,45 @@ fn a_stop_ends_its_own_turn_for_good_and_no_other() {
     assert_eq!(team.agent("api").interrupts(), 1, "the owner's goes on");
 }
 
+/// A stop of a turn that its harness took and has not begun: what runs is the owner's.
+#[test]
+fn a_stop_takes_back_a_turn_that_has_not_begun_and_ends_nothing_else() {
+    // SAFETY: before this test's process has any other thread.
+    unsafe { std::env::set_var(vendetta_layers_testing::fixture::SAVES_MESSAGES, "1") };
+    let team = team(&["api"]);
+    let key = team.key["api"].clone();
+    let api = team.agent("api");
+    ask(&team.worker, &joins(&key, "g", 1));
+    // Typed just before the turn came, as its agent still read idle.
+    team.worker.prompt_record(api, "Go on");
+    let held = turn(&key, ("g", 1), 1, "How far?");
+    ask(&team.worker, &held);
+    wait("the turn is handed over", || {
+        taken(api).contains(&held.text)
+    });
+    team.run("api");
+    reads(&team.worker, &held, "it is given", |read| {
+        read.state == TurnState::Given
+    });
+    let stop = GroupStop {
+        agent: key.clone(),
+        group: "g".into(),
+        no: 1,
+        turn: held.turn.clone(),
+        only_waiting: false,
+    };
+    // Its harness does not give it back: the keeper asks again.
+    let error = format!("{:#}", try_ask(&team.worker, &stop).unwrap_err());
+    assert!(error.contains("not begun yet"), "{error}");
+    assert_eq!(api.interrupts(), 0, "the owner's goes on");
+    std::fs::write(api.dir.join("holds"), "").unwrap();
+    assert_eq!(stops(&team.worker, &held, false), StopState::Cancelled);
+    assert!(api.dir.join(format!("withdrawn-{}", api.pid)).exists());
+    assert_eq!(api.interrupts(), 0, "the owner's goes on");
+    answers(&team, "api", "OWN_REPLY");
+    assert_eq!(ask(&team.worker, &held).state, TurnState::Cancelled);
+}
+
 #[test]
 fn a_turn_goes_with_its_files_or_not_at_all() {
     let team = team(&["api"]);

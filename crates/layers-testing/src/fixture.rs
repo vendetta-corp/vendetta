@@ -31,6 +31,8 @@ use vendetta_protocol::{
 };
 
 pub const ID: &str = "fixture";
+/// Set before anything is served, the fixture says what became of each message.
+pub const SAVES_MESSAGES: &str = "FIXTURE_SAVES_MESSAGES";
 
 const LOGO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#94e2d5"/></svg>"##;
 
@@ -99,7 +101,10 @@ impl Plugin for Fixture {
                 ConversationTitles,
                 Sandboxes,
                 NamesMessages,
-            ],
+            ]
+            .into_iter()
+            .chain(std::env::var_os(SAVES_MESSAGES).map(|_| SavesMessages))
+            .collect(),
             detect: Detect {
                 names: owned(&[ID]),
                 services: Some(Services {
