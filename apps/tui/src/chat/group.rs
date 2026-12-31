@@ -78,9 +78,9 @@ impl Model {
 }
 
 impl ChatView {
-    /// The open chat, when it is a group.
+    /// The open chat, when it is a group; none while All chats is read.
     pub(super) fn open_group(&self) -> Option<(&Topic, &TopicGroup)> {
-        let topic = self.open()?;
+        let topic = self.open().filter(|_| !self.model.log.shown)?;
         Some((topic, topic.group_chat.as_ref()?))
     }
 

@@ -669,8 +669,7 @@ impl ChatView {
             .filter_map(|id| self.model.topic(id))
             .map(|topic| waiting::Waiting {
                 id: topic.id.clone(),
-                state: (self.model.state_of(topic).unwrap_or(AgentState::Unknown))
-                    .counted(topic.group_chat.is_some()),
+                state: self.model.counted(topic).unwrap_or(AgentState::Unknown),
                 unread: self.model.unread(&topic.id),
                 muted: topic.muted,
             })

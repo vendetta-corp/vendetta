@@ -375,12 +375,12 @@ impl ChatView {
             .as_ref()
             .map(|m| m.text.lines().next().unwrap_or_default().to_owned())
             .unwrap_or_default();
-        // Drawn from the message log, it is named by its row.
         if message.is_none() && self.open_group().is_some() {
             let own = "It is answered on its card, or in its own chat.";
             self.model.toast = Some((own.into(), false));
             return;
         }
+        // Drawn from the message log, it is named by its row.
         let id = message.and_then(|m| m.row).unwrap_or(id);
         self.composer.reply_to = Some((id, quote));
         self.composer.answering = false;

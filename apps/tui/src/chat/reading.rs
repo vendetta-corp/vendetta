@@ -21,20 +21,24 @@ impl ChatView {
             .and_then(|ui| ui.view.selected.clone());
         match selected {
             Some(id) => self.held_message(&id),
-            None => self.asking_message().or_else(|| self.newest_said()),
+            None => self
+                .held()
+                .iter()
+                .rev()
+                .find(|m| m.from == Sender::Agent && !m.text.trim().is_empty())
+                .cloned(),
         }
-    }
-
-    fn newest_said(&self) -> Option<Message> {
-        let said = |m: &&Message| m.from == Sender::Agent && !m.text.trim().is_empty();
-        self.held().iter().rev().find(said).cloned()
     }
 
     pub(super) fn open_menu(&mut self) {
         // A member's place in a group, with no card to show, is no message.
         let selected =
             (self.reading()).and_then(|topic| self.model.chats.get(&topic)?.view.selected.clone());
-        let message = self.target();
+        let asking = match selected {
+            Some(_) => None,
+            None => self.asking_message(),
+        };
+        let message = asking.or_else(|| self.target());
         let id = message.as_ref().map(|message| message.id.clone());
         let Some((id, entries)) = (id.or(selected))
             .map(|id| (id.clone(), self.entries_of(&id, message.as_ref())))

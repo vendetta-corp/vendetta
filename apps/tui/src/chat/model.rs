@@ -2028,6 +2028,11 @@ impl Model {
     pub(crate) fn state_of(&self, topic: &Topic) -> Option<AgentState> {
         self.unreachable(topic).is_none().then_some(topic.state)
     }
+
+    /// What a chat counts as among those that need the owner (`Topic::counted`); none out of reach.
+    pub(crate) fn counted(&self, topic: &Topic) -> Option<AgentState> {
+        self.state_of(topic).map(|_| topic.counted())
+    }
 }
 
 /// What a sent message names, for the server's references block.

@@ -292,8 +292,8 @@ impl ChatView {
     pub(super) fn waiting_counts(&self) -> (usize, usize) {
         let (mut need, mut unread) = (0, 0);
         for topic in self.model.chat.state.topics.values() {
-            let state = self.model.state_of(topic);
-            if state.is_some_and(|it| it.counted(topic.group_chat.is_some()).waits_on_owner()) {
+            let state = self.model.counted(topic);
+            if state.is_some_and(AgentState::waits_on_owner) {
                 need += 1;
             } else if !topic.muted {
                 unread += self.model.unread(&topic.id);

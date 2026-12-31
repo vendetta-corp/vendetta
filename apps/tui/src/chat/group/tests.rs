@@ -191,6 +191,8 @@ fn a_members_question_is_answered_where_it_was_asked() {
             .find(words)
             .unwrap_or_else(|| panic!("{words}:\n{shown}"))
     };
+    // It needs the owner once.
+    assert!(shown.contains("1 need you"), "{shown}");
     assert!(at("write the text") < at("Copy has a question for you"));
     assert!(at("Copy has a question for you") < at("Who hears about it?"));
     assert!(at("Who hears about it?") < at("It is written"), "{shown}");
@@ -388,6 +390,21 @@ fn a_group_is_made_of_picked_agents_and_opens() {
     view.absorb(Incoming::Frame(made), &mut changed);
     view.settle(changed);
     assert_eq!(view.model.open.as_deref(), Some(topic.as_str()));
+}
+
+#[test]
+fn without_groups_nothing_of_them_shows() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    assert!(!view.has_groups());
+    view.open_chat("t2");
+    let mut shown = screen(&mut view);
+    chord(&mut view, '.', KeyModifiers::ALT);
+    shown += &screen(&mut view);
+    press(&mut view, KeyCode::Esc);
+    press(&mut view, KeyCode::Char('?'));
+    shown += &drawn(&mut view, 160, 120).join("\n");
+    assert!(shown.contains("Rename"), "{shown}");
+    assert!(!shown.to_lowercase().contains("group"), "{shown}");
 }
 
 #[test]
