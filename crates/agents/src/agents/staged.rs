@@ -216,6 +216,15 @@ pub fn read(folder: &Path, paths: &[String]) -> Result<Vec<NewFile>> {
     paths.iter().map(read).collect()
 }
 
+/// Removes files that [`stage`] wrote in `folder`, once they are kept elsewhere.
+pub fn forget(folder: &Path, paths: &[String]) {
+    for path in paths.iter().map(Path::new) {
+        if path.parent() == Some(folder) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 /// Keeps `image` whole in the folder, for a message saved here: its path.
 pub fn keep_image(image: &vendetta_media::Image) -> Result<PathBuf> {
     keep(&folder(), image, SystemTime::now())

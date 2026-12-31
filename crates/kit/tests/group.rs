@@ -92,18 +92,24 @@ fn what_holds_a_member_up_is_said_at_its_ask_and_in_its_row() {
         let view = group::view(&group, NOW);
         (view.asks[0].words.clone(), view.members[1].words.clone())
     };
-    let both = |words: &str| (words.to_owned(), words.to_owned());
-    assert_eq!(words("approval", "given"), both("Bo needs your approval"));
+    let both = |ask: &str, row: &str| (ask.to_owned(), row.to_owned());
+    assert_eq!(
+        words("approval", "given"),
+        both("Bo needs your approval", "Needs your approval")
+    );
     assert_eq!(
         words("question", "given"),
-        both("Bo has a question for you")
+        both("Bo has a question for you", "Has a question for you")
     );
     assert_eq!(
         words("working", "waiting"),
-        both("Bo is busy with something else")
+        both("Bo is busy with something else", "Busy with something else")
     );
     assert_eq!(words("working", "given").0, "Bo is answering");
-    assert_eq!(words("limit", "waiting"), both("Bo is at its usage limit"));
+    assert_eq!(
+        words("limit", "waiting"),
+        both("Bo is at its usage limit", "At its usage limit")
+    );
     assert_eq!(words("something new", "waiting").0, "Bo is next");
 }
 
@@ -173,6 +179,11 @@ fn a_run_ends_where_another_member_writes_and_a_quote_names_who_wrote_it() {
         .map(|look| look.quote_from.as_deref())
         .collect();
     assert_eq!(quoted, [None, None, Some("Ana"), Some("Bo")]);
+    // Its name and picture stand over the first of a run.
+    let writers: Vec<_> = (looks.iter())
+        .map(|look| look.writer.as_ref().map(|writer| writer.name.as_str()))
+        .collect();
+    assert_eq!(writers, [Some("Ana"), None, Some("Bo"), Some("Ana")]);
     let own = message(5, 0, None);
     assert_eq!(row_look::sender_name(&own, Some(&group)), "You");
 }
@@ -192,6 +203,44 @@ fn a_message_that_names_nobody_says_so_before_it_goes() {
     assert!(!nobody("and why?", Some(2)));
     assert!(nobody("and why?", Some(3)) && nobody("and why?", Some(0)));
     assert!(!nobody("@Ana, and why?", Some(3)));
+}
+
+/// "Backend", and "Backend API" as the last of the others.
+fn backends(others: Value) -> TopicGroup {
+    let mut members = vec![json!({"no": 1, "name": "Backend", "topic": "t1", "harness": "claude"})];
+    members.extend(others.as_array().unwrap().iter().cloned());
+    group(json!({ "members": members }))
+}
+
+#[test]
+fn the_name_of_one_that_left_asks_nobody_until_another_has_it() {
+    let left = json!({"no": 2, "name": "Backend API", "harness": "codex", "left": true});
+    let gone = backends(json!([left]));
+    assert!(group::asks_nobody(&gone, "@Backend API go on", None));
+    assert!(!group::asks_nobody(&gone, "@Backend go on", None));
+    let new = json!({"no": 3, "name": "Backend API", "topic": "t3", "harness": "codex"});
+    let again = backends(json!([left, new]));
+    assert!(!group::asks_nobody(&again, "@Backend API go on", None));
+}
+
+#[test]
+fn the_menu_leaves_out_what_would_ask_a_member() {
+    let titles = [
+        "Backend API",
+        "backend",
+        "Backend cleanup",
+        "Backends",
+        "The Backend",
+    ];
+    let titles = titles.map(str::to_owned);
+    let alone = backends(json!([]));
+    assert_eq!(group::read_as_members(&alone, &titles), [0, 1, 2]);
+    // One that left has its name read as its own: it asks nobody, so it may stand.
+    let left = json!({"no": 2, "name": "Backend API", "harness": "codex", "left": true});
+    assert_eq!(
+        group::read_as_members(&backends(json!([left])), &titles),
+        [1, 2]
+    );
 }
 
 fn topic(id: &str, title: &str, more: Value) -> Topic {
@@ -277,4 +326,77 @@ fn eight_agents_fill_a_group() {
     assert_eq!(why(&rows, "t0"), None);
     let rows = group::joins(topics.iter(), None, &picked[1..], &harnesses());
     assert_eq!(why(&rows, "t8"), None);
+}
+
+#[test]
+fn a_member_that_asks_the_owner_has_its_card_under_the_newest_message_it_answers() {
+    let given = |row: u64| json!({"row": row, "from": 0, "member": 2, "state": "given"});
+    let mut group = group(json!({"asks": [given(7), given(9)]}));
+    let cards = |group: &TopicGroup| -> Vec<Option<String>> {
+        let asks = group::view(group, NOW).asks;
+        asks.into_iter().map(|ask| ask.card).collect()
+    };
+    assert_eq!(cards(&group), [None, None], "it only works");
+    for waits_for in ["question", "approval"] {
+        group.members[1].waits_for = Some(waits_for.into());
+        assert_eq!(cards(&group), [None, Some("t2".to_owned())], "{waits_for}");
+    }
+    // What it asks in its own chat, for work that isn't the group's, stays there.
+    for ask in &mut group.asks {
+        ask.state = "waiting".into();
+    }
+    assert_eq!(cards(&group), [None, None]);
+}
+
+#[test]
+fn a_group_says_first_what_waits_for_the_owner() {
+    let ask = |member: u32, state: &str| json!({"row": 7, "from": 0, "member": member, "state": state, "why": "error"});
+    let says = |asks: Value| group::view(&group(json!({"asks": asks})), NOW).says;
+    assert_eq!(says(json!([])), None);
+    assert_eq!(says(json!([ask(1, "unanswered")])), None, "it is over");
+    assert_eq!(says(json!([ask(1, "given")])).unwrap(), "Ana is answering");
+    assert_eq!(
+        says(json!([ask(1, "given"), ask(2, "held")])).unwrap(),
+        "Bo waits for you · 1 more"
+    );
+}
+
+#[test]
+fn what_members_ask_counts_in_their_chats_or_once_in_the_group_while_one_has_none_here() {
+    use vendetta_app_wire::GroupMember;
+    use vendetta_kit::models::AgentState;
+    let counted = |state, members: &[(Option<&str>, Option<&str>, bool)]| {
+        let members = members.iter().map(|(waits_for, topic, left)| GroupMember {
+            topic: topic.map(str::to_owned),
+            waits_for: waits_for.map(str::to_owned),
+            left: *left,
+            ..GroupMember::default()
+        });
+        let group = TopicGroup {
+            members: members.collect(),
+            ..TopicGroup::default()
+        };
+        let topic = Topic {
+            state,
+            group_chat: Some(group),
+            ..Topic::default()
+        };
+        topic.counted()
+    };
+    for (state, word) in [
+        (AgentState::Question, "question"),
+        (AgentState::Approval, "approval"),
+    ] {
+        let seen = (Some(word), Some("t1"), false);
+        let unseen = (Some(word), None, false);
+        assert_eq!(counted(state, &[seen]), AgentState::Running);
+        assert_eq!(counted(state, &[unseen]), state);
+        assert_eq!(counted(state, &[seen, unseen]), state);
+        // One without a chat that waits for nothing of the owner's, or left, changes nothing.
+        let others = [seen, (Some("limit"), None, false), (Some(word), None, true)];
+        assert_eq!(counted(state, &others), AgentState::Running);
+        // Counted nowhere it would be lost.
+        assert_eq!(counted(state, &[]), state);
+    }
+    assert_eq!(counted(AgentState::Idle, &[]), AgentState::Idle);
 }

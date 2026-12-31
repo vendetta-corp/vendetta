@@ -213,7 +213,8 @@ impl Group {
         serde_json::from_slice(file).map_err(damaged)
     }
 
-    pub(crate) fn file(&self) -> Vec<u8> {
+    /// What [`Self::read`] reads.
+    pub fn file(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("a group is plain JSON")
     }
 

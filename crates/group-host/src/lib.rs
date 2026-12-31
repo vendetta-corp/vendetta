@@ -13,13 +13,16 @@ mod calls;
 mod error;
 mod files;
 mod follow;
+mod moving;
 mod noted;
 mod open;
 mod owner;
 mod step;
+mod taking;
 mod view;
 
 pub use error::Error;
+pub use moving::{Bringer, Joined, not_over_in};
 pub use owner::Message;
 
 use follow::{Follow, Retry};
@@ -101,6 +104,9 @@ struct State {
     read: bool,
     read_again: Option<Instant>,
     read_retry: Retry,
+    /// When what workers brought before they left is let go of, after that failed.
+    drop_left: Option<Instant>,
+    drop_retry: Retry,
     groups: BTreeMap<String, Slot>,
     lines: HashMap<String, Line>,
     /// What is told once the lock is let go.
@@ -115,6 +121,8 @@ struct Slot {
     keeper: Option<Keeper>,
     /// Why it is out of use.
     out_of_use: Option<OutOfUse>,
+    /// Its file is noted as handed over: the id by which the coordinator knew this worker then.
+    over: Option<String>,
     /// Its chat in the log that is open now, once the two were compared.
     chat: Option<String>,
     follow: HashMap<u32, Follow>,
@@ -185,8 +193,9 @@ impl<H: Home> Groups<H> {
 
     fn read_folder(&self, state: &mut State) {
         let now = Instant::now();
-        let ids = match kept_in(&self.folder) {
-            Ok(ids) => ids,
+        let read = kept_in(&self.folder).and_then(|ids| Ok((ids, moving::noted_in(&self.folder)?)));
+        let (ids, noted) = match read {
+            Ok(read) => read,
             Err(error) => {
                 eprintln!("The folder of the groups can't be read: {error}");
                 state.read_again = Some(state.read_retry.after(now));
@@ -195,6 +204,10 @@ impl<H: Home> Groups<H> {
         };
         state.read = true;
         state.read_again = None;
+        for (id, worker) in noted {
+            let slot = self.over(&id, worker);
+            state.groups.insert(id, slot);
+        }
         for id in ids {
             let slot = self.read_group(&id, now);
             state.groups.insert(id, slot);
@@ -249,7 +262,9 @@ impl<H: Home> Groups<H> {
             let Some(keeper) = &slot.keeper else {
                 // Out of use whatever the log says: only its title is asked for.
                 let chat = log.chat_of(HARNESS, id)?;
-                slot.shown.title = chat.and_then(|chat| chat.title).unwrap_or_default();
+                if let Some(title) = chat.and_then(|chat| chat.title) {
+                    slot.shown.title = title;
+                }
                 return Ok(Some((String::new(), false)));
             };
             fit_chat(&mut log, keeper).map(Some)
@@ -279,11 +294,15 @@ impl<H: Home> Groups<H> {
 
     /// Lets go of a group whose rows were deleted.
     fn drop_group(&self, state: &mut State, id: &str) {
-        if let Err(error) = std::fs::remove_file(self.file(id))
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            // The log knows it as deleted, at the next start too.
-            eprintln!("The file of a deleted group stays for now: {error}");
+        let over = state.groups.get(id).and_then(|slot| slot.over.as_deref());
+        let over = over.map(|worker| self.note_of(id, worker));
+        for file in [self.file(id), self.told(id)].into_iter().chain(over) {
+            if let Err(error) = std::fs::remove_file(file)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                // The log knows it as deleted, at the next start too.
+                eprintln!("A file of a deleted group stays for now: {error}");
+            }
         }
         state.changed = true;
         let Some(slot) = state.groups.remove(id) else {
@@ -562,6 +581,9 @@ impl<H: Home> Groups<H> {
                 slot.retry.went_well();
             }
         }
+        if came.log_opened || state.drop_left.is_some_and(|again| again <= now) {
+            self.drop_left(&mut state);
+        }
         for line in &came.connected {
             let line = state.lines.entry(line.clone()).or_default();
             line.kept = Some(now);
@@ -604,6 +626,7 @@ impl<H: Home> Groups<H> {
     pub fn workers_left(&self) {
         let mut state = self.state();
         self.take_out_left(&mut state);
+        self.drop_left(&mut state);
         self.done(state);
     }
 
@@ -672,7 +695,8 @@ impl State {
         // One that is due already goes once the calls before it are back.
         let kept = self.lines.values().filter_map(|line| line.kept);
         let kept = kept.filter(|kept| *kept > now);
-        again.chain(follow).chain(kept).chain(self.read_again).min()
+        let own = self.read_again.into_iter().chain(self.drop_left);
+        again.chain(follow).chain(kept).chain(own).min()
     }
 
     /// The conversations in which something may happen that a group waits for.
@@ -714,25 +738,42 @@ impl Slot {
 
 /// The ids of the groups whose files are in `folder`.
 pub fn kept_in(folder: &Path) -> std::io::Result<Vec<String>> {
+    let names = names_in(folder)?;
+    let ids = names.iter().filter_map(|name| name.strip_suffix(".json"));
+    Ok(ids
+        .filter(|id| is_group_id(id))
+        .map(str::to_owned)
+        .collect())
+}
+
+fn names_in(folder: &Path) -> std::io::Result<Vec<String>> {
     let entries = match std::fs::read_dir(folder) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         entries => entries?,
     };
-    let mut ids = Vec::new();
+    let mut names = Vec::new();
     for entry in entries {
-        let name = entry?.file_name();
-        let id = name.to_str().and_then(|name| name.strip_suffix(".json"));
-        ids.extend(id.filter(|id| is_group_id(id)).map(str::to_owned));
+        names.extend(entry?.file_name().into_string());
     }
-    Ok(ids)
+    Ok(names)
 }
 
-/// The group's chat in the log, made or given its title where it has none, and whether the log has
-/// all rows that the group's file tells of.
+/// The group's chat in the log: its own, or the one that a worker brought its rows into, or a new
+/// one. And whether the log has all rows that the group's file tells of.
 fn fit_chat(log: &mut Log, keeper: &Keeper) -> vendetta_message_log::Result<(String, bool)> {
     let group = keeper.group();
     let mut chat = match log.chat_of(HARNESS, &group.id)? {
         Some(chat) => chat,
+        None if let Some(brought) = log.chat_of(taking::JOINING, &group.id)? => {
+            let chat = Chat {
+                home: vendetta_protocol_rt::programs::host_name(),
+                harness: HARNESS.to_owned(),
+                title: Some(group.title.clone()),
+                ..brought
+            };
+            log.put_chat(&chat)?;
+            chat
+        }
         None if group.taken > 0 => return Ok((String::new(), false)),
         None => Chat {
             id: vendetta_protocol_rt::process::uuid()
@@ -753,8 +794,7 @@ fn fit_chat(log: &mut Log, keeper: &Keeper) -> vendetta_message_log::Result<(Str
         chat.title = Some(group.title.clone());
         log.put_chat(&chat)?;
     }
-    let last = log.page(&chat.id, None, 1)?.rows.pop();
-    let whole = last.and_then(|row| row.n).unwrap_or(0) >= group.taken;
+    let whole = taking::last_row(log, &chat.id)? >= group.taken;
     Ok((chat.id, whole))
 }
 

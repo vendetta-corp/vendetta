@@ -16,7 +16,9 @@ it, and people of the host: [Group chats: people](groups-people.md).
   lets through is outside the 6. Their next message drops what is held of agents and starts the count again.
 - **Stop** cancels what waits and ends the group's turns that run. What a stopped turn said asks nobody. One waiting ask can be cancelled
   alone, one member stopped alone.
-- **Questions and approvals** are the member's own cards, shown in the group too. Only the owner answers them.
+- **Questions and approvals** are the member's own cards, shown in the group too. Only the owner answers them. Each needs the owner once, in the
+  member's own chat: the group stands under Working meanwhile. While a member that waits has no chat in an app, the group itself
+  counts there, once.
 - **Its own chat** shows the group's prompt and the work, quiet: the group's copy is unread and alerts, and a manager hears nothing of
   its member's group turns.
 - **Alerts:** a reply to one's own message, one's own name, a held ask, a question or approval, and for the owner the last reply when nothing else runs.
@@ -28,6 +30,7 @@ it, and people of the host: [Group chats: people](groups-people.md).
 A member's name is its title when it joined, shown and editable where it is added. It does not follow the agent's title. `@` takes the name, also in
 quotes, ignoring case, longest first; not in code, a web address or a word, and never the writer's own. Equal names get a number;
 `owner` and `Vendetta` are taken. Names are resolved once, as the message is written down: a later rename changes no ask.
+The name of one that left asks nobody until another member has it, and a group's `@` menu leaves out every chat and task whose name reads as a member's.
 
 ### One place
 
@@ -82,17 +85,20 @@ but also each whose file can't be read, by its id alone: nobody can tell where t
 
 ### Joining and leaving a coordinator
 
-Until joining is built, a joined computer's own groups rest: no list shows them, their chats can be read in its own log, and it has them back when it leaves.
-
 A joined computer keeps no group. Its own go over at each link, one by one, until none is left; until then they can be read there and nothing of them runs.
+That computer lists them as on their way, so its app keeps their chats, and holds what the owner writes until they are over.
 
-1. Rows and files go up in order, appended under their sources: each keeps its number, and one sent again is the same.
+1. Rows and files go up in order, appended under their sources: each keeps its number, and one sent again is the same. No list shows them there yet.
 2. The memberships, all on this computer, take the coordinator for their keeper.
 3. The file is noted as handed over, then sent. One the coordinator has, or has deleted since, is not taken again.
 4. The computer deletes its rows and file.
 
-Until 3 the coordinator lacks the group, so its `group_kept` cannot name it. The computer adds to that list the groups whose file here is not noted as handed
-over: they keep their memberships, whoever is their keeper. From 3 on the list alone counts, and is asked for anew.
+Until 3 the coordinator lacks the group, so its `group_kept` cannot name it. The computer ends no membership of a group whose file, noted or not, is still here.
+If a noted one is missing from the list, it answers `group_failed`, and the coordinator asks again with a new list. The coordinator takes no
+file while a list is on its way to that computer: no list made before a group came ends its memberships after 4.
+
+One that can't go (no room, switched off there, an older build, a damaged file) rests as it is and is tried every 10 minutes and at each link; the owner is told
+once for each coordinator joined. It holds no other back. One that keeps failing is tried on, and told of after six tries.
 
 Turns keep their ids, so the inbox gives each once. A computer that leaves before 3 has the group back, and the coordinator drops its rows; after 3, only to read and delete.
 

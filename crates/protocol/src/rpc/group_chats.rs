@@ -82,6 +82,10 @@ pub enum OutOfUse {
     Newer,
     /// The message log cannot be read now, or lacks what the group's file says was said.
     Log,
+    /// It was being handed over to a coordinator that this worker has left since.
+    HandedOver,
+    /// It is on its way to the coordinator that this worker joined, and goes on there.
+    Joining,
 }
 
 /// A member, also one that left: what it said stays, and so does its name.

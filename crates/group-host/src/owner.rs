@@ -1,7 +1,7 @@
 //! What the owner asks of their groups. Each call is done, and saved, when it is answered; what it
 //! asks of members goes on behind it.
 
-use crate::{CALL, Error, Groups, Home, Slot, State, calls, step::lock};
+use crate::{CALL, Error, Groups, Home, Slot, State, calls, step::lock, taking::JOINING};
 use std::{collections::HashSet, time::Instant};
 use vendetta_groups::{Host, Joining, Keeper, MAX_AGENTS, Place, Send, Source, Words};
 use vendetta_message_log::NewFile;
@@ -100,8 +100,16 @@ impl<H: Home> Groups<H> {
     fn can_be_made(&self, id: &str) -> Result<()> {
         self.not_deleted(id)?;
         let log = self.home.log().ok_or(Error::Unusable)?;
-        let room = lock(&log).has_room().map_err(|_| Error::Failed)?;
-        if room { Ok(()) } else { Err(Error::NoRoom) }
+        let log = lock(&log);
+        // A worker brings it just now.
+        if log.chat_of(JOINING, id)?.is_some() {
+            return Err(Error::Failed);
+        }
+        if log.has_room()? {
+            Ok(())
+        } else {
+            Err(Error::NoRoom)
+        }
     }
 
     fn not_deleted(&self, id: &str) -> Result<()> {
@@ -242,6 +250,8 @@ impl<H: Home> Groups<H> {
     /// workers hear that it is gone, those that are away once they are back.
     pub fn delete(&self, id: &str) -> Result<()> {
         self.act(|it, state| {
+            // Its rows may still be in the chat that a worker brought them into.
+            it.is_in_use(state, id);
             if !state.groups.contains_key(id) {
                 return match it.not_deleted(id) {
                     // Asked again.

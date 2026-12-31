@@ -859,6 +859,41 @@ fn memberships_go_to_another_keeper_and_end_with_it() {
 }
 
 #[test]
+fn a_list_ends_no_membership_of_a_group_that_is_still_on_its_way() {
+    let desk = Desk::new("group-on-its-way");
+    let _entered = desk.instance.enter();
+    desk.begin(&[SESSION]);
+    let (group, worker) = ("00000000000000aa", "00000000000000b1");
+    let mut keeper = desk.keeper();
+    keeper
+        .call("group_member", join(&key(SESSION), group, 1))
+        .unwrap();
+    enroll(Some(worker));
+    group_members::change_keeper(group, Some(worker)).unwrap();
+    let folder = vendetta_protocol_rt::state_directory().join("groups");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join(format!("{group}.json"));
+    let noted = folder.join(format!("{group}.{worker}.over"));
+    std::fs::write(&file, "{}").unwrap();
+    let mut coordinator = desk.coordinator();
+    let members = || group_members::checked().unwrap().members.len();
+    let none = json!({"groups": []});
+    coordinator.call("group_kept", none.clone()).unwrap();
+    assert_eq!(members(), 1);
+    // Handed over, it may have been taken after the list was made: that is asked for anew.
+    std::fs::rename(&file, &noted).unwrap();
+    let error = refusal(&mut coordinator, "group_kept", none.clone());
+    assert!(error.starts_with("group_failed:"), "{error}");
+    assert_eq!(members(), 1);
+    let listed = json!({"groups": [group]});
+    coordinator.call("group_kept", listed).unwrap();
+    assert_eq!(members(), 1);
+    std::fs::remove_file(&noted).unwrap();
+    coordinator.call("group_kept", none).unwrap();
+    assert_eq!(members(), 0);
+}
+
+#[test]
 fn nothing_of_a_group_is_given_or_joined_while_groups_are_off() {
     let desk = Desk::new("group-off");
     let _entered = desk.instance.enter();

@@ -962,3 +962,49 @@ fn replies_in_a_group_are_unread_and_its_other_rows_are_not() {
         (&json!(4), &json!(1), &json!([2]))
     );
 }
+
+/// Row 50: two devices write, stop and read at once.
+#[test]
+fn two_devices_in_a_group_see_one_order_and_what_the_other_read() {
+    let desk = Desk::new(vec![group("Shop")], rows());
+    let (topic, mut one) = desk.opened();
+    let mut two = pair(&desk.fixture).0;
+    let send = |id: &str| json!({"type": "send", "client_id": id, "topic": topic, "text": id});
+    write(&mut one, send("one"));
+    write(&mut two, send("two"));
+    for socket in [&mut one, &mut two] {
+        assert_eq!(next_of(socket, "sent")["outcome"], "accepted");
+    }
+    let sent = desk.worker.called("group_send");
+    let mut sent: Vec<_> = sent.iter().map(|it| it["client_id"].clone()).collect();
+    sent.sort_by_key(Value::to_string);
+    assert_eq!(sent, ["one", "two"]);
+
+    desk.change(|kept| {
+        kept.rows.push(row(3, "message", "two", from(0, &[])));
+        kept.rows.push(row(4, "message", "one", from(0, &[])));
+        kept.rows.push(row(5, "reply", "Both", from(1, &[])));
+    });
+    let page = json!({"type": "log", "request": "p", "action": "page",
+        "args": {"chat": "g", "limit": 9}});
+    let mut pages = Vec::new();
+    for socket in [&mut one, &mut two] {
+        while next_of(socket, "chat_line")["unread"] != 1 {}
+        write(socket, page.clone());
+        pages.push(next_of(socket, "log_result")["value"]["rows"].clone());
+    }
+    assert_eq!(pages[0], pages[1]);
+    let order: Vec<_> = pages[0].as_array().unwrap().iter().collect();
+    let order: Vec<_> = order.iter().map(|row| row["n"].as_i64()).collect();
+    assert_eq!(order, [1, 2, 3, 4, 5].map(Some));
+
+    assert_eq!(
+        act(&mut one, "interrupt", json!({"topic": topic}))["ok"],
+        true
+    );
+    let read = json!({"type": "read", "topic": topic, "n": 5, "log_chat": "g"});
+    write(&mut one, read);
+    for socket in [&mut one, &mut two] {
+        while next_of(socket, "chat_line")["unread"] != 0 {}
+    }
+}

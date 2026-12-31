@@ -5,9 +5,12 @@ use anyhow::{Error, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use std::time::Duration;
 use vendetta_base::link::{Lease, Unsent};
+use vendetta_group_host::{Groups, Home};
 use vendetta_protocol::rpc::{
+    Request,
     chat_log::{COORDINATOR, LogComputer},
-    coordinator::{GROUP_LOG, GROUPS_PROTOCOL},
+    coordinator::{GROUP_LOG, GROUPS_PROTOCOL, JOINING_PROTOCOL},
+    group_chats::{GroupChats, GroupList},
     hosts::PROVISIONED_HOST,
 };
 use vendetta_protocol_rt::uncertain;
@@ -24,14 +27,36 @@ pub fn is_used() -> bool {
     (kept().is_some() || is_starting()) && vendetta_base::enrollment::enrolled()
 }
 
-/// One of the owner's calls, answered by the coordinator.
-pub fn call(method: &str, params: Value) -> Result<Value> {
-    ask(method, params, CALL)
+/// One of the owner's calls, answered by the coordinator; for the groups that it lacks still, from
+/// what is here of them. Those are looked at first: one that is here no more by then is there.
+pub fn answer<H: Home>(groups: &Groups<H>, method: &str, params: Value) -> Result<Value> {
+    let worker = vendetta_base::enrollment::enrolled_id().ok_or_else(away)?;
+    let mut own = groups.on_their_way(&worker)?;
+    if own.iter().any(|group| params["group"] == *group.id) {
+        bail!("group_failed: The group is on its way to the coordinator. Try again later");
+    }
+    let there = ask(method, params, CALL, GROUPS_PROTOCOL);
+    if method != GroupList::METHOD || own.is_empty() {
+        return there;
+    }
+    let mut all: GroupChats = match there {
+        Err(error) if error.to_string().starts_with("group_off:") => GroupChats::default(),
+        there => serde_json::from_value(there?)?,
+    };
+    own.retain(|own| all.groups.iter().all(|group| group.id != own.id));
+    all.groups.append(&mut own);
+    Ok(serde_json::to_value(all)?)
+}
+
+/// What brings it a group that was kept here.
+pub(super) fn bring(method: &str, params: Value) -> Result<Value> {
+    ask(method, params, CALL, JOINING_PROTOCOL)
 }
 
 /// One of `chat_log_*` for the coordinator's own log.
 pub fn read(method: &str, params: Value) -> Result<Value> {
-    ask(GROUP_LOG, json!({"method": method, "params": params}), READ)
+    let params = json!({"method": method, "params": params});
+    ask(GROUP_LOG, params, READ, GROUPS_PROTOCOL)
 }
 
 /// The coordinator's log among those that can be read here; none where it keeps no groups for
@@ -57,10 +82,10 @@ fn listed(read: Result<Value>) -> Option<LogComputer> {
     }
 }
 
-fn ask(method: &str, params: Value, within: Duration) -> Result<Value> {
+fn ask(method: &str, params: Value, within: Duration, speaks: u32) -> Result<Value> {
     let link = vendetta_base::link::link().ok_or_else(away)?;
     ensure!(
-        link.protocol() >= GROUPS_PROTOCOL,
+        link.protocol() >= speaks,
         "group_off: The coordinator needs an update to keep group chats"
     );
     asked(link.lease().map_err(|_| away())?, method, params, within)

@@ -1,6 +1,6 @@
 //! What the owner asks of their groups.
 
-use crate::world::{Agent, ID, Life, agent};
+use crate::world::{Agent, ID, Life, agent, key};
 use vendetta_group_host::Error;
 use vendetta_groups::NoMember;
 use vendetta_protocol::rpc::group_chats::{AskEnd, AskIs, GroupAsk};
@@ -26,11 +26,11 @@ fn nothing_is_made_when_an_agent_cant_be_a_member_or_works_elsewhere() {
         let mut world = life.shared.0.lock().unwrap();
         change(world.agents.get_mut(name).unwrap());
     };
-    set("test:Web", |agent| agent.no_member = Some("shared"));
-    set("test:Box", |agent| agent.sandbox = Some("box".into()));
+    set(&key("Web"), |agent| agent.no_member = Some("shared"));
+    set(&key("Box"), |agent| agent.sandbox = Some("box".into()));
     assert_eq!(
         life.create(&["Api", "Web"]).unwrap_err(),
-        Error::NoMember("test:Web".into(), NoMember::Shared)
+        Error::NoMember(key("Web"), NoMember::Shared)
     );
     assert_eq!(life.create(&["Api", "Box"]).unwrap_err(), Error::OtherPlace);
     assert_eq!(life.create(&["Api", "Api"]).unwrap_err(), Error::AlreadyIn);
@@ -39,11 +39,8 @@ fn nothing_is_made_when_an_agent_cant_be_a_member_or_works_elsewhere() {
         Err(Error::Unreachable(_))
     ));
     for (said, why) in [
-        ("group_off: off", Error::Off("test:Api".into())),
-        (
-            "Unknown method group_member",
-            Error::Older("test:Api".into()),
-        ),
+        ("group_off: off", Error::Off(key("Api"))),
+        ("Unknown method group_member", Error::Older(key("Api"))),
     ] {
         life.shared.0.lock().unwrap().refuse = Some(("group_member", said));
         assert_eq!(life.create(&["Api"]).unwrap_err(), why);
@@ -64,7 +61,7 @@ fn members_come_and_go_and_names_change() {
         .lock()
         .unwrap()
         .agents
-        .insert("test:Web".into(), Agent::default());
+        .insert(key("Web"), Agent::default());
     let group = life.ask(|groups| groups.add(ID, &agent("Web"))).unwrap();
     assert_eq!(group.members[1].name, "Web");
     let again = life.ask(|groups| groups.add(ID, &agent("Web")));
@@ -75,7 +72,7 @@ fn members_come_and_go_and_names_change() {
     assert_eq!(group.members[1].name, "Page");
     let group = life.ask(|groups| groups.remove(ID, 2)).unwrap();
     assert!(group.members[1].left);
-    life.until(|world| world.agents["test:Web"].member.is_none());
+    life.until(|world| world.agents[&key("Web")].member.is_none());
 
     life.ask(|groups| groups.rename(ID, None, "Launch"))
         .unwrap();
@@ -173,12 +170,12 @@ fn a_deleted_group_is_gone_for_good_also_for_a_worker_that_was_away() {
     assert!(!life.file().exists() && life.rows().is_empty());
     assert_eq!(life.create(&["Api"]).unwrap_err(), Error::Deleted);
     assert!(
-        life.shared.0.lock().unwrap().agents["test:Api"]
+        life.shared.0.lock().unwrap().agents[&key("Api")]
             .member
             .is_some()
     );
     life.shared.0.lock().unwrap().down = false;
-    life.until(|world| world.agents["test:Api"].member.is_none());
+    life.until(|world| world.agents[&key("Api")].member.is_none());
     life.restarts();
     assert!(life.groups.list().unwrap().groups.is_empty());
 }
@@ -193,7 +190,7 @@ fn the_agents_of_a_computer_that_leaves_are_out_and_what_waits_for_them_is_over(
                 .lock()
                 .unwrap()
                 .agents
-                .get_mut("test:Web")
+                .get_mut(&key("Web"))
                 .unwrap(),
         );
     };
@@ -224,7 +221,7 @@ fn an_agent_on_a_host_vendetta_made_is_in_no_group_with_others() {
     let life = Life::of(&["Api", "Far"]);
     let far = |line: &str| {
         let mut world = life.shared.0.lock().unwrap();
-        world.agents.get_mut("test:Far").unwrap().line = line.into();
+        world.agents.get_mut(&key("Far")).unwrap().line = line.into();
     };
     far("made");
     assert_eq!(life.create(&["Api", "Far"]).unwrap_err(), Error::OtherPlace);

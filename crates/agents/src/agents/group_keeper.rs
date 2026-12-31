@@ -4,21 +4,22 @@
 //! happens to their agents. With `[features] groups` off nothing of it runs.
 
 use super::{
-    group_members,
+    group_link, group_members,
     handle::{self, SharedScan},
     message_log,
 };
 use serde_json::Value;
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, RecvTimeoutError},
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     time::Duration,
 };
-use vendetta_group_host::{Alert, Groups, Home};
+use vendetta_group_host::{Alert, Bringer, Groups, Home, Joined};
 use vendetta_message_log::Log;
 use vendetta_protocol::Event;
 
@@ -104,6 +105,10 @@ impl Home for Here {
 
     fn changed(&self) {
         (self.publish)(&Event::Groups);
+        // One that was made while this worker joined goes over too.
+        if !self.keeps() {
+            bring();
+        }
     }
 
     fn alert(&self, alert: Alert) {
@@ -151,6 +156,73 @@ pub fn follow_keeper() {
     }
 }
 
+vendetta_instance::instance_local! {
+    static BRING: OnceLock<Sender<()>> = const { OnceLock::new() };
+}
+
+/// Has the groups that are here still go to the coordinator that this worker is joined to: its
+/// link came up, or went.
+pub fn bring() {
+    if let Some(bring) = BRING.get() {
+        let _ = bring.send(());
+    }
+}
+
+/// Which groups here are not over yet while this worker is joined as `worker`, and whether each is
+/// noted as handed over. Read from their folder: they are there with groups switched off too.
+pub fn not_over(worker: &str) -> std::io::Result<HashMap<String, bool>> {
+    vendetta_group_host::not_over_in(&folder(), worker)
+}
+
+/// The coordinator, for the groups that go there.
+struct Coordinator;
+
+impl Joined for Coordinator {
+    fn reached(&self) -> Option<String> {
+        vendetta_base::link::link()?;
+        vendetta_base::enrollment::enrolled_id()
+    }
+
+    fn ask(&self, method: &'static str, params: Value) -> Result<Value, String> {
+        group_link::bring(method, params).map_err(|error| format!("{error:#}"))
+    }
+
+    fn hand_members(&self, group: &str, worker: &str) -> Result<(), String> {
+        let followed = FOLLOWED.lock().unwrap_or_else(|poison| poison.into_inner());
+        // Else nothing would take them back once this worker left.
+        if followed.as_ref() != Some(&Some(worker.to_owned())) {
+            return Err("this worker left that coordinator".into());
+        }
+        group_members::change_keeper(group, Some(worker)).map_err(|error| format!("{error:#}"))
+    }
+
+    fn end_members(&self, group: &str) -> Result<(), String> {
+        group_members::end(|known| known.group == group).map_err(|error| format!("{error:#}"))
+    }
+}
+
+/// Brings the groups over whenever that can go on, on a thread of its own.
+fn start_bringing(groups: Arc<Groups<Here>>) -> std::io::Result<()> {
+    let (bring, woken) = channel();
+    let _ = BRING.set(bring);
+    vendetta_instance::Builder::new()
+        .name("group-joining".into())
+        .spawn(move || {
+            let mut bringer = Bringer::new(Coordinator);
+            while !vendetta_instance::ended() {
+                let went = match bringer.pass(&groups) {
+                    Some(rest) => woken.recv_timeout(rest),
+                    None => woken.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                };
+                if went == Err(RecvTimeoutError::Disconnected) {
+                    return;
+                }
+                while woken.try_recv().is_ok() {}
+            }
+        })
+        .map(drop)
+}
+
 /// Has the groups go on; `watch` gives the worker's own listings of its agents, as they change. The
 /// worker looks for changes as long as they are held, so they are only while a group waits.
 pub fn start(
@@ -162,6 +234,7 @@ pub fn start(
     // The log may have opened in between.
     groups.log_opened();
     groups.connected(LINE);
+    start_bringing(groups.clone())?;
     vendetta_instance::Builder::new()
         .name("group-listings".into())
         .spawn(move || {

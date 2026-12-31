@@ -184,6 +184,17 @@ impl Chat {
     /// on its card both come from here, so a button answers only what stands above it. None in
     /// a state that asks nothing.
     pub fn asking(&self, topic: Option<&str>, state: AgentState) -> Option<Asking> {
+        let group = topic.and_then(|topic| self.state.topics.get(topic)?.group_chat.as_ref());
+        if let Some(group) = group {
+            // Its members ask in their own chats, whose cards show here too.
+            let says = crate::group::asking(group).filter(|_| state.waits_on_owner());
+            return says.map(|says| Asking {
+                message: None,
+                text: Some(says.clone()),
+                row: Some(says),
+                whole: false,
+            });
+        }
         let newest = |open: fn(&Message) -> bool| {
             let list = self.list(&key(topic));
             list.iter().rev().find(|message| open(message))

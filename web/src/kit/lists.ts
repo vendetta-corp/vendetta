@@ -155,10 +155,12 @@ export interface PlaceFacts {
   sharedBy?: string;
   branch?: string;
   manager?: string;
+  /** A group chat's, whose line names them. */
+  members?: Wire.GroupMember[];
 }
 
 export interface PlacePart {
-  kind: "host" | "sandbox" | "project" | "branch" | "manager";
+  kind: "host" | "sandbox" | "project" | "branch" | "manager" | "agents";
   text: string;
   /** It says something is wrong: an unreachable host, a stopped sandbox. */
   down?: boolean;

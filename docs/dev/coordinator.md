@@ -16,7 +16,7 @@ Wire types:
   (`message_logs.rs`), each written by its worker; the owner's app alone reads the logs (`log_sums` counts
   and hashes ids for their worker), and the owner's own workers alone get a chat's files (`giving.rs`).
   Below 4 GB free it takes no session files, below 2 GB only deletions. A chat deleted while its worker is off waits (`deletion.md`).
-- Group chats are the one thing it writes and reads itself: their words stand in a message log of its own alone, and it reads them to find names and write prompts (`plans/groups.md`). `coordinator/groups.rs` is what `crates/group-host` needs of it. Only the owner's workers hear of them (`is_told`); a made host is called for its own agents' groups alone. Nothing in a link's loop waits for a group.
+- Group chats are the one thing it writes and reads itself: their words stand in a message log of its own alone, and it reads them to find names and write prompts (`plans/groups.md`). `coordinator/groups.rs` is what `crates/group-host` needs of it. Only the owner's workers hear of them (`is_told`); a made host is called for its own agents' groups alone. A joining worker's own come over in calls that can each be made again (`group-host`'s `taking.rs`); it keeps one only from its file on, and takes none while a list of the groups is on its way to that worker. Nothing in a link's loop waits for a group.
 - A worker joins with a single-use code and keeps an Ed25519 identity key and an X25519
   sealing key; the coordinator keeps public keys and token digests only. The same identity
   key may redeem its code again for 60 s until it first links, so a lost answer costs no new code.

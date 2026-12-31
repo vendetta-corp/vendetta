@@ -48,6 +48,7 @@ impl Kind {
 #[serde(default, rename_all = "camelCase")]
 pub struct StateChat {
     pub topic: String,
+    /// What it counts as (`Topic::counted`).
     pub state: Option<AgentState>,
     /// Its final reply or another message waits unread.
     pub unread: bool,

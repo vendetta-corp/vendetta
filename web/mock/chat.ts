@@ -12,6 +12,7 @@ import { takePageMarks } from "./diff";
 import { progressItemOf } from "./progress";
 import { hold } from "./ledger";
 import { custom } from "./custom";
+import { groupSend } from "./groups";
 import { readLine } from "./log";
 
 /** Each chat's latest turn; an interrupted turn says nothing more. */
@@ -212,6 +213,7 @@ export function handleSend(ws: any, frame: J) {
   if (topic && topics[topic]?.start && frame.text?.trim() !== "/read") return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "This agent is still starting. Send it once that is ready.", reason: "starting" }));
   const refused = sharing.refusal(topic, "shared") ?? (resumesSandbox ? undefined : sandboxRefusal(topic ?? undefined));
   if (refused) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, ...refused }));
+  if (groupSend(ws, frame)) return;
   if (marks.send(ws, frame)) return;
   if (takePageMarks(ws, frame)) return;
   const atts = frame.attachments ?? [];

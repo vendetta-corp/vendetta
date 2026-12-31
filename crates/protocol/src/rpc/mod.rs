@@ -13,6 +13,7 @@ pub mod coordinator;
 pub mod deletions;
 pub mod desktop;
 pub mod group_chats;
+pub mod group_joining;
 pub mod groups;
 pub mod harnesses;
 pub mod homes;

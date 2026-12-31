@@ -1,0 +1,117 @@
+/* MARK: Group chats: who wrote a message, and how it stands with those it asks */
+
+.writer {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  max-width: 100%;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+}
+a.writer:hover {
+  color: var(--ink);
+}
+.writer__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ask-lines {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ask-line__says {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--control-sm);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+.ask-line__words {
+  min-width: 0;
+  margin-right: 4px;
+  overflow-wrap: anywhere;
+}
+.ask-line__says .btn {
+  flex: none;
+}
+.ask-line__card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+  margin: 4px 0 var(--space-xs);
+}
+
+.group-sheet .rows {
+  margin-block: 0;
+  padding: 0;
+  list-style: none;
+}
+.group-sheet a.item__title {
+  color: inherit;
+  text-decoration: none;
+}
+.group-sheet a.item__title:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* New chat's Group: its list scrolls, its foot stays. */
+.new-group {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.new-group__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-sm);
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: min(62vh, 620px);
+  padding: 2px 18px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.new-group .rows {
+  margin-inline: -10px;
+}
+.new-group__agents {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.new-group__agent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.new-group__agent input {
+  flex: 1;
+  min-width: 0;
+}
+/* The page of a phone is all its height: the list fills it. */
+@media (max-width: 640px) {
+  .new-group__body {
+    max-height: none;
+    padding-inline: 16px;
+  }
+}
+.new-group__foot {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}

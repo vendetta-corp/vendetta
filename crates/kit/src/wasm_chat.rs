@@ -371,6 +371,9 @@ fn topic(t: &Topic) -> Value {
     set("conversation", json!(t.conversation));
     set("log", json!(t.log));
     set("groupChat", json!(t.group_chat));
+    if t.group_chat.is_some() {
+        set("counted", json!(t.counted().name()));
+    }
     set("fleetKey", json!(t.fleet_key));
     set("provider", json!(t.provider));
     set("snoozedUntilMs", json!(t.snoozed_until_ms));
@@ -917,6 +920,46 @@ impl WebChatEngine {
             "quoteFrom": crate::row_look::sender_name(&message, self.chat.group_of(topic.as_deref())),
         });
         Some(quote.to_string())
+    }
+
+    /// A group's chat as it stands now, as JSON (`group::GroupView`); none for another chat.
+    #[wasm_bindgen(js_name = groupView)]
+    pub fn group_view(&self, topic: &str, now_ms: f64) -> Option<String> {
+        let group = self.chat.group_of(Some(topic))?;
+        serde_json::to_string(&crate::group::view(group, now_ms as i64)).ok()
+    }
+
+    /// Whether `text`, a reply to the message `reply` or to none, asks no one of the group
+    /// (`group::asks_nobody`); never of another chat.
+    #[wasm_bindgen(js_name = groupAsksNobody)]
+    pub fn group_asks_nobody(&self, topic: &str, text: &str, reply: Option<String>) -> bool {
+        let replied = reply.and_then(|id| self.chat.shown(Some(topic), &id));
+        self.chat
+            .group_of(Some(topic))
+            .is_some_and(|group| crate::group::asks_nobody(group, text, replied.as_ref()))
+    }
+
+    /// The places of those of `titles` that a group's `@` leaves out (`group::read_as_members`);
+    /// none of another chat's.
+    #[wasm_bindgen(js_name = groupReadAsMembers)]
+    pub fn group_read_as_members(&self, topic: &str, titles: Vec<String>) -> Vec<u32> {
+        let group = self.chat.group_of(Some(topic));
+        group.map_or_else(Vec::new, |group| {
+            crate::group::read_as_members(group, &titles)
+        })
+    }
+
+    /// The picker's agents as JSON (`group::joins`), for `group`'s chat or a new group, with the
+    /// chats picked so far and the snapshot's `harnesses` as JSON.
+    #[wasm_bindgen(js_name = groupJoins)]
+    pub fn group_joins(&self, group: Option<String>, picked: &str, harnesses: &str) -> String {
+        let picked: Vec<String> = serde_json::from_str(picked).unwrap_or_default();
+        let picked: Vec<&str> = picked.iter().map(String::as_str).collect();
+        let group = self.chat.group_of(group.as_deref());
+        let harnesses = crate::harnesses::read(harnesses);
+        let topics = self.chat.state.topics.values();
+        serde_json::to_string(&crate::group::joins(topics, group, &picked, &harnesses))
+            .unwrap_or_default()
     }
 
     /// What a chat draws of its messages, as JSON: `{start, earlier, shown,
