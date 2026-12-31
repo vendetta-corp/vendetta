@@ -147,11 +147,11 @@ fn a_group_is_in_no_copy_and_compared_with_none() {
 #[test]
 fn a_log_that_stays_busy_says_to_ask_again() {
     let desk = Desk::new("log-busy");
-    let log = desk.keeper().log.clone();
-    let instance = Instance::new("busy");
-    instance.set_time_scale(0.001);
-    let held = log.lock().unwrap();
-    let error = instance.run(|| reading::wait(&log).err().unwrap());
-    drop(held);
+    desk.instance.set_time_scale(0.001);
+    let error = desk.instance.run(|| {
+        let log = desk.keeper().log.clone();
+        let _held = log.lock().unwrap();
+        reading::wait(&log).err().unwrap()
+    });
     assert!(vendetta_protocol_rt::unanswered(&error), "{error}");
 }
