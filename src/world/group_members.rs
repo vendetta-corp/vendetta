@@ -146,18 +146,21 @@ fn stops(worker: &Worker, of: &GroupTurn, only_waiting: bool) -> StopState {
     ask(worker, &stop).state
 }
 
+/// The tests are the keeper, so the worker's own does not run.
+const NO_KEEPER: &str = "[features]\ngroups = false\n";
+
 /// Each of `names` at rest on one worker.
 fn team(names: &[&str]) -> Team {
-    team_with("[features]\ngroups = false\n", names)
+    team_with("", names)
 }
 
 fn team_with(toml: &str, names: &[&str]) -> Team {
     Team::placed_with(
-        toml,
+        &format!("{NO_KEEPER}{toml}"),
         names,
         |worker, _| (worker.dir.join("work"), None),
         &[
-            // The tests are the keeper, so the worker's own does not run.
+            // Its agents can be members all the same.
             ("VENDETTA_TEST_GROUP_MEMBERS", "1"),
             ("VENDETTA_TEST_INBOX_AGAIN_MS", "50"),
             ("VENDETTA_TEST_INBOX_RARELY_MS", "50"),
@@ -862,10 +865,7 @@ fn a_clear_ends_the_turn_that_runs_and_leaves_the_one_that_waits_to_its_keeper()
 
 #[test]
 fn a_stopped_turn_is_not_gone_on_with_after_the_limit() {
-    let team = team_with(
-        "[features]\ngroups = false\n[harnesses]\nresume_after_limit = true\n",
-        &["api", "web"],
-    );
+    let team = team_with("[harnesses]\nresume_after_limit = true\n", &["api", "web"]);
     let turns = [("api", 1), ("web", 2)].map(|(name, no)| {
         let key = &team.key[name];
         ask(&team.worker, &joins(key, "g", no));
@@ -1030,7 +1030,9 @@ fn neither_an_agent_nor_the_owner_nor_a_plugin_calls_as_the_keeper() {
     let key = team.key["api"].clone();
     ask(&team.worker, &joins(&key, "g", 1));
     let plugin = team.worker.scripted_plugin();
-    team.worker.configure(&plugin).unwrap();
+    team.worker
+        .configure(&format!("{NO_KEEPER}{plugin}"))
+        .unwrap();
     let asked = turn(&key, ("g", 1), 1, "Go");
     let of = json!({"agent": key, "group": "g", "no": 1, "turn": asked.turn});
     let mut file = of.clone();
