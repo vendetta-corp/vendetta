@@ -224,16 +224,6 @@ fn removed_in_a_turn_and_added_again_it_is_another() {
     assert_eq!(desk.agents[0].given.len(), 2);
 }
 
-#[test]
-fn everyone_leaves_a_deleted_group() {
-    let mut desk = Desk::of(&["Ann", "Bob"]);
-    desk.send("@Ann go");
-    let keeper = std::mem::replace(&mut desk.keeper, Desk::empty().keeper);
-    keeper.deleted(&mut desk.disk);
-    while desk.carry().is_some() {}
-    assert!(desk.agents.iter().all(|agent| agent.member().is_none()));
-}
-
 /// A turn that is over and may still get a late word, and a new one: a call for each is out.
 fn two_calls_out(desk: &mut Desk, happens: impl FnOnce(&mut Agent)) -> i64 {
     desk.send("@Ann one");

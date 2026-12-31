@@ -375,17 +375,6 @@ impl Keeper {
         })
     }
 
-    /// Has everyone leave a group that the host just deleted.
-    pub fn deleted(mut self, host: &mut impl Host) {
-        for member in &mut self.group.members {
-            if member.is != MemberIs::Left {
-                member.is = MemberIs::Leaving;
-            }
-        }
-        self.live = Live::default();
-        self.calls(host);
-    }
-
     /// What came of a call. One that is asked after no more says nothing.
     pub fn answered(
         &mut self,
