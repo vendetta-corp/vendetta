@@ -5115,6 +5115,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-groups"
+version = "0.1.0"
+dependencies = [
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+ "vendetta-protocol",
+]
+
+[[package]]
 name = "vendetta-handover"
 version = "0.3.0"
 dependencies = [
