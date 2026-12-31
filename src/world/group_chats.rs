@@ -8,10 +8,10 @@ use vendetta_protocol::{
     rpc::group_chats::{AskEnd, AskIs, GroupChat, GroupChats, HARNESS},
 };
 
-const GROUP: &str = "7c1f09ab52e6d344";
+pub(super) const GROUP: &str = "7c1f09ab52e6d344";
 
 /// `api` and `web` at rest on a worker that keeps groups.
-fn team() -> Team {
+pub(super) fn team() -> Team {
     Team::placed_with(
         "[features]\ngroups = true\n",
         &["api", "web"],
@@ -23,16 +23,17 @@ fn team() -> Team {
             ("VENDETTA_TEST_GROUP_RETRY_MS", "100"),
             ("VENDETTA_TEST_GROUP_AGAIN_MS", "100"),
             ("VENDETTA_TEST_GROUP_RARELY_MS", "500"),
+            ("VENDETTA_TEST_PEER_RELOAD_MS", "200"),
         ],
     )
 }
 
-fn owner(team: &Team, method: &str, params: Value) -> Value {
+pub(super) fn owner(team: &Team, method: &str, params: Value) -> Value {
     let answer = team.as_owner(method, params);
     answer.unwrap_or_else(|error| panic!("{method}: {error:#}"))
 }
 
-fn create(team: &Team) {
+pub(super) fn create(team: &Team) {
     let agents: Vec<Value> = ["api", "web"]
         .iter()
         .map(|name| json!({"agent": team.key[*name]}))
@@ -44,18 +45,18 @@ fn create(team: &Team) {
 }
 
 /// Sends `text` and gives its number.
-fn send(team: &Team, id: &str, text: &str, re: Option<i64>) -> i64 {
+pub(super) fn send(team: &Team, id: &str, text: &str, re: Option<i64>) -> i64 {
     let new = json!({"group": GROUP, "client_id": id, "text": text, "re": re});
     owner(team, "group_send", new)["n"].as_i64().unwrap()
 }
 
-fn group(team: &Team) -> GroupChat {
+pub(super) fn group(team: &Team) -> GroupChat {
     let listed: GroupChats = serde_json::from_value(owner(team, "group_list", json!({}))).unwrap();
     listed.groups.into_iter().next().expect("the group")
 }
 
 /// Waits until the ask of `member` in message `row` is `state`.
-fn asked(team: &Team, (row, member): (i64, u32), state: AskIs) -> GroupChat {
+pub(super) fn asked(team: &Team, (row, member): (i64, u32), state: AskIs) -> GroupChat {
     let mut last = GroupChat::default();
     wait(&format!("{member} in {row} is {state:?}"), || {
         last = group(team);
@@ -97,7 +98,7 @@ fn taken(team: &Team, name: &str) -> Vec<String> {
 }
 
 /// `name` took its `nth` turn, which says `text`, and works on it.
-fn works(team: &Team, name: &str, nth: usize, text: &str) {
+pub(super) fn works(team: &Team, name: &str, nth: usize, text: &str) {
     wait(&format!("{name}'s turn arrives"), || {
         taken(team, name).len() == nth
     });
@@ -107,7 +108,7 @@ fn works(team: &Team, name: &str, nth: usize, text: &str) {
     team.run(name);
 }
 
-fn answers(team: &Team, name: &str, text: &str) {
+pub(super) fn answers(team: &Team, name: &str, text: &str) {
     team.worker.answer_record(team.agent(name), text);
     team.set(name, json!({"state": "idle", "detail": "Done"}));
 }

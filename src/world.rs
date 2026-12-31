@@ -22,6 +22,7 @@ pub(crate) mod create_photos;
 mod ephemeral;
 mod group_chats;
 mod group_members;
+mod group_people;
 mod held_restart;
 mod late_session;
 mod owner_agents;
