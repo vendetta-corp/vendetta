@@ -147,6 +147,8 @@ pub(super) struct Transitions {
     pub(super) exited: Vec<Observed>,
     /// The turn each process last ended on an error, as a listing showed it.
     pub(super) failed: HashMap<String, String>,
+    /// The processes whose last turn's end was seen to be a refused login.
+    refused: HashSet<String>,
     /// When the newest approval each process waits on opened, as a listing showed it.
     pub(super) opened: HashMap<String, i64>,
     /// What a test says discovery knows, its processes being names alone.
@@ -577,6 +579,15 @@ impl Transitions {
                 });
             let detail = agent["detail"].as_str().unwrap_or("");
             let refused = !agent["auth_failed"].is_null();
+            // Claude may say its turn ended before it says the login was refused.
+            let newly_refused = match state.as_str() {
+                "idle" | "input" => refused && self.refused.insert(process.to_owned()),
+                "unknown" => false,
+                _ => {
+                    self.refused.remove(process);
+                    false
+                }
+            };
             // A prompt read off its screen, agy's, is no pending question.
             let prompted = state == "input"
                 && !refused
@@ -616,14 +627,25 @@ impl Transitions {
                         })
                     }
                     // A turn may fail before any listing shows it running.
-                    "idle" | "input" if failed_unseen && !question => Some(Activity::Error),
+                    "idle" | "input" if (failed_unseen || newly_refused) && !question => {
+                        Some(Activity::Error)
+                    }
                     _ => None,
                 };
+                // Its end, still held, was this failure.
+                let corrected = (newly_refused && was != "running")
+                    .then(|| {
+                        self.pending.iter().rposition(|(_, held)| {
+                            held.process == process && held.activity == Activity::Completed
+                        })
+                    })
+                    .flatten()
+                    .and_then(|at| self.pending.remove(at).1.turn_started_ms);
                 let turn_started_ms = match state.as_str() {
                     "running" => None,
                     // Its turn's end is told again once that work ends.
                     BACKGROUND => self.started.get(process).copied(),
-                    _ => self.started.remove(process),
+                    _ => self.started.remove(process).or(corrected),
                 };
                 // A sandbox's agent: the sandbox's activity feed tells it
                 // (`take_activity`). Told here too, a manager heard its turn twice,
@@ -723,6 +745,7 @@ impl Transitions {
         };
         self.failed.retain(|process, _| live(process));
         self.opened.retain(|process, _| live(process));
+        self.refused.retain(|process| live(process));
         self.went_on.retain(|process, _| live(process));
         self.told.retain(|process, _| live(process));
         self.ahead.retain(|process| live(process));
