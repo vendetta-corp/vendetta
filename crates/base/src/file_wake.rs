@@ -93,6 +93,17 @@ impl Wake {
         HashSet::new()
     }
 
+    /// Has the next [`Self::watch`] watch `directory` anew: what was moved away is still watched,
+    /// not the one made in its place.
+    pub fn forget(&mut self, directory: &Path) {
+        #[cfg(target_os = "linux")]
+        if let Some(inner) = self.inner.as_mut() {
+            inner.forget(directory);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = directory;
+    }
+
     /// Whether a change in `directory` wakes the loop: when it is not, only
     /// reading it tells what changed there.
     pub fn watching(&self, directory: &Path) -> bool {
@@ -338,6 +349,12 @@ mod linux {
             self
         }
 
+        pub(super) fn forget(&mut self, directory: &std::path::Path) {
+            if let Some(watch) = self.watches.remove(directory) {
+                unsafe { libc::inotify_rm_watch(self.fd.as_raw_fd(), watch) };
+            }
+        }
+
         pub(super) fn watch(&mut self, directories: &HashSet<PathBuf>) {
             let fd = self.fd.as_raw_fd();
             self.watches.retain(|directory, watch| {
@@ -525,6 +542,29 @@ mod tests {
         // A folder of records names its files instead.
         wake.records(other.path());
         assert!(!wake.quiet().contains(other.path()));
+    }
+
+    #[test]
+    fn a_folder_made_in_the_place_of_a_moved_one_is_watched_once_the_old_is_forgotten() {
+        let dir = vendetta_layers_testing::tempdir().unwrap();
+        let folder = dir.path().join("sessions");
+        std::fs::create_dir(&folder).unwrap();
+        let watched = HashSet::from([folder.clone()]);
+        let mut wake = Wake::new();
+        wake.watch(&watched);
+        std::fs::rename(&folder, dir.path().join("away")).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        wake.watch(&watched);
+        wake.forget(&folder);
+        wake.watch(&watched);
+        let now = Instant::now();
+        wake.sleep(now, now + Duration::from_millis(20));
+        wake.quiet();
+        assert_eq!(wake.quiet(), watched);
+        std::fs::write(folder.join("transcript.jsonl"), "{}\n").unwrap();
+        let now = Instant::now();
+        assert!(wake.sleep(now, now + Duration::from_secs(5)));
+        assert!(wake.quiet().is_empty());
     }
 
     #[test]

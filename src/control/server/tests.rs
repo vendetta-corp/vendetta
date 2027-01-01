@@ -1616,9 +1616,19 @@ fn a_transcript_is_looked_at_only_once_its_folder_was_written_in() {
     std::os::unix::fs::symlink(&path, &next).unwrap();
     observed.quiet.clear();
     assert_eq!(transcript_events(&mut observed).len(), 1);
-    observed.quiet = quiet;
+    observed.quiet = quiet.clone();
     fs::write(&path, "{}\n{}\n{}\n{}\n").unwrap();
+    observed.moved.clear();
     assert_eq!(transcript_events(&mut observed).len(), 1);
+    assert!(observed.moved.is_empty());
+    // Written in a folder that tells nothing: the late look has it watched anew.
+    let transcript = observed.transcripts.get_mut(key).unwrap();
+    transcript.path = Some(path.clone());
+    assert_eq!(transcript_events(&mut observed).len(), 0);
+    fs::write(&path, "{}\n{}\n{}\n{}\n{}\n").unwrap();
+    observed.transcripts.get_mut(key).unwrap().looked = None;
+    assert_eq!(transcript_events(&mut observed).len(), 1);
+    assert_eq!(observed.moved, quiet);
 }
 
 #[test]
