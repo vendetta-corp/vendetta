@@ -218,7 +218,9 @@ pub struct SaveFirst {
 /// Whether `error` is a worker's refusal of a field of a new chat's create, which it is too old to
 /// know.
 pub fn refuses_chat(error: &str) -> bool {
-    error.contains("unknown field `chat`") || error.contains("unknown field `save_first`")
+    ["chat", "save_first", "fit"]
+        .iter()
+        .any(|field| error.contains(&format!("unknown field `{field}`")))
 }
 
 /// [`refuses_chat`], as the owner reads it: `what` is `computer NAME` or `sandbox NAME`.

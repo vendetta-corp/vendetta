@@ -593,7 +593,10 @@ pub fn new_agent(
     let team_started = team_model.as_deref().or(team_default.model.as_deref());
     let team_offers = efforts_of(team_started);
     // An effort the model it was picked for took, and this one does not.
-    pick.effort = pick.effort.filter(|effort| offers.contains(effort));
+    // Which model that is, a team not read yet does not say.
+    pick.effort = pick
+        .effort
+        .filter(|effort| ask.team_unread || offers.contains(effort));
     team.effort = team.effort.filter(|effort| team_offers.contains(effort));
     let headless = if project.is_none()
         || ask.master
@@ -1233,6 +1236,13 @@ mod tests {
                 [None, None],
                 &[],
                 [None, None],
+            ),
+            (
+                json!({"provider": "claude", "picked_for": "claude", "pick": {"effort": "low"},
+                    "in_team": {}, "team_unread": true}),
+                [None, None],
+                &[],
+                [None, Some("low")],
             ),
         ];
         for (asked, unpicked, efforts, sent) in cases {
