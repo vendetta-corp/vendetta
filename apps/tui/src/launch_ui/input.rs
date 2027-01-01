@@ -34,6 +34,10 @@ impl Dialog {
         if self.window {
             value.remove("placement");
         }
+        // The profile's own, beside the effort shown.
+        if self.profile_model().is_some() {
+            value.remove("model");
+        }
         value.insert("provider".into(), self.provider.as_str().into());
         for (field, at) in self.destination(place)? {
             value.insert(field.into(), at.into());

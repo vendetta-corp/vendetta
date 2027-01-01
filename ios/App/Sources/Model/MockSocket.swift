@@ -401,7 +401,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 ["provider": "claude", "source": "coordinator", "label": "Claude · Coordinator"],
              ],
              "default_login": ["provider": "claude", "source": "own"]],
-            ["provider": "codex", "models": [], "team": ["effort": "medium"],
+            ["provider": "codex", "models": [
+                ["id": "gpt-5.5", "name": "GPT-5.5"],
+                ["id": "gpt-5.5-mini", "name": "GPT-5.5 mini"],
+            ], "team": ["effort": "medium"],
              "logins": [["provider": "codex", "source": "own", "label": "Codex · This worker"]],
              "default_login": ["provider": "codex", "source": "own"]],
             ["provider": "omp", "models": [

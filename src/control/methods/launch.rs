@@ -589,10 +589,16 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         .and_then(|(_, role)| role.team.providers.get(provider))
         .cloned()
         .unwrap_or_default();
+    let named_choice = vendetta_agents::agents::harnesses::Choice {
+        model: args.model.take(),
+        effort: args.effort.take(),
+    };
     let layers = [
-        vendetta_agents::agents::harnesses::Choice {
-            model: args.model.take(),
-            effort: args.effort.take(),
+        // The owner's forms name both by what most computers say: one that
+        // knows the model at other efforts starts it at its own.
+        match launcher {
+            None => vendetta_agents::agents::harnesses::fitting(provider, named_choice),
+            Some(_) => named_choice,
         },
         vendetta_agents::agents::harnesses::Choice {
             model: of_role.model,
@@ -621,25 +627,6 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             choice
         }
         _ => chosen,
-    };
-    // What the owner was shown is what starts, whatever changed since.
-    let choice = match args.shown.take() {
-        Some(shown)
-            if manager.is_none()
-                && args
-                    .session_profile
-                    .as_ref()
-                    .is_none_or(|p| p.model.is_none()) =>
-        {
-            vendetta_agents::agents::start_defaults::as_shown(
-                provider,
-                &logins.logins,
-                &args.cwd,
-                choice,
-                shown,
-            )
-        }
-        _ => choice,
     };
     vendetta_agents::agents::harnesses::arguments(provider, &choice)?;
     let login = logins.pick();

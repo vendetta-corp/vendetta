@@ -51,8 +51,6 @@ export interface LaunchArgs {
   model?: string;
   effort?: string;
   login?: Login;
-  /** The defaults shown for the parts left out. */
-  shown?: Wire.LaunchChoice;
   team?: Record<string, Wire.LaunchChoice>;
   placement?: "headless" | "tmux" | "terminal";
 }
@@ -76,7 +74,7 @@ export interface NewAgentForm {
   models: number[];
   pick: { model: string | null; effort: string | null };
   team: { model: string | null; effort: string | null };
-  /** What it starts with for what is not picked, and the efforts of the model it starts with. */
+  /** What it starts with, and sends, for what is not picked, and the efforts of the model it starts with. */
   default: StartWith;
   efforts: string[];
   team_default: StartWith;

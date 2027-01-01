@@ -8,18 +8,18 @@ use serde::Serialize;
 use vendetta_app_wire::{AgentLogin, Harness, LaunchModel, LaunchOptions, StartDefault};
 
 use crate::launch::{HOST, KitLaunchPick, typed_model};
-use crate::words::provider_name;
 
-/// What the unpicked model and effort of a form are, by id and in words.
+/// What the unpicked model and effort of a form are, by id and in words: what
+/// a start names. Without one its field stays out, or is still being read.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct KitStartDefault {
-    /// None while it is not known: then its menu begins with `model_label`.
+    /// None before the options are known, and for a harness that lists none.
     pub model: Option<String>,
-    /// "Claude Opus 5.5", "Chosen by OMP", "Depends on the computer".
+    /// "Claude Opus 5.5"; empty without one.
     pub model_label: String,
+    /// None also where the model takes none.
     pub effort: Option<String>,
-    pub effort_label: String,
 }
 
 /// What `map` holds of `place`, whose worker `own` names too.
@@ -70,82 +70,113 @@ pub(crate) fn on<'a>(
         .or_else(|| of(None))
 }
 
-/// The effort `default` starts `picked` at, else its own model.
-fn effort_of<'a>(default: &'a StartDefault, picked: Option<&str>) -> Option<&'a String> {
-    picked
-        .or(default.model.as_deref())
-        .and_then(|model| default.efforts.get(model))
-        .or(default.effort.as_ref())
+/// What `provider` starts with on every computer that says it, the app's own
+/// first, then by name.
+fn everywhere<'a>(
+    options: &'a LaunchOptions,
+    own: Option<&str>,
+    provider: &str,
+) -> Vec<&'a StartDefault> {
+    let mut places: Vec<&str> = options.defaults.keys().map(String::as_str).collect();
+    places.sort_by_key(|place| (*place != HOST && Some(*place) != own, *place));
+    places
+        .into_iter()
+        .filter_map(|place| {
+            let folder = None;
+            on(options, own, provider, &Spot { place, folder }, None)
+        })
+        .collect()
 }
 
-/// One part as every computer it could start on says it: its id and words.
-fn agreed(said: Vec<Option<(String, String)>>, name: &str) -> (Option<String>, String) {
-    let known: Option<Vec<_>> = said.into_iter().collect();
-    match known.as_deref() {
-        None | Some([]) => (None, format!("Chosen by {name}")),
-        Some([(id, label), rest @ ..]) if rest.iter().all(|(other, _)| other == id) => {
-            (Some(id.clone()), label.clone())
+/// What most of `said` say, the first of them on a tie.
+fn most<'a>(said: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let mut counted: Vec<(&str, usize)> = Vec::new();
+    for one in said {
+        match counted.iter_mut().find(|(id, _)| *id == one) {
+            Some((_, times)) => *times += 1,
+            None => counted.push((one, 1)),
         }
-        Some(_) => (None, "Depends on the computer".into()),
     }
+    let top = counted.iter().map(|(_, times)| *times).max()?;
+    counted
+        .into_iter()
+        .find_map(|(id, times)| (times == top).then_some(id))
 }
 
-/// What a start of the harness called `name` runs with where it leaves the
-/// model or effort out, when `picked` names a model: what `set` says, else
-/// what each computer it may start on says of itself.
+/// A harness as a form offers it.
+pub(crate) struct Offered<'a> {
+    pub options: Option<&'a LaunchOptions>,
+    /// The app's own computer, when known.
+    pub own: Option<&'a str>,
+    pub provider: &'a str,
+    pub models: &'a [LaunchModel],
+    /// Those of them the login taken runs, by index.
+    pub on_login: &'a [u32],
+    /// All its efforts.
+    pub efforts: &'a [String],
+}
+
+/// What a start runs with where it leaves the model or effort out, when
+/// `picked` names a model: what `set` says, else what most of `each`, the
+/// places it may start on that say anything, else what most computers do, else
+/// the first model listed.
 pub(crate) fn unpicked(
-    each: &[Option<&StartDefault>],
+    of: &Offered,
+    each: &[&StartDefault],
     set: &KitLaunchPick,
     picked: Option<&str>,
-    models: &[LaunchModel],
-    name: &str,
 ) -> KitStartDefault {
-    let words = |id: &str, said: Option<&String>| {
-        let listed = models.iter().find(|model| model.id == id);
-        listed
-            .map(|model| &model.name)
-            .or(said)
-            .map_or_else(|| id.to_owned(), Clone::clone)
+    let listed = |id: &str| of.models.iter().position(|model| model.id == id);
+    // One the login taken does not run is not what starts there.
+    let runs = |id: &&str| listed(id).is_none_or(|at| of.on_login.contains(&(at as u32)));
+    let all = of
+        .options
+        .map(|options| everywhere(options, of.own, of.provider))
+        .unwrap_or_default();
+    let first = || Some(of.models.get(*of.on_login.first()? as usize)?.id.as_str());
+    let says = |said: &[&StartDefault]| -> Option<String> {
+        let named = said.iter().filter_map(|one| one.model.as_deref());
+        most(named.filter(runs)).map(str::to_owned)
     };
-    let (model, model_label) = match &set.model {
-        Some(model) => (Some(model.clone()), words(model, None)),
-        None => agreed(
-            each.iter()
-                .map(|one| {
-                    let one = (*one)?;
-                    let id = one.model.clone()?;
-                    let label = words(&id, one.name.as_ref());
-                    Some((id, label))
-                })
-                .collect(),
-            name,
-        ),
-    };
-    // As the worker does, it leaves out one the model doesn't take.
-    let started = picked.or(set.model.as_deref());
-    let taken = |effort: &&String| {
-        let listed = models.iter().find(|one| Some(one.id.as_str()) == started);
-        listed
-            .and_then(|model| model.efforts.as_ref())
-            .is_none_or(|own| own.contains(effort))
-    };
-    let (effort, effort_label) = match set.effort.as_ref().filter(taken) {
-        Some(effort) => (Some(effort.clone()), effort.clone()),
-        None => agreed(
-            each.iter()
-                .map(|one| {
-                    let effort = effort_of((*one)?, started)?;
-                    Some((effort.clone(), effort.clone()))
-                })
-                .collect(),
-            name,
-        ),
-    };
+    let model = set
+        .model
+        .clone()
+        .or_else(|| says(each))
+        .or_else(|| says(&all))
+        .or_else(|| first().map(str::to_owned));
+    let model_label = model.as_deref().map_or_else(String::new, |id| {
+        let said = || {
+            let mut said = each.iter().chain(&all);
+            said.find(|one| one.model.as_deref() == Some(id))?
+                .name
+                .as_ref()
+        };
+        let name = listed(id).map(|at| &of.models[at].name).or_else(said);
+        name.cloned().unwrap_or_else(|| id.to_owned())
+    });
+    let effort = picked.or(model.as_deref()).and_then(|started| {
+        let taken = offered(of.efforts, of.models, Some(started));
+        let takes = |effort: &&str| taken.iter().any(|one| one == effort);
+        let says = |said: &[&StartDefault]| {
+            let named = said
+                .iter()
+                .filter_map(|one| one.efforts.get(started).or(one.effort.as_ref()));
+            most(named.map(String::as_str).filter(takes)).map(str::to_owned)
+        };
+        // As the worker does, it leaves out one the model doesn't take.
+        let set = set.effort.as_deref().filter(takes).map(str::to_owned);
+        let middle = || {
+            let medium = taken.iter().find(|effort| *effort == "medium");
+            medium.or(taken.get(taken.len() / 2)).cloned()
+        };
+        set.or_else(|| says(each))
+            .or_else(|| says(&all))
+            .or_else(middle)
+    });
     KitStartDefault {
         model,
         model_label,
         effort,
-        effort_label,
     }
 }
 
@@ -216,13 +247,21 @@ pub fn offer(
         place: HOST,
         folder: None,
     };
-    let each = [options.and_then(|options| on(options, own, provider, &spot, None))];
+    let each = options.and_then(|options| on(options, own, provider, &spot, None));
     let set = team.map_or_else(KitLaunchPick::default, |project| {
         team_settings(options, provider, Some(project))
     });
     let model = model.and_then(typed_model);
-    let name = provider_name(harnesses, provider);
-    let default = unpicked(&each, &set, model.as_deref(), models, &name);
+    let on_login: Vec<u32> = (0..models.len() as u32).collect();
+    let of = Offered {
+        options,
+        own,
+        provider,
+        models,
+        on_login: &on_login,
+        efforts: all,
+    };
+    let default = unpicked(&of, each.as_slice(), &set, model.as_deref());
     let efforts = offered(all, models, model.as_deref().or(default.model.as_deref()));
     KitLaunchOffer { default, efforts }
 }

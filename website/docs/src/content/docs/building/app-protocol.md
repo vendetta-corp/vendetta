@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-31
+lastUpdated: 2027-01-01
 lead: false
 ---
 
@@ -2026,8 +2026,8 @@ that computer's default (`[harnesses.PROVIDER] headless`) and `false` when regul
 absent for an older worker or a harness that cannot run headless, so the form hides the
 Regular / Headless choice there and sends `placement` (`"headless"` or `"tmux"`) whenever
 the choice is shown), and `defaults` ([`launch_options`](/building/protocol/)'s, `host` for this worker) what an agent there
-starts with when nobody picks: the form shows it and sends what it left out as `create`'s
-`shown: {model?, effort?}`), `history` (`list_history`,
+starts with when nobody picks: the form stands on it and sends it as `create`'s `model` and
+`effort`), `history` (`list_history`,
 replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,muted,kept,ephemeral,deletes_ms?,avatar?}]`,
 live agents first with running ones leading, then by recent activity; an entry
 with an app chat carries it as `topic`; `avatar` is the picture its chat would show,

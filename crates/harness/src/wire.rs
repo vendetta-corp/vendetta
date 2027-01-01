@@ -777,10 +777,6 @@ pub struct DefaultsRequest {
     /// The project folders asked about, absolute.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<String>,
-    /// A start asks: only what surely starts now is said, and what the owner
-    /// was shown is named for the rest.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub starting: bool,
 }
 
 impl DefaultsRequest {

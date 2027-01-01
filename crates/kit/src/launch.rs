@@ -612,7 +612,7 @@ pub fn kept_pick(
     }
 }
 
-/// What an unset choice shows: "Default", with the config's fallback when there is one.
+/// What an unset choice shows: "Default", naming what that is when it is known.
 pub fn default_label(fallback: Option<&str>) -> String {
     match fallback.filter(|f| !f.is_empty()) {
         Some(fallback) => format!("Default ({fallback})"),
@@ -639,25 +639,21 @@ pub fn choice_summary(model: Option<&str>, effort: Option<&str>, queued: bool) -
 }
 
 /// What a manager's agents of a provider run on: each chosen part, else the
-/// fallback's marked as the default, else the provider's own.
+/// fallback's marked as the default; a part neither names is left out.
 pub fn team_summary(pick: &KitLaunchPick, fallback: &KitLaunchPick) -> String {
-    let model = pick
-        .model
-        .clone()
-        .or_else(|| fallback.model.as_ref().map(|m| format!("{m} (default)")))
-        .unwrap_or_else(|| "its default model".into());
-    let effort = pick
-        .effort
-        .as_ref()
-        .map(|e| format!("{e} effort"))
-        .or_else(|| {
-            fallback
-                .effort
-                .as_ref()
-                .map(|e| format!("{e} effort (default)"))
-        })
-        .unwrap_or_else(|| "its default effort".into());
-    format!("{model}, {effort}")
+    let part = |pick: &Option<String>, fallback: &Option<String>, kind: &str| {
+        let chosen = pick.as_ref().map(|chosen| format!("{chosen}{kind}"));
+        chosen.or_else(|| Some(format!("{}{kind} (default)", fallback.as_ref()?)))
+    };
+    let parts = [
+        part(&pick.model, &fallback.model, ""),
+        part(&pick.effort, &fallback.effort, " effort"),
+    ];
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
+    if parts.is_empty() {
+        return "its own settings".into();
+    }
+    parts.join(", ")
 }
 
 /// Deleting agents' chats, as the confirmation and its toast say it.
@@ -1082,7 +1078,7 @@ mod tests {
         };
         assert_eq!(
             team_summary(&KitLaunchPick::default(), &fallback),
-            "sonnet (default), its default effort"
+            "sonnet (default)"
         );
         assert_eq!(team_summary(&pick, &fallback), "opus, high effort");
     }

@@ -2,6 +2,28 @@
 
 use vendetta_agents::agents::harnesses::Choice;
 
+/// What an owner's form names starts here, without an effort its model does not take.
+#[test]
+fn a_choice_named_elsewhere_loses_only_what_does_not_start_here() {
+    vendetta_layers_testing::serve();
+    vendetta_projects::above::install();
+    let choice = |model: Option<&str>, effort: Option<&str>| Choice {
+        model: model.map(str::to_owned),
+        effort: effort.map(str::to_owned),
+    };
+    for (model, effort, fits) in [
+        (Some("m1"), Some("high"), Some("high")),
+        (Some("solo"), Some("high"), None),
+        (Some("m2@low"), Some("high"), None),
+        (None, Some("high"), Some("high")),
+    ] {
+        assert_eq!(
+            vendetta_agents::agents::harnesses::fitting("fixture", choice(model, effort)),
+            choice(model, fits)
+        );
+    }
+}
+
 #[test]
 fn a_team_choice_takes_the_workflows_of_its_project_under_the_managers() {
     vendetta_layers_testing::serve();

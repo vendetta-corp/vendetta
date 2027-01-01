@@ -3031,10 +3031,10 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(started)
         XCTAssertEqual(MockSocket.lastCreate?["model"].string, "gpt-5.5")
         XCTAssertEqual(MockSocket.lastCreate?["effort"].string, "high")
-        // Left out, the provider's own; an effort the provider lacks is not sent, and refused if it were.
+        // Left out, what the form shows; an effort the provider lacks is not sent, and refused if it were.
         _ = await model.startAgent(in: project, provider: nil)
-        XCTAssertNil(MockSocket.lastCreate?["model"].string)
-        XCTAssertNil(MockSocket.lastCreate?["effort"].string)
+        XCTAssertEqual(MockSocket.lastCreate?["model"].string, "claude-opus-5-5")
+        XCTAssertEqual(MockSocket.lastCreate?["effort"].string, "medium")
         _ = await model.startAgent(in: project, provider: "opencode", pick: LaunchPick(effort: "high"))
         XCTAssertEqual(MockSocket.lastCreate?["provider"].string, "opencode")
         XCTAssertNil(MockSocket.lastCreate?["effort"].string)
@@ -3062,14 +3062,14 @@ final class AppModelTests: XCTestCase {
         await model.refreshProjects()
         var form = NewAgentForm(opened: "vendetta")
         form.know(model.newAgentKnown)
-        XCTAssertEqual(form.models(try XCTUnwrap(form.choices)).value, "Opus 5.5")
+        XCTAssertEqual(form.models(try XCTUnwrap(form.choices))?.value, "Opus 5.5")
         XCTAssertEqual(form.efforts()?.value, "medium")
         _ = await model.startAgent(form.create)
-        XCTAssertNil(MockSocket.lastCreate?["model"].string)
-        XCTAssertEqual(MockSocket.lastCreate?["shown"], ["model": "claude-opus-5-5", "effort": "medium"])
+        XCTAssertEqual(MockSocket.lastCreate?["model"], "claude-opus-5-5")
+        XCTAssertEqual(MockSocket.lastCreate?["effort"], "medium")
 
         form.pick(provider: "codex")
-        XCTAssertEqual(form.models(try XCTUnwrap(form.choices)).value, "Chosen by Codex")
+        XCTAssertEqual(form.models(try XCTUnwrap(form.choices))?.value, "GPT-5.5")
         func list(codexRuns: Bool) -> JSON {
             .array((MockSocket.harnesses.array ?? []).map { harness in
                 guard harness["id"].string == "codex", case .object(var fields) = harness else { return harness }
@@ -3084,16 +3084,16 @@ final class AppModelTests: XCTestCase {
         guard case .object(var said) = options, case .object(var places)? = said["defaults"], case .object(var host)? = places["host"] else {
             return XCTFail("no defaults")
         }
-        host["codex"] = [["model": "gpt-5.5", "name": "GPT-5.5", "effort": "low"]]
+        host["codex"] = [["model": "gpt-5.5-mini", "name": "GPT-5.5 mini", "effort": "low"]]
         places["host"] = .object(host)
         said["defaults"] = .object(places)
         MockSocket.launchOptions = .object(said)
         socket.push(["type": "harnesses", "harnesses": list(codexRuns: true)])
         let told = await wait {
             form.know(model.newAgentKnown)
-            return form.choices.map { form.models($0).value } == "GPT-5.5"
+            return form.choices.flatMap { form.models($0)?.value } == "GPT-5.5 mini"
         }
-        XCTAssertTrue(told, form.choices.map { form.models($0).value } ?? "")
+        XCTAssertTrue(told, form.choices.flatMap { form.models($0)?.value } ?? "")
         XCTAssertEqual(form.efforts()?.value, "low")
     }
 
@@ -4190,7 +4190,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.toast?.text, "Release lead's Claude agents run on opus, max effort")
         let codex = await model.setTeamChoice(topic: "t-lead", provider: "codex", LaunchPick(effort: "high"))
         XCTAssertEqual(codex.0, TeamChoices(["claude": LaunchPick(model: "opus", effort: "max"), "codex": LaunchPick(effort: "high")]))
-        XCTAssertEqual(model.toast?.text, "Release lead's Codex agents run on its default model, high effort")
+        XCTAssertEqual(model.toast?.text, "Release lead's Codex agents run on GPT-5.5 (default), high effort")
         // Refused: the message shows, and nothing changed.
         let refused = await model.setTeamChoice(topic: "t-lead", provider: "claude", LaunchPick(model: "unknown-model"))
         XCTAssertNil(refused.0)

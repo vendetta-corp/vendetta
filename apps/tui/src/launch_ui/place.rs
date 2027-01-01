@@ -910,10 +910,8 @@ impl Dialog {
             return vec![Input::Type];
         }
         if self.shared.is_some() {
-            let mut inputs = vec![Input::Provider, Input::Project, Input::Model];
-            if !self.started().efforts.is_empty() {
-                inputs.push(Input::Effort);
-            }
+            let mut inputs = vec![Input::Provider, Input::Project];
+            inputs.extend(runs_on(&self.started()));
             return inputs;
         }
         let started = self.started();
@@ -928,10 +926,8 @@ impl Dialog {
                 inputs.push(Input::RunName);
             }
         }
-        inputs.extend([Input::Folder, Input::Profile, Input::Model]);
-        if !started.efforts.is_empty() {
-            inputs.push(Input::Effort);
-        }
+        inputs.extend([Input::Folder, Input::Profile]);
+        inputs.extend(runs_on(&started));
         if !self.window && self.form().headless.is_some() {
             inputs.push(Input::Headless);
         }
@@ -939,7 +935,9 @@ impl Dialog {
             inputs.push(Input::Type);
         }
         if self.asks_team() {
-            inputs.push(Input::TeamModel);
+            if names_model(&started, &started.team, &started.team_default) {
+                inputs.push(Input::TeamModel);
+            }
             if !started.team_efforts.is_empty() {
                 inputs.push(Input::TeamEffort);
             }
@@ -954,4 +952,17 @@ impl Dialog {
         let inputs = self.inputs();
         inputs[self.field.min(inputs.len() - 1)]
     }
+}
+
+/// Whether it has a model to show, or may have once the options are read: a
+/// harness that lists none has not.
+fn names_model(form: &KitNewAgent, pick: &KitLaunchPick, default: &KitStartDefault) -> bool {
+    !form.settled || pick.model.is_some() || default.model.is_some()
+}
+
+/// The fields for what it runs on.
+fn runs_on(form: &KitNewAgent) -> impl Iterator<Item = Input> {
+    let model = names_model(form, &form.pick, &form.default).then_some(Input::Model);
+    let effort = (!form.efforts.is_empty()).then_some(Input::Effort);
+    model.into_iter().chain(effort)
 }

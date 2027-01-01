@@ -410,12 +410,7 @@ impl Plugin for Agy {
         models(&read(&MODELS))
     }
 
-    /// Never sure at a start: `/model` in any terminal changes agy's default,
-    /// and a model named without its effort may start at another one.
     fn start_defaults(&self, request: &DefaultsRequest) -> Vec<StartDefault> {
-        if request.starting {
-            return Vec::new();
-        }
         vec![start_default(
             request,
             &read(&MODELS),

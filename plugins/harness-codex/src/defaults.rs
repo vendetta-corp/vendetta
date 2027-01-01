@@ -1,7 +1,6 @@
 //! What Codex starts with when nobody picks: what its arguments name, else its
 //! `config.toml`'s (a trusted project's own above it, the profile above both),
-//! else the first model its picker lists, at that model's own effort: one Codex
-//! only printed is named by the start.
+//! else the first model its picker lists, at that model's own effort.
 
 use crate::models::{Listed, listed, printed};
 use std::path::Path;
@@ -18,10 +17,7 @@ fn of_with(request: &DefaultsRequest, printed: &Path) -> Vec<StartDefault> {
     let Some(home) = vendetta_harness::config_folder(environment, "CODEX_HOME", ".codex") else {
         return vec![StartDefault::default()];
     };
-    let (mut models, by_itself) = listed(&home, printed);
-    if request.starting && !by_itself {
-        models.clear();
-    }
+    let models = listed(&home, printed);
     let user = config(&home.join("config.toml"));
     request.answered(|folder| {
         // Codex reads a project's own only once its folder is trusted.
@@ -130,7 +126,6 @@ mod tests {
                 ..Default::default()
             },
             configured: configured.iter().map(|&value| value.to_owned()).collect(),
-            starting: false,
             folders: folders
                 .iter()
                 .map(|folder| folder.to_str().unwrap().to_owned())
@@ -139,7 +134,7 @@ mod tests {
     }
 
     #[test]
-    fn a_model_codex_only_printed_is_shown_and_named_by_the_start() {
+    fn a_model_codex_only_printed_is_the_default_without_its_cache() {
         let home = tempfile::tempdir().unwrap();
         let home = home.path();
         let printed = home.join("printed.json");
@@ -148,15 +143,6 @@ mod tests {
         fs::write(&printed, list.to_string()).unwrap();
         let first = &asked(home, &[], &[])[0];
         assert_eq!(shown(first, None), ("gpt-astra", "medium"));
-        let starting = |configured: &[&str]| {
-            let request = DefaultsRequest {
-                starting: true,
-                ..request(home, configured, &[])
-            };
-            of_with(&request, &printed).remove(0)
-        };
-        assert_eq!(starting(&[]), StartDefault::default());
-        assert_eq!(starting(&["-mgpt-luna"]).model.as_deref(), Some("gpt-luna"));
     }
 
     fn shown<'a>(default: &'a StartDefault, picked: Option<&str>) -> (&'a str, &'a str) {

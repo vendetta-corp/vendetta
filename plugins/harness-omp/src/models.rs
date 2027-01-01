@@ -8,6 +8,7 @@ use std::{
     collections::BTreeMap,
     fs::File,
     path::{Path, PathBuf},
+    str::FromStr,
     time::Duration,
 };
 use vendetta_harness::{
@@ -47,21 +48,58 @@ pub(crate) fn offered(request: &ModelsRequest) -> Vec<OfferedModel> {
     offered_models(&list.path)
 }
 
-/// What omp starts with, as far as the owner's arguments name it: omp says of no
-/// login what a session starts on.
+/// What omp starts with: what the owner's arguments name, else its own
+/// `config.yml`, where it also keeps the default its `/model` picks.
 pub(crate) fn start_default(request: &DefaultsRequest) -> StartDefault {
-    let model = request.flag(&["--model"]).map(str::to_owned);
-    let name = model.as_ref().map(|id| {
-        let listed = offered_models(&path());
-        let known = listed.into_iter().find(|model| model.id == *id);
-        known.map_or_else(|| id.clone(), |model| model.name)
-    });
+    let environment = &request.agent.environment;
+    let folder = vendetta_harness::config_folder(environment, "PI_CODING_AGENT_DIR", ".omp/agent");
+    let config = folder.and_then(|folder| std::fs::read_to_string(folder.join("config.yml")).ok());
+    default_of(
+        request,
+        config.as_deref().unwrap_or_default(),
+        &offered_models(&path()),
+    )
+}
+
+/// [`start_default`], `config` being the text of `config.yml`.
+fn default_of(request: &DefaultsRequest, config: &str, listed: &[OfferedModel]) -> StartDefault {
+    let (set, thinking) = configured(config).unwrap_or_default();
+    let known = |id: &str| listed.iter().find(|model| model.id == id);
+    // `provider/id`, or with the effort it runs at, `provider/id:high`. Anything
+    // else, such as a pattern, omp resolves itself.
+    let (set, level) = set
+        .as_deref()
+        .and_then(|set| {
+            let apart = set.rsplit_once(':').map(|(id, level)| (id, Some(level)));
+            [Some((set, None)), apart]
+                .into_iter()
+                .flatten()
+                .find(|(id, _)| known(id).is_some())
+        })
+        .unzip();
+    let flag = request.flag(&["--model"]);
+    let model = flag.or(set).map(str::to_owned);
+    let level = level.flatten().filter(|_| flag.is_none());
+    let effort = request.flag(&["--thinking"]).or(level);
     StartDefault {
+        name: model
+            .as_deref()
+            .map(|id| known(id).map_or_else(|| id.to_owned(), |model| model.name.clone())),
         model,
-        name,
-        effort: request.flag(&["--thinking"]).map(str::to_owned),
+        effort: effort.map(str::to_owned).or(thinking),
         ..StartDefault::default()
     }
+}
+
+/// The default model and thinking level `config` sets.
+fn configured(config: &str) -> Option<(Option<String>, Option<String>)> {
+    let document = yaml_edit::Document::from_str(config).ok()?;
+    let text = |node: Option<yaml_edit::YamlNode>| Some(node?.as_scalar()?.as_string());
+    let roles = document.as_mapping()?.get_mapping("modelRoles");
+    Some((
+        text(roles.and_then(|roles| roles.get("default"))),
+        text(document.get("defaultThinkingLevel")),
+    ))
 }
 
 /// Where the extension writes the lists.
@@ -289,6 +327,35 @@ mod tests {
         assert!(offered_models(&path).is_empty());
         fs::write(&path, "not json").unwrap();
         assert!(offered_models(&path).is_empty());
+    }
+
+    #[test]
+    fn omp_says_the_default_its_config_sets() {
+        let listed = [
+            OfferedModel::named_by_id("anthropic/opus"),
+            OfferedModel::named_by_id("openrouter/free:high"),
+        ];
+        let says = |configured: &[&str], config: &str| {
+            let request = DefaultsRequest {
+                configured: configured.iter().map(|&one| one.to_owned()).collect(),
+                ..DefaultsRequest::default()
+            };
+            let said = default_of(&request, config, &listed);
+            let word = |part: Option<String>| part.unwrap_or("?".into());
+            [word(said.model), word(said.effort)]
+        };
+        let config = "modelRoles:\n  smol: x/y\n  default: anthropic/opus:high\ndefaultThinkingLevel: medium\n";
+        assert_eq!(says(&[], config), ["anthropic/opus", "high"]);
+        let plain = config.replace(":high", "");
+        assert_eq!(says(&[], &plain), ["anthropic/opus", "medium"]);
+        let colon = config.replace("anthropic/opus", "openrouter/free");
+        assert_eq!(says(&[], &colon), ["openrouter/free:high", "medium"]);
+        let pattern = config.replace("anthropic/", "*");
+        assert_eq!(says(&[], &pattern), ["?", "medium"]);
+        assert_eq!(says(&["--model=a/b"], config), ["a/b", "medium"]);
+        assert_eq!(says(&["--thinking=low"], config), ["anthropic/opus", "low"]);
+        assert_eq!(says(&[], ""), ["?", "?"]);
+        assert_eq!(says(&[], "- a: ["), ["?", "?"]);
     }
 
     /// The lists of an omp on the coordinator's Claude login, each asked for at

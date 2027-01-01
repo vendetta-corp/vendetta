@@ -132,10 +132,6 @@ pub struct CreateAgent {
     /// The provider's effort, as `model`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
-    /// The defaults the owner was shown for what `model` and `effort` leave
-    /// out: one that is no longer the default there is started by its name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shown: Option<Choice>,
     /// The login it starts on: a provider its harness runs on and its
     /// source. Absent: its harness's `default_login`, or where placement
     /// denies that, the first one allowed. Refused `login_unavailable` while

@@ -46,12 +46,12 @@ impl Dialog {
             }
         });
         let started = self.started();
-        let effort = started.pick.effort.unwrap_or(started.default.effort_label);
+        // Until the options are read.
+        let read = |value: Option<String>| value.unwrap_or_else(|| "…".to_owned());
+        let effort = read(started.pick.effort.or(started.default.effort.clone()));
         let team = &started.team_default;
-        let team_effort = started
-            .team
-            .effort
-            .unwrap_or_else(|| team_default(team.effort.as_ref(), &team.effort_label));
+        let team_effort = started.team.effort;
+        let team_effort = read(team_effort.or_else(|| team.effort.as_deref().map(team_default)));
         let provider = crate::harnesses::name(&self.provider);
         let form = self.form();
         let view = form.place.as_ref();
@@ -91,14 +91,17 @@ impl Dialog {
         let focused = editing.then(|| self.field.min(inputs.len() - 1));
         let on = |input| focused.is_some_and(|index| inputs[index] == input);
         let team_model = or_type(
-            team_default(team.model.as_ref(), &team.model_label),
+            read(team.model.as_ref().map(|_| team_default(&team.model_label))),
             on(Input::TeamModel),
         );
         let unpicked = match self.profile_model() {
             Some(model) => {
                 crate::launch_options::model_name(&self.provider, &model).unwrap_or(model)
             }
-            None => started.default.model_label.clone(),
+            None => {
+                let default = &started.default;
+                read(default.model.as_ref().map(|_| default.model_label.clone()))
+            }
         };
         let unpicked = or_type(unpicked, on(Input::Model));
         // A suggested model shows by its name; a typed one as typed.

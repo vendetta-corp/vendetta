@@ -98,8 +98,12 @@ impl TeamDialog {
     }
 
     pub(super) fn inputs(&self) -> Vec<TeamInput> {
-        let mut inputs = vec![TeamInput::Provider, TeamInput::Model];
-        if !self.offer().efforts.is_empty() {
+        let offer = self.offer();
+        let mut inputs = vec![TeamInput::Provider];
+        if offer.default.model.is_some() || !self.model.is_empty() {
+            inputs.push(TeamInput::Model);
+        }
+        if offer.default.effort.is_some() {
             inputs.push(TeamInput::Effort);
         }
         inputs
@@ -143,24 +147,19 @@ impl TeamDialog {
     pub(super) fn described(&self, provider: &str, choice: &serde_json::Value) -> String {
         let model = choice["model"].as_str().unwrap_or_default();
         let offer = crate::launch_options::team_offer(provider, model, &self.project);
-        let default = offer.default;
-        let part = |name: &str, id: Option<&String>, label: &str| {
-            choice[name].as_str().map_or_else(
-                || team_default(id, label).replacen("Default", "default", 1),
-                str::to_owned,
-            )
+        let part = |name: &str, default: Option<String>| {
+            let chosen = choice[name].as_str().map(str::to_owned);
+            chosen.or_else(|| Some(format!("default ({})", default?)))
         };
-        let mut text = format!(
-            "model {}",
-            part("model", default.model.as_ref(), &default.model_label)
-        );
-        if !offer.efforts.is_empty() {
-            text.push_str(&format!(
-                ", effort {}",
-                part("effort", default.effort.as_ref(), &default.effort_label)
-            ));
+        let default = offer.default;
+        let named = default.model.map(|_| default.model_label);
+        let model = part("model", named).map(|model| format!("model {model}"));
+        let effort = part("effort", default.effort).map(|effort| format!("effort {effort}"));
+        let parts: Vec<String> = [model, effort].into_iter().flatten().collect();
+        if parts.is_empty() {
+            return "its own settings".to_owned();
         }
-        text
+        parts.join(", ")
     }
 
     /// A finished save's notice for the footer, which closes the dialog;
@@ -288,13 +287,13 @@ impl TeamDialog {
         let editing = loaded && self.saving.is_none();
         let focused = editing.then(|| self.field.min(inputs.len() - 1));
         let model = or_type(
-            team_default(default.model.as_ref(), &default.model_label),
+            team_default(&default.model_label),
             focused.is_some_and(|index| inputs[index] == TeamInput::Model),
         );
-        let effort = self
-            .chosen_effort(&offer)
-            .cloned()
-            .unwrap_or_else(|| team_default(default.effort.as_ref(), &default.effort_label));
+        let chosen = self.chosen_effort(&offer).cloned();
+        let effort = chosen
+            .or_else(|| default.effort.as_deref().map(team_default))
+            .unwrap_or_default();
         let provider_name = crate::harnesses::name(provider);
         let model_name = crate::launch_options::model_name(provider, &self.model);
         let mut fields = vec![dialog::Field::fixed("Manager", &self.name)];

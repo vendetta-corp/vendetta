@@ -12,7 +12,7 @@ use vendetta_app_wire::{AUTO, LaunchModel, PlaceKind, ProjectPlace, RunKind, Sta
 use vendetta_kit::agent_toasts::refused;
 use vendetta_kit::launch::{self, KitLaunchPick, LaunchProject, PlaceView, RunWords};
 use vendetta_kit::new_agent::{KitNewAgent, NewAgentAsk, cannot_start, cannot_use};
-use vendetta_kit::start_defaults::KitLaunchOffer;
+use vendetta_kit::start_defaults::{KitLaunchOffer, KitStartDefault};
 use vendetta_protocol::Profile;
 use vendetta_protocol::rpc::projects::{HOST, ListedProject};
 
@@ -224,10 +224,9 @@ fn checked_model(model: &str) -> anyhow::Result<Option<&str>> {
     Ok(Some(model.trim()).filter(|model| !model.is_empty()))
 }
 
-/// What a team's agents run with where its manager chose nothing: "Default",
-/// naming what that is where it is known.
-fn team_default(id: Option<&String>, label: &str) -> String {
-    id.map_or_else(|| "Default".to_owned(), |_| format!("Default ({label})"))
+/// What a team's agents run with where its manager chose nothing.
+fn team_default(label: &str) -> String {
+    format!("Default ({label})")
 }
 
 /// An empty model field's text: what it starts with, and when focused that

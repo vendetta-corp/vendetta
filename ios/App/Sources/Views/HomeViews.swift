@@ -417,7 +417,7 @@ struct NewAgentSheet: View {
             ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
         layout {
             LaunchChoice(
-                title: "Harness", value: form.shown.runs.isEmpty ? "Default" : model.harnessName(form.shown.runs),
+                title: "Harness", value: model.harnessWords(form),
                 provider: form.shown.runs, id: "new-agent-provider"
             ) {
                 HarnessItems(form: $form)
@@ -441,10 +441,18 @@ struct NewAgentSheet: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("new-agent-placement")
         }
+        if form.reading {
+            layout {
+                LaunchChoiceWords(title: "Model", value: "…").readingChoice("Model")
+                LaunchChoiceWords(title: "Effort", value: "…").readingChoice("Effort")
+            }
+        }
         if let choices = form.choices {
             layout {
-                ModelChoice(title: "Model", id: "new-agent-model", menu: form.models(choices), pick: { form.agentPick.model = $0 }) {
-                    typeModel(form.agentPick.model, of: choices, team: false)
+                if let models = form.models(choices) {
+                    ModelChoice(title: "Model", id: "new-agent-model", menu: models, pick: { form.agentPick.model = $0 }) {
+                        typeModel(form.agentPick.model, of: choices, team: false)
+                    }
                 }
                 if let efforts = form.efforts() {
                     EffortChoice(title: "Effort", id: "new-agent-effort", menu: efforts) { form.agentPick.effort = $0 }
@@ -462,11 +470,10 @@ struct NewAgentSheet: View {
             let layout = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
             layout {
-                ModelChoice(
-                    title: "Team model", id: "new-agent-team-model", menu: form.models(choices, team: true),
-                    pick: { form.teamPick.model = $0 }
-                ) {
-                    typeModel(form.teamPick.model, of: choices, team: true)
+                if let models = form.models(choices, team: true) {
+                    ModelChoice(title: "Team model", id: "new-agent-team-model", menu: models, pick: { form.teamPick.model = $0 }) {
+                        typeModel(form.teamPick.model, of: choices, team: true)
+                    }
                 }
                 if let efforts = form.efforts(team: true) {
                     EffortChoice(title: "Team effort", id: "new-agent-team-effort", menu: efforts) { form.teamPick.effort = $0 }
@@ -735,6 +742,23 @@ private struct LaunchChoiceWords: View {
     }
 }
 
+extension View {
+    /// A choice whose values are still being read.
+    func readingChoice(_ label: String) -> some View {
+        opacity(0.45)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue("Loading")
+    }
+}
+
+extension AppModel {
+    /// The harness a form starts, by name; quiet while that is still being read.
+    func harnessWords(_ form: NewAgentForm) -> String {
+        form.shown.runs.isEmpty ? (form.shown.settled ? "None here" : "…") : harnessName(form.shown.runs)
+    }
+}
+
 /// The same, over a sheet that its agent's work draws again: the open menu stays as it is.
 private struct SteadyChoice: View {
     var title: String
@@ -882,20 +906,22 @@ struct TeamChoicesSheet: View {
             ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
         return Section {
             layout {
-                ModelChoice(
-                    title: "Model", id: "team-model-\(name)",
-                    menu: .models(choices, picked: shown.model, start: offered.default, team: true),
-                    pick: { change(name, LaunchPick(model: $0, effort: editor.shown(name).effort)) }
-                ) {
-                    typedModel.text = shown.model.flatMap { choices.suggests($0) ? nil : $0 } ?? ""
-                    typingFor = name
-                    typingModel = true
+                if let models = LaunchMenu.models(choices, picked: shown.model, start: offered.default, team: true) {
+                    ModelChoice(
+                        title: "Model", id: "team-model-\(name)", menu: models,
+                        pick: { change(name, LaunchPick(model: $0, effort: editor.shown(name).effort)) }
+                    ) {
+                        typedModel.text = shown.model.flatMap { choices.suggests($0) ? nil : $0 } ?? ""
+                        typingFor = name
+                        typingModel = true
+                    }
+                } else {
+                    Text("Its model is chosen in its terminal.").font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
                 }
-                if !offered.efforts.isEmpty {
-                    EffortChoice(
-                        title: "Effort", id: "team-effort-\(name)",
-                        menu: .efforts(offered.efforts, picked: shown.effort, start: offered.default, team: true)
-                    ) { change(name, LaunchPick(model: editor.shown(name).model, effort: $0)) }
+                if let efforts = LaunchMenu.efforts(offered.efforts, picked: shown.effort, start: offered.default, team: true) {
+                    EffortChoice(title: "Effort", id: "team-effort-\(name)", menu: efforts) {
+                        change(name, LaunchPick(model: editor.shown(name).model, effort: $0))
+                    }
                 }
             }
             .disabled(editor.isSending(name))

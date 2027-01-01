@@ -45,7 +45,8 @@ fn terminal_launches_take_their_project_from_cwd() {
     assert_eq!(dialog.project, "");
     assert_eq!(
         dialog.arguments().unwrap(),
-        serde_json::json!({"provider": "claude", "cwd": "/tmp", "place": "host", "placement": "terminal"})
+        serde_json::json!({"provider": "claude", "cwd": "/tmp", "place": "host", "placement": "terminal",
+            "model": "opus", "effort": "medium"})
     );
     assert!(
         Dialog::new(String::new(), "/tmp".into(), vec![])
@@ -114,16 +115,17 @@ fn no_project_and_no_folder_starts_a_chat() {
 fn model_and_effort_follow_the_provider() {
     let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
     dialog.seed_provider("claude");
+    // No place says what it starts with: the first model and its effort, sent by name.
     let args = dialog.arguments().unwrap();
-    assert!(args.get("model").is_none() && args.get("effort").is_none());
-    // Suggestions cycle from the provider's default, both ways.
+    assert_eq!([&args["model"], &args["effort"]], ["opus", "medium"]);
+    // Suggestions cycle from there, both ways.
     dialog.field = at(&dialog, Input::Model);
-    press(&mut dialog, KeyCode::Right);
-    assert_eq!(dialog.model, "opus");
     // A suggested model shows by its name; the launch takes its id.
     let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(screen.contains("Opus (latest)"), "{screen}");
-    assert_eq!(dialog.arguments().unwrap()["model"], "opus");
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.model, "sonnet");
+    assert_eq!(dialog.arguments().unwrap()["model"], "sonnet");
     press(&mut dialog, KeyCode::Left);
     assert_eq!(dialog.model, "");
     press(&mut dialog, KeyCode::Left);
@@ -137,8 +139,6 @@ fn model_and_effort_follow_the_provider() {
     dialog.model = "claude-fable-5-1".into();
     assert!(rendered(|frame| dialog.draw(frame, &Keys::default())).contains("claude-fable-5-1"));
     dialog.field = at(&dialog, Input::Effort);
-    press(&mut dialog, KeyCode::Right);
-    press(&mut dialog, KeyCode::Right);
     press(&mut dialog, KeyCode::Right);
     let args = dialog.arguments().unwrap();
     assert_eq!(
@@ -154,7 +154,8 @@ fn model_and_effort_follow_the_provider() {
     assert_eq!(dialog.model, "");
     press(&mut dialog, KeyCode::Right);
     assert_eq!(dialog.provider, "codex");
-    assert!(dialog.arguments().unwrap().get("effort").is_none());
+    let args = dialog.arguments().unwrap();
+    assert_eq!([&args["model"], &args["effort"]], ["gpt", "medium"]);
     dialog.seed_provider("omp");
     dialog.effort = "high".into();
     dialog.field = 0;
@@ -199,13 +200,9 @@ fn the_model_and_effort_it_starts_with_are_chosen_from_the_start() {
     };
     shows(&dialog, "Model  ", "Opus 5.5");
     shows(&dialog, "Effort  ", "medium");
-    // Untouched, it is left out, and what was shown is said beside it.
+    // Untouched, what it shows is sent.
     let args = dialog.arguments().unwrap();
-    assert!(args.get("model").is_none() && args.get("effort").is_none());
-    assert_eq!(
-        args["shown"],
-        serde_json::json!({"model": "opus", "effort": "medium"})
-    );
+    assert_eq!([&args["model"], &args["effort"]], ["opus", "medium"]);
     // Its keys go on from there, and back on it nothing is picked.
     dialog.field = at(&dialog, Input::Effort);
     press(&mut dialog, KeyCode::Right);
@@ -220,12 +217,12 @@ fn the_model_and_effort_it_starts_with_are_chosen_from_the_start() {
     dialog.field = at(&dialog, Input::Effort);
     press(&mut dialog, KeyCode::Right);
     assert_eq!(dialog.effort, "max");
-    // Back on the first, which has no such effort, none is sent.
+    // Back on the first, which has no such effort, its own is sent.
     dialog.field = at(&dialog, Input::Model);
     press(&mut dialog, KeyCode::Left);
     assert_eq!(dialog.model, "");
     shows(&dialog, "Effort  ", "medium");
-    assert!(dialog.arguments().unwrap().get("effort").is_none());
+    assert_eq!(dialog.arguments().unwrap()["effort"], "medium");
     // One that takes no effort shows none.
     press(&mut dialog, KeyCode::Left);
     assert_eq!(dialog.model, "haiku");
@@ -361,7 +358,7 @@ fn a_new_manager_takes_its_teams_model_and_effort() {
         dialog.arguments().unwrap()["team"],
         serde_json::json!({"claude": {"model": "opux", "effort": "max"}})
     );
-    assert!(dialog.arguments().unwrap().get("effort").is_none());
+    assert_eq!(dialog.arguments().unwrap()["effort"], "medium");
     dialog.team_model = "-x".into();
     assert!(
         dialog
@@ -386,9 +383,9 @@ fn a_new_manager_takes_its_teams_model_and_effort() {
         dialog.arguments().unwrap()["team"],
         serde_json::json!({"omp": {"effort": "max"}})
     );
-    // A provider with no efforts hides the team effort.
+    // A provider that lists no model hides both.
     dialog.seed_provider("opencode");
-    assert!(dialog.inputs().contains(&Input::TeamModel));
+    assert!(!dialog.inputs().contains(&Input::TeamModel));
     assert!(!dialog.inputs().contains(&Input::TeamEffort));
     assert!(dialog.arguments().unwrap().get("team").is_none());
     // Back to an agent: the team stays unsent.
@@ -401,9 +398,7 @@ fn a_new_manager_takes_its_teams_model_and_effort() {
     let mut window = Dialog::new(String::new(), "/tmp".into(), vec![]).in_window();
     window.manager = true;
     assert!(!window.inputs().contains(&Input::TeamModel));
-    let known = Some("high".to_owned());
-    assert_eq!(team_default(known.as_ref(), "high"), "Default (high)");
-    assert_eq!(team_default(None, "Chosen by Claude"), "Default");
+    assert_eq!(team_default("high"), "Default (high)");
 }
 
 #[test]
@@ -527,7 +522,7 @@ fn a_managers_team_dialog_shows_and_saves_each_providers_choice() {
         .unwrap();
     assert_eq!(
         dialog.outcome().as_deref(),
-        Some("Lead's new Claude agents run on model opux-y, effort default.")
+        Some("Lead's new Claude agents run on model opux-y, effort default (medium).")
     );
     // A model that is no word is refused before anything is sent.
     dialog.model = "two words".into();
@@ -802,7 +797,7 @@ fn a_default_the_places_do_not_list_starts_on_the_first() {
     assert_eq!(
         dialog.arguments().unwrap(),
         serde_json::json!({"provider": "claude", "project_id": "git:https://git.example.dev/u/repo",
-            "place": "host"})
+            "place": "host", "model": "opus", "effort": "medium"})
     );
 }
 
@@ -819,7 +814,8 @@ fn auto_is_the_place_unless_the_owner_set_one_or_typed_a_folder() {
         Dialog::new("repo".into(), "/tmp/src".into(), vec![]).with_projects(projects.clone());
     assert_eq!(
         dialog.arguments().unwrap(),
-        serde_json::json!({"provider": "claude", "project_id": id, "place": "auto"})
+        serde_json::json!({"provider": "claude", "project_id": id, "place": "auto",
+            "model": "opus", "effort": "medium"})
     );
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(
@@ -880,13 +876,15 @@ fn auto_is_the_place_unless_the_owner_set_one_or_typed_a_folder() {
         Dialog::new(String::new(), String::new(), vec![]).with_projects(projects.clone());
     assert_eq!(
         chat.arguments().unwrap(),
-        serde_json::json!({"provider": "claude", "project_id": "chats", "place": "auto"})
+        serde_json::json!({"provider": "claude", "project_id": "chats", "place": "auto",
+            "model": "opus", "effort": "medium"})
     );
     chat.field = at(&chat, Input::Place);
     press(&mut chat, KeyCode::Right);
     assert_eq!(
         chat.arguments().unwrap(),
-        serde_json::json!({"provider": "claude", "project_id": "chats", "place": "host"})
+        serde_json::json!({"provider": "claude", "project_id": "chats", "place": "host",
+            "model": "opus", "effort": "medium"})
     );
 
     projects[1].record.pinned = true;
@@ -908,7 +906,7 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
     assert_eq!(
         dialog.arguments().unwrap(),
         serde_json::json!({"provider": "claude", "project_id": "git:https://git.example.dev/u/repo",
-            "place": "lab", "subdir": "src/app"})
+            "place": "lab", "subdir": "src/app", "model": "opus", "effort": "medium"})
     );
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(
@@ -940,7 +938,7 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
     assert_eq!(
         dialog.arguments().unwrap(),
         serde_json::json!({"provider": "claude", "project_id": "git:https://git.example.dev/u/repo",
-            "place": "host"})
+            "place": "host", "model": "opus", "effort": "medium"})
     );
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(text.contains("This computer · Linux · In /tmp"), "{text}");
@@ -953,7 +951,7 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
     assert_eq!(
         prefilled.arguments().unwrap(),
         serde_json::json!({"provider": "claude", "project_id": "git:https://git.example.dev/u/repo",
-            "place": "host"})
+            "place": "host", "model": "opus", "effort": "medium"})
     );
     let text = rendered(|frame| prefilled.draw(frame, &Keys::default()));
     assert!(
@@ -969,7 +967,8 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
     outside.paste("r");
     assert_eq!(
         outside.arguments().unwrap(),
-        serde_json::json!({"provider": "claude", "project": "repo", "cwd": "/var", "place": "host"})
+        serde_json::json!({"provider": "claude", "project": "repo", "cwd": "/var", "place": "host",
+            "model": "opus", "effort": "medium"})
     );
     // Chats and a project with no record ask for no place.
     for project in ["Chats", "elsewhere"] {
@@ -995,7 +994,7 @@ fn here_with_no_checkout_it_clones_by_the_projects_id() {
     assert_eq!(
         dialog.arguments().unwrap(),
         serde_json::json!({"provider": "claude", "project_id": "git:https://git.example.dev/u/repo",
-            "place": "host"})
+            "place": "host", "model": "opus", "effort": "medium"})
     );
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(
@@ -1023,7 +1022,8 @@ fn here_with_no_checkout_it_clones_by_the_projects_id() {
     let dialog = Dialog::new("repo".into(), here.clone(), vec![]).with_projects(projects);
     assert_eq!(
         dialog.arguments().unwrap(),
-        serde_json::json!({"provider": "claude", "project": "repo", "cwd": here, "place": "host"})
+        serde_json::json!({"provider": "claude", "project": "repo", "cwd": here, "place": "host",
+            "model": "opus", "effort": "medium"})
     );
 }
 
@@ -1197,8 +1197,8 @@ fn a_worktree_folder_prefills_the_main_checkout_and_a_typed_one_wins() {
     ] {
         let dialog = opened(folder);
         assert_eq!(dialog.cwd, expected);
-        let mut expected =
-            serde_json::json!({"provider": "claude", "project_id": id, "place": "host"});
+        let mut expected = serde_json::json!({"provider": "claude", "project_id": id, "place": "host",
+                "model": "opus", "effort": "medium"});
         if let Some(subdir) = subdir {
             expected["subdir"] = subdir.into();
         }
@@ -1217,7 +1217,8 @@ fn a_worktree_folder_prefills_the_main_checkout_and_a_typed_one_wins() {
     typed.cwd = format!("{worktree}/src");
     assert_eq!(
         typed.arguments().unwrap(),
-        serde_json::json!({"provider": "claude", "cwd": format!("{worktree}/src"), "place": "host"})
+        serde_json::json!({"provider": "claude", "cwd": format!("{worktree}/src"), "place": "host",
+            "model": "opus", "effort": "medium"})
     );
 }
 
@@ -1287,8 +1288,8 @@ fn the_login_row_offers_each_login_and_placement_grays_what_a_place_denies() {
         serde_json::json!({"provider": "codex", "source": "own"})
     );
     dialog.field = at(&dialog, Input::Model);
-    press(&mut dialog, KeyCode::Right);
-    assert_eq!(dialog.model, "openai-codex/gpt");
+    // The one model this login runs is the one it starts on.
+    assert!(text.contains("Model  openai-codex/gpt"), "{text}");
     press(&mut dialog, KeyCode::Right);
     assert_eq!(dialog.model, "");
     // A denied login shows, grayed with its reason, and refuses the launch;
@@ -1485,7 +1486,8 @@ fn a_sandbox_picked_in_a_host_project_shows_and_sends_no_login() {
     );
     assert_eq!(
         dialog.arguments().unwrap(),
-        serde_json::json!({"provider": "claude", "project_id": "git:repo", "place": "repo"})
+        serde_json::json!({"provider": "claude", "project_id": "git:repo", "place": "repo",
+            "model": "opus", "effort": "medium"})
     );
     // The Login row went, and the keys are still on Place.
     assert_eq!(dialog.input(), Input::Place);
@@ -1515,7 +1517,7 @@ fn a_host_picked_in_a_project_named_like_a_sandbox_keeps_its_login() {
     assert_eq!(
         dialog.arguments().unwrap(),
         serde_json::json!({"provider": "claude", "project_id": "git:repo", "place": "host",
-            "login": {"provider": "claude", "source": "coordinator"}})
+            "login": {"provider": "claude", "source": "coordinator"}, "model": "opus", "effort": "medium"})
     );
     assert_eq!(
         dialog.review("Claude", "Enter"),
@@ -1720,7 +1722,8 @@ fn a_shared_project_offers_its_sandboxs_harnesses_and_waits_for_its_sharer() {
     assert_eq!(dialog.provider, "claude");
     assert_eq!(
         dialog.arguments().unwrap(),
-        serde_json::json!({"provider": "claude", "person": "ana", "project": "soup"})
+        serde_json::json!({"provider": "claude", "person": "ana", "project": "soup",
+            "model": "opus", "effort": "medium"})
     );
     assert_eq!(
         dialog.review("Claude", "Enter"),
@@ -1820,7 +1823,7 @@ fn a_manager_of_members_starts_in_a_sandbox_picked() {
     assert_eq!(
         dialog.arguments().unwrap(),
         serde_json::json!({"provider": "claude", "project_id": "git:repo", "place": "repo",
-            "manager": true, "members": ["k"]})
+            "manager": true, "members": ["k"], "model": "opus", "effort": "medium"})
     );
     assert!(
         dialog.review("Claude", "Enter").starts_with(
@@ -1835,7 +1838,7 @@ fn spaces_around_a_typed_project_and_folder_are_not_sent() {
     assert_eq!(
         dialog.arguments().unwrap(),
         serde_json::json!({"provider": "claude", "project": "elsewhere", "cwd": "/tmp",
-            "place": "host"})
+            "place": "host", "model": "opus", "effort": "medium"})
     );
 }
 

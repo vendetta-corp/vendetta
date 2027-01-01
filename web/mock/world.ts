@@ -709,7 +709,10 @@ export const LAUNCH_OPTIONS = {
     },
     {
       provider: "codex",
-      models: [],
+      models: [
+        { id: "gpt-5.5", name: "GPT-5.5", login: "codex" },
+        { id: "gpt-5.5-mini", name: "GPT-5.5 mini", login: "codex" },
+      ],
       team: {},
       logins: [login("codex", "own", "Codex · This worker"), login("codex", "coordinator", "Codex · Coordinator")],
       default_login: { provider: "codex", source: "own" },

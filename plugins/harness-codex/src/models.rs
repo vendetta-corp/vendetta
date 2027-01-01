@@ -45,7 +45,7 @@ pub(crate) fn offered(request: &ModelsRequest) -> Vec<String> {
     if request.renewed && vendetta_harness::real_home::owners_own() {
         KEEPER.renew(&cache);
     }
-    let (listed, _) = listed(&cache.home, &cache.printed);
+    let listed = listed(&cache.home, &cache.printed);
     listed.into_iter().map(|model| model.slug).collect()
 }
 
@@ -195,15 +195,14 @@ pub(crate) struct Listed {
 }
 
 /// What Codex's `/model` picker lists for its home `home`, the first being its
-/// default, and whether Codex starts on that by itself: with no cache of its
-/// own, the list is the one it last `printed`, and a start names its model.
-pub(crate) fn listed(home: &Path, printed: &Path) -> (Vec<Listed>, bool) {
+/// default: with no cache of its own, the list it last `printed`.
+pub(crate) fn listed(home: &Path, printed: &Path) -> Vec<Listed> {
     let cached = read_json(&home.join("models_cache.json"), CACHE_BYTES);
     match cached.map(|cache| shown_of(&cache)) {
-        Some(cached) if !cached.is_empty() => (cached, true),
+        Some(cached) if !cached.is_empty() => cached,
         _ => {
             let printed = read_printed(home, printed);
-            (printed.map_or_else(Vec::new, |list| shown_of(&list)), false)
+            printed.map_or_else(Vec::new, |list| shown_of(&list))
         }
     }
 }
@@ -262,7 +261,7 @@ mod tests {
     }
 
     fn slugs(home: &Path) -> Vec<String> {
-        let (listed, _) = listed(home, &home.join("printed.json"));
+        let listed = listed(home, &home.join("printed.json"));
         listed.into_iter().map(|model| model.slug).collect()
     }
 
@@ -482,14 +481,13 @@ mod tests {
         };
         assert_eq!(cache.stale_ms(), Some(0));
         Keeper::new().renew(&cache);
-        let (models, by_itself) = listed(&home, &cache.printed);
+        let models = listed(&home, &cache.printed);
         let slugs: Vec<_> = models.iter().map(|model| model.slug.as_str()).collect();
         assert_eq!(slugs, ["gpt-astra", "gpt-luna"]);
         assert_eq!(models[0].effort.as_deref(), Some("low"));
-        assert!(!by_itself);
         assert!(cache.stale_ms().unwrap() > now_ms());
         assert!(fs::metadata(&cache.printed).unwrap().len() < 1000);
         // Another home's Codex may list others.
-        assert!(listed(directory, &cache.printed).0.is_empty());
+        assert!(listed(directory, &cache.printed).is_empty());
     }
 }

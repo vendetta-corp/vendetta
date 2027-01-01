@@ -448,7 +448,7 @@ struct NewChatScreen: View {
                 // As wide as the screen, so on a line of its own.
                 RunNameField(form: $form).disabled(starting)
                 ChoiceChip(
-                    label: "Harness", value: form.shown.runs.isEmpty ? "Default" : model.harnessName(form.shown.runs),
+                    label: "Harness", value: model.harnessWords(form),
                     provider: form.shown.runs, id: "new-chat-provider"
                 ) {
                     HarnessItems(form: $form)
@@ -458,6 +458,11 @@ struct NewChatScreen: View {
                 if form.shown.logins.count > 1 {
                     LoginChoice(form: $form) { value, items in
                         ChoiceChip(label: "Login", value: value, id: "new-chat-login") { items }
+                    }
+                }
+                if form.reading {
+                    ForEach(["Model", "Effort"], id: \.self) { label in
+                        ChoiceWords(chevron: true) { Text("\(label) …") }.readingChoice(label)
                     }
                 }
                 if let choices = form.choices { runs(choices, $form.agentPick) }
@@ -476,17 +481,18 @@ struct NewChatScreen: View {
     @ViewBuilder
     private func runs(_ choices: LaunchChoices, _ pick: Binding<LaunchPick>, team: Bool = false) -> some View {
         let id = team ? "new-chat-team" : "new-chat"
-        let models = form.models(choices, team: team)
-        ChoiceChip(label: team ? "Team model" : "Model", value: models.value, id: "\(id)-model") {
-            Picker("Model", selection: Binding { models.selected } set: { pick.wrappedValue.model = $0 }) {
-                ForEach(models.items, id: \.self) { Text($0.name).tag($0.id) }
-            }
-            Button {
-                typedModel.text = pick.wrappedValue.model.flatMap { choices.suggests($0) ? nil : $0 } ?? ""
-                typingTeam = team
-                typingModel = true
-            } label: {
-                Label("Other…", systemImage: "keyboard")
+        if let models = form.models(choices, team: team) {
+            ChoiceChip(label: team ? "Team model" : "Model", value: models.value, id: "\(id)-model") {
+                Picker("Model", selection: Binding { models.selected } set: { pick.wrappedValue.model = $0 }) {
+                    ForEach(models.items, id: \.self) { Text($0.name).tag($0.id) }
+                }
+                Button {
+                    typedModel.text = pick.wrappedValue.model.flatMap { choices.suggests($0) ? nil : $0 } ?? ""
+                    typingTeam = team
+                    typingModel = true
+                } label: {
+                    Label("Other…", systemImage: "keyboard")
+                }
             }
         }
         if let efforts = form.efforts(team: team) {

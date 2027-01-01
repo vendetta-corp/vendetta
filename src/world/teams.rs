@@ -444,26 +444,32 @@ fn led(world: &World, work: &Path) -> (Agent, Agent, Agent, Agent) {
     (manager, a, c, d)
 }
 
-/// The fixture doesn't say what it starts with: the owner's start keeps to
-/// what was shown, a manager's to the team's.
+/// The owner's form names a model and effort by what most computers start
+/// with: where the model takes another effort, it starts at its own. A
+/// manager's start names its own, and is told.
 #[test]
-fn a_start_keeps_to_the_defaults_its_owner_was_shown_and_a_managers_to_its_teams() {
+fn an_owners_start_runs_on_what_it_names_and_drops_an_effort_its_model_does_not_take() {
     let (world, work) = world();
     let (manager, ..) = led(&world, &work);
-    let options = world.call("launch_options", json!({})).unwrap();
-    assert_eq!(options["defaults"]["host"]["fixture"][0], json!({}));
-    let start = json!({"provider": "fixture", "cwd": work, "project": "work",
-                       "shown": {"model": "shown-model", "effort": "low"}});
-    let own = world.call("create_agent", start.clone()).unwrap();
-    let args = world.created(&own).args();
-    for arg in ["--thinking=low", "--model=shown-model"] {
-        assert!(args.contains(&arg.to_owned()), "{args:?}");
+    let start = |model: &str| {
+        json!({"provider": "fixture", "cwd": work, "project": "work", "model": model,
+               "effort": "low"})
+    };
+    let args = |receipt: &Value| world.created(receipt).args();
+    let own = args(&world.call("create_agent", start("named")).unwrap());
+    for arg in ["--thinking=low", "--model=named"] {
+        assert!(own.contains(&arg.to_owned()), "{own:?}");
     }
-    let member = world.call_as(&manager, "create_agent", start).unwrap();
-    let args = world.created(&member).args();
-    for arg in ["--thinking=high", "--model=team-model"] {
-        assert!(args.contains(&arg.to_owned()), "{args:?}");
-    }
+    let solo = args(&world.call("create_agent", start("solo")).unwrap());
+    assert!(solo.contains(&"--model=solo".to_owned()), "{solo:?}");
+    assert!(
+        !solo.iter().any(|arg| arg.starts_with("--thinking")),
+        "{solo:?}"
+    );
+    refused(
+        world.call_as(&manager, "create_agent", start("solo")),
+        "no such effort",
+    );
 }
 
 #[test]
