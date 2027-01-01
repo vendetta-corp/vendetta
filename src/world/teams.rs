@@ -470,6 +470,25 @@ fn a_forms_start_runs_on_what_it_names_and_drops_an_effort_its_model_does_not_ta
         !solo.iter().any(|arg| arg.starts_with("--thinking")),
         "{solo:?}"
     );
+    // An iPhone app from before `fit` says in `shown` what nobody picked.
+    let older = |more: Value| {
+        let mut start = json!({"provider": "fixture", "cwd": work, "project": "work"});
+        let start_args = start.as_object_mut().unwrap();
+        start_args.extend(more.as_object().unwrap().clone());
+        args(&world.call("create_agent", start).unwrap())
+    };
+    let shown = older(json!({"shown": {"model": "named", "effort": "low"}}));
+    let picked = older(json!({"model": "named", "shown": {"effort": "low"}}));
+    for args in [shown, picked] {
+        for arg in ["--thinking=low", "--model=named"] {
+            assert!(args.contains(&arg.to_owned()), "{args:?}");
+        }
+    }
+    let solo = older(json!({"shown": {"model": "solo", "effort": "low"}}));
+    assert!(
+        !solo.iter().any(|arg| arg.starts_with("--thinking")),
+        "{solo:?}"
+    );
     for started in [
         world.call("create_agent", strict()),
         world.call_as(&manager, "create_agent", strict()),
