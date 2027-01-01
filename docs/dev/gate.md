@@ -24,7 +24,7 @@ merging takes at most about a minute and stays light; Deploy runs a smoke, night
 The gate names what is over a limit and passes; nightly fails on it: a documentation size
 (`tests/agents_docs.py`), a Rust test of 2 s or more,
 a light check over 20 s or its map entry's `budget = SECONDS`. Nightly runs a slow one again and judges its own
-time, a Rust test from 3 s (`tests/fixtures/own_time.py`).
+time (`tests/fixtures/own_time.py`): a Rust test fails it from 4 s, and from 3 s is named on the run's page.
 
 Make it faster: wait on the event, not a fixed sleep; shorten the timer it waits out
 (`VENDETTA_TEST_<NAME>_MS`); in the World, let `TIME_SCALE` pace it. Or mark it slow, moving it to

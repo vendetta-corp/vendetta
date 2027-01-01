@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The gate's guards against slow tests: a Rust test the gate runs is over the limit at 2 s or more, and 3 s
-of its own time (tests/fixtures/gate_budget.py), which a busy machine does not stretch (own_time.py), a light
+"""The gate's guards against slow tests: a Rust test the gate runs is over the limit at 2 s or more, and 4 s
+of its own time (tests/fixtures/gate_budget.py; from 3 s it is named), which a busy machine does not stretch (own_time.py), a light
 check over its budget, alone too (run.py): the gate names it, nightly fails. What run.py leaves to nightly
 after the gate;
 tests/sleeps.py refuses a fixed sleep added to test code; run.py stops a check past its time limit
@@ -155,7 +155,7 @@ def budget_cases():
         return {a: 3.6, b: 0.9} if len(reruns) == 1 else {a: 3.4}
 
     over = gate_budget.confirm(first, 2.0, rerun)
-    check('a test over the margin of its own time twice fails; one only loaded passes', over == {a: 3.4}, over)
+    check('a test over the margin of its own time twice is kept; one only loaded is not', over == {a: 3.4}, over)
     check('only the tests over budget run again, the second time only those still over', reruns == [{a, b}, {a}], reruns)
     near = gate_budget.confirm({a: 2.3}, 2.0, lambda tests: {a: 2.9})
     check('a test near the budget (under 1.5x) passes', near == {}, near)
@@ -246,9 +246,26 @@ def budget_cases():
             report = Path(folder) / 'gate' / 'junit.xml'
             report.parent.mkdir()
             report.write_text(fresh.format(4.0))
-            nextest(101, stderr='error: no matching package')
             argv = sys.argv
             sys.argv = ['gate_budget.py', '--code', '0', '-p', 'x', '--package=y', '-E', 'test(z)']
+            page = Path(folder) / 'page.md'
+
+            def nightly(own):
+                page.write_text('')
+                nextest(0, writes=9, own=own)
+                with (mock.patch.dict(os.environ, {'VENDETTA_LIMITS': 'fail', 'GITHUB_STEP_SUMMARY': str(page)}),
+                      contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()) as failed):
+                    return gate_budget.main(), said.getvalue(), failed.getvalue(), page.read_text()
+            code, said, failed, shown = nightly(3.9)
+            check('nightly names a test from 3 to 4 s of its own time, on the run\'s page too, and passes',
+                  code == 0 and all('3.9 s  bin-a  slow' in text for text in (said, shown))
+                  and 'Gate budget' not in failed, (code, said, failed, shown))
+            code, said, failed, shown = nightly(4.0)
+            check('from 4 s it fails', code == gate_budget.OVER and '4.0 s  bin-a  slow' in failed and not shown,
+                  (code, said, failed, shown))
+            code, said, failed, shown = nightly(2.9)
+            check('under 3 s it says nothing there', code == 0 and not said and not shown, (code, said, failed, shown))
+            nextest(101, stderr='error: no matching package')
             before = len(asked)
             with mock.patch.dict(os.environ, {'VENDETTA_LIMITS': 'say'}), contextlib.redirect_stdout(io.StringIO()) as printed:
                 code = gate_budget.main()

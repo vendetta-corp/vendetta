@@ -26,8 +26,8 @@ while :; do
 done
 # --gate: the gate's run, less the tests .config/nextest.toml's `gate` profile leaves to nightly
 # (those of 2 s or more, scripts/build-speed/gate_slow_tests.py); then it names those that took too
-# long, as any run of run.py's does. With VENDETTA_LIMITS=fail (nightly) one not marked slow that twice takes 3 s or more of its own
-# time, load left out, fails the run with exit code 3 (tests/fixtures/gate_budget.py).
+# long, as any run of run.py's does. With VENDETTA_LIMITS=fail (nightly) one not marked slow that twice takes 4 s or more of its own
+# time, load left out, fails the run with exit code 3, and one from 3 s is named (tests/fixtures/gate_budget.py).
 # Without, the `whole` profile, whose JUnit report Deploy's trend reads (tests/fixtures/trend.py).
 budget=$(dirname "$0")/fixtures/gate_budget.py
 gate= profile=${NEXTEST_PROFILE:-whole}
