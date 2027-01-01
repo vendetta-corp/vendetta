@@ -64,7 +64,7 @@ def main():
                           + owned_worker.TREE_LAYOUT +
                           f'[plugins.terminal-tmux]\nsocket = {socket!r}\n'
                           '[harnesses]\ndefault = "claude"\n'
-                          '[harnesses.omp]\nmodels = ["fixture-model"]\n'
+                          '[harnesses.omp]\nmodels = ["listed-model"]\n'
                           '[[master.sessions.profiles]]\nname = "limited"\nprovider = "omp"\ntools = []\nskills = []\n')
 
         def tmux(*args):
