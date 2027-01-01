@@ -8,6 +8,7 @@ with a space in it is cut in two. What the callers look for has none: a `NAME=TO
 import os
 import subprocess
 import sys
+import time
 
 PROCFS = os.environ.get('VENDETTA_PORTABLE') != '1' and os.path.isdir('/proc/self')
 
@@ -52,7 +53,8 @@ def stat(pid):
 
 def environ(pid):
     """Its environment, as bytes; None in the middle of an exec, which shows none until the new program has its own."""
-    for _ in range(3):
+    none = None
+    for _ in range(5):
         with open(f'/proc/{pid}/environ', 'rb') as file:
             found = file.read()
         if found:
@@ -65,8 +67,14 @@ def environ(pid):
         # Where its environment ends is not set yet.
         if fields[48] == '0':
             return None
-        # It has none, or the exec came between opening and reading.
-    return b''
+        # It begins where it ends: of one that has none for good, of a new program until it has its own.
+        if fields[47] == fields[48]:
+            if none == fields[47]:
+                return b''
+            none = fields[47]
+            time.sleep(0.001)
+        # The exec came between opening and reading.
+    return None
 
 
 def alive(pid):

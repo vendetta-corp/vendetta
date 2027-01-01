@@ -636,7 +636,8 @@ def own_group_cases():
 def quarantine_cases():
     """After the gate a quarantined check is named and left to nightly, and what is over a limit only named."""
     import run
-    with tempfile.TemporaryDirectory() as folder:
+    config = {**run.load(), 'quarantine': {'python3 tests/tmux_smoke.py': '#1'}}
+    with tempfile.TemporaryDirectory() as folder, mock.patch.object(run, 'load', lambda: config):
         def ran(*flags):
             seen = []
             with (mock.patch.object(sys, 'argv', ['run.py', '--tier', 'nightly', *flags, 'tests/tmux_smoke.py']),
@@ -647,7 +648,7 @@ def quarantine_cases():
         file = str(Path(folder) / 'plan.json')
         runs, limits, said = ran('--after-gate', '--plan', file)
         check('after the gate a quarantined check is left to nightly, and named', 'python3 tests/tmux_smoke.py' not in runs
-              and 'Quarantined, left to nightly: python3 tests/tmux_smoke.py (#1061)' in said, (runs, said))
+              and 'Quarantined, left to nightly: python3 tests/tmux_smoke.py (#1)' in said, (runs, said))
         check('and a limit fails nothing', limits == 'say', limits)
         runs, limits, _ = ran('--plan', file)
         check('nightly runs it, and fails on a limit', 'python3 tests/tmux_smoke.py' in runs and limits == 'fail', (runs, limits))
@@ -1038,6 +1039,17 @@ def tools_cases():
               {'python3 tests/central_mcp.py', 'python3 tests/skills_library.py'} <= chosen, sorted(chosen))
 
 
+def hub_cases():
+    """A file takes the most exact of the [hubs] entries that match it, wherever the map has them."""
+    import run
+    hubs = {'src/m.rs': ['m'], 'src/m/*.rs': ['any'], 'src/m/a.rs': ['a'], 'src/m/{b,longest}.rs': ['either'], 'src/**': ['src']}
+    for config in ({'hubs': hubs}, {'hubs': dict(reversed(hubs.items()))}):
+        for path, named in {'src/m.rs': 'm', 'src/m/a.rs': 'a', 'src/m/b.rs': 'either', 'src/m/c.rs': 'any',
+                            'src/m/c/d.rs': 'm', 'src/e.rs': 'src'}.items():
+            check(f'{path} takes the entry that names it', run.hub_checks(path, config) == [named], run.hub_checks(path, config))
+    check('a file no entry matches has none', run.hub_checks('web/a.ts', {'hubs': hubs}) is None)
+
+
 def creds_cases():
     """No test reaches the real systemd-creds: own_folders.py puts a guard first on the PATH of everything
     a check starts, and no test names the real program by path."""
@@ -1138,6 +1150,7 @@ def main():
     beside = [subprocess.Popen([sys.executable, __file__, cases.__name__], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
               for cases in BESIDE]
     creds_cases()
+    hub_cases()
     tools_cases()
     generated_cases()
     temporary_folder_cases()

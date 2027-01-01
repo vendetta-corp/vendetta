@@ -433,8 +433,14 @@ def main():
                  shlex.join([str(TUI), '--socket', str(a['sock']), '--config', str(a['config']), '--chats'])],
                 env=a['env'], capture_output=True, text=True, check=True).stdout.strip()
             fresh = Pane(a['tmux'], target, client)
-            text = fresh.until(lambda text: row_of(text, 'a-project'),
-                               lambda: f'{when}: the chooser did not list A\'s chat: {log("a")}', 60_000)
+            fresh.until(lambda text: row_of(text, 'a-project'),
+                        lambda: f'{when}: the chooser did not list A\'s chat: {log("a")}', 60_000)
+            # The list may change its order until the key is pressed: found by name, it is the only one.
+            fresh.keys('/')
+            fresh.type('a-project')
+            fresh.keys('Enter')
+            text = fresh.until(lambda text: '/a-project' in text and row_of(text, 'a-project')
+                               and not row_of(text, 'b-project'), f'{when}: the search did not leave A\'s chat alone')
             fresh.keys(re.match(r'^\s*(\d)', row_of(text, 'a-project')).group(1))
             fresh.shows('Send a prompt to start.', description=f'{when}: A\'s chat did not open')
             fresh.keys('C-g')
