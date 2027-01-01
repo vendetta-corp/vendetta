@@ -1695,8 +1695,10 @@ final class ChatScrollTests: XCTestCase {
     func testBothDayHeadersReadTheSame() {
         let date = Date(timeIntervalSince1970: 1_797_465_600)  // 2026-12-17
         let text = ChatBubble.dayText(date)
-        XCTAssertEqual(text.string, date.formatted(.dateTime.weekday(.wide).day().month()))
-        XCTAssertEqual(text.string, date.formatted(DayHeader.format))
+        XCTAssertEqual(text.string, DayHeader.words(date))
+        // Of another year, it says which; of this one, it doesn't.
+        XCTAssertEqual(text.string, date.formatted(.dateTime.weekday(.wide).day().month().year()))
+        XCTAssertEqual(ChatBubble.dayText(.now).string, Date.now.formatted(.dateTime.weekday(.wide).day().month()))
         if Locale.current.identifier.hasPrefix("en") { XCTAssertTrue(text.string.contains("Dec"), text.string) }
         let style = text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
         XCTAssertEqual(style?.alignment, .center)
