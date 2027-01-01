@@ -376,8 +376,28 @@ pub(crate) fn resolve_headless(
     }
 }
 
-fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+/// The launch `arguments` ask for. The iPhone app up to 1.1.1198 names only what
+/// was picked in its form, and the rest it shows in `shown`: read as a form's
+/// (`fit`) that names both.
+fn launch_args(mut arguments: Value) -> Result<CreateAgent> {
+    let shown = arguments
+        .as_object_mut()
+        .and_then(|args| args.remove("shown"));
     let mut args: CreateAgent = serde_json::from_value(arguments)?;
+    if let Some(shown) = shown
+        && args.managed_by.is_none()
+        && args.session_profile.is_none()
+    {
+        let shown: vendetta_agents::agents::harnesses::Choice = serde_json::from_value(shown)?;
+        args.model = args.model.or(shown.model);
+        args.effort = args.effort.or(shown.effort);
+        args.fit = true;
+    }
+    Ok(args)
+}
+
+fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let mut args = launch_args(arguments)?;
     super::projects::refuse_unplaced(&args)?;
     vendetta_base::settings::person::refuse_host("an agent")?;
     vendetta_base::settings::sandboxes::refuse_clone(&args.cwd)?;
@@ -1061,7 +1081,7 @@ pub(super) fn save_before_clone(control: &mut Control, args: Value) -> Result<Op
         true => control.create_manager(&args)?,
         false => None,
     };
-    let args: CreateAgent = serde_json::from_value(args)?;
+    let args = launch_args(args)?;
     let (Some(chat), Some(_)) = (&args.chat, &args.save_first) else {
         return Ok(None);
     };
