@@ -64,6 +64,7 @@ def main():
                           + owned_worker.TREE_LAYOUT +
                           f'[plugins.terminal-tmux]\nsocket = {socket!r}\n'
                           '[harnesses]\ndefault = "claude"\n'
+                          '[harnesses.omp]\nmodels = ["fixture-model"]\n'
                           '[[master.sessions.profiles]]\nname = "limited"\nprovider = "omp"\ntools = []\nskills = []\n')
 
         def tmux(*args):
@@ -165,7 +166,8 @@ def main():
             wait(lambda: re.search(r'Profile\s+‹ limited ›', screen()), 'configured profile not selectable')
             key('Tab')
             text('fixture-model')
-            key('Tab', 'Right', 'Right', 'Right')
+            # It stands on medium.
+            key('Tab', 'Left')
             wait(lambda: re.search(r'Model\s+fixture-model', screen()) and re.search(r'Effort\s+‹ low ›', screen()),
                  'model and effort not selectable')
             key('Enter')
