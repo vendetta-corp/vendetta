@@ -582,11 +582,11 @@ impl Transitions {
             // Claude may say its turn ended before it says the login was refused.
             let newly_refused = match state.as_str() {
                 "idle" | "input" => refused && self.refused.insert(process.to_owned()),
-                "unknown" => false,
-                _ => {
+                "running" => {
                     self.refused.remove(process);
                     false
                 }
+                _ => false,
             };
             // A prompt read off its screen, agy's, is no pending question.
             let prompted = state == "input"
@@ -608,6 +608,8 @@ impl Transitions {
             {
                 states.insert(process.to_owned(), previous.clone());
             } else if let Some((was, asked)) = previous {
+                // Nothing known of it before, as in a worker's first listing: an old one.
+                let newly_refused = newly_refused && was != "unknown";
                 let activity = match state.as_str() {
                     "approval" if was != "approval" || another => Some(Activity::Approval),
                     "limited" if was != "limited" => Some(Activity::Limited),
@@ -632,11 +634,13 @@ impl Transitions {
                     }
                     _ => None,
                 };
-                // Its end, still held, was this failure.
+                // That turn's end, still held, was this failure.
                 let corrected = (newly_refused && was != "running")
                     .then(|| {
                         self.pending.iter().rposition(|(_, held)| {
-                            held.process == process && held.activity == Activity::Completed
+                            held.process == process
+                                && held.activity == Activity::Completed
+                                && Some(held.updated_ms) == agent["updated_ms"].as_i64()
                         })
                     })
                     .flatten()
