@@ -78,6 +78,11 @@ fn another_master_harness_or_login_is_told_on_the_same_link() {
         );
     };
     expect("fixture", None);
+    // The coordinator lists it linked a moment before it says so itself.
+    wait(
+        || format!("it says it is linked: {}", worker.status()),
+        || (worker.status()["state"] == "linked").then_some(()),
+    );
     let since = worker.status()["since_ms"].clone();
     for login in ["codex", "google"] {
         let text = joined.replace(&config("fixture", "codex"), &config("routed", login));

@@ -2199,7 +2199,7 @@ mod tests {
                 }
                 other => panic!("{other}"),
             };
-            let outcome = beside(if settles { "20000" } else { "5000" }, answer, || {
+            let outcome = beside(if settles { "20000" } else { "1000" }, answer, || {
                 vendetta_instance::current()
                     .unwrap()
                     .set_var("XDG_DATA_HOME", &data);

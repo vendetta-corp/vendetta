@@ -192,9 +192,8 @@ impl Desk {
     /// What `worker` finds as the chat's transcript.
     fn found(worker: &Worker) -> Option<String> {
         let found = (worker.0).run(|| harness::sessions::locate(CARRIED, SESSION, None));
-        let found = found.unwrap()?;
-        // It may go just then.
-        std::fs::read_to_string(found.path).ok()
+        // It may go just then, while it is looked for or read.
+        std::fs::read_to_string(found.ok()??.path).ok()
     }
 
     /// The states of the messages that say where it goes on.
@@ -1783,6 +1782,17 @@ fn a_message_sent_between_stop_and_settle_arrives_once_on_the_new_computer() {
             let home = desk.stands().home?;
             (home.state == HomeState::Moving && home.home == desk.b_id && agent.exited(&desk))
                 .then_some(())
+        },
+    );
+    // Else a mover of the b that goes off holds what it fetches from the one that comes back.
+    wait(
+        || format!("b breaks off: {:?}", desk.stands()),
+        || {
+            let reached = desk
+                .b
+                .0
+                .run(|| BREAKS.lock().unwrap().1.contains(&"fetched"));
+            reached.then_some(())
         },
     );
 

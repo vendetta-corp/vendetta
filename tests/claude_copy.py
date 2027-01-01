@@ -93,12 +93,13 @@ def main():
             env.update(XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'config'),
                        VENDETTA_TEST_COORDINATOR_POLL_MS='200', VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1000',
                        VENDETTA_TEST_MESSAGE_LOG_LIST_MS='3000')
+            # On a computer of its own, or it would join this worker itself, and run no agents there.
+            its_env = {**env, 'XDG_STATE_HOME': str(root / 'coordinator')}
             log = open(stack.enter_context(tempfile.TemporaryDirectory()) + '/coordinator.log', 'ab')
-            process = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=owned_worker.guarded(env),
+            process = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=owned_worker.guarded(its_env),
                                        stdout=log, stderr=log)
             stack.callback(lambda: (process.terminate(), process.wait(timeout=30)))
-            base.Coordinator(env, 'copy-test')
-            its_env = dict(env)
+            base.Coordinator(its_env, 'copy-test')
             # Never override HOME; Claude's sessions and the Mod stay in the owned config.
             env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=server.base_url,
                        XDG_RUNTIME_DIR=str(root / 'run'), VENDETTA_CONFIG=str(root / 'config.toml'),
@@ -138,10 +139,12 @@ def main():
                 wait(lambda: word in screen(), lambda: f'Claude did not take it:\n{screen()}')
                 tmux('send-keys', '-t', target, 'Enter')
                 wait(lambda: f'SYNTHETIC REPLY {seen}' in screen(), lambda: f'No reply:\n{screen()}', 40)
-            state = root / 'state/vendetta-coordinator'
+            state = root / 'coordinator/vendetta-coordinator'
 
             def shared():
-                return {name: said for (owner, name), said in copied(state).items() if owner.startswith('folder:')}
+                # Claude may write its index of them, too.
+                return {name: said for (owner, name), said in copied(state).items()
+                        if owner.startswith('folder:') and name != 'MEMORY.md'}
 
             def own():
                 """By chat, what it has: its transcript whole, as `transcript`, and its plans."""

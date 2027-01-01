@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves these 183 slow tests to nightly, which runs every test.
+# leaves these 190 slow tests to nightly, which runs every test.
 # A test is marked slow by its line here, in the change that makes it slow (docs/dev/gate.md).
 [profile.gate]
 default-filter = """not (
@@ -41,6 +41,7 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::app_delete::a_conversation_resumed_between_two_tries_is_not_deleted)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::app_delete::the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::app_delete::two_deletions_of_the_same_chats_at_once_are_one)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::app_relay::a_worker_whose_link_drops_flaps_or_hangs_ends_no_plugin_of_the_coordinators)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::auto::a_computer_that_refuses_clearly_passes_the_launch_on)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::auto::a_lost_answer_never_starts_a_second_agent)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::auto::a_project_without_a_remote_stays_with_the_computers_that_have_it)) |
@@ -52,6 +53,7 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::auto::without_a_coordinator_auto_is_this_computer)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::cards::cards_answered_from_another_worker_keep_their_limits_and_their_calls)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::chat_log::the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::chat_moves::all_of_a_chat_goes_along_and_its_old_keys_lead_there)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::close_elsewhere::a_declared_agent_on_another_worker_stays_stopped_wherever_it_is_closed)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::contained::a_contained_workers_agents_are_the_fleets_and_the_fleets_are_not_its)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::contained::a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared)) |
@@ -70,6 +72,7 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::fleet_projects::a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::held_replies::a_held_reply_of_a_sandboxs_agent_shows_on_its_host)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::held_replies::a_held_reply_shows_on_another_worker_of_the_fleet)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::homes::a_computer_that_was_off_gives_nothing_to_a_chat_that_moved)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::hosts::a_workers_host_is_its_own_and_contained)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::joined::a_slow_worker_is_read_again_later_and_one_that_joins_is_read_too)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::joined::an_alert_is_cancelled_by_either_number)) |
@@ -77,6 +80,7 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::leases::a_leased_plugin_runs_on_its_holder_alone_and_a_strict_one_stops_with_the_coordinator)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::links::a_link_passes_while_a_worker_that_may_hold_it_does_not_answer)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::links::a_link_written_on_another_worker_names_its_agent_here)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::lists_of_others::a_worker_reads_the_harnesses_of_every_computer_for_its_messaging)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::master::the_master_runs_on_one_worker_and_moves_where_the_coordinator_names)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::message_logs::a_full_coordinator_takes_no_rows_and_the_owner_hears_of_it_once)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::message_logs::a_repeated_delete_takes_the_copy_of_a_chat_whose_deletion_was_lost)) |
@@ -136,6 +140,8 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=worker::config_reload::tests::a_burst_of_writes_is_one_change_and_an_untouched_file_none)) |
   (binary_id(=vendetta::bin/vendetta) & test(=worker::link_tests::both_ends_sending_more_than_the_socket_holds_keep_the_link)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::command_feed::the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::group_members::a_turn_of_another_group_waits_for_the_end_of_the_first_over_a_restart)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::group_people::a_persons_app_sends_the_same_message_again_once_the_host_is_back_and_leaves)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::project_file::a_declared_agent_is_resumed_in_its_conversation_whatever_the_file)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::project_file::closing_pauses_a_declared_agent_and_deleting_its_conversation_starts_it_fresh)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::project_file::crash_loops_and_uncertain_starts_fail_and_an_unmatched_place_waits)) |
@@ -181,6 +187,7 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=world::team_relay::idle_members_are_listed_to_their_manager_once_but_one_it_acknowledged)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::team_relay::manager_updates_let_a_managers_reply_alert_but_never_a_muted_ones)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::team_relay::muted_members_reach_their_manager_in_one_notice_and_the_owner_only_their_approval)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::team_relay::turns_soon_after_another_each_reach_the_manager_once_with_their_own_reply)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::teams::a_manager_starts_with_its_team_is_briefed_once_and_members_move)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::teams::a_manager_with_no_request_is_named_from_its_first_prompt_and_an_exited_member_is_deleted)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::teams::a_managers_agents_join_its_team_muted_on_its_choices_and_it_deletes_only_its_own)) |

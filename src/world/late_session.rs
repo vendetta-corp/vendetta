@@ -176,9 +176,10 @@ fn a_team_takes_the_key_from_before_the_session_for_its_conversation() {
     assert!(gone.to_string().contains("Unknown agent"), "{gone:#}");
 }
 
-/// `vendetta agent wait KEY` on `worker`.
+/// `vendetta agent wait KEY` on `worker`, for up to a second.
 fn waits(worker: &Worker, key: &Value) -> anyhow::Result<()> {
-    let words = ["vendetta", "agent", "wait", key.as_str().unwrap()];
+    let key = key.as_str().unwrap();
+    let words = ["vendetta", "agent", "wait", key, "--timeout", "1"];
     let cli = <crate::Cli as clap::Parser>::try_parse_from(words).unwrap();
     let Some(crate::Action::Agent { command }) = cli.command else {
         unreachable!()
@@ -213,6 +214,8 @@ fn a_wait_by_the_process_a_chat_had_finds_the_chat_started_again() {
     again.kill();
     wait("the agent gone", || listed(&worker, pid).is_none());
     let _second = start("second");
-    let refused = waits(&worker, &left).unwrap_err();
-    assert!(refused.to_string().contains("No live agent"), "{refused:#}");
+    // Of the first, which exited, or of none once its last records are in.
+    let refused = waits(&worker, &left).unwrap_err().to_string();
+    let says = ["No live agent", "That agent has exited"];
+    assert!(says.iter().any(|says| refused.contains(says)), "{refused}");
 }

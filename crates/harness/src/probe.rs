@@ -419,7 +419,7 @@ mod tests {
         assert!(run("read line", limit).ask("one", is("never")).is_err());
         assert!(started.elapsed() < limit);
         // One that says nothing is gone once it is dropped, with what it started.
-        let mut silent = run("sleep 30 & echo $!; wait", Duration::from_secs(3));
+        let mut silent = run("sleep 30 & echo $!; wait", Duration::from_secs(1));
         let helper = silent.ask("", |line| line.parse().ok()).unwrap();
         assert!(silent.ask("one", is("never")).is_err());
         drop(silent);
