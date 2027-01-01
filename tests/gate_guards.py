@@ -230,7 +230,8 @@ def budget_cases():
                   times == {a: 1.2} and 'bin-a slow took 9.0 s' in printed.getvalue() and '1.2 s' in printed.getvalue()
                   and 'not judged' in printed.getvalue(), (times, printed.getvalue()))
             nextest(100, own=0.1)
-            broke = fresh.format(0.1).replace('"0.1"/>', '"0.1"><failure/></testcase>')
+            broke = fresh.format(0.1).replace(
+                '"0.1"/>', '"0.1"><failure/><system-err>it panicked: why</system-err></testcase>')
             stand_in = gate_budget.subprocess.run
 
             def fails(argv, **kwargs):
@@ -238,9 +239,11 @@ def budget_cases():
                 budget_report.write_text(broke)
                 return done
             gate_budget.subprocess.run = fails
-            with contextlib.redirect_stderr(io.StringIO()):
+            with contextlib.redirect_stderr(io.StringIO()) as printed:
                 over = gate_budget.confirm({a: 5.0}, 2.0)
             check('a slow test that fails at once when it is measured is still the slow one', over == {a: 5.0}, over)
+            check('and what it printed is said', 'bin-a slow passed in the gate and failed' in printed.getvalue()
+                  and 'it panicked: why' in printed.getvalue(), printed.getvalue())
             gate_budget.rerun({a}, ['x', 'y'])
             check('the rerun builds the packages the gate built', '-p x -p y -E' in ' '.join(asked[-1]), asked[-1])
             report = Path(folder) / 'gate' / 'junit.xml'

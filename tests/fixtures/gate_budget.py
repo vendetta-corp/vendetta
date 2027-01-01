@@ -69,6 +69,14 @@ def failed(path):
             if case.find('failure') is not None or case.find('error') is not None}
 
 
+def outputs(path):
+    """{(binary id, test): what it printed} of the tests that failed in a nextest JUnit report."""
+    return {(case.get('classname'), case.get('name')):
+            '\n'.join(part.text.strip() for tag in ('system-out', 'system-err') for part in case.iter(tag) if part.text)
+            for case in ElementTree.parse(path).getroot().iter('testcase')
+            if case.find('failure') is not None or case.find('error') is not None}
+
+
 def term(binary, test):
     """The test's line in .config/nextest.toml's gate filter."""
     return f'(binary_id(={binary}) & test(={test}))'
@@ -116,12 +124,13 @@ def rerun(tests, packages=()):
     try:
         if report.stat().st_mtime < started - 1:
             raise RerunFailed(f'{report} is older than the rerun\n{tail}')
-        again = times(report)
+        again, printed = times(report), outputs(report)
     except (OSError, ElementTree.ParseError) as error:
         raise RerunFailed(f'{error}\n{tail}') from None
     for binary, test in sorted(set(tests) - set(again)):
         print(f'Gate budget: {binary} {test} passed in the gate and failed when its time was measured: a flake to report.',
               file=sys.stderr)
+        print(printed.get((binary, test)) or 'It printed nothing.', file=sys.stderr)
     for key in sorted(set(again) & set(own)):
         seconds, wall = own[key]
         if seconds < BUDGET * MARGIN <= wall:
