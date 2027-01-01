@@ -9,6 +9,13 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- The New agent form always shows the model and effort an agent will start with, also on Auto, instead of "Chosen by Claude".
+- A turn that ends because Claude's login was refused is no longer reported as finished.
+- A chat deleted just as its agent was starting no longer comes back in the list.
+- A sandbox that answers slowly no longer holds up messages to other chats.
+- An agent's messages show at once again after its transcript folder was moved and made anew.
+- A paste with a Ctrl+C in it that arrives slowly no longer answers the next question of a setup prompt.
+- Vendetta uses less CPU while agents work.
 - Group chats, on iPhone, web and in the terminal: put several of your agents in one chat, and people on your computer with them. An agent answers when you name it with @ or reply to it, agents can ask each other, and Stop ends the group's turns.
 - A Claude Code without a terminal reads the files you attach without asking.
 - An agent in a sandbox no longer loses the alert of an answer now and then.
