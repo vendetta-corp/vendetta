@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
+    path::Path,
     sync::{Arc, Condvar, Mutex, PoisonError, Weak},
     time::{Duration, Instant, SystemTime},
 };
@@ -610,6 +611,39 @@ pub fn unsettled() -> Result<Vec<Message>, Error> {
     let rows = log.unsettled()?.into_iter();
     let read = rows.map(|row| read(&log, row));
     read.filter_map(Result::transpose).collect()
+}
+
+/// Has the files of all messages last as long as those need them. Also of one that ended and left
+/// its files, as the worker stopped in between or they could not be removed.
+pub fn keep_files() -> Result<(), Error> {
+    let messages = unsettled()?;
+    for message in &messages {
+        attached::follow(message.state, &message.kept.files);
+    }
+    let named = |file: &String| {
+        messages
+            .iter()
+            .any(|message| message.kept.files.contains(file))
+    };
+    for file in attached::ahead(&staged::folder()) {
+        let Some(name) = Path::new(&file).file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if named(&file) {
+            continue;
+        }
+        let log = log()?;
+        let log = lock(&log);
+        let mut rows = log.with_data(name)?;
+        rows.retain(|row| {
+            kept_in(row.data.as_deref()).is_some_and(|kept| kept.files.contains(&file))
+        });
+        let ended = |row: &Row| matches!(row.state, Some(State::Cancelled | State::Refused));
+        if !rows.is_empty() && rows.iter().all(ended) {
+            attached::follow(State::Cancelled, &[file]);
+        }
+    }
+    Ok(())
 }
 
 /// `why` as a row has it.

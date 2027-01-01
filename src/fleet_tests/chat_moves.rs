@@ -924,7 +924,11 @@ fn a_message_handed_on_has_its_file_there() {
         || "it is over at a".into(),
         || over(&desk.a, "meanwhile").then_some(()),
     );
-    assert!(!std::path::Path::new(&file).exists());
+    // It goes right after its message is over.
+    wait(
+        || format!("{file} goes at a"),
+        || (!std::path::Path::new(&file).exists()).then_some(()),
+    );
 }
 
 #[test]

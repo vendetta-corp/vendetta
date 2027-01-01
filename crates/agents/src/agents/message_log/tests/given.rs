@@ -3,6 +3,7 @@
 use super::*;
 use crate::agents::message_log::{Sending, give_up, given, inbox};
 use crate::agents::prompts::Delivery;
+use crate::agents::staged;
 use std::sync::Mutex;
 use vendetta_harness::native::StoredRow;
 use vendetta_message_log::State;
@@ -1201,6 +1202,54 @@ fn a_messages_files_last_as_long_as_it_needs_them() {
     assert!(!attached::are_kept(&other));
     attached::follow(State::Cancelled, &other);
     assert!(Path::new(&other[0]).exists());
+}
+
+/// A worker that stopped between a message's end and the end of its files removes them when it is
+/// back; those of one that waits or was given stay, and one that no message names.
+#[test]
+fn files_left_by_a_message_that_ended_go_later() {
+    use std::os::unix::fs::DirBuilderExt;
+    let desk = Desk::new("log-inbox-files-left");
+    let _entered = desk.instance.enter();
+    let _keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let folder = staged::folder();
+    let mut made = fs::DirBuilder::new();
+    made.recursive(true).mode(0o700).create(&folder).unwrap();
+    let day = Duration::from_secs(24 * 60 * 60);
+    let dated_ahead = |path: &Path| {
+        fs::write(path, "photo").unwrap();
+        let file = fs::File::open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() + day * 30)
+            .unwrap();
+    };
+    let accept = |request: &str| {
+        let path = folder.join(format!("{request}.png"));
+        dated_ahead(&path);
+        let kept = inbox::Kept {
+            files: vec![path.to_str().unwrap().to_owned()],
+            ..kept(false)
+        };
+        inbox::accept(&session_key(&agent), request, "words", &kept).unwrap()
+    };
+    let file = |message: &inbox::Message| PathBuf::from(&message.kept.files[0]);
+    let (over, waits, given) = (accept("over"), accept("waits"), accept("given"));
+    assert!(
+        over.settle(State::Cancelled, Some(inbox::HANDED_ON))
+            .unwrap()
+    );
+    assert!(!file(&over).exists());
+    dated_ahead(&file(&over));
+    let (left, of_given) = (file(&over), file(&given));
+    Sending::kept(given, false)
+        .give(&agent, &start, "")
+        .unwrap();
+    let nobodys = folder.join("nobodys.png");
+    dated_ahead(&nobodys);
+
+    inbox::keep_files().unwrap();
+    assert!(!left.exists());
+    assert!(file(&waits).exists() && of_given.exists() && nobodys.exists());
 }
 
 #[test]

@@ -51,6 +51,15 @@ impl Log {
         )
     }
 
+    /// The messages with `words` in their data. It reads every row, so it is for what is rare.
+    pub fn with_data(&self, words: &str) -> Result<Vec<Row>> {
+        rows(
+            &self.db,
+            "WHERE row.request IS NOT NULL AND instr(row.data, ?1) > 0 ORDER BY row.id",
+            [words],
+        )
+    }
+
     /// Those of one chat, with the ones nobody can say arrived, in the order they came.
     pub fn open_messages(&self, chat: &str) -> Result<Vec<Row>> {
         let mut found = rows(
