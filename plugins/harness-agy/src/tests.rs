@@ -276,13 +276,6 @@ fn it_starts_on_its_own_model_at_that_models_effort() {
         some("gemini-pro-orchestrator-neon", "Orchestrator (Neon)", None)
     );
     assert_eq!(shown(&[], LISTED, ""), (None, None, None));
-    // At a start it vouches for none of it, so what was shown is named.
-    let starting = DefaultsRequest {
-        configured: vec!["--model=gemini-4-neon-high".into()],
-        starting: true,
-        ..DefaultsRequest::default()
-    };
-    assert!(Agy.start_defaults(&starting).is_empty());
 }
 
 #[test]

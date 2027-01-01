@@ -44,6 +44,9 @@ pub struct NewAgentAsk {
     pub manager: bool,
     /// It joins a manager's team, which chose these by harness.
     pub in_team: Option<HashMap<String, KitLaunchPick>>,
+    /// What that team chose is not read yet: the form is not settled, and
+    /// names nothing unpicked, which the worker takes from the team.
+    pub team_unread: bool,
     /// Starting the Master, which is always regular.
     pub master: bool,
     /// The owner's choice of headless (`Some(true)` = Headless, `Some(false)` =
@@ -130,7 +133,7 @@ pub struct KitNewAgent {
     pub models: Vec<u32>,
     pub pick: KitLaunchPick,
     pub team: KitLaunchPick,
-    /// What it starts with for what `pick` leaves out.
+    /// What it starts with for what `pick` leaves out, which `create` names.
     pub default: KitStartDefault,
     /// The efforts of the model it starts with; empty shows no effort.
     pub efforts: Vec<String>,
@@ -372,22 +375,19 @@ fn host_words(
     }
 }
 
-/// The computers Auto could pick for `project`; none when it could go to a
-/// sandbox too.
-fn auto_hosts<'a>(project: Option<&'a LaunchProject>, ask: &NewAgentAsk) -> Vec<&'a ProjectPlace> {
+/// The places Auto could start an agent of `project` on, sandboxes too.
+fn auto_places<'a>(project: Option<&'a LaunchProject>, ask: &NewAgentAsk) -> Vec<&'a ProjectPlace> {
     let chats = project.is_some_and(|p| p.chats);
-    let eligible: Vec<&ProjectPlace> = project
+    project
         .into_iter()
         .flat_map(|p| &p.places)
         .filter(|p| {
-            p.place != AUTO && !ask.run_workers.contains(&p.place) && launch::starts(p, chats)
+            p.place != AUTO
+                && !launch::is_new_run(p)
+                && !ask.run_workers.contains(&p.place)
+                && launch::starts(p, chats)
         })
-        .collect();
-    let host = |p: &&ProjectPlace| p.kind.unwrap_or_default() == PlaceKind::Host;
-    if eligible.iter().any(|p| p.kind == Some(PlaceKind::Sandbox)) {
-        return Vec::new();
-    }
-    eligible.into_iter().filter(host).collect()
+        .collect()
 }
 
 /// The form for `ask`.
@@ -532,24 +532,23 @@ pub fn new_agent(
         None => project.map(|p| p.cwd.as_str()),
     };
     let login = taken.and_then(|login| login.login());
-    let each: Vec<Option<&StartDefault>> = match (options, ruled) {
-        (Some(options), Some(AUTO)) => auto_hosts(project, ask)
+    let each: Vec<&StartDefault> = match (options, ruled) {
+        (Some(options), Some(AUTO)) => auto_places(project, ask)
             .into_iter()
-            .map(|host| Spot {
-                place: &host.place,
-                folder: host.checkout.as_deref(),
+            .filter(|place| known.denied(Some(&place.place), &runs).is_none())
+            .filter_map(|place| {
+                let spot = Spot {
+                    place: &place.place,
+                    folder: place.checkout.as_deref(),
+                };
+                start_defaults::on(options, own, &runs, &spot, None)
             })
-            .map(|spot| start_defaults::on(options, own, &runs, &spot, None))
             .collect(),
         (Some(options), Some(place)) => {
             let spot = Spot { place, folder };
-            vec![start_defaults::on(
-                options,
-                own,
-                &runs,
-                &spot,
-                login.as_ref(),
-            )]
+            start_defaults::on(options, own, &runs, &spot, login.as_ref())
+                .into_iter()
+                .collect()
         }
         _ => Vec::new(),
     };
@@ -569,23 +568,35 @@ pub fn new_agent(
         None => KitLaunchPick::default(),
     };
     let typed_model = pick.model.as_deref().and_then(launch::typed_model);
-    let default = start_defaults::unpicked(
-        &each,
-        &set_for,
-        typed_model.as_deref(),
+    let of = start_defaults::Offered {
+        options,
+        own,
+        provider: &runs,
         models,
-        &known.name(&runs),
-    );
-    let started = typed_model.as_deref().or(default.model.as_deref());
-    let offers = start_defaults::offered(efforts, models, started);
-    let name = known.name(&runs);
+        on_login: &on_login,
+        efforts,
+    };
+    let default = if ask.team_unread {
+        KitStartDefault::default()
+    } else {
+        start_defaults::unpicked(&of, &each, &set_for, typed_model.as_deref())
+    };
+    // With no model named, none of its efforts is known either.
+    let efforts_of = |model: Option<&str>| {
+        model.map_or_else(Vec::new, |model| {
+            start_defaults::offered(efforts, models, Some(model))
+        })
+    };
+    let offers = efforts_of(typed_model.as_deref().or(default.model.as_deref()));
     let team_model = team.model.as_deref().and_then(launch::typed_model);
-    let team_default =
-        start_defaults::unpicked(&each, &team_set, team_model.as_deref(), models, &name);
+    let team_default = start_defaults::unpicked(&of, &each, &team_set, team_model.as_deref());
     let team_started = team_model.as_deref().or(team_default.model.as_deref());
-    let team_offers = start_defaults::offered(efforts, models, team_started);
+    let team_offers = efforts_of(team_started);
     // An effort the model it was picked for took, and this one does not.
-    pick.effort = pick.effort.filter(|effort| offers.contains(effort));
+    // Which model that is, a team not read yet does not say.
+    pick.effort = pick
+        .effort
+        .filter(|effort| ask.team_unread || offers.contains(effort));
     team.effort = team.effort.filter(|effort| team_offers.contains(effort));
     let headless = if project.is_none()
         || ask.master
@@ -599,8 +610,9 @@ pub fn new_agent(
             // On Auto: not offered when any place it could go to is a sandbox;
             // otherwise offered when every eligible host computer supports headless,
             // defaulting to Headless only when every one of them defaults to headless.
-            let hosts = auto_hosts(project, ask);
-            if hosts.is_empty() {
+            let hosts = auto_places(project, ask);
+            let sandbox = |place: &&ProjectPlace| place.kind == Some(PlaceKind::Sandbox);
+            if hosts.is_empty() || hosts.iter().any(sandbox) {
                 None
             } else {
                 let defaults: Option<Vec<bool>> = hosts
@@ -688,22 +700,11 @@ pub fn new_agent(
     if !provider.is_empty() {
         create.insert("provider".into(), provider.as_str().into());
     }
-    create.extend(set(&pick));
-    // What was shown is what starts, should a default change on the way there.
-    if ask.in_team.is_none() {
-        let left = KitLaunchPick {
-            model: default.model.clone().filter(|_| typed_model.is_none()),
-            effort: default
-                .effort
-                .clone()
-                .filter(|_| pick.effort.is_none())
-                .filter(|effort| offers.contains(effort)),
-        };
-        let left = set(&left);
-        if !left.is_empty() {
-            create.insert("shown".into(), left.into());
-        }
-    }
+    // What it shows is what starts, on whichever computer.
+    create.extend(set(&KitLaunchPick {
+        model: typed_model.or_else(|| default.model.clone()),
+        effort: pick.effort.clone().or_else(|| default.effort.clone()),
+    }));
     if let Some(login) = taken {
         create.insert(
             "login".into(),
@@ -741,7 +742,7 @@ pub fn new_agent(
         notes,
         refused,
         create: Value::Object(create).to_string(),
-        settled: options.is_some() && !harnesses.is_empty(),
+        settled: options.is_some() && !harnesses.is_empty() && !ask.team_unread,
         harnesses: choices,
         logins: entries,
     }
@@ -1132,137 +1133,127 @@ mod tests {
             ]})
         };
         let all = ["low", "high", "max"];
-        // Each: the ask, model, its words, effort, its words, efforts, and what was shown.
+        // Each: the ask, the model and effort unpicked, the efforts, and what is sent.
         type Case<'a> = (
             Value,
             [Option<&'a str>; 2],
-            [&'a str; 2],
             &'a [&'a str],
-            Value,
+            [Option<&'a str>; 2],
         );
         let cases: Vec<Case> = vec![
             (
                 json!({}),
-                [Some("opus"), Some("high")],
-                ["Opus", "high"],
+                [Some("Opus"), Some("high")],
                 &all,
-                json!({"model": "opus", "effort": "high"}),
+                [Some("opus"), Some("high")],
             ),
             // Another model starts at its own effort.
             (
                 json!({"pick": {"model": "sonnet"}}),
-                [Some("opus"), Some("low")],
-                ["Opus", "low"],
+                [Some("Opus"), Some("low")],
                 &all,
-                json!({"effort": "low"}),
+                [Some("sonnet"), Some("low")],
             ),
             (
                 json!({"pick": {"model": "sonnet", "effort": "max"}}),
-                [Some("opus"), Some("low")],
-                ["Opus", "low"],
+                [Some("Opus"), Some("low")],
                 &all,
-                Value::Null,
+                [Some("sonnet"), Some("max")],
             ),
             // Its project's own, its computer's, and the login's.
             (
                 json!({"project": shop("desk", "/w/shop")}),
-                [Some("sonnet"), Some("low")],
-                ["Sonnet", "low"],
+                [Some("Sonnet"), Some("low")],
                 &all,
-                json!({"model": "sonnet", "effort": "low"}),
+                [Some("sonnet"), Some("low")],
             ),
             (
                 json!({"project": shop("desk", "/w/shop"), "place": "mac"}),
-                [Some("opus"), Some("max")],
-                ["Opus", "max"],
+                [Some("Opus"), Some("max")],
                 &all,
-                json!({"model": "opus", "effort": "max"}),
+                [Some("opus"), Some("max")],
             ),
             (
                 json!({"login": {"provider": "claude", "source": "coordinator"}}),
-                [Some("house"), Some("low")],
-                ["House", "low"],
+                [Some("House"), Some("low")],
                 &all,
-                json!({"model": "house", "effort": "low"}),
+                [Some("house"), Some("low")],
             ),
-            // Auto: what every computer it may pick says.
+            // Auto: the first computer's, where as many say another.
             (
                 json!({"project": shop(AUTO, "/w/other")}),
-                [Some("opus"), None],
-                ["Opus", "Depends on the computer"],
+                [Some("Opus"), Some("high")],
                 &all,
-                json!({"model": "opus"}),
+                [Some("opus"), Some("high")],
             ),
             // The efforts are the model's own.
             (
                 json!({"provider": "agy"}),
-                [Some("neon"), Some("high")],
-                ["Neon", "high"],
+                [Some("Neon"), Some("high")],
                 &["low", "high"],
-                json!({"model": "neon", "effort": "high"}),
+                [Some("neon"), Some("high")],
             ),
             (
                 json!({"provider": "agy", "picked_for": "agy",
                     "pick": {"model": "helium", "effort": "high"}}),
-                [Some("neon"), Some("medium")],
-                ["Neon", "medium"],
+                [Some("Neon"), Some("medium")],
                 &["low", "medium"],
-                json!({"effort": "medium"}),
+                [Some("helium"), Some("medium")],
             ),
             (
                 json!({"provider": "agy", "picked_for": "agy",
                     "pick": {"model": "conductor", "effort": "high"}}),
-                [Some("neon"), None],
-                ["Neon", "Chosen by Antigravity"],
+                [Some("Neon"), None],
                 &[],
-                Value::Null,
+                [Some("conductor"), None],
             ),
-            // One that does not say.
-            (
-                json!({"provider": "omp"}),
-                [None, None],
-                ["Chosen by OMP", "Chosen by OMP"],
-                &["low", "high"],
-                Value::Null,
-            ),
+            // One that lists no model and says none.
+            (json!({"provider": "omp"}), [None, None], &[], [None, None]),
             // A manager's agent: its team's choice, its project's, its harness's.
             (
                 json!({"project": shop("desk", "/w/other"), "in_team": {"claude": {"effort": "max"}, "agy": {"model": "neon"}}}),
-                [Some("sonnet"), Some("max")],
-                ["Sonnet", "max"],
+                [Some("Sonnet"), Some("max")],
                 &all,
-                Value::Null,
+                [Some("sonnet"), Some("max")],
             ),
             // An effort of theirs that the model picked does not take is left out.
             (
                 json!({"provider": "agy", "picked_for": "agy", "pick": {"model": "helium"},
                     "in_team": {"agy": {"model": "neon", "effort": "high"}}}),
-                [Some("neon"), Some("medium")],
-                ["Neon", "medium"],
+                [Some("Neon"), Some("medium")],
                 &["low", "medium"],
-                Value::Null,
+                [Some("helium"), Some("medium")],
             ),
             (
                 json!({"in_team": {}}),
-                [Some("opus"), Some("max")],
-                ["Opus", "max"],
+                [Some("Opus"), Some("max")],
                 &all,
-                Value::Null,
+                [Some("opus"), Some("max")],
+            ),
+            // Until its team's choices are read, the worker takes them.
+            (
+                json!({"in_team": {}, "team_unread": true}),
+                [None, None],
+                &[],
+                [None, None],
+            ),
+            (
+                json!({"provider": "claude", "picked_for": "claude", "pick": {"effort": "low"},
+                    "in_team": {}, "team_unread": true}),
+                [None, None],
+                &[],
+                [None, Some("low")],
             ),
         ];
-        for (asked, ids, words, efforts, shown) in cases {
+        for (asked, unpicked, efforts, sent) in cases {
             let form = new_agent(&ask(asked.clone()), Some(&options), &fixture.harnesses);
             let default = &form.default;
-            assert_eq!(
-                [default.model.as_deref(), default.effort.as_deref()],
-                ids,
-                "{asked}"
-            );
-            let said = [default.model_label.as_str(), default.effort_label.as_str()];
-            assert_eq!(said, words, "{asked}");
+            let label = default.model.as_ref().map(|_| default.model_label.as_str());
+            assert_eq!([label, default.effort.as_deref()], unpicked, "{asked}");
             assert_eq!(form.efforts, efforts, "{asked}");
             let create: Value = serde_json::from_str(&form.create).unwrap();
-            assert_eq!(create["shown"], shown, "{asked}");
+            let named = ["model", "effort"].map(|part| create[part].as_str());
+            assert_eq!(named, sent, "{asked}");
         }
 
         // An effort the picked model does not take is never sent.
@@ -1284,9 +1275,9 @@ mod tests {
         assert_eq!(offers("agy", Some("typed")), Vec::<String>::new());
         assert_eq!(offers("claude", Some("typed")), all);
         let team = |project| offer("claude", None, Some(project)).default;
-        let said = |default: KitStartDefault| (default.model_label, default.effort_label);
-        assert_eq!(said(team("shop")), ("Sonnet".into(), "low".into()));
-        assert_eq!(said(team("")), ("Opus".into(), "max".into()));
+        let said = |default: KitStartDefault| (default.model_label, default.effort);
+        assert_eq!(said(team("shop")), ("Sonnet".into(), Some("low".into())));
+        assert_eq!(said(team("")), ("Opus".into(), Some("max".into())));
         let up = fixture.harnesses.clone();
         let down = |id: &str| {
             let mut before = up.clone();
@@ -1301,6 +1292,69 @@ mod tests {
         assert!(!missing(&down("agy"), &up));
         assert!(!missing(&up, &down("omp")));
         assert!(!missing(&up, &up));
+    }
+
+    /// #1893: computers that differ, one without Claude, one that says nothing, and a sandbox Auto
+    /// could make: the form still names a model and an effort, and sends both.
+    #[test]
+    fn auto_names_what_most_computers_start_with_whoever_is_silent() {
+        let fixture = fixture();
+        let says =
+            |model: &str, effort: &str| json!([{"model": model, "efforts": {model: effort}}]);
+        let form = |defaults: Value, rules: Value, more: Value| {
+            let options = json!({
+                "providers": [
+                    {"provider": "claude", "team": {}, "models": [
+                        {"id": "fable", "name": "Fable"},
+                        {"id": "opus", "name": "Opus"},
+                        {"id": "sonnet", "name": "Sonnet"},
+                    ]},
+                ],
+                "default_provider": "claude", "ephemeral_after_ms": 1,
+                "defaults": defaults, "placement": rules,
+            });
+            let options: LaunchOptions = serde_json::from_value(options).unwrap();
+            let host = |name: &str| json!({"place": name, "kind": "host", "os": "linux", "tags": [], "clonable": true});
+            let mut asked = json!({"own": "edge", "project": {
+            "name": "shop", "cwd": "/w/shop", "record": "p1", "default_place": AUTO,
+            "places": [
+                host(AUTO), host("edge"), host("mini"), host("mac"), host("arch"), host("quiet"),
+                {"place": "arch/shop", "kind": "sandbox", "on": "arch", "os": "linux", "tags": [], "clonable": true},
+                {"place": "github", "kind": "run", "os": "", "tags": [], "clonable": true},
+            ]}});
+            let fields = asked.as_object_mut().unwrap();
+            fields.extend(more.as_object().unwrap().clone());
+            let asked: NewAgentAsk = serde_json::from_value(asked).unwrap();
+            let form = new_agent(&asked, Some(&options), &fixture.harnesses);
+            let create: Value = serde_json::from_str(&form.create).unwrap();
+            let sent = ["model", "effort"].map(|part| create[part].as_str().unwrap().to_owned());
+            let shown = [&form.pick.model, &form.pick.effort];
+            let unpicked = [&form.default.model, &form.default.effort];
+            for (at, sent) in sent.iter().enumerate() {
+                assert_eq!(shown[at].as_ref().or(unpicked[at].as_ref()), Some(sent));
+            }
+            sent.join(" ")
+        };
+        let differ = json!({
+            "edge": {"codex": says("gpt-6", "low")},
+            "mini": {"claude": says("sonnet", "low")},
+            "mac": {"claude": says("opus", "high")},
+            "arch": {"claude": says("opus", "high")},
+        });
+        let none = || json!({});
+        assert_eq!(form(differ.clone(), none(), none()), "opus high");
+        // A sandbox, or a run, that says nothing is taken to do as the computers do.
+        for place in ["arch/shop", "github", "quiet"] {
+            let on = json!({"place": place});
+            assert_eq!(form(differ.clone(), none(), on), "opus high", "{place}");
+        }
+        // One whose rules keep Claude off is not asked.
+        let rules = json!({"mac": {"claude": {"reason": "No"}}});
+        assert_eq!(form(differ.clone(), rules, none()), "sonnet low");
+        let low = json!({"pick": {"effort": "low"}, "picked_for": "claude"});
+        assert_eq!(form(differ, none(), low), "opus low");
+        // Nobody says anything: the first listed.
+        assert_eq!(form(none(), none(), none()), "fable high");
     }
 
     #[test]

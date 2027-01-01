@@ -401,6 +401,29 @@ test("a refused form comes back on its project", async () => {
   expect(await chat().findByRole("button", { name: "Start the manager in homelab" })).toBeInTheDocument();
 });
 
+test("a member's form shows and names nothing its team decides until that is read", async () => {
+  const { store } = await openApp("#/");
+  const { NewChat } = await import("./NewChat");
+  const create = vi.spyOn(store, "createAgent").mockResolvedValue({ kind: "failed", message: "Not now" });
+  let answer!: (read: Awaited<ReturnType<typeof store.teamChoices>>) => void;
+  vi.spyOn(store, "teamChoices").mockReturnValueOnce(new Promise((done) => (answer = done)));
+  const user = userEvent.setup();
+  render(<NewChat project="homelab" inTeam="t2" onClose={() => {}} />);
+  await user.click(chat().getByRole("textbox", { name: "First message" }));
+  await user.paste("Read the plan");
+  const start = await chat().findByRole("button", { name: "Start the agent in homelab" });
+  await waitFor(() => expect(start).toBeEnabled());
+  expect(chat().getByRole("group", { name: "Model: loading" })).toBeInTheDocument();
+  await user.click(start);
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  expect(create.mock.calls[0][0]).not.toHaveProperty("model");
+  expect(create.mock.calls[0][0]).not.toHaveProperty("effort");
+  await act(async () => answer({ choices: { claude: { model: "claude-haiku-5-5", effort: "max" } } }));
+  expect(await chat().findByRole("button", { name: "Model: Haiku 5.5" })).toBeInTheDocument();
+  expect(chat().getByRole("button", { name: "Effort: max" })).toBeInTheDocument();
+  create.mockRestore();
+});
+
 test("a refused start in a manager's team joins it from the next form too", async () => {
   const { store } = await openApp("#/");
   const { NewChat } = await import("./NewChat");

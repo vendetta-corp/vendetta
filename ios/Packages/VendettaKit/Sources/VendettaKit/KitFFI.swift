@@ -14326,7 +14326,7 @@ public struct KitNewAgent {
     public var pick: KitLaunchPick
     public var team: KitLaunchPick
     /**
-     * What it starts with for what `pick` leaves out.
+     * What it starts with for what `pick` leaves out, which `create` names.
      */
     public var `default`: KitStartDefault
     /**
@@ -14395,7 +14395,7 @@ public struct KitNewAgent {
          * The harness's models offered there, by index.
          */models: [UInt32], pick: KitLaunchPick, team: KitLaunchPick, 
         /**
-         * What it starts with for what `pick` leaves out.
+         * What it starts with for what `pick` leaves out, which `create` names.
          */`default`: KitStartDefault, 
         /**
          * The efforts of the model it starts with; empty shows no effort.
@@ -19153,33 +19153,38 @@ public func FfiConverterTypeKitSlashCommandList_lower(_ value: KitSlashCommandLi
 
 
 /**
- * What the unpicked model and effort of a form are, by id and in words.
+ * What the unpicked model and effort of a form are, by id and in words: what
+ * a start names. Without one its field stays out, or is still being read.
  */
 public struct KitStartDefault {
     /**
-     * None while it is not known: then its menu begins with `model_label`.
+     * None before the options are known, and for a harness that lists none.
      */
     public var model: String?
     /**
-     * "Claude Opus 5.5", "Chosen by OMP", "Depends on the computer".
+     * "Claude Opus 5.5"; empty without one.
      */
     public var modelLabel: String
+    /**
+     * None also where the model takes none.
+     */
     public var effort: String?
-    public var effortLabel: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
-         * None while it is not known: then its menu begins with `model_label`.
+         * None before the options are known, and for a harness that lists none.
          */model: String?, 
         /**
-         * "Claude Opus 5.5", "Chosen by OMP", "Depends on the computer".
-         */modelLabel: String, effort: String?, effortLabel: String) {
+         * "Claude Opus 5.5"; empty without one.
+         */modelLabel: String, 
+        /**
+         * None also where the model takes none.
+         */effort: String?) {
         self.model = model
         self.modelLabel = modelLabel
         self.effort = effort
-        self.effortLabel = effortLabel
     }
 }
 
@@ -19199,9 +19204,6 @@ extension KitStartDefault: Equatable, Hashable {
         if lhs.effort != rhs.effort {
             return false
         }
-        if lhs.effortLabel != rhs.effortLabel {
-            return false
-        }
         return true
     }
 
@@ -19209,7 +19211,6 @@ extension KitStartDefault: Equatable, Hashable {
         hasher.combine(model)
         hasher.combine(modelLabel)
         hasher.combine(effort)
-        hasher.combine(effortLabel)
     }
 }
 
@@ -19224,8 +19225,7 @@ public struct FfiConverterTypeKitStartDefault: FfiConverterRustBuffer {
             try KitStartDefault(
                 model: FfiConverterOptionString.read(from: &buf), 
                 modelLabel: FfiConverterString.read(from: &buf), 
-                effort: FfiConverterOptionString.read(from: &buf), 
-                effortLabel: FfiConverterString.read(from: &buf)
+                effort: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -19233,7 +19233,6 @@ public struct FfiConverterTypeKitStartDefault: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.model, into: &buf)
         FfiConverterString.write(value.modelLabel, into: &buf)
         FfiConverterOptionString.write(value.effort, into: &buf)
-        FfiConverterString.write(value.effortLabel, into: &buf)
     }
 }
 

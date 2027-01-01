@@ -302,8 +302,9 @@ videos, or a voice note. Under it are the choices, each its own menu, in the ord
 - the harness, and its login where it has several ("Claude on desk", "Codex on the coordinator",
   "omp's own login");
 - the model, of those the login has, and the effort. Both start on what the agent would run with anyway,
-  by name; where Claude or Codex doesn't say, that is the first model it lists. "Chosen by omp" means
-  the harness doesn't say.
+  by name, and that is what it starts on. On **Auto** it is what most of your computers start with;
+  where none says, the first model the harness lists. A harness that lists no models, as OpenCode,
+  has neither.
 
 A harness or login the host's [placement rules](configuration.md#placement) refuse shows grayed, and
 a line under the choices says why ("Codex can't start here: …"); picking another host moves off a

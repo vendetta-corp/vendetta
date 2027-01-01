@@ -305,6 +305,45 @@ fn a_computer_that_refuses_clearly_passes_the_launch_on() {
     assert_eq!(a.owner("create_agent", chat("b"))["checked"], true);
 }
 
+/// A form names the model most computers start with: one whose harness has no
+/// login for it passes the launch on, and when named, starts on its own.
+#[test]
+fn a_computer_without_the_models_login_passes_a_forms_launch_on() {
+    // SAFETY: as in `timers`.
+    unsafe { std::env::set_var(vendetta_layers_testing::fixture::LOGINS, "claude,codex") };
+    timers(&[("COORDINATOR_POLL", "200"), ("HARNESSES", "600000")]);
+    let coordinator = Coordinator::start("");
+    let [a, b] = [("a", "openai-codex/gpt"), ("b", "anthropic/opus")].map(|(name, model)| {
+        let worker = Worker::with_tmux(name, None, |_| {
+            format!("[harnesses.fixture]\nmodels = [{model:?}]\n")
+        });
+        worker.join(&coordinator, name);
+        judged(&worker);
+        worker
+    });
+    let form = |place: &str, model: &str| {
+        let mut launch = chat(place);
+        launch["fit"] = json!(true);
+        launch["model"] = json!(model);
+        launch
+    };
+    for _ in 0..2 {
+        let checked = a.owner("create_agent", form(AUTO, "anthropic/opus"));
+        assert_eq!(checked["place"], "b", "{checked}");
+    }
+    let error = format!(
+        "{:#}",
+        b.try_owner("create_agent", form(AUTO, "zai/glm"))
+            .unwrap_err()
+    );
+    assert!(
+        error.contains("On a: fixture has no login for zai/glm."),
+        "{error}"
+    );
+    let named = a.owner("create_agent", form("a", "anthropic/opus"));
+    assert_eq!(named["checked"], true, "{named}");
+}
+
 /// B takes the launch and its link goes before it answers: it may have started
 /// the agent, so no other is asked. A stand-in that tells no harnesses, as one
 /// of last week's, is a candidate still.

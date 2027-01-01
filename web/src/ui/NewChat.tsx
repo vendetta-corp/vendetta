@@ -21,7 +21,7 @@ import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 import { PlacePicker } from "./Places";
 import { NewGroup } from "./NewGroup";
 import { type NewAgentPicks, useChosenProject, useNewAgent, useProjectRows } from "./newAgentForm";
-import { ChoicePicker } from "./TeamChoices";
+import { ChoicePicker, ReadingChoices } from "./TeamChoices";
 import { HostPick, LoginMenu, MenuButton, ProjectOption, ProjectSquare, ProviderMenu, RunName, HeadlessPick } from "./picks";
 import { finePointer } from "./viewport";
 
@@ -348,7 +348,8 @@ export function NewChat({ project: from, draft, inTeam: joins, onClose }: { proj
               <div className="new-chat__agent" role="group" aria-label="Agent">
                 <ProviderMenu form={form} onChange={pickProvider} />
                 {form.logins.length > 1 && <LoginMenu logins={form.logins} onPick={pickLogin} />}
-                {choices && <ChoicePicker key={choices.provider} quiet provider={choices} efforts={form.efforts} start={form.default} choice={choice} onChange={setChoice} onModelEnter={toMessage} />}
+                {choices && form.settled && <ChoicePicker key={choices.provider} quiet provider={choices} efforts={form.efforts} start={form.default} choice={choice} onChange={setChoice} onModelEnter={toMessage} />}
+                {!form.settled && <ReadingChoices quiet />}
               </div>
               <HeadlessPick form={form} disabled={busy !== null} onChange={pickHeadless} />
               {managing && choices && (

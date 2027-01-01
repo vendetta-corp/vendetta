@@ -268,7 +268,7 @@ test("a place's rules gray a denied harness and login with the reason, and a pla
   expect(logins.every((l) => !(l as HTMLButtonElement).disabled)).toBe(true);
   await user.click(screen.getByRole("menuitemradio", { name: "Codex on gpu-rig" }));
   await user.click(chat.getByRole("button", { name: /^Model: / }));
-  expect((await screen.findAllByRole("menuitemradio")).map((r) => r.textContent)).toEqual(["Chosen by OMP", "openai-codex/gpt-5.5", "Other…"]);
+  expect((await screen.findAllByRole("menuitemradio")).map((r) => r.textContent)).toEqual(["openai-codex/gpt-5.5", "Other…"]);
   await user.keyboard("{Escape}");
   await user.click(chat.getByRole("button", { name: "Login: Codex on gpu-rig" }));
   await user.click(await screen.findByRole("menuitemradio", { name: "Claude on gpu-rig" }));
@@ -357,7 +357,7 @@ test("a login the new place refuses gives way to the preselected one, and stays 
   await user.type(chat.getByRole("textbox", { name: "First message" }), "Check the cart");
   await user.click(chat.getByRole("button", { name: "Start the agent in acme-art.shop" }));
   // Always named, the preselected one too.
-  await poll(launched, (l) => expect(l).toEqual([{ project_id: recordId("acme-art.shop"), place: "gpu-rig", provider: "omp", login: { provider: "claude", source: "own" }, prompt: "Check the cart" }]));
+  await poll(launched, (l) => expect(l).toEqual([{ project_id: recordId("acme-art.shop"), place: "gpu-rig", provider: "omp", model: "anthropic/claude-opus-5-5", effort: "medium", login: { provider: "claude", source: "own" }, prompt: "Check the cart" }]));
 });
 
 test("a start the place refuses says the server's message, only its code removed", async () => {

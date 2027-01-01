@@ -9,7 +9,7 @@ import { groupTitle } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, Empty, Segmented, Spinner, cx } from "./common";
 import { finePointer } from "./viewport";
-import { ChoicePicker, PickField } from "./TeamChoices";
+import { ChoicePicker, PickField, ReadingChoices } from "./TeamChoices";
 import { AgentPick, HeadlessPick, HostPick, LoginMenu, ProjectOption, ProviderMenu, RunName } from "./picks";
 import { PlacePicker } from "./Places";
 import { offersPlaces } from "../kit/places";
@@ -286,7 +286,12 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
             </PickField>
           )}
         </div>
-        {choices && (
+        {!form.settled && (
+          <div className="picks">
+            <ReadingChoices />
+          </div>
+        )}
+        {choices && form.settled && (
           <div className="picks">
             <ChoicePicker key={choices.provider} provider={choices} efforts={form.efforts} start={form.default} choice={choice} onChange={setChoice} onModelEnter={toProject} />
           </div>

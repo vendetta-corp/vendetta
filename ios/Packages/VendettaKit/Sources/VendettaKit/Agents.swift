@@ -386,7 +386,7 @@ public struct LaunchChoices: Equatable, Sendable {
 /// A model's or an effort's menu: what it offers, the one that runs marked, and that one in words.
 public struct LaunchMenu: Equatable, Sendable {
     public struct Item: Equatable, Hashable, Sendable {
-        /// Nil picks nothing: a team's Default, or words for what is not known or not listed.
+        /// Nil picks nothing: a team's Default, or a model not listed that runs then.
         public var id: String?
         public var name: String
     }
@@ -396,9 +396,11 @@ public struct LaunchMenu: Equatable, Sendable {
 
     /// `picked` is the owner's own; else what runs is `start`, in words `label`. A `team`'s Default stays
     /// a choice of its own, which follows its settings.
-    private init(_ listed: [Item], picked: Item?, start: String?, label: String, team: Bool) {
+    /// Nil where neither says one: then there is nothing to show.
+    private init?(_ listed: [Item], picked: Item?, start: String?, label: String, team: Bool) {
+        guard picked != nil || start != nil else { return nil }
         let known = listed.contains { $0.id == start }
-        let unpicked = team ? LaunchPick.defaultLabel(start == nil ? nil : label) : known ? nil : label
+        let unpicked = start == nil ? nil : team ? LaunchPick.defaultLabel(label) : known ? nil : label
         items = (unpicked.map { [Item(id: nil, name: $0)] } ?? []) + listed
         if let picked, !listed.contains(where: { $0.id == picked.id }) { items.append(picked) }
         selected = picked?.id ?? (unpicked == nil ? start : nil)
@@ -406,17 +408,17 @@ public struct LaunchMenu: Equatable, Sendable {
     }
 
     /// The models of `choices`, and one typed or listed before.
-    public static func models(_ choices: LaunchChoices, picked: String?, start: KitStartDefault, team: Bool = false) -> LaunchMenu {
+    public static func models(_ choices: LaunchChoices, picked: String?, start: KitStartDefault, team: Bool = false) -> LaunchMenu? {
         LaunchMenu(
             choices.models.map { Item(id: $0.id, name: $0.name) }, picked: picked.map { Item(id: $0, name: choices.name($0)) },
             start: start.model, label: start.modelLabel, team: team)
     }
 
-    /// The efforts of the model that runs, lowest first.
-    public static func efforts(_ efforts: [String], picked: String?, start: KitStartDefault, team: Bool = false) -> LaunchMenu {
-        LaunchMenu(
+    /// The efforts of the model that runs, lowest first; nil where it takes none.
+    public static func efforts(_ efforts: [String], picked: String?, start: KitStartDefault, team: Bool = false) -> LaunchMenu? {
+        efforts.isEmpty ? nil : LaunchMenu(
             efforts.map { Item(id: $0, name: $0) }, picked: picked.map { Item(id: $0, name: $0) },
-            start: start.effort, label: start.effortLabel, team: team)
+            start: start.effort, label: start.effort ?? "", team: team)
     }
 }
 

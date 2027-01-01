@@ -39,6 +39,15 @@ export function MenuButton({ label, value, shown, items, icon, field, disabled, 
   );
 }
 
+/** Where a menu comes once its choices are read. */
+export function ReadingPick({ label, field }: { label: string; field?: boolean }) {
+  return (
+    <span className={cx("pick is-fixed", field && "pick--field")} role="group" aria-label={`${label}: loading`} aria-busy>
+      <span className="pick__value">…</span>
+    </span>
+  );
+}
+
 /** The harness an agent runs, by its logo and name; one the place refuses is greyed with the reason. */
 export function ProviderMenu({ form, field, disabled, onChange }: { form: NewAgentForm; field?: boolean; disabled?: boolean; onChange: (provider: string) => void }) {
   const items = form.harnesses.map(
@@ -50,7 +59,8 @@ export function ProviderMenu({ form, field, disabled, onChange }: { form: NewAge
       onSelect: () => onChange(h.id),
     }),
   );
-  return <MenuButton label="Harness" value={form.runs ? providerName(form.runs) : "Default"} icon={form.runs ? <ProviderIcon provider={form.runs} size={14} decorative /> : undefined} items={items} field={field} disabled={disabled} />;
+  if (!form.runs && !form.settled) return <ReadingPick label="Harness" field={field} />;
+  return <MenuButton label="Harness" value={form.runs ? providerName(form.runs) : "None here"} icon={form.runs ? <ProviderIcon provider={form.runs} size={14} decorative /> : undefined} items={items} field={field} disabled={disabled} />;
 }
 
 /** The login the harness runs on. */

@@ -51,7 +51,7 @@ the reason and cannot launch; changing the place moves such a pick to the allowe
 A sandbox offers the harnesses it runs, on the login shared to it. A place or project that
 goes away while the dialog is open stays picked, with the reason, and starts once it is back.
 The models offered are the picked login's; **Model** and **Effort** start on what the agent would run with
-anyway, by name (where Claude or Codex doesn't say, the first model it lists), or "Chosen by omp" where the harness doesn't say. An exited chat with unread replies stays listed until you
+anyway, by name: on Auto what most of your computers start with, and where none says, the first model the harness lists. A harness that lists no models, as OpenCode, has neither row. An exited chat with unread replies stays listed until you
 read them, also with exited conversations hidden.
 
 ### Status icons

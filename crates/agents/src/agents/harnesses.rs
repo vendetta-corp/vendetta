@@ -574,6 +574,43 @@ fn fits(provider: &str, model: &str, effort: &str) -> bool {
     }
 }
 
+/// `choice` as it can start here: without a model whose login is not here, and
+/// without an effort its model does not take.
+pub fn fitting(provider: &str, mut choice: Choice) -> Choice {
+    let Some(model) = &choice.model else {
+        return choice;
+    };
+    if lacks_login(provider, model) {
+        return Choice::default();
+    }
+    if let Some(effort) = &choice.effort
+        && !fits(provider, model, effort)
+    {
+        choice.effort = None;
+    }
+    choice
+}
+
+/// Whether `model` runs on a login that `provider`, which takes several, does
+/// not have here, as far as its list tells.
+pub fn lacks_login(provider: &str, model: &str) -> bool {
+    crate::agents::logins::uses(provider).len() > 1
+        && settings().harness(provider).is_ok_and(|harness| {
+            let listed = offered(&harness, provider);
+            none_of(model, listed.iter().map(|listed| listed.id.as_str()))
+        })
+}
+
+/// Whether none of the models `listed` here is of the provider that the
+/// `PROVIDER/ID` `model` names.
+fn none_of<'a>(model: &str, listed: impl IntoIterator<Item = &'a str>) -> bool {
+    let of = |id: &'a str| id.split_once('/').map(|(provider, _)| provider);
+    let mut listed = listed.into_iter().filter_map(of).peekable();
+    model
+        .split_once('/')
+        .is_some_and(|(named, _)| listed.peek().is_some() && listed.all(|of| of != named))
+}
+
 /// The first model and the first effort that `layers` name, what the create
 /// names first. An effort from above the model holds over one the model's id
 /// names. An inherited one the model doesn't take is left out; the create's
@@ -917,6 +954,18 @@ pub fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices> {
 
 #[cfg(test)]
 mod tests {
+    /// A start on Auto names the model most computers start with: one whose
+    /// login is not here is left to this computer.
+    #[test]
+    fn a_model_of_a_login_this_computer_lacks_is_told_from_one_it_does_not_list() {
+        let here = ["openai-codex/gpt", "zai/glm"];
+        assert!(none_of("anthropic/opus", here));
+        // Another of the login's may be typed.
+        assert!(!none_of("zai/glm-next", here));
+        // No provider named, or no list to tell by.
+        assert!(!none_of("opus", here));
+        assert!(!none_of("anthropic/opus", []));
+    }
 
     /// A person's Master and chats name no harness: in a sandbox without a
     /// ChatGPT login the default is never Codex, which it would refuse (#528).

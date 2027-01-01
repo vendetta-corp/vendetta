@@ -437,10 +437,12 @@ impl Worker {
             .unwrap();
         assert!(started.success(), "{name}'s tmux server");
         let launcher = crate::world::worker_agents::launcher(&instance, &path, false);
-        let config = format!(
-            "{}\n[harnesses.fixture]\ncommand = [{launcher:?}]\n",
-            toml(&path)
-        );
+        // A test may set the fixture's harness up itself, in its own last table.
+        let mut config = toml(&path);
+        if !config.contains("[harnesses.fixture]") {
+            config.push_str("\n[harnesses.fixture]\n");
+        }
+        config.push_str(&format!("command = [{launcher:?}]\n"));
         let worker = crate::world::worker::Worker::start_in(
             instance,
             &path,

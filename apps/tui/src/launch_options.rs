@@ -231,8 +231,8 @@ pub(crate) mod tests {
             "default_provider": "claude",
             "ephemeral_after_ms": 0,
             "providers": [
-                provider("codex", vec![]),
-                provider("omp", vec![]),
+                provider("codex", vec![model("gpt", "GPT")]),
+                provider("omp", vec![model("anthropic/opus", "anthropic/opus")]),
                 provider("claude", vec![
                     model("opus", "Opus (latest)"),
                     model("sonnet", "Sonnet (latest)"),

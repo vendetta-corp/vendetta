@@ -34,6 +34,15 @@ impl Dialog {
         if self.window {
             value.remove("placement");
         }
+        // The profile's own, beside the effort shown, which is that model's.
+        if self.profile_model().is_some() {
+            value.remove("model");
+            value.remove("effort");
+            let started = self.started();
+            if let Some(effort) = started.pick.effort.or(started.default.effort) {
+                value.insert("effort".into(), effort.into());
+            }
+        }
         value.insert("provider".into(), self.provider.as_str().into());
         for (field, at) in self.destination(place)? {
             value.insert(field.into(), at.into());
@@ -389,7 +398,9 @@ impl Dialog {
     }
 
     /// Sends `arguments` on a thread of its own, which follows a place made first.
-    fn dispatch(&mut self, arguments: serde_json::Value, terminals: &Terminals) {
+    fn dispatch(&mut self, mut arguments: serde_json::Value, terminals: &Terminals) {
+        // What does not start where it lands is left out, not refused.
+        arguments["fit"] = true.into();
         let terminals = terminals.clone();
         // A first message waits for the agent to take input too.
         let waits = self.manager || arguments.get("prompt").is_some();

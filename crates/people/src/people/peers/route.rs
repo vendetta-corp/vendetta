@@ -399,7 +399,7 @@ fn forward(
 }
 
 /// What a create across a share carries, onto `base`: its harness, name,
-/// model, and effort, whether files go with its first message, which the
+/// model, and effort, whether a form chose those, whether files go with its first message, which the
 /// sharer's sandbox refuses, and whether it is only a check, which starts
 /// nothing at the sharer's either.
 ///
@@ -410,7 +410,7 @@ pub(super) fn shared_create(args: &Value, mut base: Value) -> Value {
             base[field] = value.clone();
         }
     }
-    for flag in ["files", "check_only"] {
+    for flag in ["files", "check_only", "fit"] {
         if args[flag] == true {
             base[flag] = json!(true);
         }
@@ -915,11 +915,12 @@ mod tests {
     #[test]
     fn a_create_across_a_share_carries_its_check_and_its_files() {
         let args = json!({"person": "ana", "project": "atlas", "provider": "claude",
-            "check_only": true, "files": true, "cwd": "/x", "group": "g1",
+            "check_only": true, "files": true, "fit": true, "cwd": "/x", "group": "g1",
             "chat": "0b4f6a1e-3c1d-4d53-9a58-0d5f2c7e9b11"});
         assert_eq!(
             shared_create(&args, json!({"project": "atlas"})),
-            json!({"project": "atlas", "provider": "claude", "check_only": true, "files": true})
+            json!({"project": "atlas", "provider": "claude", "check_only": true, "files": true,
+                "fit": true})
         );
         let real = json!({"project": "atlas", "check_only": false});
         assert_eq!(

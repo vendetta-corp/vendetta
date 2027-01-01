@@ -45,20 +45,23 @@ final class NewAgentFormTests: XCTestCase {
     func testItSendsThePlaceItShows() throws {
         var form = try form()
         XCTAssertEqual(form.shown.host.said, "vm")
-        XCTAssertEqual(form.create, ["project_id": "p1", "place": "vm", "login": ["provider": "codex", "source": "own"]])
+        XCTAssertEqual(
+            form.create,
+            ["project_id": "p1", "place": "vm", "login": ["provider": "codex", "source": "own"], "model": "gpt-6", "effort": "high"])
         XCTAssertEqual(form.takenLogin?.label, "Codex on vm")
         form.pick(place: "vm/shop")
         XCTAssertEqual(form.shown.harnesses.map(\.id), ["claude", "omp"], "only what a sandbox runs")
         XCTAssertEqual(form.shown.logins, [])
-        XCTAssertEqual(form.create, ["project_id": "p1", "place": "vm/shop", "provider": "claude"])
+        XCTAssertEqual(
+            form.create, ["project_id": "p1", "place": "vm/shop", "provider": "claude", "model": "opus", "effort": "high"])
         // Back on the host, the owner's own harness again: the default.
         form.pick(place: "vm")
         XCTAssertEqual(form.shown.provider, "")
         XCTAssertEqual(form.shown.runs, "codex")
     }
 
-    /// The model and effort it starts with are chosen from the start; untouched they go along as `shown`, not
-    /// as a pick, and a team's own come before the harness's.
+    /// The model and effort it starts with are chosen from the start; untouched they are sent
+    /// by name, and a team's own come before the harness's.
     func testTheModelAndEffortItStartsWithAreChosenFromTheStart() throws {
         var options = try JSON.parse(#"""
             {"default_provider": "claude", "ephemeral_after_ms": 0,
@@ -71,23 +74,29 @@ final class NewAgentFormTests: XCTestCase {
         var form = NewAgentForm(opened: "shop")
         form.know(known)
         let choices = try XCTUnwrap(form.choices)
-        XCTAssertEqual(form.models(choices).selected, "opus")
+        XCTAssertEqual(form.models(choices)?.selected, "opus")
         XCTAssertEqual(form.efforts()?.selected, "high")
-        XCTAssertNil(form.create["model"])
-        XCTAssertEqual(form.create["shown"], ["model": "opus", "effort": "high"])
+        XCTAssertEqual([form.create["model"], form.create["effort"]], ["opus", "high"])
         form.agentPick.model = "haiku"
         XCTAssertNil(form.efforts(), "a model without efforts asks for none")
         XCTAssertEqual(form.create["model"], "haiku")
         form.agentPick.model = nil
         form.joins = TeamChoices(["claude": LaunchPick(effort: "low")])
         XCTAssertEqual(form.efforts()?.selected, "low")
-        // Where nothing is known it says so.
+        // Until the team's are read, nothing is shown or named for them.
+        form.teamUnread = true
+        XCTAssertTrue(form.reading)
+        XCTAssertNil(form.create["effort"])
+        form.teamUnread = false
+        // A harness that lists no model has neither.
         options = try JSON.parse(#"{"default_provider": "claude", "ephemeral_after_ms": 0, "providers": [{"provider": "claude", "team": {}, "models": []}]}"#)
         known.options = try XCTUnwrap(LaunchOptions(options, harnesses: known.harnesses))
         form.joins = nil
         form.know(known)
-        XCTAssertEqual(form.models(try XCTUnwrap(form.choices)).value, "Chosen by Claude")
-        XCTAssertNil(form.create["shown"])
+        XCTAssertNil(form.models(try XCTUnwrap(form.choices)))
+        XCTAssertNil(form.efforts())
+        XCTAssertNil(form.create["model"])
+        XCTAssertNil(form.create["effort"])
     }
 
     /// Opened beside an agent, it starts on that one's host; another project starts on its own default.
@@ -233,7 +242,8 @@ final class NewAgentFormTests: XCTestCase {
     func testAProjectPickedThatGoesAwayWaits() throws {
         var form = try form()
         form.pick(project: soup)
-        XCTAssertEqual(form.create, ["project": "soup", "cwd": "", "group": "g1", "provider": "claude"])
+        XCTAssertEqual(
+            form.create, ["project": "soup", "cwd": "", "group": "g1", "provider": "claude", "model": "opus", "effort": "high"])
         var away = try known([chats, shop])
         away.away = ["g1"]
         form.know(away)
@@ -289,7 +299,8 @@ final class NewAgentFormTests: XCTestCase {
         XCTAssertEqual(form.rows["shop"]?.line, "vm · ~/shop")
         XCTAssertEqual(form.rows["g1"]?.line, "Shared by Ana, in their sandbox")
         let tapped = form.starting(in: box)
-        XCTAssertEqual(tapped.create, ["project_id": "p2", "place": "vm/box", "provider": "claude"])
+        XCTAssertEqual(
+            tapped.create, ["project_id": "p2", "place": "vm/box", "provider": "claude", "model": "opus", "effort": "high"])
         form.pick(place: "vm")
         form.pick(provider: "codex")
         XCTAssertEqual(form.rows["box"]?.noPick, "Its sandbox runs Claude, OMP only")

@@ -66,6 +66,11 @@ public struct NewAgentForm: Equatable, Sendable {
         didSet { if joins != oldValue { read() } }
     }
 
+    /// It joins a team whose `joins` is not read yet.
+    public var teamUnread = false {
+        didSet { if teamUnread != oldValue { read() } }
+    }
+
     private var opened: String?
     private var elseChats: Bool
     private var picked: ProjectSession?
@@ -206,16 +211,19 @@ public struct NewAgentForm: Equatable, Sendable {
     /// Another place may be picked: the project has several, or the one picked is gone.
     public var picksPlace: Bool { project?.picksPlace == true || shown.lost != nil }
 
-    /// The model, effort, and those of its team, as their menus show them.
-    public func models(_ choices: LaunchChoices, team: Bool = false) -> LaunchMenu {
+    /// What the form offers is still being read, and nothing read earlier stands for it.
+    public var reading: Bool { !shown.settled }
+
+    /// The model, effort, and those of its team, as their menus show them; nil for a harness that lists no model.
+    public func models(_ choices: LaunchChoices, team: Bool = false) -> LaunchMenu? {
         .models(choices, picked: (team ? teamPick : agentPick).model, start: team ? shown.teamDefault : shown.default, team: team)
     }
 
     /// Nil where the model takes no effort.
     public func efforts(team: Bool = false) -> LaunchMenu? {
-        let efforts = team ? shown.teamEfforts : shown.efforts
-        return efforts.isEmpty ? nil
-            : .efforts(efforts, picked: (team ? teamPick : agentPick).effort, start: team ? shown.teamDefault : shown.default, team: team)
+        .efforts(
+            team ? shown.teamEfforts : shown.efforts, picked: (team ? teamPick : agentPick).effort,
+            start: team ? shown.teamDefault : shown.default, team: team)
     }
 
     /// The form as a tap on `project`'s row starts it: on that project's own place.
@@ -248,6 +256,7 @@ public struct NewAgentForm: Equatable, Sendable {
         var team = LaunchPick()
         var manager = false
         var in_team: [String: LaunchPick]?
+        var team_unread = false
         var headless: Bool?
         var own: String?
     }
@@ -287,7 +296,7 @@ public struct NewAgentForm: Equatable, Sendable {
             ask: Self.json(Ask(
                 project: asked.map { $0.launch(sandbox: inSandbox($0), gone: gone, unshared: gone && unshared) }, place: chosen, seen: seen,
                 run_name: typedRun, run_workers: known.runWorkers, provider: provider, picked_for: pickedFor, login: login, pick: pick, team: team, manager: manager,
-                in_team: joins?.choices, headless: headless, own: known.own)) ?? "{}",
+                in_team: joins?.choices, team_unread: teamUnread, headless: headless, own: known.own)) ?? "{}",
             options: optionsJSON, harnesses: harnessesJSON)
         // What the form dropped stays dropped, back where it would stand too. In a sandbox the harness is the
         // sandbox's, not the owner's.

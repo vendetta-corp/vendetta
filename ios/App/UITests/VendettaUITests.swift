@@ -984,7 +984,8 @@ final class VendettaUITests: XCTestCase {
         newChatText(app).typeText("Log today")
         screenshot(app, "new-agent-in-project")
         app.buttons["start-agent"].tap()
-        XCTAssertTrue(app.staticTexts["New agent"].waitForExistence(timeout: 10))
+        // The stand-in titles a chat by what its start named.
+        XCTAssertTrue(app.staticTexts["New agent (claude-opus-5-5, medium)"].waitForExistence(timeout: 10))
     }
 
     /// The sheet for chosen chats asks in the order the other forms do: the project and its host,

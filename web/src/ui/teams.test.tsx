@@ -529,7 +529,7 @@ async function pickProject(user: User, name: string) {
   await user.click(await newChat().findByRole("option", { name: new RegExp(`^${name}`) }));
 }
 
-test("starts an agent on a model and effort of its provider's, sending only what was chosen", async () => {
+test("starts an agent on a model and effort of its provider's, sending what it shows", async () => {
   const { user } = await openApp();
   await newAgent(user);
   await screen.findByRole("dialog", { name: "New agent" });
@@ -545,16 +545,16 @@ test("starts an agent on a model and effort of its provider's, sending only what
   expect(newChat().getByRole("button", { name: "Model: Opus 5.5" })).toBeInTheDocument();
   expect(newChat().getByRole("button", { name: "Effort: high" })).toBeInTheDocument();
   await pickProvider(user, "Codex");
-  expect(await offered(user, newChat, "Model")).toEqual({ options: ["Chosen by Codex", "Other…"], on: "Chosen by Codex" });
-  expect(await offered(user, newChat, "Effort")).toEqual({ options: ["Chosen by Codex", "minimal", "low", "medium", "high", "xhigh"], on: "high" });
+  expect(await offered(user, newChat, "Model")).toEqual({ options: ["GPT-5.5", "GPT-5.5 mini", "Other…"], on: "GPT-5.5" });
+  expect(await offered(user, newChat, "Effort")).toEqual({ options: ["minimal", "low", "medium", "high", "xhigh"], on: "high" });
   await pickProvider(user, "OMP");
   expect((await offered(user, newChat, "Effort")).on).toBe("high");
   await choose(user, newChat, "Effort", "max");
   await pickProvider(user, "Codex");
-  expect((await offered(user, newChat, "Effort")).on).toBe("Chosen by Codex");
-  // OpenCode takes no effort.
+  expect((await offered(user, newChat, "Effort")).on).toBe("medium");
+  // OpenCode takes neither.
   await pickProvider(user, "OpenCode");
-  expect(newChat().queryByRole("button", { name: /^Effort: / })).toBeNull();
+  expect(newChat().queryByRole("button", { name: /^(Model|Effort): / })).toBeNull();
   // Any other model can be typed, as one word.
   await pickProvider(user, "Claude");
   await user.type(newChat().getByRole("textbox", { name: "First message" }), "Sort the dotfiles");
@@ -571,7 +571,7 @@ test("starts an agent on a model and effort of its provider's, sending only what
   await user.click(newChat().getByRole("button", { name: "Start the agent in dot" }));
   await poll(launched, (l) => expect(l).toEqual([{ project_id: recordId("dot"), place: "host", provider: "claude", model: "claude-opus-4-1", effort: "xhigh", login: { provider: "claude", source: "own" }, placement: "tmux", prompt: "Sort the dotfiles" }]));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: /^New (agent|manager)$/ })).toBeNull());
-  // Left on its defaults, it sends neither, and what it showed for them.
+  // Left on its defaults, it sends what it shows.
   await newAgent(user);
   await screen.findByRole("dialog", { name: "New agent" });
   expect((await offered(user, newChat, "Model")).on).toBe("Opus 5.5");
@@ -580,7 +580,7 @@ test("starts an agent on a model and effort of its provider's, sending only what
   await user.type(newChat().getByRole("textbox", { name: "First message" }), "Again");
   await user.click(newChat().getByRole("button", { name: "Start the agent in dot" }));
   await poll(async () => (await launched()).length, (n) => expect(n).toBe(2));
-  expect((await launched())[1]).toEqual({ project_id: recordId("dot"), place: "host", login: { provider: "claude", source: "own" }, placement: "tmux", shown: { model: "claude-opus-5-5", effort: "medium" }, prompt: "Again" });
+  expect((await launched())[1]).toEqual({ project_id: recordId("dot"), place: "host", login: { provider: "claude", source: "own" }, placement: "tmux", model: "claude-opus-5-5", effort: "medium", prompt: "Again" });
 });
 
 test("starts a manager on a model and effort, and its team's, sending only the team parts set", async () => {
@@ -593,8 +593,8 @@ test("starts a manager on a model and effort, and its team's, sending only the t
   expect(await offered(user, newChat, "Team model")).toEqual({ options: ["Default (sonnet)", "Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5", "Fable 5.2 (1M context)", "Other…"], on: "Default (sonnet)" });
   expect(await offered(user, newChat, "Team effort")).toEqual({ options: ["Default (high)", "low", "medium", "high", "xhigh", "max"], on: "Default (high)" });
   await pickProvider(user, "Codex");
-  expect(await offered(user, newChat, "Team model")).toEqual({ options: ["Default", "Other…"], on: "Default" });
-  expect((await offered(user, newChat, "Team effort")).options[0]).toBe("Default");
+  expect(await offered(user, newChat, "Team model")).toEqual({ options: ["Default (GPT-5.5)", "GPT-5.5", "GPT-5.5 mini", "Other…"], on: "Default (GPT-5.5)" });
+  expect((await offered(user, newChat, "Team effort")).options[0]).toBe("Default (medium)");
   await pickProvider(user, "Claude");
   await choose(user, newChat, "Model", "Haiku 5.5");
   await choose(user, newChat, "Effort", "low");
@@ -628,12 +628,12 @@ test("starts a manager on a model and effort, and its team's, sending only the t
   await asManager(user);
   await pickProvider(user, "Codex");
   await choose(user, newChat, "Team effort", "high");
-  await choose(user, newChat, "Team effort", "Default");
+  await choose(user, newChat, "Team effort", "Default (medium)");
   await pickProject(user, "dot");
   await user.type(newChat().getByRole("textbox", { name: "Request" }), "Again");
   await user.click(newChat().getByRole("button", { name: "Start the manager in dot" }));
   await poll(async () => (await launched()).length, (n) => expect(n).toBe(2));
-  expect((await launched())[1]).toEqual({ project_id: recordId("dot"), place: "host", provider: "codex", login: { provider: "codex", source: "own" }, manager: true, task: "Again" });
+  expect((await launched())[1]).toEqual({ project_id: recordId("dot"), place: "host", provider: "codex", model: "gpt-5.5", effort: "medium", login: { provider: "codex", source: "own" }, manager: true, task: "Again" });
 });
 
 test("finds a project by name or folder from the keyboard, most recently used first", async () => {

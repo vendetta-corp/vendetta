@@ -153,11 +153,11 @@ describe("a manager's team model and effort", () => {
   it("shows a project's workflows' team settings where they differ, else every project's", () => {
     const parsed = parseLaunchOptions({
       default_provider: "claude",
-      providers: [{ provider: "claude", models: [], team: { model: "sonnet" } }],
+      providers: [{ provider: "claude", models: ["opus", "sonnet"].map((id) => ({ id, name: id, efforts: ["low", "high"] })), team: { model: "sonnet" } }],
       project_teams: { shop: { claude: { effort: "high" } }, bad: "x" },
     });
     const team = (project: string) => launchOffer(parsed, harnesses, "claude", { team: project }).default;
-    expect([team("shop").model, team("shop").effort]).toEqual([null, "high"]);
+    expect([team("shop").model, team("shop").effort]).toEqual(["opus", "high"]);
     expect([team("web").model, team("").model]).toEqual(["sonnet", "sonnet"]);
     expect(parsed.project_teams).toEqual({ shop: { claude: { effort: "high" } } });
   });

@@ -244,7 +244,7 @@ export async function openRow(user: Opened["user"], title: string | RegExp) {
 export async function startNewChat(user: Opened["user"], { project, provider, text = "Hello" }: { project?: string; provider?: string; text?: string } = {}) {
   const chat = within(await screen.findByRole("dialog", { name: "New agent" }));
   if (provider) {
-    await user.click(chat.getByRole("button", { name: /^Harness: / }));
+    await user.click(await chat.findByRole("button", { name: /^Harness: / }));
     await user.click(await screen.findByRole("menuitemradio", { name: provider }));
   }
   if (project) {

@@ -218,12 +218,11 @@ function parseProjectTeams(value: unknown): { project_teams: Record<string, Reco
   return Object.keys(project_teams).length ? { project_teams } : undefined;
 }
 
-/** What runs where nothing is picked: each part's id, none while it is not known, and in words. */
+/** What a start names where nothing is picked: a model, none for a harness that lists none, in words too, and an effort, none where it takes none. */
 export interface StartWith {
   model: string | null;
   model_label: string;
   effort: string | null;
-  effort_label: string;
 }
 
 /** What `provider` offers beside `model`, on the app's `own` computer; for a manager's team, in the project `team` names, empty for none. */

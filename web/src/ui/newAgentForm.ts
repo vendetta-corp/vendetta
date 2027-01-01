@@ -98,8 +98,8 @@ export function useNewAgent({ project, manager, inTeam, place: startOn, back }: 
 
   const joined = inTeam ? (chosen ?? NONE_CHOSEN) : undefined;
   const ask: Ask = useMemo(
-    () => ({ project: asked, sandbox, place: mine?.place, seen: mine?.seen, runName: mine?.runName, runWorkers, provider, pickedFor: picks.harness, login: picks.login, pick: wire(picks.choice), team: wire(picks.team), manager, inTeam: joined, headless, own }),
-    [asked, sandbox, mine?.place, mine?.seen, mine?.runName, runWorkers, provider, picks, manager, joined, headless, own],
+    () => ({ project: asked, sandbox, place: mine?.place, seen: mine?.seen, runName: mine?.runName, runWorkers, provider, pickedFor: picks.harness, login: picks.login, pick: wire(picks.choice), team: wire(picks.team), manager, inTeam: joined, teamUnread: !!inTeam && !chosen, headless, own }),
+    [asked, sandbox, mine?.place, mine?.seen, mine?.runName, runWorkers, provider, picks, manager, joined, inTeam, chosen, headless, own],
   );
   const form = useMemo(() => newAgentForm(ask, options, harnesses), [ask, options, harnesses]);
   /** The picks as the form keeps them, which a new one joins. */

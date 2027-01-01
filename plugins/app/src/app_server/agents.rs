@@ -666,6 +666,10 @@ pub(super) fn create_args(shared: &Shared, args: &Value) -> Result<Value> {
             None => arguments["project"] = json!(project),
         }
     }
+    // A form's, by what most computers start with.
+    if !arguments["model"].is_null() || !arguments["effort"].is_null() {
+        arguments["fit"] = json!(true);
+    }
     Ok(arguments)
 }
 

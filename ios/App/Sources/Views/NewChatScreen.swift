@@ -157,10 +157,14 @@ struct NewChatScreen: View {
             await model.refreshProjects()
         }
         .task(id: [inTeam, model.isOnline ? "" : nil]) {
-            guard let inTeam else { return form.joins = nil }
-            form.joins = form.joins ?? TeamChoices()
+            guard let inTeam else {
+                form.teamUnread = false
+                return form.joins = nil
+            }
+            form.teamUnread = form.joins == nil
             guard model.isOnline, case .success(let choices) = await model.teamChoices(topic: inTeam) else { return }
             form.joins = choices
+            form.teamUnread = false
         }
     }
 
@@ -448,7 +452,7 @@ struct NewChatScreen: View {
                 // As wide as the screen, so on a line of its own.
                 RunNameField(form: $form).disabled(starting)
                 ChoiceChip(
-                    label: "Harness", value: form.shown.runs.isEmpty ? "Default" : model.harnessName(form.shown.runs),
+                    label: "Harness", value: model.harnessWords(form),
                     provider: form.shown.runs, id: "new-chat-provider"
                 ) {
                     HarnessItems(form: $form)
@@ -460,7 +464,12 @@ struct NewChatScreen: View {
                         ChoiceChip(label: "Login", value: value, id: "new-chat-login") { items }
                     }
                 }
-                if let choices = form.choices { runs(choices, $form.agentPick) }
+                if form.reading {
+                    ForEach(["Model", "Effort"], id: \.self) { label in
+                        ChoiceWords(chevron: true) { Text("\(label) …") }.readingChoice(label)
+                    }
+                }
+                if !form.reading, let choices = form.choices { runs(choices, $form.agentPick) }
             }
             HeadlessChoice(form: $form).disabled(starting)
             if managing, let choices = form.choices {
@@ -476,17 +485,18 @@ struct NewChatScreen: View {
     @ViewBuilder
     private func runs(_ choices: LaunchChoices, _ pick: Binding<LaunchPick>, team: Bool = false) -> some View {
         let id = team ? "new-chat-team" : "new-chat"
-        let models = form.models(choices, team: team)
-        ChoiceChip(label: team ? "Team model" : "Model", value: models.value, id: "\(id)-model") {
-            Picker("Model", selection: Binding { models.selected } set: { pick.wrappedValue.model = $0 }) {
-                ForEach(models.items, id: \.self) { Text($0.name).tag($0.id) }
-            }
-            Button {
-                typedModel.text = pick.wrappedValue.model.flatMap { choices.suggests($0) ? nil : $0 } ?? ""
-                typingTeam = team
-                typingModel = true
-            } label: {
-                Label("Other…", systemImage: "keyboard")
+        if let models = form.models(choices, team: team) {
+            ChoiceChip(label: team ? "Team model" : "Model", value: models.value, id: "\(id)-model") {
+                Picker("Model", selection: Binding { models.selected } set: { pick.wrappedValue.model = $0 }) {
+                    ForEach(models.items, id: \.self) { Text($0.name).tag($0.id) }
+                }
+                Button {
+                    typedModel.text = pick.wrappedValue.model.flatMap { choices.suggests($0) ? nil : $0 } ?? ""
+                    typingTeam = team
+                    typingModel = true
+                } label: {
+                    Label("Other…", systemImage: "keyboard")
+                }
             }
         }
         if let efforts = form.efforts(team: team) {

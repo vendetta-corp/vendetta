@@ -8,11 +8,12 @@ import { displayName } from "../kit/chatState";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, Empty, ProviderIcon, SectionLabel, Spinner, cx } from "./common";
 import { useOwnName } from "./newAgentForm";
-import { MenuButton } from "./picks";
+import { MenuButton, ReadingPick } from "./picks";
 
 /**
  * A model and effort of one provider's, each a menu: its suggested models, any other typed beneath them, and its
- * efforts. Where nothing is picked, what runs then is the one selected (`start`), or Default names it (`team`). Two
+ * efforts. Where nothing is picked, what runs then is the one selected (`start`), or Default names it (`team`); a
+ * part neither says is left out. Two
  * labelled fields side by side, or with `quiet` two choices of a row. Key it by provider, so a typed
  * model starts over with another. `how` says whether the owner picked a choice or is typing a model.
  */
@@ -56,10 +57,9 @@ export function ChoicePicker({
   /** Other… was just picked: its field takes the focus. */
   const [asked, setAsked] = useState(false);
   const problem = typing ? modelProblem(choice.model) : undefined;
-  /** What stands for a part not picked, first in its menu: a team's Default, or words for one not known or not listed. */
-  const unpicked = (known: string | null, label: string, listed: boolean) => (team ? defaultLabel(known ? label : undefined) : listed ? undefined : label);
-  const noModel = unpicked(start.model, start.model_label, !!start.model && suggests(provider, start.model));
-  const noEffort = unpicked(start.effort, start.effort_label, !!start.effort && efforts.includes(start.effort));
+  /** What stands for a part not picked, first in its menu: a team's Default, or a model not listed. */
+  const noModel = team ? defaultLabel(start.model_label) : start.model && !suggests(provider, start.model) ? start.model_label : undefined;
+  const noEffort = team && start.effort ? defaultLabel(start.effort) : undefined;
   const runs = choice.model || (noModel === undefined ? start.model : "");
   const at = choice.effort || (noEffort === undefined ? start.effort : "");
   const pickModel = (value: string, typed = false) => {
@@ -67,7 +67,7 @@ export function ChoicePicker({
     setAsked(typed);
     onChange({ ...choice, model: value }, typed ? "type" : "pick");
   };
-  const model = (
+  const model = (start.model || choice.model || typing) && (
     <MenuButton
       label={names.model}
       value={choice.model.trim() ? modelName(provider, choice.model.trim()) : typing ? "Other model" : (noModel ?? start.model_label)}
@@ -81,10 +81,10 @@ export function ChoicePicker({
       ]}
     />
   );
-  const effort = efforts.length > 0 && (
+  const effort = efforts.length > 0 && (start.effort || choice.effort) && (
     <MenuButton
       label={names.effort}
-      value={choice.effort || (noEffort ?? start.effort_label)}
+      value={choice.effort || (noEffort ?? start.effort!)}
       field={!quiet}
       disabled={disabled}
       items={[...(noEffort === undefined ? [] : [""]), ...efforts].map((e) => ({ label: e || noEffort!, selected: at === e, onSelect: () => onChange({ ...choice, effort: e }, "pick") }))}
@@ -92,7 +92,7 @@ export function ChoicePicker({
   );
   return (
     <>
-      {quiet ? model : <PickField label={shown.model}>{model}</PickField>}
+      {model && (quiet ? model : <PickField label={shown.model}>{model}</PickField>)}
       {effort && (quiet ? effort : <PickField label={shown.effort}>{effort}</PickField>)}
       {typing && (
         <div className="picks__typed">
@@ -123,6 +123,19 @@ export function ChoicePicker({
         </div>
       )}
     </>
+  );
+}
+
+/** The model and effort while what they can be is still being read. */
+export function ReadingChoices({ quiet }: { quiet?: boolean }) {
+  return ["Model", "Effort"].map((label) =>
+    quiet ? (
+      <ReadingPick key={label} label={label} />
+    ) : (
+      <PickField key={label} label={label}>
+        <ReadingPick field label={label} />
+      </PickField>
+    ),
   );
 }
 
@@ -196,6 +209,7 @@ function TeamProvider({ topic, provider, project, saved, onSaved }: { topic: str
       >
         {saving && <Spinner size={12} label={`Saving ${name}`} />}
       </SectionLabel>
+      {!offered.default.model && !choice.model && <p className="field__help">Its model is chosen in its terminal.</p>}
       <div className="picks">
         <ChoicePicker
           key={shown}

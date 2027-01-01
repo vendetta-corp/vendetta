@@ -153,12 +153,11 @@ test("a model and effort stay with the harness they were picked for when the pla
   await user.type(form().getByRole("textbox", { name: "Model name" }), "gpt-special");
   await pickHost(user, "shop", /^shop/);
   expect(button("Harness: Claude")).toBeInTheDocument();
-  // What its sandbox starts it with is not known here.
-  expect(button("Model: Chosen by Claude")).toBeInTheDocument();
+  // Its sandbox says nothing: what Claude starts with on the computers, by name.
+  expect(button("Model: Opus 5.5")).toBeInTheDocument();
   await user.type(form().getByRole("textbox", { name: "First message" }), "Hello");
   await user.click(button("Start the agent in shop"));
-  await waitFor(() => expect(sent()).toMatchObject({ provider: "claude", place: "vm/shop" }));
-  expect(sent()).not.toHaveProperty("model");
+  await waitFor(() => expect(sent()).toMatchObject({ provider: "claude", place: "vm/shop", model: "claude-opus-5-5", effort: "medium" }));
 });
 
 test("each model's own efforts are offered, and what its harness starts with is chosen from the start", async () => {
@@ -193,19 +192,32 @@ test("each model's own efforts are offered, and what its harness starts with is 
   expect(await offered(/^Model: Neon$/)).toEqual(["Neon", "Helium", "Conductor", "Other…"]);
   expect(await offered(/^Effort: high$/)).toEqual(["low", "high"]);
   await user.click(button("Start the agent in shop"));
-  await waitFor(() => expect(sent()).toMatchObject({ provider: "agy", place: "vm", shown: { model: "neon", effort: "high" } }));
+  await waitFor(() => expect(sent()).toMatchObject({ provider: "agy", place: "vm", model: "neon", effort: "high" }));
   // One it does not take goes with the model it was picked for.
   await pick(/^Effort: /, "high");
   await pick(/^Model: /, "Helium");
   expect(await offered(/^Effort: medium$/)).toEqual(["low", "medium"]);
   await user.click(button("Start the agent in shop"));
-  await waitFor(() => expect(sent()).toMatchObject({ model: "helium", shown: { effort: "medium" } }));
-  expect(sent()).not.toHaveProperty("effort");
+  await waitFor(() => expect(sent()).toMatchObject({ model: "helium", effort: "medium" }));
   await pick(/^Model: /, "Conductor");
   expect(form().queryByRole("button", { name: /^Effort: / })).toBeNull();
   await user.click(button("Start the agent in shop"));
   await waitFor(() => expect(sent()).toMatchObject({ model: "conductor" }));
-  expect(sent()).not.toHaveProperty("shown");
+  expect(sent()).not.toHaveProperty("effort");
+});
+
+test("until what the harnesses run with is read, the form says it is loading, and no value", async () => {
+  const { user, store } = await world(record("shop", "vm", host("vm")));
+  const options = store.launchOptions;
+  store.launchOptions = undefined;
+  store.changed();
+  await newAgent(user);
+  await pickProject(user, "shop");
+  for (const choice of ["Model", "Effort"]) expect(form().getByRole("group", { name: `${choice}: loading` })).toHaveTextContent(/^…$/);
+  store.launchOptions = options;
+  store.changed();
+  await waitFor(() => expect(button("Model: Opus 5.5")).toBeInTheDocument());
+  expect(button("Effort: medium")).toBeInTheDocument();
 });
 
 test("a project the picked harness runs nowhere in is grey, and says why", async () => {
@@ -268,7 +280,7 @@ test("a tap on a project's row starts it on its own place, not the one chosen be
   expect(agent.getByRole("option", { name: /^mine/ })).toHaveTextContent("vm is unreachable");
   await user.click(agent.getByRole("option", { name: /^till/ }));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
-  expect(sent()).toEqual({ project_id: "till", place: "vm/till", provider: "claude" });
+  expect(sent()).toEqual({ project_id: "till", place: "vm/till", provider: "claude", model: "claude-opus-5-5", effort: "medium" });
 });
 
 test("the manager's dialog asks for the project, its host, what it runs on, the request, then the team; Ctrl+Enter waits as Start does", async () => {
