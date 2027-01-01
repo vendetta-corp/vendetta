@@ -632,7 +632,7 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/tmux_teams.py"
 tier = "nightly"
-paths = ["crates/agents/src/agents/teams.rs", "apps/tui/src/ui.rs", "apps/tui/src/ui/rebuild.rs", "tests/tmux_teams.py"]
+paths = ["crates/agents/src/agents/teams.rs", "apps/tui/src/ui.rs", "apps/tui/src/ui/rebuild.rs", "apps/tui/src/launch_ui/**", "tests/tmux_teams.py"]
 before = ["itest"]
 
 [[test]]

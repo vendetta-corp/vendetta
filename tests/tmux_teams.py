@@ -109,7 +109,9 @@ def main():
         workdir = temp / 'work'
         workdir.mkdir()
         # What a manager's omp agents run on when its team chose nothing.
-        harness = '[harnesses]\ndefault = "claude"\n[workflows.default.team]\nomp = { effort = "high" }\n'
+        # A harness that lists no models has no model or effort field.
+        harness = ('[harnesses]\ndefault = "claude"\n[harnesses.omp]\nmodels = ["listed-model"]\n'
+                   '[workflows.default.team]\nomp = { effort = "high" }\n')
 
         def tmux(*args):
             return subprocess.check_output(['tmux', '-S', socket, *args], env=ENV, text=True,
@@ -588,10 +590,10 @@ def main():
             key('-l', str(workdir))
             focus('Type')
             key('Right')
-            wait_for(lambda: field('Type', 'Manager') and field('Team model', 'Default')
+            wait_for(lambda: field('Type', 'Manager') and field('Team model', 'Default (listed-model)')
                      and field('Team effort', 'Default (high)'),
-                     'a manager was not asked for its team model and effort, the effort labelled '
-                     "with the configuration's")
+                     'a manager was not asked for its team model and effort, each default named, '
+                     "the effort the configuration's")
             key('Tab')
             key('-l', 'team-model')
             key('Tab', 'Right', 'Right', 'Right')
