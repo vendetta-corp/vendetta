@@ -591,6 +591,105 @@ fn a_refused_login_seen_in_the_listing_alone_is_an_error() {
     );
 }
 
+/// Claude may say its turn ended before it says the login was refused.
+#[test]
+fn a_login_told_refused_after_the_turns_end_is_an_error() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let mut transitions = Transitions::default();
+    transitions.observe(&listing(&[("a", "running", false, "")]), start);
+    let mut ended = listing(&[("a", "idle", false, "Finished")]);
+    ended[0]["updated_ms"] = now_ms.into();
+    transitions.observe(&ended, start);
+    // Its record keeps its time as only the refusal is added.
+    ended[0]["detail"] = "Login expired".into();
+    ended[0]["auth_failed"] = serde_json::json!({"login_renewed": false});
+    transitions.observe(&ended, start);
+    assert_eq!(
+        kinds(transitions.due(start + HOLD)),
+        [("a".to_owned(), Activity::Error as u8)],
+        "the failure alone, not also a finished turn"
+    );
+    // Listed again, or after a moment unknown or at an approval, it is no news;
+    // nor does it make the next turn's end one.
+    transitions.observe(&ended, start);
+    for between in ["unknown", "approval"] {
+        transitions.observe(&listing(&[("a", between, false, "")]), start);
+        transitions.pending.clear();
+        transitions.observe(&ended, start);
+    }
+    assert_eq!(kinds(transitions.due(start + HOLD)), []);
+    transitions.observe(&listing(&[("a", "running", false, "")]), start);
+    transitions.observe(&listing(&[("a", "idle", false, "Finished")]), start);
+    let later = start + HOLD + REPEAT;
+    assert_eq!(
+        kinds(transitions.due(later)),
+        [("a".to_owned(), Activity::Completed as u8)]
+    );
+}
+
+/// A turn that finished, then one refused before a listing showed it running:
+/// both are told.
+#[test]
+fn a_refused_login_takes_no_earlier_turns_end() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let mut transitions = Transitions::default();
+    transitions.observe(&listing(&[("a", "running", false, "")]), start);
+    let mut ended = listing(&[("a", "idle", false, "Finished")]);
+    ended[0]["updated_ms"] = (now_ms - 2_000).into();
+    transitions.observe(&ended, start);
+    ended[0]["auth_failed"] = serde_json::json!({"login_renewed": false});
+    ended[0]["updated_ms"] = now_ms.into();
+    transitions.observe(&ended, start);
+    assert_eq!(
+        kinds(transitions.due(start + HOLD)),
+        [
+            ("a".to_owned(), Activity::Completed as u8),
+            ("a".to_owned(), Activity::Error as u8)
+        ]
+    );
+}
+
+/// A worker that starts while the agent's state is unknown hears nothing new
+/// in a refusal from before it.
+#[test]
+fn an_old_refused_login_first_listed_after_an_unknown_state_is_no_news() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let mut transitions = Transitions::default();
+    transitions.observe(&listing(&[("a", "unknown", false, "")]), start);
+    let mut ended = listing(&[("a", "idle", false, "Login expired")]);
+    ended[0]["auth_failed"] = serde_json::json!({"login_renewed": false});
+    for _ in 0..2 {
+        transitions.observe(&ended, start);
+        assert_eq!(kinds(transitions.due(start + HOLD)), []);
+    }
+}
+
+/// The end was told as finished already: the failure is still news.
+#[test]
+fn a_login_told_refused_after_its_turn_was_told_finished_still_alerts() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let mut transitions = Transitions::default();
+    transitions.observe(&listing(&[("a", "running", false, "")]), start);
+    let mut ended = listing(&[("a", "idle", false, "Finished")]);
+    transitions.observe(&ended, start);
+    assert_eq!(
+        kinds(transitions.due(start + HOLD)),
+        [("a".to_owned(), Activity::Completed as u8)]
+    );
+    ended[0]["auth_failed"] = serde_json::json!({"login_renewed": false});
+    transitions.observe(&ended, start + HOLD);
+    assert_eq!(
+        kinds(transitions.due(start + HOLD + HOLD)),
+        [("a".to_owned(), Activity::Error as u8)]
+    );
+}
+
 #[test]
 fn an_alert_holds_back_none_of_its_sessions_copy_elsewhere() {
     vendetta_layers_testing::serve();
