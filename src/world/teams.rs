@@ -444,16 +444,20 @@ fn led(world: &World, work: &Path) -> (Agent, Agent, Agent, Agent) {
     (manager, a, c, d)
 }
 
-/// The owner's form names a model and effort by what most computers start
-/// with: where the model takes another effort, it starts at its own. A
-/// manager's start names its own, and is told.
+/// A form (`fit`) names a model and effort by what most computers start with:
+/// where the model takes another effort, it starts at its own. Any other start
+/// names its own, and is told.
 #[test]
-fn an_owners_start_runs_on_what_it_names_and_drops_an_effort_its_model_does_not_take() {
+fn a_forms_start_runs_on_what_it_names_and_drops_an_effort_its_model_does_not_take() {
     let (world, work) = world();
     let (manager, ..) = led(&world, &work);
     let start = |model: &str| {
         json!({"provider": "fixture", "cwd": work, "project": "work", "model": model,
-               "effort": "low"})
+               "effort": "low", "fit": true})
+    };
+    let strict = || {
+        json!({"provider": "fixture", "cwd": work, "project": "work",
+                           "model": "solo", "effort": "low"})
     };
     let args = |receipt: &Value| world.created(receipt).args();
     let own = args(&world.call("create_agent", start("named")).unwrap());
@@ -466,10 +470,12 @@ fn an_owners_start_runs_on_what_it_names_and_drops_an_effort_its_model_does_not_
         !solo.iter().any(|arg| arg.starts_with("--thinking")),
         "{solo:?}"
     );
-    refused(
-        world.call_as(&manager, "create_agent", start("solo")),
-        "no such effort",
-    );
+    for started in [
+        world.call("create_agent", strict()),
+        world.call_as(&manager, "create_agent", strict()),
+    ] {
+        refused(started, "no such effort");
+    }
 }
 
 #[test]

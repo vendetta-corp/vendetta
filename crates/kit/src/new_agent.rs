@@ -44,6 +44,9 @@ pub struct NewAgentAsk {
     pub manager: bool,
     /// It joins a manager's team, which chose these by harness.
     pub in_team: Option<HashMap<String, KitLaunchPick>>,
+    /// What that team chose is not read yet: the form is not settled, and
+    /// names nothing unpicked, which the worker takes from the team.
+    pub team_unread: bool,
     /// Starting the Master, which is always regular.
     pub master: bool,
     /// The owner's choice of headless (`Some(true)` = Headless, `Some(false)` =
@@ -573,7 +576,11 @@ pub fn new_agent(
         on_login: &on_login,
         efforts,
     };
-    let default = start_defaults::unpicked(&of, &each, &set_for, typed_model.as_deref());
+    let default = if ask.team_unread {
+        KitStartDefault::default()
+    } else {
+        start_defaults::unpicked(&of, &each, &set_for, typed_model.as_deref())
+    };
     // With no model named, none of its efforts is known either.
     let efforts_of = |model: Option<&str>| {
         model.map_or_else(Vec::new, |model| {
@@ -732,7 +739,7 @@ pub fn new_agent(
         notes,
         refused,
         create: Value::Object(create).to_string(),
-        settled: options.is_some() && !harnesses.is_empty(),
+        settled: options.is_some() && !harnesses.is_empty() && !ask.team_unread,
         harnesses: choices,
         logins: entries,
     }
@@ -1219,6 +1226,13 @@ mod tests {
                 [Some("Opus"), Some("max")],
                 &all,
                 [Some("opus"), Some("max")],
+            ),
+            // Until its team's choices are read, the worker takes them.
+            (
+                json!({"in_team": {}, "team_unread": true}),
+                [None, None],
+                &[],
+                [None, None],
             ),
         ];
         for (asked, unpicked, efforts, sent) in cases {

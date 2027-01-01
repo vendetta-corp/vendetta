@@ -233,6 +233,8 @@ fn the_model_and_effort_it_starts_with_are_chosen_from_the_start() {
     dialog.field = 0;
     shows(&dialog, "Model  ", "Haiku");
     assert!(!dialog.inputs().contains(&Input::Effort));
+    let args = dialog.arguments().unwrap();
+    assert!(args.get("model").is_none() && args.get("effort").is_none());
 }
 
 fn at(dialog: &Dialog, wanted: Input) -> usize {

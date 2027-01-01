@@ -104,7 +104,7 @@ pub struct CreateAgent {
     pub place: Option<String>,
     /// The coordinator picked this place for a launch on `auto`: refused, for
     /// the next computer to be asked, where the harness is missing or signed
-    /// out or the repository can't be read, before anything is saved.
+    /// out, lacks the login of the `model` of a `fit`, or the repository can't be read, before anything is saved.
     #[serde(default, skip_serializing_if = "off")]
     pub picked: bool,
     /// A folder inside the checkout, relative, for a launch by `project_id`.
@@ -132,6 +132,10 @@ pub struct CreateAgent {
     /// The provider's effort, as `model`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// A form named `model` and `effort`, by what most computers start with:
+    /// what does not start here is left out instead of refused.
+    #[serde(default, skip_serializing_if = "off")]
+    pub fit: bool,
     /// The login it starts on: a provider its harness runs on and its
     /// source. Absent: its harness's `default_login`, or where placement
     /// denies that, the first one allowed. Refused `login_unavailable` while

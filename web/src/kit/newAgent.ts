@@ -27,6 +27,8 @@ export interface Ask {
   manager: boolean;
   /** It joins a manager's team, which chose these by harness. */
   inTeam?: Record<string, Wire.LaunchChoice>;
+  /** What that team chose is not read yet. */
+  teamUnread?: boolean;
   /** The owner's choice of headless (`true` = Headless, `false` = Regular); undefined takes the default. */
   headless?: boolean;
   /** The app's own computer by name. */
@@ -111,7 +113,7 @@ function json(value: object | undefined): string {
 
 const projectOf = (p: LaunchProject, sandbox: boolean) => ({ name: p.name, cwd: p.cwd, record: p.id, group: p.group, by: p.by, default_place: p.defaultPlace ?? "", places: placesOf(p), runs: runWords(p.runs), chats: !!p.chats, sandbox, gone: !!p.gone, unshared: !!p.unshared });
 const askOf = (ask: Ask) =>
-  JSON.stringify({ project: ask.project && projectOf(ask.project, !!ask.sandbox), place: ask.place, seen: ask.seen, run_name: ask.runName, run_workers: ask.runWorkers, provider: ask.provider, picked_for: ask.pickedFor, login: ask.login, pick: ask.pick, team: ask.team, manager: ask.manager, in_team: ask.inTeam, headless: ask.headless, own: ask.own });
+  JSON.stringify({ project: ask.project && projectOf(ask.project, !!ask.sandbox), place: ask.place, seen: ask.seen, run_name: ask.runName, run_workers: ask.runWorkers, provider: ask.provider, picked_for: ask.pickedFor, login: ask.login, pick: ask.pick, team: ask.team, manager: ask.manager, in_team: ask.inTeam, team_unread: ask.teamUnread, headless: ask.headless, own: ask.own });
 
 export function newAgentForm(ask: Ask, options: LaunchOptions | undefined, harnesses: Wire.Harness[]): NewAgentForm {
   const form = JSON.parse(kit.newAgentForm(askOf(ask), json(options), json(harnesses))) as Omit<NewAgentForm, "create"> & { create: string };

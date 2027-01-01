@@ -1823,13 +1823,6 @@ fn create_auto(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<
     if args["session_profile"]["provider"].is_null() {
         launch["provider"] = json!(harness);
     }
-    // A computer without the login its model runs on passes it on.
-    if args["login"].is_null()
-        && let Some(model) = args["model"].as_str()
-        && let Some(login) = vendetta_agents::agents::harnesses::model_login(&harness, model)
-    {
-        launch["login"] = json!({"provider": login});
-    }
     let mut asked = PickPlace {
         harness,
         project_id: args["project_id"]

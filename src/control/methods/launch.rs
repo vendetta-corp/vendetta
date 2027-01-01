@@ -255,7 +255,21 @@ pub(super) fn picked_refuses(args: &Value) -> Result<Option<String>> {
         None => vendetta_agents::agents::harnesses::default_provider()?.to_string(),
     };
     let login = serde_json::from_value(args["login"].clone())?;
-    Ok(vendetta_projects::startable::refused(&provider, login))
+    if let Some(refused) = vendetta_projects::startable::refused(&provider, login) {
+        return Ok(Some(refused));
+    }
+    // Another computer starts the model the form shows.
+    Ok(args["model"]
+        .as_str()
+        .filter(|model| {
+            args["fit"] == true && vendetta_agents::agents::harnesses::lacks_login(&provider, model)
+        })
+        .map(|model| {
+            format!(
+                "{}: {provider} has no login for {model}",
+                vendetta_protocol::rpc::projects::refusals::HARNESS_NOT_READY
+            )
+        }))
 }
 
 /// The harness of a launch that names none: its role's, the workflows' of its
@@ -594,11 +608,10 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         effort: args.effort.take(),
     };
     let layers = [
-        // The owner's forms name both by what most computers say: one that
-        // knows the model at other efforts starts it at its own.
-        match launcher {
-            None => vendetta_agents::agents::harnesses::fitting(provider, named_choice),
-            Some(_) => named_choice,
+        if args.fit {
+            vendetta_agents::agents::harnesses::fitting(provider, named_choice)
+        } else {
+            named_choice
         },
         vendetta_agents::agents::harnesses::Choice {
             model: of_role.model,

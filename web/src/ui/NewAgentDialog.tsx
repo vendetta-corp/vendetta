@@ -286,12 +286,12 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
             </PickField>
           )}
         </div>
-        {!choices && !form.settled && (
+        {!form.settled && (
           <div className="picks">
             <ReadingChoices />
           </div>
         )}
-        {choices && (
+        {choices && form.settled && (
           <div className="picks">
             <ChoicePicker key={choices.provider} provider={choices} efforts={form.efforts} start={form.default} choice={choice} onChange={setChoice} onModelEnter={toProject} />
           </div>

@@ -580,12 +580,8 @@ pub fn fitting(provider: &str, mut choice: Choice) -> Choice {
     let Some(model) = &choice.model else {
         return choice;
     };
-    let several = crate::agents::logins::uses(provider).len() > 1;
-    if several && let Ok(harness) = settings().harness(provider) {
-        let listed = offered(&harness, provider);
-        if lacks_login(model, listed.iter().map(|listed| listed.id.as_str())) {
-            return Choice::default();
-        }
+    if lacks_login(provider, model) {
+        return Choice::default();
     }
     if let Some(effort) = &choice.effort
         && !fits(provider, model, effort)
@@ -595,9 +591,19 @@ pub fn fitting(provider: &str, mut choice: Choice) -> Choice {
     choice
 }
 
+/// Whether `model` runs on a login that `provider`, which takes several, does
+/// not have here, as far as its list tells.
+pub fn lacks_login(provider: &str, model: &str) -> bool {
+    crate::agents::logins::uses(provider).len() > 1
+        && settings().harness(provider).is_ok_and(|harness| {
+            let listed = offered(&harness, provider);
+            none_of(model, listed.iter().map(|listed| listed.id.as_str()))
+        })
+}
+
 /// Whether none of the models `listed` here is of the provider that the
 /// `PROVIDER/ID` `model` names.
-fn lacks_login<'a>(model: &str, listed: impl IntoIterator<Item = &'a str>) -> bool {
+fn none_of<'a>(model: &str, listed: impl IntoIterator<Item = &'a str>) -> bool {
     let of = |id: &'a str| id.split_once('/').map(|(provider, _)| provider);
     let mut listed = listed.into_iter().filter_map(of).peekable();
     model
@@ -800,16 +806,6 @@ pub fn login_model(
     first_on(&offered(&harness, provider), pick)
 }
 
-/// The login `model` runs on, for a harness that runs on several.
-pub fn model_login(provider: &str, model: &str) -> Option<vendetta_protocol::LoginProvider> {
-    if crate::agents::logins::uses(provider).len() < 2 {
-        return None;
-    }
-    let harness = settings().harness(provider).ok()?;
-    let listed = offered(&harness, provider);
-    listed.into_iter().find(|listed| listed.id == model)?.login
-}
-
 /// The first of `models` on `pick`'s login that its source has.
 fn first_on(
     models: &[vendetta_harness::wire::OfferedModel],
@@ -963,12 +959,12 @@ mod tests {
     #[test]
     fn a_model_of_a_login_this_computer_lacks_is_told_from_one_it_does_not_list() {
         let here = ["openai-codex/gpt", "zai/glm"];
-        assert!(lacks_login("anthropic/opus", here));
+        assert!(none_of("anthropic/opus", here));
         // Another of the login's may be typed.
-        assert!(!lacks_login("zai/glm-next", here));
+        assert!(!none_of("zai/glm-next", here));
         // No provider named, or no list to tell by.
-        assert!(!lacks_login("opus", here));
-        assert!(!lacks_login("anthropic/opus", []));
+        assert!(!none_of("opus", here));
+        assert!(!none_of("anthropic/opus", []));
     }
 
     /// A person's Master and chats name no harness: in a sandbox without a

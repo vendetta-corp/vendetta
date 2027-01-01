@@ -157,10 +157,14 @@ struct NewChatScreen: View {
             await model.refreshProjects()
         }
         .task(id: [inTeam, model.isOnline ? "" : nil]) {
-            guard let inTeam else { return form.joins = nil }
-            form.joins = form.joins ?? TeamChoices()
+            guard let inTeam else {
+                form.teamUnread = false
+                return form.joins = nil
+            }
+            form.teamUnread = form.joins == nil
             guard model.isOnline, case .success(let choices) = await model.teamChoices(topic: inTeam) else { return }
             form.joins = choices
+            form.teamUnread = false
         }
     }
 
@@ -465,7 +469,7 @@ struct NewChatScreen: View {
                         ChoiceWords(chevron: true) { Text("\(label) …") }.readingChoice(label)
                     }
                 }
-                if let choices = form.choices { runs(choices, $form.agentPick) }
+                if !form.reading, let choices = form.choices { runs(choices, $form.agentPick) }
             }
             HeadlessChoice(form: $form).disabled(starting)
             if managing, let choices = form.choices {

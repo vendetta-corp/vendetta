@@ -1768,7 +1768,8 @@ fn a_new_agent_in_a_team_shows_under_its_manager_from_its_first_frame() {
     write(
         &mut socket,
         json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",
-            "project":"p","provider":"omp","prompt":"Help","in_team":lead}}),
+            "project":"p","provider":"omp","prompt":"Help","in_team":lead,
+            "model":"anthropic/opus"}}),
     );
     let reply = next_of(&mut socket, "agents_result");
     assert_eq!(reply["ok"], true, "{reply}");
@@ -1776,6 +1777,8 @@ fn a_new_agent_in_a_team_shows_under_its_manager_from_its_first_frame() {
     let checked = calls.lock().unwrap()[0].clone();
     assert_eq!(checked.1["managed_by"], "conv-lead");
     assert!(checked.1.get("in_team").is_none());
+    // A form's model, left out where it does not start.
+    assert_eq!(checked.1["fit"], true);
     // Its first frame already sits under the manager, muted.
     let first_frame = fixture
         .hub

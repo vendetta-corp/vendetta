@@ -83,6 +83,11 @@ final class NewAgentFormTests: XCTestCase {
         form.agentPick.model = nil
         form.joins = TeamChoices(["claude": LaunchPick(effort: "low")])
         XCTAssertEqual(form.efforts()?.selected, "low")
+        // Until the team's are read, nothing is shown or named for them.
+        form.teamUnread = true
+        XCTAssertTrue(form.reading)
+        XCTAssertNil(form.create["effort"])
+        form.teamUnread = false
         // A harness that lists no model has neither.
         options = try JSON.parse(#"{"default_provider": "claude", "ephemeral_after_ms": 0, "providers": [{"provider": "claude", "team": {}, "models": []}]}"#)
         known.options = try XCTUnwrap(LaunchOptions(options, harnesses: known.harnesses))

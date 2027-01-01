@@ -447,7 +447,7 @@ struct NewAgentSheet: View {
                 LaunchChoiceWords(title: "Effort", value: "…").readingChoice("Effort")
             }
         }
-        if let choices = form.choices {
+        if !form.reading, let choices = form.choices {
             layout {
                 if let models = form.models(choices) {
                     ModelChoice(title: "Model", id: "new-agent-model", menu: models, pick: { form.agentPick.model = $0 }) {
