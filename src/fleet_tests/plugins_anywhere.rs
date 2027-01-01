@@ -122,9 +122,11 @@ fn services_route_to_the_worker_that_runs_them_and_merge_split_offers() {
         std::fs::create_dir_all(&dir).unwrap();
         plugin_bridge(&dir, "speech")
     };
-    let a = Worker::start("a", "");
-    let b = Worker::start("b", &b_toml);
-    let c = Worker::start("c", &c_toml);
+    let (a, b, c) = std::thread::scope(|scope| {
+        let b = scope.spawn(|| Worker::start("b", &b_toml));
+        let c = scope.spawn(|| Worker::start("c", &c_toml));
+        (Worker::start("a", ""), b.join().unwrap(), c.join().unwrap())
+    });
     a.join(&coordinator, "a");
     b.0.enroll(
         &coordinator.direct,
@@ -133,7 +135,6 @@ fn services_route_to_the_worker_that_runs_them_and_merge_split_offers() {
         &[],
     )
     .unwrap();
-    b.0.linked_to(&coordinator.world, "b");
     c.0.enroll(
         &coordinator.direct,
         &coordinator.invite("c"),
@@ -141,6 +142,7 @@ fn services_route_to_the_worker_that_runs_them_and_merge_split_offers() {
         &[],
     )
     .unwrap();
+    b.0.linked_to(&coordinator.world, "b");
     c.0.linked_to(&coordinator.world, "c");
 
     // Only B serves `speech` narration; only C serves `speech` transcription; both serve `offer` (fill=true).

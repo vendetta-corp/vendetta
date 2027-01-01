@@ -1858,7 +1858,8 @@ fn an_unknown_state_agent_waits_for_when_done_until_idle() {
 /// `trouble` reports the refusal, and passing `--knowing` on the waiting move completes it.
 #[test]
 fn a_waiting_move_refused_for_copy_lacks_after_stop_completes_with_knowing() {
-    timers(&[("CHAT_MOVES_COPY_WAIT", "200")]);
+    // The held back file never comes, and three tries each wait it out.
+    timers(&[("CHAT_MOVES_COPY_WAIT", "20")]);
     let desk = desk();
     let agent = LiveCarried::start(&desk, "running", json!([]));
     // Start moving without `knowing`.

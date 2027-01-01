@@ -424,7 +424,15 @@ fn a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b() {
         .unwrap()
         .to_owned();
     assert!(bound.starts_with("vendetta:worker:"), "{bound}");
-    let on_b = agents(&b).len();
+    // Not B's own Master, which starts as the Master moves there.
+    let in_checkout = || -> Vec<Value> {
+        agents(&b)
+            .into_iter()
+            .filter(|agent| agent["cwd"] == b_folder.as_str())
+            .collect()
+    };
+    let on_b = in_checkout().len();
+    assert!(on_b > 0, "{:?}", agents(&b));
     let config = coordinator
         .world
         .run(vendetta_base::settings::coordinator_file::config_path);
@@ -464,7 +472,7 @@ fn a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b() {
     while Instant::now() < settled {
         assert_eq!(remote(&b, &b_folder)["state"], "running");
         assert_eq!(remote(&b, &b_folder)["place"], "host");
-        let listed = agents(&b);
+        let listed = in_checkout();
         assert_eq!(listed.len(), on_b, "{listed:?}");
     }
 
