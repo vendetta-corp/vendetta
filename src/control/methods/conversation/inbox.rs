@@ -2140,10 +2140,38 @@ fn start_again(control: &mut Control, conversation: &str) {
     }
 }
 
+/// Whether the chat of `message` was deleted, and nothing waits that would start it again.
+fn was_deleted(conversation: &str, message: &Message) -> bool {
+    let another = |other: &Message| other.conversation_key() == conversation;
+    message.chat_deleted().unwrap_or(false)
+        && inbox::unsettled().is_ok_and(|messages| !messages.iter().any(another))
+}
+
+/// Deletes a chat again that was deleted while the process `started` came up for it, which ended since:
+/// its record would have the chat listed. One that another process ran since stays, as does one its
+/// owner keeps by now.
+fn delete_again(
+    control: &mut Control,
+    conversation: &str,
+    started: &vendetta_agents::agents::master_start::Receipt,
+) {
+    let runs = vendetta_agents::agents::history::recorded(conversation);
+    let its = |run: &vendetta_agents::agents::history::Entry| {
+        run.pid == started.pane_pid && run.process_start == started.pane_start
+    };
+    if runs.is_empty() || !runs.iter().all(its) {
+        return;
+    }
+    let deleted = control.stop_and_delete(conversation, &[], true, true);
+    if let Err(error) = deleted {
+        eprintln!("Waiting messages: a deleted chat was started and is listed: {error:#}");
+    }
+}
+
 /// Follows the start just made for `message` until its agent is listed. A start that surely ended is
 /// over at once. Whose chat was deleted while nothing could be stopped yet is ended and deleted
 /// again, when it is the very process this started: in a sandbox the one its receipt names as
-/// `began`.
+/// `began`. Here, not in a sandbox, also where that ended by itself.
 fn started_for(control: &mut Control, conversation: &str, message: &Message, began: &str) {
     let limit = vendetta_protocol::timer("INBOX_STARTED", STARTED);
     let since = Instant::now();
@@ -2153,9 +2181,14 @@ fn started_for(control: &mut Control, conversation: &str, message: &Message, beg
         let last = last_start(&message.harness, &message.session);
         let live = match running(control, conversation) {
             Ok(Some(live)) => live,
-            Ok(None) if listed => return,
-            Ok(None) if last.as_ref().is_some_and(|last| last.exited()) => {
-                if let Ok(Some(now)) = inbox::find(&message.request)
+            Ok(None) if listed || last.as_ref().is_some_and(|last| last.exited()) => {
+                // A scan that saw it, or the log a deletion, may still be about to note it.
+                std::thread::sleep(pause);
+                if let Some(last) = last.filter(|_| was_deleted(conversation, message)) {
+                    delete_again(control, conversation, &last);
+                }
+                if !listed
+                    && let Ok(Some(now)) = inbox::find(&message.request)
                     && let Some(starts) = now.kept.starts.clone()
                 {
                     let _ = now.starts(over(starts, vendetta_protocol::now_ms_i64()));
@@ -2168,10 +2201,7 @@ fn started_for(control: &mut Control, conversation: &str, message: &Message, beg
             }
         };
         listed = true;
-        let another = |other: &Message| other.conversation_key() == conversation;
-        if !message.chat_deleted().unwrap_or(false)
-            || inbox::unsettled().map_or(true, |messages| messages.iter().any(another))
-        {
+        if !was_deleted(conversation, message) {
             return soon(conversation);
         }
         // One started by hand stays.
@@ -3524,6 +3554,68 @@ pub(super) mod tests {
         owner.saved_owners = Some(true);
         assert_eq!(send(&mut owner, "unknown")["rejected"], true);
         assert!(inbox::find("unknown").unwrap().is_none());
+    }
+
+    /// Deleted while the process for its message came up, which ended before anyone could stop it.
+    #[test]
+    fn a_deleted_chats_start_that_ended_by_itself_leaves_no_record() {
+        vendetta_projects::above::install();
+        let desk = Desk::new("deleted-starting");
+        (desk.instance).set_var("VENDETTA_TEST_MESSAGE_LOG_FIRST_MS", "0");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        let id = past(&mut owner, "before");
+        let conversation = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
+        let mut run = (*owner.archives[&id]).clone();
+        history::save_before_idle_stop(&run).unwrap();
+        let args = json!({"id": id, "text": "go on", "request": "m"});
+        owner.call("send_message", args).unwrap();
+        let message = inbox::find("m").unwrap().unwrap();
+        assert!(!was_deleted(&conversation, &message));
+        let deleted = owner.stop_and_delete(&conversation, &[], true, false);
+        deleted.unwrap().unwrap();
+        // The log takes it up on a thread of its own.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !was_deleted(&conversation, &message) {
+            assert!(Instant::now() < deadline, "the log has it deleted");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(history::recorded(&conversation).is_empty());
+
+        let mut agent = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        run.boot = vendetta_protocol_rt::process::boot_id().trim().to_owned();
+        run.pid = agent.id();
+        run.process_start = discovery::process_start(run.pid);
+        history::save_before_idle_stop(&run).unwrap();
+        agent.kill().unwrap();
+        agent.wait().unwrap();
+        assert_eq!(history::recorded(&conversation).len(), 1);
+        let started = |pid: u32| vendetta_agents::agents::master_start::Receipt {
+            target: String::new(),
+            server: String::new(),
+            pane_pid: pid,
+            pane_start: run.process_start.clone(),
+        };
+        delete_again(&mut owner, &conversation, &started(1));
+        let left = history::recorded(&conversation).len();
+        assert_eq!(left, 1, "another process ran it");
+        let keys = [conversation.clone()];
+        let keep = |on| {
+            let kept = &vendetta_agents::agents::kept::KEPT;
+            kept.update(|kept| vendetta_agents::agents::kept::set(kept, &keys, on))
+                .unwrap();
+        };
+        keep(true);
+        delete_again(&mut owner, &conversation, &started(run.pid));
+        let left = history::recorded(&conversation).len();
+        assert_eq!(left, 1, "its owner keeps it");
+        keep(false);
+        delete_again(&mut owner, &conversation, &started(run.pid));
+        assert!(history::recorded(&conversation).is_empty());
+        assert!(history::conversation_deleted(BRIDGED, CHAT).unwrap());
     }
 
     #[test]
