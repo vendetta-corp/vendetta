@@ -3,9 +3,10 @@
 under BUDGET seconds. tests/rust-tests runs this after nextest. After the gate it names the tests that took
 MARGIN x BUDGET or more, and passes. With VENDETTA_LIMITS=fail (nightly, every test) those not marked slow
 that its JUnit report times at BUDGET or more run again, twice at most, their own time measured (own_time.py): without the
-waits for a CPU or the disk, which other work on the machine adds. One at MARGIN x BUDGET or more both
-times fails it; one that took so long only with those waits is named as not judged, and passes.
-The margin is for a test near the budget, whose CPU time a shared cache and core stretch a little.
+waits for a CPU or the disk, which other work on the machine adds. One at FAILS x BUDGET or more both
+times fails it; one at MARGIN x BUDGET or more both times is named on the run's page, and passes; one
+that took so long only with those waits is named as not judged, and passes.
+The margins are for a test near the budget, whose CPU time a shared cache and core stretch a little.
 
     python3 tests/fixtures/gate_budget.py [--since EPOCH] [--code NEXTEST_EXIT] [--profile gate]
         [--report JUNIT] [-p PACKAGE]... [the gate's other arguments, ignored]
@@ -31,7 +32,9 @@ ROOT = Path(__file__).resolve().parents[2]
 BUDGET = float(os.environ.get('VENDETTA_GATE_TEST_BUDGET') or 2.0)
 # A test the gate runs is confirmed over budget this many times before it fails nightly.
 CONFIRMS = 2
-# ... each time at this multiple of the budget or more.
+# ... each time at this multiple of the budget or more; from MARGIN times it, it is named.
+FAILS = 2.0
+# The gate names a test from here on; it fails on none.
 MARGIN = 1.5
 # nextest's exit codes when it ran the tests: all passed, some failed.
 RAN = (0, 100)
@@ -141,7 +144,15 @@ def confirm(first, budget=BUDGET, rerun=rerun, confirms=CONFIRMS, margin=MARGIN)
     return over
 
 
-def message(over, budget=BUDGET, margin=MARGIN):
+def near_limit(near, budget=BUDGET):
+    """What a nightly says of the tests that it names and does not fail."""
+    lines = [f'Near the limit, which passes: {MARGIN * budget:g} s or more of own time, {CONFIRMS} times; '
+             f'from {FAILS * budget:g} s it fails the nightly (docs/dev/gate.md, Budgets):']
+    return '\n'.join(lines + [f'  {seconds:5.1f} s  {binary}  {test}'
+                              for (binary, test), seconds in sorted(near.items(), key=lambda kv: -kv[1])])
+
+
+def message(over, budget=BUDGET, margin=FAILS):
     lines = [f'Gate budget: {len(over)} test{"s" * (len(over) != 1)} took {budget:g} s or more in the gate, and '
              f'{margin * budget:g} s or more of own time (waits for a CPU or the disk left out) {CONFIRMS} times more:']
     lines += [f'  {seconds:5.1f} s  {binary}  {test}' for (binary, test), seconds in sorted(over.items(), key=lambda kv: -kv[1])]
@@ -201,6 +212,14 @@ def main():
         # So that run.py's rerun runs the whole gate, not its failed tests: these slow ones wait for it.
         report.unlink(missing_ok=True)
         return 1
+    near = {key: seconds for key, seconds in over.items() if seconds < BUDGET * FAILS}
+    over = {key: seconds for key, seconds in over.items() if key not in near}
+    if near:
+        print(near_limit(near))
+        # The run's page, where somebody who reads a green run sees it.
+        if page := os.environ.get('GITHUB_STEP_SUMMARY'):
+            with open(page, 'a') as out:
+                out.write(f'```\n{near_limit(near)}\n```\n')
     if over:
         print(message(over), file=sys.stderr)
         return OVER
