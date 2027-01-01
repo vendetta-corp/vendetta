@@ -1587,12 +1587,7 @@ pub(crate) fn start(
             let mut dated: Option<Instant> = None;
             loop {
                 heartbeat.beat();
-                if dated.is_none_or(|at| at.elapsed() >= FILES)
-                    && let Ok(messages) = inbox::unsettled()
-                {
-                    for message in messages {
-                        attached::follow(message.state, &message.kept.files);
-                    }
+                if dated.is_none_or(|at| at.elapsed() >= FILES) && inbox::keep_files().is_ok() {
                     dated = Some(Instant::now());
                 }
                 let rests = pass(&tmux_socket, scans.as_ref(), &mut shown);

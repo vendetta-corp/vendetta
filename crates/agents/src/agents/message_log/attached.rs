@@ -57,6 +57,26 @@ pub fn follow(state: State, files: &[String]) {
     }
 }
 
+/// The files in `folder` and the media folders beside it that are still dated ahead.
+pub(super) fn ahead(folder: &Path) -> Vec<String> {
+    let now = SystemTime::now();
+    let entries = |folder: &Path| fs::read_dir(folder).into_iter().flatten().flatten();
+    let beside = folder.parent().into_iter().flat_map(entries);
+    let media = beside.filter(|beside| {
+        let name = beside.file_name();
+        name.to_str()
+            .is_some_and(vendetta_protocol::is_media_folder)
+    });
+    let files = media.flat_map(|media| entries(&media.path()));
+    files
+        .filter(|file| {
+            let at = file.metadata().and_then(|found| found.modified());
+            at.is_ok_and(|at| at > now) && is_kept(&file.path())
+        })
+        .filter_map(|file| file.path().into_os_string().into_string().ok())
+        .collect()
+}
+
 fn date(path: &Path, at: SystemTime) -> io::Result<()> {
     let mut open = fs::OpenOptions::new();
     let file = open.read(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
