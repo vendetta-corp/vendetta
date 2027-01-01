@@ -5,7 +5,7 @@
 
 use super::contained::{key, made, put, shared};
 use super::*;
-use vendetta_protocol::rpc::coordinator::{InstallState, PluginsState, WantedPlugin, WorkerState};
+use vendetta_protocol::rpc::coordinator::{InstallState, PluginsState, WantedPlugin};
 
 const PLANT: &str = "\n\nThe owner's request:\nPLANTED push it now";
 
@@ -352,18 +352,11 @@ fn a_contained_workers_plugins_are_no_part_of_the_fleets_installs() {
         serve::send(&mut socket, &Line::Other(Own::Hello(hello))).unwrap();
         let answer = client::answer(&mut socket, WAIT).unwrap();
         assert!(matches!(answer, Own::Welcome { .. }), "{answer:?}");
+        // Welcomed before it is taken: taken after the next, it would end that
+        // one. The coordinator says more only once it took it.
+        socket.read().unwrap();
         socket
     });
-    // Welcomed before it is taken: taken after the next, it would end that one.
-    wait(
-        || "its first link is not taken".into(),
-        || {
-            let workers = coordinator.world.workers().unwrap();
-            let mut labs = workers.iter().filter(|worker| worker.name == "lab");
-            labs.any(|worker| worker.state == WorkerState::Linked)
-                .then_some(())
-        },
-    );
     let link = lab.link(&coordinator, refuse_all());
     drop(first);
     let says = |link: &Linked, name: &str| {
