@@ -2148,7 +2148,8 @@ fn was_deleted(conversation: &str, message: &Message) -> bool {
 }
 
 /// Deletes a chat again that was deleted while the process `started` came up for it, which ended since:
-/// its record would have the chat listed. One that another process ran since stays.
+/// its record would have the chat listed. One that another process ran since stays, as does one its
+/// owner keeps by now.
 fn delete_again(
     control: &mut Control,
     conversation: &str,
@@ -2161,7 +2162,7 @@ fn delete_again(
     if runs.is_empty() || !runs.iter().all(its) {
         return;
     }
-    let deleted = control.stop_and_delete(conversation, &[], true, false);
+    let deleted = control.stop_and_delete(conversation, &[], true, true);
     if let Err(error) = deleted {
         eprintln!("Waiting messages: a deleted chat was started and is listed: {error:#}");
     }
@@ -2169,8 +2170,8 @@ fn delete_again(
 
 /// Follows the start just made for `message` until its agent is listed. A start that surely ended is
 /// over at once. Whose chat was deleted while nothing could be stopped yet is ended and deleted
-/// again, when it is the very process this started, also where that ended by itself: in a sandbox
-/// the one its receipt names as `began`.
+/// again, when it is the very process this started: in a sandbox the one its receipt names as
+/// `began`. Here, not in a sandbox, also where that ended by itself.
 fn started_for(control: &mut Control, conversation: &str, message: &Message, began: &str) {
     let limit = vendetta_protocol::timer("INBOX_STARTED", STARTED);
     let since = Instant::now();
@@ -3601,6 +3602,17 @@ pub(super) mod tests {
         delete_again(&mut owner, &conversation, &started(1));
         let left = history::recorded(&conversation).len();
         assert_eq!(left, 1, "another process ran it");
+        let keys = [conversation.clone()];
+        let keep = |on| {
+            let kept = &vendetta_agents::agents::kept::KEPT;
+            kept.update(|kept| vendetta_agents::agents::kept::set(kept, &keys, on))
+                .unwrap();
+        };
+        keep(true);
+        delete_again(&mut owner, &conversation, &started(run.pid));
+        let left = history::recorded(&conversation).len();
+        assert_eq!(left, 1, "its owner keeps it");
+        keep(false);
         delete_again(&mut owner, &conversation, &started(run.pid));
         assert!(history::recorded(&conversation).is_empty());
         assert!(history::conversation_deleted(BRIDGED, CHAT).unwrap());
