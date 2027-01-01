@@ -584,7 +584,11 @@ fn its_own_computer_says_whether_it_runs_and_who_may_move_it() {
         entry.pid = process.id();
         entry.boot = vendetta_ui_common::process::boot_id().into();
         entry.process_start = vendetta_protocol_rt::process::process_start(entry.pid);
-        history::save_before_idle_stop(&entry).unwrap();
+        // A listing holds the history for a moment, as it looks for what expired.
+        wait(
+            || "its record is saved".into(),
+            || history::save_before_idle_stop(&entry).ok(),
+        );
         assert_eq!(history::running(&key()).len(), 1);
     });
     let stop_now = ask(

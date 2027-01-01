@@ -62,9 +62,11 @@ fn a_harness_s_limits_come_from_the_owners_workers_and_go_to_them_alone() {
     let read = || {
         a.0.run(|| vendetta_plugins::ui::last_read("usage", "usage").unwrap())
     };
-    let before = read();
+    let asked = Instant::now();
     assert_eq!(a.call("ui_page", page)["title"], "usage");
-    assert!(read() < before);
+    // It was read since it was asked for, however long either took.
+    let since = read();
+    assert!(since <= asked.elapsed(), "{since:?}");
 
     // A host that a worker made asks, and learns of nobody.
     let lab = made(&coordinator, &signed_in, &linked, "lab");
