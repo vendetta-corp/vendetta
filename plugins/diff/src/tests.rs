@@ -19,6 +19,8 @@ fn settings_schema_is_current() {
 #[derive(Default)]
 struct Worker {
     agents: Vec<Value>,
+    history: Vec<Value>,
+    histories_read: usize,
     /// Pages as last set, by id.
     pages: BTreeMap<String, Value>,
     /// Every `ui_set_page` refused.
@@ -50,7 +52,10 @@ fn serve(stream: UnixStream, worker: Arc<Mutex<Worker>>) {
                     Ok(json!({"protocol": vendetta_protocol::PROTOCOL, "tmux_socket": "/x"}))
                 }
                 "list_agents" => Ok(json!({"agents": state.agents})),
-                "list_history" => Ok(json!({"entries": []})),
+                "list_history" => {
+                    state.histories_read += 1;
+                    Ok(json!({"entries": state.history}))
+                }
                 "teams" => Ok(json!({"managers": {}})),
                 "deletions_list" => match &state.deletions {
                     Some(requests) if params["since"] == requests.len() => {
@@ -1376,4 +1381,21 @@ fn the_commit_counts_cache_keeps_its_bound_and_the_hits_of_a_range_bigger_than_i
     assert_eq!(cache.line_counts(&mirror, &all).unwrap(), counts);
     assert_eq!(cache.numstat_reads - before, all.len() - 40);
     assert_eq!(cache.numstat_len(), 40);
+}
+
+/// Agents at work change by the second, the history when one starts, ends or is named.
+#[test]
+fn the_history_is_read_again_only_after_its_own_event() {
+    let mut rig = rig(tempfile::tempdir().unwrap());
+    let ended = |title: &str| vec![json!({"conversation_key": KEY, "id": title, "title": title})];
+    for title in ["Before", "After"] {
+        rig.worker.lock().unwrap().history = ended(title);
+        rig.plugin.history_stale = true;
+        for _ in 0..3 {
+            rig.plugin.read_context().unwrap();
+            assert_eq!(rig.plugin.context.people[KEY].title, title);
+            assert_eq!(rig.plugin.archived[KEY], title);
+        }
+    }
+    assert_eq!(rig.worker.lock().unwrap().histories_read, 2);
 }

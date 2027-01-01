@@ -13,6 +13,8 @@ use std::{
 #[derive(Default)]
 struct Worker {
     agents: Vec<Value>,
+    history: Vec<Value>,
+    histories_read: usize,
     pages: BTreeMap<String, Value>,
     contributions: Option<Value>,
 }
@@ -31,7 +33,10 @@ fn serve(stream: UnixStream, worker: Arc<Mutex<Worker>>) {
                     Ok(json!({"protocol": vendetta_protocol::PROTOCOL, "tmux_socket": "/x"}))
                 }
                 "list_agents" => Ok(json!({"agents": state.agents})),
-                "list_history" => Ok(json!({"entries": []})),
+                "list_history" => {
+                    state.histories_read += 1;
+                    Ok(json!({"entries": state.history}))
+                }
                 "app_address" => Err("No app plugin".into()),
                 "ui_set_page" => {
                     let page = params["page"].as_str().unwrap().to_owned();
@@ -898,4 +903,37 @@ fn the_apps_page_shows_every_official_app_its_previews_and_what_is_in_use() {
         row["on"],
         json!({"navigate": {"page_view": {"page": page}}})
     );
+}
+
+/// Agents at work change by the second, the history when one starts, ends or is named.
+#[test]
+fn the_history_is_read_again_only_after_its_own_event() {
+    let mut rig = rig();
+    let title = |rig: &Rig, key: &str| rig.plugin.who.get(key).map(|who| who.title.clone());
+    let ended = |title: &str| json!({"conversation_key": "codex:ended", "title": title});
+    {
+        let mut worker = rig.worker.lock().unwrap();
+        assert_eq!(worker.histories_read, 1);
+        worker.history = vec![
+            ended("Before"),
+            json!({"conversation_key": KEY, "title": "Old"}),
+        ];
+    }
+    rig.plugin.history_stale = true;
+    for _ in 0..3 {
+        rig.plugin.read_who().unwrap();
+    }
+    assert_eq!(rig.worker.lock().unwrap().histories_read, 2);
+    assert_eq!(title(&rig, "codex:ended").as_deref(), Some("Before"));
+    // The live one's own title stands before the history's, and its last once it ended.
+    assert_eq!(title(&rig, KEY).as_deref(), Some("Coach"));
+    rig.worker.lock().unwrap().agents.clear();
+    rig.plugin.read_who().unwrap();
+    assert_eq!(title(&rig, KEY).as_deref(), Some("Old"));
+
+    rig.worker.lock().unwrap().history = vec![ended("After")];
+    rig.plugin.history_stale = true;
+    rig.plugin.read_who().unwrap();
+    assert_eq!(title(&rig, "codex:ended").as_deref(), Some("After"));
+    assert_eq!(title(&rig, KEY), None);
 }

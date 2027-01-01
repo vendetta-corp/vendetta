@@ -14,33 +14,17 @@ use std::{
 };
 
 impl Plugin {
-    /// Reads agents, ended conversations, and teams.
+    /// Reads agents and teams, and ended conversations after an event of theirs alone: agents at
+    /// work change by the second.
     pub(crate) fn read_context(&mut self) -> Result<()> {
         let agents = self
             .client
             .call_timeout("list_agents", json!({}), CALL_TIME)?;
-        let history = self
-            .client
-            .call_timeout("list_history", json!({}), CALL_TIME)?;
-        let teams = self.client.call_timeout("teams", json!({}), CALL_TIME)?;
-        let mut people = BTreeMap::new();
-        let mut archived = HashMap::new();
-        for entry in history["entries"].as_array().into_iter().flatten() {
-            let key = entry["conversation_key"].as_str().unwrap_or_default();
-            if key.is_empty() {
-                continue;
-            }
-            people.insert(
-                key.to_owned(),
-                Who {
-                    title: entry["title"].as_str().unwrap_or_default().to_owned(),
-                    project: entry["project"].as_str().unwrap_or_default().to_owned(),
-                },
-            );
-            if let Some(id) = entry["id"].as_str() {
-                archived.insert(key.to_owned(), id.to_owned());
-            }
+        if self.history_stale {
+            self.read_history()?;
         }
+        let teams = self.client.call_timeout("teams", json!({}), CALL_TIME)?;
+        let mut people = self.past.clone();
         let mut live = HashMap::new();
         for agent in agents["agents"].as_array().into_iter().flatten() {
             let key = agent["conversation_key"].as_str().unwrap_or_default();
@@ -136,7 +120,6 @@ impl Plugin {
             }
         }
         self.live = live;
-        self.archived = archived;
         self.context.people = people;
         self.context.managers = managers;
         self.find_deleted();
@@ -340,6 +323,32 @@ impl Plugin {
         self.context
             .uncovered
             .insert(key.to_owned(), (branch, uncovered.len()));
+        Ok(())
+    }
+
+    fn read_history(&mut self) -> Result<()> {
+        let history = self
+            .client
+            .call_timeout("list_history", json!({}), CALL_TIME)?;
+        self.past.clear();
+        self.archived.clear();
+        for entry in history["entries"].as_array().into_iter().flatten() {
+            let key = entry["conversation_key"].as_str().unwrap_or_default();
+            if key.is_empty() {
+                continue;
+            }
+            self.past.insert(
+                key.to_owned(),
+                Who {
+                    title: entry["title"].as_str().unwrap_or_default().to_owned(),
+                    project: entry["project"].as_str().unwrap_or_default().to_owned(),
+                },
+            );
+            if let Some(id) = entry["id"].as_str() {
+                self.archived.insert(key.to_owned(), id.to_owned());
+            }
+        }
+        self.history_stale = false;
         Ok(())
     }
 
