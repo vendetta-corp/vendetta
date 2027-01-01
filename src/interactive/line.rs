@@ -111,6 +111,9 @@ pub(super) fn ask(
     }
 }
 
+/// How long, in milliseconds, a paste may stall after a Ctrl+C of its own.
+const STALL: u16 = 500;
+
 /// After a byte that is no UTF-8, reads away all that comes until a Ctrl+C that nothing follows
 /// for `wait` milliseconds. The rest of a paste has lost its marks, so its line breaks would
 /// answer the next prompt or run in the shell, and no wait alone tells when a slow one is over.
@@ -128,8 +131,12 @@ fn discard(title: &str, wait: u16) {
             // The terminal is gone.
             Ok(0) => break,
             // A key pressed is the last to come, though a busy machine may read it with those
-            // before it; in a paste more comes with it.
-            Ok(count) if bytes[count - 1] == 3 && !more_comes(wait) => break,
+            // before it. A paste that stalls looks the same, so its rest has longer to come.
+            Ok(count) if bytes[count - 1] == 3 => {
+                if !more_comes(if count > 1 { STALL } else { wait }) {
+                    break;
+                }
+            }
             Ok(_) | Err(rustix::io::Errno::INTR) => {}
             Err(_) => break,
         }
