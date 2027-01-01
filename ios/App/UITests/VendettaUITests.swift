@@ -569,7 +569,13 @@ final class VendettaUITests: XCTestCase {
         let start = record.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)))
         let discard = app.buttons["discard-recording"]
-        if !discard.waitForExistence(timeout: 3) { app.tap() }
+        if !discard.waitForExistence(timeout: 3) {
+            // The alert came up under the finger and ended the hold: answered, it is held again.
+            app.tap()
+            if !discard.waitForExistence(timeout: 3) {
+                start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)))
+            }
+        }
         XCTAssertTrue(discard.waitForExistence(timeout: 5))
         screenshot(app, "voice-locked")
         discard.tap()
@@ -693,7 +699,9 @@ final class VendettaUITests: XCTestCase {
         let words = app.textViews["full-composer"]
         XCTAssertTrue(words.waitForExistence(timeout: 5))
         words.typeText("Book the flights")
-        XCTAssertEqual(words.value as? String, "Book the flights")
+        // The last letters may come a moment after the keys.
+        let written = NSPredicate(format: "value == 'Book the flights'")
+        wait(for: [XCTNSPredicateExpectation(predicate: written, object: words)], timeout: 5)
         open(lead)
         XCTAssertTrue(words.waitForNonExistence(timeout: 5))
         XCTAssertTrue(title.waitForExistence(timeout: 5))
