@@ -260,7 +260,7 @@ take() {
     done
     [[ ! -s repair ]] || ./repair --try || { echo "the repair for going back does not run here"; exit 1; }
     programs/vendetta --version
-    [[ -z "$worker" ]] || programs/vendetta config check
+    [[ -z "$worker" && -z "$coordinator" ]] || programs/vendetta config check
     # Before anything changes, as the install would read it.
     [[ -z "$worker" || ( -n "$coordinator" && ! -e "$config/install.toml" ) ]] || (. kit/install.sh; record_value "$config/install.toml" plugins >/dev/null) || exit 1
     echo "$run" >taken  # the state is the install's to write: until then the deploy before it can go back

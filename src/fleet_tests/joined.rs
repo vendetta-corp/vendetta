@@ -351,10 +351,15 @@ fn a_computer_not_back_yet_after_a_restart_has_its_agents_missing_not_gone() {
     let state = vendetta_coordinator::coordinator::state_directory;
     let state = before.world.run(state);
     let (toml, socket) = bridge(scratch.path(), "app", None);
-    let world = crate::world::coordinator::Coordinator::start_on("again", &toml, &[], |to| {
-        std::fs::create_dir_all(to).unwrap();
-        std::fs::copy(state.join("workers.json"), to.join("workers.json")).unwrap();
-    });
+    let world = crate::world::coordinator::Coordinator::start_on(
+        "again",
+        &super::served::of_coordinator(&toml),
+        &[],
+        |to| {
+            std::fs::create_dir_all(to).unwrap();
+            std::fs::copy(state.join("workers.json"), to.join("workers.json")).unwrap();
+        },
+    );
     drop(links);
     let after = Coordinator::of(world);
     let _here = here.link_listing(&after, listing("here"));
