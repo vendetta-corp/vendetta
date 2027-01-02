@@ -117,6 +117,12 @@ describe("a push", () => {
     focus: vi.fn(async () => {}),
   });
 
+  it("asks the page in front whether it shows it, not which tab a click opens", async () => {
+    const page = client(true);
+    await worker("a").push([page]);
+    expect(page.postMessage.mock.calls[0][0]).not.toHaveProperty("click");
+  });
+
   it("is left to the page in front only where that one shows it", async () => {
     for (const [answers, notices] of [[[true], 0], [[false], 1], [[undefined], 1], [[], 1]] as const) {
       const shown = await worker("a").push(answers.map(client));
@@ -127,6 +133,7 @@ describe("a push", () => {
   it("opens, clicked, in a tab of its server before one on another", async () => {
     const [other, own] = [client(false), { ...client(true), focused: false }];
     await worker("a").click([other, own]);
+    expect(own.postMessage.mock.calls[0][0]).toMatchObject({ type: "vendetta-shows", click: true });
     expect(own.focus).toHaveBeenCalled();
     expect(other.focus).not.toHaveBeenCalled();
     const alone = client(false);

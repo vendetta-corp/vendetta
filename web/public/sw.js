@@ -212,8 +212,8 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     (async () => {
       const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      // A tab on the server it came from, before one that would leave its own for it.
-      const own = await showing(all, target);
+      // A tab on the server it came from, before one that would leave its own for it; idle or not.
+      const own = await showing(all, { ...target, click: true });
       const windows = own.length ? own : all;
       const client = windows.find((candidate) => candidate.focused) ?? windows[0];
       if (client) {

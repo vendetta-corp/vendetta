@@ -186,6 +186,22 @@ test("an alert push's click opens the agent's chat, and a root-chat alert's the 
   await expect(page).toHaveURL(/#\/notices\/202$/);
 });
 
+test("a tab left untouched in front shows nothing, so the worker does", async ({ page, context }) => {
+  await page.clock.install();
+  await open(page, context, "#/settings");
+  await page.getByRole("switch", { name: "Notifications" }).click();
+  await expect.poll(async () => (await frames()).length).toBe(1);
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  // Two minutes pass with no key or pointer.
+  await page.clock.fastForward("02:01");
+  await worker.evaluate(() => {
+    const sw = self as unknown as WorkerScope;
+    sw.dispatchEvent(new sw.PushEvent("push", { data: JSON.stringify({ title: "Build", body: "Done.", topic: "t1", message: "400" }) }));
+  });
+  await worker.evaluate("turn");
+  expect(await worker.evaluate(async () => (await (self as unknown as WorkerScope).registration.getNotifications()).length)).toBe(1);
+});
+
 /** Shows `notice` as the worker would, then clicks it. */
 async function showAndClick(worker: Worker, notice: Record<string, unknown>) {
   await worker.evaluate(async (notice) => {

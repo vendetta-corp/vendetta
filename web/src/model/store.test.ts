@@ -92,6 +92,7 @@ import { heldSends, persistence, writeHere } from "./storage";
 import { AppStore, UNCONFIRMED, appLink, parseRoute, routePath } from "./store";
 import { uiBusyKey } from "./slices/ui";
 import { standInWorker } from "../test/notices";
+import { here } from "./servers";
 
 const made: AppStore[] = [];
 // A save a finished test still had due would count in a later test's.
@@ -1876,8 +1877,10 @@ describe("the browser's own notifications", () => {
     vi.stubGlobal("location", { ...location, href: "https://web.example/" });
     standInWorker((notice) => shown.push({ ...notice }));
     const { store, receive } = connected();
-    Object.assign(store, { pushEnabled: true, pushInPage: { why: "refused" }, foreground: false, ...fields });
+    Object.assign(store, { pushEnabled: true });
     receive({ type: "snapshot", epoch: "e", seq: 1, device: "d", features, groups: [], topics: [topic, { ...topic, id: "t3", title: "Quiet one", muted: true }], messages: [], root_read: "0", queues: [] });
+    // After the connection's own try at push, which finds none here.
+    Object.assign(store, { pushInPage: { why: "refused" }, foreground: false, ...fields });
     let seq = 1;
     const message = (id: string, said: Record<string, unknown>) => receive({ type: "message", seq: ++seq, message: { id, topic: "t1", from: "agent", ts: Date.now(), kind: "text", text: "", format: "markdown", ...said } });
     // The worker is handed a notice a few promises on.
@@ -1924,6 +1927,16 @@ describe("the browser's own notifications", () => {
     message("31", { text: "Not pushed." });
     await handed();
     expect(shown).toMatchObject([{ message: "31" }]);
+  });
+
+  it("left untouched in front, answers that it shows no push, and is still the tab a click opens in", () => {
+    const { store } = notifying({});
+    Object.assign(store, { link: { kind: "online" }, idle: false });
+    const target = { topic: "t1", server: here };
+    expect(store.showsPush(target)).toBe(true);
+    store.idle = true;
+    expect(store.showsPush(target)).toBe(false);
+    expect(store.showsPush(target, true)).toBe(true);
   });
 
   it("shows a message for another chat in the page while the tab is in front, never a notification", async () => {

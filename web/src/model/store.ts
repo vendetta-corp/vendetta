@@ -492,7 +492,7 @@ export class AppStore {
       window.focus();
       this.openPush(target);
     });
-    webPush.onAsked((target) => this.showsPush(target));
+    webPush.onAsked((target, click) => this.showsPush(target, click));
     this.speaker.onChange = () => this.changed();
     this.alerts.listen();
     this.speaker.narrate = (text, part) => this.narrate(text, part);

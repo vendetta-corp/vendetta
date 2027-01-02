@@ -424,9 +424,12 @@ export class PresenceSlice {
     }
   }
 
-  /** Whether this page, in front, shows a push for `target` itself, so the browser need not. */
-  showsPush(this: AppStore, target: webPush.PushTarget): boolean {
-    if (!this.isOnline || this.leaving) return false;
+  /**
+   * Whether this page, in front, shows a push for `target` itself, so the browser need not. Idle, it
+   * shows none, as nobody looks; a `click` asks only which tab the chat opens in.
+   */
+  showsPush(this: AppStore, target: webPush.PushTarget, click = false): boolean {
+    if (!this.isOnline || this.leaving || (this.idle && !click)) return false;
     if (target.server ? target.server === here : pushesFromHere()) return true;
     const from = target.server ? places().find((place) => place.key === target.server) : pushPlace();
     if (!from || !this.sameFleet(from) || !target.fleetKey) return false;

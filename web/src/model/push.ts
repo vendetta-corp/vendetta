@@ -9,8 +9,8 @@ export function unsupported(): string | undefined {
   const shows = "serviceWorker" in navigator && "Notification" in window;
   if (shows && takesPushes()) return undefined;
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
-  const standalone = (navigator as Navigator & { standalone?: boolean }).standalone === true || matchMedia("(display-mode: standalone)").matches;
-  if (ios && !standalone) return "On an iPhone, add Vendetta to the Home Screen first, then turn this on there.";
+  const standalone = () => (navigator as Navigator & { standalone?: boolean }).standalone === true || matchMedia("(display-mode: standalone)").matches;
+  if (ios && !standalone()) return "On an iPhone, add Vendetta to the Home Screen first, then turn this on there.";
   return shows ? undefined : "This browser has no notifications.";
 }
 
@@ -163,6 +163,7 @@ interface Asked {
   fleetKey?: string | null;
   message?: string | null;
   server?: string | null;
+  click?: boolean;
 }
 
 const targetOf = (data: Asked): PushTarget => ({
@@ -180,11 +181,14 @@ export function onOpen(open: (target: PushTarget) => void) {
   });
 }
 
-/** Answers the service worker, which asks the page in front whether it shows a push itself. */
-export function onAsked(shows: (target: PushTarget) => boolean) {
+/**
+ * Answers the service worker, which asks a page whether it shows a push itself: the one in front,
+ * for a notice to show, or with `click` each one, for the tab a clicked notice opens in.
+ */
+export function onAsked(shows: (target: PushTarget, click: boolean) => boolean) {
   navigator.serviceWorker?.addEventListener("message", (event: MessageEvent) => {
     const data = event.data as Asked | undefined;
-    if (data?.type === "vendetta-shows") event.ports[0]?.postMessage(shows(targetOf(data)));
+    if (data?.type === "vendetta-shows") event.ports[0]?.postMessage(shows(targetOf(data), !!data.click));
   });
 }
 
