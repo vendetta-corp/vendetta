@@ -471,7 +471,8 @@ fn a_plugin_that_runs_once_has_a_job_of_its_own_or_its_accounts() {
     let job = |name: &str| config[name].job(name);
     assert_eq!(job("telegram").as_deref(), Some("chat:telegram:42"));
     assert_eq!(job("discord").as_deref(), Some("chat:discord:7"));
-    assert_eq!(job("ntfy").as_deref(), Some("ntfy"));
+    // Each computer delivers its own alerts while the coordinator is away.
+    assert_eq!(job("ntfy"), None);
     assert_eq!(job("pager").as_deref(), Some("chat:pager:me"));
     for other in ["app", "usage", "hub"] {
         assert_eq!(job(other), None, "{other}");

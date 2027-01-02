@@ -327,8 +327,10 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
     ),
     (
         "ntfy",
+        // A worker's is silent while linked and sends its own alerts while the coordinator
+        // is away, so it must run on each.
         Manifest {
-            runs: Runs::Once,
+            runs: Runs::Every,
             delivers_alerts: true,
             ..NONE
         },

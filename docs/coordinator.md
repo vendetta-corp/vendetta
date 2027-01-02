@@ -569,7 +569,7 @@ always stops the plugin before the new one starts it.
 - A computer that stops answering keeps its jobs for a minute; then another takes them.
 - While the coordinator is down, these plugins stop within a minute and start again once it is back.
 - A restarted coordinator waits a minute before it gives a job to a new computer.
-- While `coordinator.toml` turns `ntfy` or `webhooks` on, the coordinator runs it and no worker does.
+- While `coordinator.toml` turns `webhooks` on, the coordinator runs it and no worker does.
 
 What a plugin needs to go on where it stood moves with its job:
 
