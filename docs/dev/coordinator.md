@@ -89,8 +89,8 @@ reading for the peer's write deadline is dropped and every call in flight turns 
 - One decision, `coordinator::who_runs`, pure; `coordinator::leases` keeps the facts, `worker::leases`
   gates. Only a `Runs::Once` plugin's supervisor and `refresh:CREDENTIAL` ask.
 - The holder is dead before the job is given away: its gate shuts 5/6 TTL after the renewing call was
-  sent and the kill follows 2/15 later; the coordinator waits a TTL from receipt. Both clocks count
-  sleep (`vendetta_protocol_rt::boot_now`).
+  sent and the kill follows 1/15 later; the coordinator waits a TTL from receipt. The tenth left is
+  for a slow computer to be late in. Both clocks count sleep (`vendetta_protocol_rt::boot_now`).
 - A job is released only once its process has exited. A renewal writes nothing to disk.
 - `library` goes only to a computer whose `library.json` is the fleet's and no older, and stays
   with its holder while that is away (`who_runs::keeps_library`).
