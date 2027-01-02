@@ -531,6 +531,7 @@ impl Login {
         }
         let claude = self.claude.clone();
         let config_dir = self.config_dir.clone();
+        let due;
         {
             let mut state = self.state.lock().unwrap();
             self.reread(&mut state.read, false);
@@ -543,14 +544,23 @@ impl Login {
             if state.refresh == Some(Refresh::Running) || tried {
                 return;
             }
-            state.tried = Some((token.expires_ms, Instant::now()));
+            due = token.expires_ms;
+            state.tried = Some((due, Instant::now()));
             state.refresh = Some(Refresh::Running);
         }
         let login = self.clone();
         let spawned = thread::Builder::new()
             .name("claude-refresh".into())
             .spawn(move || {
-                let ok = run_refresh(&claude, config_dir.as_deref());
+                let ok = refresh_lock("claude").is_some_and(|_lock| {
+                    let mut state = login.state.lock().unwrap();
+                    login.reread(&mut state.read, true);
+                    let renewed =
+                        (state.read.token()).is_some_and(|token| token.expires_ms != due);
+                    drop(state);
+                    // Another proxy renewed it while this one waited.
+                    renewed || run_refresh(&claude, config_dir.as_deref())
+                });
                 let mut state = login.state.lock().unwrap();
                 login.reread(&mut state.read, true);
                 let fresh = state
@@ -578,6 +588,23 @@ impl Login {
             self.done.notify_all();
         }
     }
+}
+
+/// Holds `name`'s login while one refresh of it runs, against every other
+/// proxy of this computer: a refresh token may be used once only, so one that
+/// waited here reads the login again before it runs. `None` when the lock file
+/// cannot be had, and then nothing is refreshed.
+pub(crate) fn refresh_lock(name: &str) -> Option<std::fs::File> {
+    let state = vendetta_protocol_rt::state_directory();
+    let path = state.join(format!("{name}-refresh.lock"));
+    let locked = std::fs::create_dir_all(&state).and_then(|()| {
+        let file = (std::fs::OpenOptions::new().append(true).create(true)).open(&path)?;
+        file.lock()?;
+        Ok(file)
+    });
+    locked
+        .inspect_err(|error| eprintln!("vendetta-claude-proxy: {}: {error}", path.display()))
+        .ok()
 }
 
 /// [`REFRESH_ARGS`] in an empty private folder, with nothing of
@@ -767,6 +794,38 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 1);
         assert_eq!(login.status().1, Some(Refresh::Ok));
+    }
+
+    #[test]
+    fn two_proxies_of_one_computer_refresh_a_login_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(".credentials.json");
+        write(&path, "old", now_ms() + 60_000);
+        let count = directory.path().join("count");
+        let new = directory.path().join("new");
+        write(&new, "new", now_ms() + 3_600_000);
+        let claude = stand_in(
+            directory.path(),
+            &format!(
+                "echo x >> '{}'; sleep 0.5; cp '{}' '{}'",
+                count.display(),
+                new.display(),
+                path.display()
+            ),
+        );
+        let [first, second] =
+            [(); 2].map(|()| Arc::new(Login::new(path.clone(), claude.clone(), None)));
+        first.start_refresh();
+        second.start_refresh();
+        for login in [first, second] {
+            assert_eq!(login.for_request().unwrap().access, "new");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while login.status().1 != Some(Refresh::Ok) {
+                assert!(Instant::now() < deadline, "{:?}", login.status().1);
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 1);
     }
 
     #[test]

@@ -203,6 +203,10 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
         ("plugin_install_confirm", json!({"id": 1})),
         ("plugin_install_retry", json!({"id": 1})),
         ("coordinator_local_secret", json!({})),
+        (
+            "fleet_proxy",
+            json!({"method": "proxy_targets", "epoch": 1}),
+        ),
         ("lease_renew", json!({"job": "forges", "epoch": 1})),
         ("lease_release", json!({"job": "forges", "epoch": 1})),
         (

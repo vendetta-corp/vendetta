@@ -13,6 +13,10 @@ path = "src/lib.rs"
 name = "vendetta-claude-proxy"
 path = "src/main.rs"
 
+[[bin]]
+name = "vendetta-shared-logins"
+path = "src/bin/shared_logins.rs"
+
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true

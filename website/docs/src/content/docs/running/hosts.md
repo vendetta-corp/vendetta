@@ -1,7 +1,7 @@
 ---
 title: "Hosts"
 description: "A worker joined to a coordinator can make more hosts as VMs on its own machine."
-lastUpdated: 2026-12-30
+lastUpdated: 2027-01-02
 lead: false
 ---
 
@@ -41,10 +41,10 @@ there, so prefer a coordinator URL it reaches over the network. With a coordinat
 `[::1]` (give it a 127.0.0.1 address), such a host cannot be made. Any other VM, and every
 VM sandbox, reaches nothing on this machine's loopback.
 
-A made host takes Claude and git from the coordinator's [proxies](/running/coordinator/#claude-and-git-from-the-coordinator)
+A made host takes Claude and git from the [shared proxies](/running/coordinator/#claude-and-git-for-every-computer)
 over its link: nothing of your logins is copied into it. What runs there still uses your git
 login through that proxy, so it can push wherever that login can. `push = false` under the git
-host in `coordinator.toml` (`[plugins.git-proxy.hosts."git.example.dev"]`) stops that, for
+host on the computer that serves the proxy (`[plugins.git-proxy.hosts."git.example.dev"]`) stops that, for
 every worker that uses the proxy. The coordinator never syncs a
 [credential](/running/coordinator/#synced-credentials) to it, never runs the Master or relays the
 coordinator's plugins on it, never gives it a job that runs once, and refuses it making hosts
@@ -131,7 +131,7 @@ it: the job passes, however its new process ends.
 
 The worker that starts them needs `vendetta plugin install sandboxes`, GitHub's
 [`gh`](https://cli.github.com) logged in with write access to the repository, and a
-[coordinator](/running/coordinator/) with a [Claude login](/running/coordinator/#claude-and-git-from-the-coordinator),
+[coordinator](/running/coordinator/) with a [Claude login](/running/coordinator/#claude-and-git-for-every-computer),
 at a `[coordinator] url` on your tailnet. The project's `origin` names `github.com` itself: one that
 goes by an alias from your SSH config is not offered. Each repository then needs these:
 

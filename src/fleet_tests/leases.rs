@@ -388,6 +388,11 @@ fn with_no_rules_every_plugin_that_runs_once_is_granted() {
             };
             table.insert(parts.last().unwrap().clone(), value);
         }
+        // A git proxy with no hosts has nothing to serve.
+        if name == "git-proxy" {
+            let hosts = toml::toml! { "git.example.dev" = { token = ["true"] } };
+            table.insert("hosts".into(), hosts.into());
+        }
         let owner = table.get("owner_id").and_then(|owner| owner.as_str());
         jobs.insert(vendetta_protocol::rpc::coordinator::plugin_job(name, owner));
         plugins.insert(name.into(), table.into());

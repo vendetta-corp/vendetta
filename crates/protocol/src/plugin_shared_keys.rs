@@ -30,6 +30,7 @@ pub const SHIPPED: &[(&str, &[(&str, &str)])] = &[
     ("proton-pass", &[]),
     ("resources", &[]),
     ("scopes", &[("cpu_weight", "integer 1 10000"), ("io_weight", "integer 1 10000"), ("tasks_max", "integer 16 -")]),
+    ("shared-logins", &[]),
     ("shortcuts", &[("keys.*", "string")]),
     ("speech", &[("narration.model", "string"), ("narration.provider", "string"), ("narration.timeout_seconds", "integer 0 -"), ("narration.voice", "string"), ("transcription.language", "string"), ("transcription.model", "string"), ("transcription.prompt", "string"), ("transcription.provider", "string"), ("transcription.timeout_seconds", "integer 0 -")]),
     ("tailscale", &[]),

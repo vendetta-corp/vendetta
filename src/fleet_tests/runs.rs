@@ -158,6 +158,8 @@ impl InProcess for Service {
 
 /// A coordinator, worker `a` with a checkout of the project, and the service.
 struct Fleet {
+    /// The computer that serves the fleet's git, linked for as long.
+    _git_host: Holder,
     service: Arc<Service>,
     a: Worker,
     coordinator: Coordinator,
@@ -166,6 +168,7 @@ struct Fleet {
 fn fleet(extra: &[(&str, &str)]) -> Fleet {
     timers(&[
         ("COORDINATOR_POLL", "200"),
+        ("LEASE_TTL", "500"),
         ("AGENT_SCAN", "250"),
         ("PROJECT_READ", "500"),
         ("RUN_LOOK", "200"),
@@ -185,7 +188,13 @@ fn fleet(extra: &[(&str, &str)]) -> Fleet {
         runs: Mutex::default(),
     });
     vendetta_provision::install(KIND, service.clone());
-    let coordinator = Coordinator::start("[plugins.git-proxy.hosts.\"git.example.dev\"]\n");
+    let coordinator = Coordinator::start("");
+    let git_host = holder(
+        &coordinator,
+        "git-host",
+        &["git.example.dev"],
+        Arc::new(|_, _| None),
+    );
     let a = Worker::with_tmux("a", Some(&forge), |dir| {
         format!("[sandboxes]\ncheckouts = {:?}\n", dir.join("projects"))
     });
@@ -197,6 +206,7 @@ fn fleet(extra: &[(&str, &str)]) -> Fleet {
         json!({"provider": "fixture", "cwd": checkout}),
     );
     let fleet = Fleet {
+        _git_host: git_host,
         service,
         a,
         coordinator,

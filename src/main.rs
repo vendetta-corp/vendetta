@@ -569,15 +569,22 @@ fn run() -> Result<()> {
     ) && words.get(1).is_some_and(|word| word == "run");
     if !serves {
         vendetta_protocol_rt::quiet_when_unread();
-    } else if cfg!(target_os = "macos") {
-        // macOS starts them with 256, which agents and connections pass.
-        vendetta_protocol_rt::raise_open_files();
-        // launchd keeps no log of them.
-        vendetta_protocol_rt::keep_log(&match words[0].as_str() {
-            "notify" => vendetta_protocol_rt::notifications_directory().join("worker.log"),
-            "schedule" => vendetta_protocol_rt::state_directory().join("schedules/scheduler.log"),
-            _ => vendetta_coordinator::coordinator::state_directory().join("coordinator.log"),
-        });
+    } else {
+        // macOS starts them with 256, which agents and connections pass; the
+        // coordinator takes two for each pipe it carries.
+        if cfg!(target_os = "macos") || words[0] == "coordinator" {
+            vendetta_protocol_rt::raise_open_files();
+        }
+        if cfg!(target_os = "macos") {
+            // launchd keeps no log of them.
+            vendetta_protocol_rt::keep_log(&match words[0].as_str() {
+                "notify" => vendetta_protocol_rt::notifications_directory().join("worker.log"),
+                "schedule" => {
+                    vendetta_protocol_rt::state_directory().join("schedules/scheduler.log")
+                }
+                _ => vendetta_coordinator::coordinator::state_directory().join("coordinator.log"),
+            });
+        }
     }
     // Every agent keeps one: started before the command line is built, which leaves 2.4 MB behind.
     if let Some(socket) = bridge_socket(std::env::args_os().skip(1)) {

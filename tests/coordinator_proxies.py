@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""The coordinator's proxies (#53), on owned processes, a synthetic Claude login
+"""The fleet's proxies (#53), on owned processes, a synthetic Claude login
 and git token, a loopback stand-in API, and a stand-in git host only: never the
-owner's logins. An owned coordinator runs the real `vendetta-claude-proxy` and
-`vendetta-git-proxy`; an owned worker with neither, and no login, joins it.
+owner's logins. An owned computer lends the real logins' proxies to the fleet
+(`vendetta-shared-logins`, `vendetta-git-proxy`); an owned worker with other logins joins.
 Checks: the worker's status names the proxies and it serves `claude.sock`,
 `git.sock`, and a `gitconfig` under `coordinator/proxies`, private; a request
 through its `claude.sock` reaches the API with the coordinator's token; real git
@@ -52,7 +52,7 @@ import git_proxy as forge
 from fixtures import build, git_env, waiting  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
-PLUGINS = [build.BIN / 'vendetta-claude-proxy', build.BIN / 'vendetta-git-proxy']
+PLUGINS = [build.BIN / name for name in ('vendetta-claude-proxy', 'vendetta-shared-logins', 'vendetta-git-proxy')]
 CLAUDE_TOKEN = 'sk-ant-oat01-SYNTHETIC-coordinator-' + 'a' * 40
 GIT_TOKEN = forge.TOKENS[0]
 # The worker's own logins, which its people's sandboxes never take while joined.
@@ -301,19 +301,18 @@ def main():
         url = f'http://127.0.0.1:{port}'
         (temp / 'coordinator/config/vendetta/coordinator.toml').write_text(f'''[coordinator]
 listen = "127.0.0.1:{port}"
-
-[plugins.claude-proxy]
+''')
+        lends = f'''
+[plugins.shared-logins]
 credentials = "{login}"
 claude = "{no_refresh}"
 upstream = "http://127.0.0.1:{upstream.server_address[1]}"
-
-[plugins.git-proxy]
 
 [plugins.git-proxy.hosts."{HOST}"]
 username = "owner"
 token = {{ command = ["{token_command}"] }}
 upstream = "http://127.0.0.1:{git_host.server_address[1]}"
-''')
+'''
         running = {}
 
         def start_coordinator():
@@ -333,6 +332,20 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
                 process.wait(timeout=30)
         stack.callback(stop_coordinator)
         coordinator = start_coordinator()
+
+        # The computer that serves the fleet's logins and git, holding both grants
+        # before the worker joins, whose own git proxy would ask for one too.
+        holder_env = {**environment('holder'), 'HOME': coordinator_env['HOME']}
+        holder_runtime = short_runtime('vhd-')
+        stack.callback(lambda: subprocess.run(['rm', '-rf', str(holder_runtime)]))
+        holder_env['XDG_RUNTIME_DIR'] = str(holder_runtime)
+        lender, _ = stack.enter_context(
+            owned_worker.holder(BINARY, temp / 'holder', coordinator_env, url, lends, holder_env))
+
+        def lent():
+            proxies = lender.call('coordinator_status').get('proxies') or {}
+            return proxies.get('claude') and proxies.get('git')
+        waiting.wait(lent, 'the holder was not granted the fleet\'s logins and git', 30)
 
         env = environment('worker')
         runtime = short_runtime('vcp-')

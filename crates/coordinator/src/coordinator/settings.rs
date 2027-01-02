@@ -27,7 +27,10 @@ fn runs_itself(config: &super::Config) -> HashSet<String> {
         toml::Value::Table(config.plugins.clone()).try_into();
     (plugins.unwrap_or_default().iter())
         .filter(|(name, plugin)| {
-            plugin.enabled && plugin.manifest(name).runs == vendetta_plugins::Runs::Once
+            // A computer serves the proxies.
+            !super::proxies::HELD.contains(&name.as_str())
+                && plugin.enabled
+                && plugin.manifest(name).runs == vendetta_plugins::Runs::Once
         })
         .map(|(name, _)| name.clone())
         .collect()

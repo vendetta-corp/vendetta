@@ -27,7 +27,7 @@ sandboxes on another host without a Vendetta of its own there, use an
 Pick an always-on host you trust; it can also run agents. Prompts, replies, and
 what the apps show pass through it between workers and to your devices, over TLS but not
 sealed from it. [Synced credentials](#synced-credentials) are the exception: it cannot
-open them. With the [proxies](#claude-and-git-from-the-coordinator) on it, it also holds
+open them. With the [proxies](#claude-and-git-for-every-computer) on it, it also holds
 your Claude and git logins. `install.sh` places the
 coordinator's service there (a systemd user unit, or the launchd agent
 `dev.vendetta.coordinator` on macOS) but leaves it off.
@@ -200,30 +200,36 @@ A worker's link reads `linked`, `linking`, `unreachable`, or `off` (no coordinat
 `coordinator_status`), with its URL and id, the Master's worker, and the leases it holds. A worker that stops answering for 30 seconds reads `unreachable`
 on the coordinator.
 
-## Claude and git from the coordinator
+## Claude and git for every computer
 
-Run the Claude proxy and the git proxy beside the coordinator, on the host that has
-your logins, and every worker uses them: no worker needs a Claude or git login of its
-own, and only the coordinator's host refreshes the Claude login. The skills and MCP
-servers you share are one [library](skills-and-tools.md) on the coordinator, which every worker
-and its agents use.
-Add the proxies to `coordinator.toml` as on a worker
-([Your Claude login](sandboxes.md#your-claude-login), [git proxy](plugins.md#git-proxy)), then restart the
-coordinator (`systemctl --user restart vendetta-coordinator.service`):
+One computer can lend your logins to all of them: no other computer needs a Claude or git
+login of its own, and only that one refreshes the lent Claude login. The coordinator keeps
+track of who has them and passes each connection on without reading it. The skills and MCP
+servers you share are one [library](skills-and-tools.md) on the coordinator, which every
+computer and its agents use.
+
+On the computer that is signed in, add the two plugins to its `config.toml`
+([Your Claude login](sandboxes.md#your-claude-login), [git proxy](plugins.md#git-proxy)):
 
 ```toml
-# ~/.config/vendetta/coordinator.toml
-[plugins.claude-proxy]              # your Claude login, ~/.claude/.credentials.json
+# ~/.config/vendetta/config.toml
+[plugins.shared-logins]             # your Claude, Codex, and agy logins
 
 [plugins.git-proxy.hosts."git.example.dev"]
 username = "you"
 token = { command = ["/home/you/bin/forge-token"] }  # prints the token
 ```
 
+One computer serves each at a time. Where several have the tables, for example through
+[shared settings](#shared-settings), the coordinator gives each to one of them, and another
+takes over when it goes away. While none is linked, connections wait or end as they do while
+the coordinator is down.
+
 At its next link each worker serves them in `~/.local/state/vendetta/coordinator/proxies/`:
 `claude.sock`, `git.sock`, and a `gitconfig` naming it. Each connection is carried over
-the worker's link to the coordinator's proxy, which adds the token there. A joined
-worker runs no git proxy of its own. Its Claude proxy runs for targets that take its own
+the worker's link to the coordinator and on to the computer serving the proxy, which adds
+the token there. A joined computer runs a git proxy only to serve the others, and its own
+agents go the same way. Its Claude proxy runs for targets that take its own
 login ([below](#where-each-claude-login-comes-from)) and as the
 [reserve](#when-the-coordinator-does-not-answer).
 
@@ -231,7 +237,7 @@ login ([below](#where-each-claude-login-comes-from)) and as the
   (`ANTHROPIC_UNIX_SOCKET`, with a placeholder token), and git to the proxy's hosts
   through the `gitconfig`, included for that agent alone. Agents running already keep what
   they started with; start them again to switch.
-- **A worker's sandboxes and its people's sandboxes** reach the coordinator's proxies at the
+- **A worker's sandboxes and its people's sandboxes** reach those proxies at the
   sockets they always used (`/run/vendetta-link/claude/claude.sock`,
   `/run/vendetta-link/git/git.sock`), with no recreate. Each gets what that worker's
   sharing gives it: a person with Git off gets no git socket. The skills and MCP tools
@@ -328,7 +334,7 @@ People and sandbox projects get the Codex and Google logins only when you
 [share them](people.md#sharing) (`vendetta share TARGET --codex --agy`), from the same
 source as their Claude login; sharing Claude doesn't include them.
 
-While this worker is not joined, or the coordinator runs no Claude proxy, a target that
+While this worker is not joined, or no computer lends its Claude login, a target that
 takes the coordinator's login gets an error from Claude saying which, and Claude retries;
 targets on this worker's login keep working. `vendetta claude-proxy status` shows the
 default, both sides' logins, the reserve, and each target with where its login comes from.
@@ -356,7 +362,7 @@ it expires, also while nothing uses it. The Resources page shows each computer's
 The reserve serves those who may use your Claude login today. A target you gave
 `--claude-login coordinator` by name keeps to that login alone. Codex and Antigravity have no reserve.
 
-Without proxies on the coordinator, each worker's agents use that worker's own `claude`
+Where no computer lends them, each worker's agents use that worker's own `claude`
 and login (run `claude` there once and `/login`), and its sandboxes use its own Claude
 proxy, which can take a [synced](#synced-credentials) `claude` credential.
 
@@ -381,7 +387,7 @@ uses that coordinator's credentials only, never what it kept from the last one.
 Syncing `claude` shares your Claude login with every worker's Claude proxy, so sandboxes
 everywhere use it. Claude agents started directly on a worker do not: they use that
 worker's own login. To keep your logins off the other hosts altogether, run the
-proxies [on the coordinator](#claude-and-git-from-the-coordinator) instead.
+proxies [on the coordinator](#claude-and-git-for-every-computer) instead.
 
 ```sh
 vendetta secret sync add claude < ~/.claude/.credentials.json
@@ -830,7 +836,7 @@ any other plugin's table: a computer's plugin is set in that computer's `config.
 | `[coordinator]` | The coordinator itself: where it listens and how workers reach it. | [The coordinator's config](coordinator.md#the-coordinators-config) |
 | `[features]` | Parts that can be turned off. | [Group chats](groups.md#turn-groups-off) |
 | `[[placement]]` | The placement rules every joined worker takes instead of its own. | [Placement rules](coordinator.md#placement-rules) |
-| `[plugins.NAME]` | The plugins the coordinator's process serves itself: `app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. | [Plugins](plugins.md) |
+| `[plugins.NAME]` | The plugins the coordinator's process serves itself: `app`, `ntfy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. | [Plugins](plugins.md) |
 | `[[shared]]` | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. | [Shared settings](coordinator.md#shared-settings) |
 <!-- /generated -->
 
