@@ -8,6 +8,7 @@ use std::{
     sync::{Condvar, Mutex, atomic::AtomicBool},
     time::{Duration, Instant},
 };
+use vendetta_coordinator::coordinator::plugin_state::{credential, secret as secret_file};
 use vendetta_plugins::{Runs, shipped_manifest};
 use vendetta_protocol::secrets::{DEFAULT_FIELD, SecretRef};
 use vendetta_secrets::Readable;
@@ -268,6 +269,13 @@ fn why(plugin: &str, path: &[String], source: &Source, fresh: bool) -> Option<(S
     }
 }
 
+/// Whether the synced credential `job`'s secret file travels as exists and is
+/// not sealed to this worker.
+pub(crate) fn unheld(job: &str) -> bool {
+    let name = credential(job);
+    super::credentials::known(&name) && vendetta_people::credentials::mine(&name).is_none()
+}
+
 /// Looks at every run-once plugin's keys now; `fresh` asks the password managers again.
 pub(crate) fn look(fresh: bool) -> BTreeMap<String, Missing> {
     let Some(plugins) = once() else {
@@ -275,6 +283,16 @@ pub(crate) fn look(fresh: bool) -> BTreeMap<String, Missing> {
     };
     let mut missing = BTreeMap::new();
     for (plugin, table) in plugins {
+        if secret_file(&plugin).is_some() && unheld(&plugin) {
+            let reference = format!("synced://synced/{}", credential(&plugin));
+            let lacks = Missing {
+                setting: "account".to_owned(),
+                reference,
+                why: Why::NotSynced,
+                top: true,
+            };
+            missing.insert(plugin.clone(), lacks);
+        }
         let mut found = Vec::new();
         sources(&table, &mut Vec::new(), &mut found);
         for (path, source) in found {

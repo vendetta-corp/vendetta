@@ -17,6 +17,14 @@ const VAULT: &str = "synced";
 /// The plugin a trusted list names for it: the worker itself.
 pub(super) const PLUGIN: &str = vendetta_secrets::policy::SYNCED_PROVIDER.1;
 
+/// The credentials offered as items: not a run-once plugin's own login
+/// (`plugin.NAME`), which its worker alone opens.
+fn offered() -> Vec<String> {
+    let mut held = crate::credentials::held();
+    held.retain(|name| !name.starts_with("plugin."));
+    held
+}
+
 /// Whether this worker serves it: once it joined a coordinator.
 pub(super) fn served() -> bool {
     vendetta_base::enrollment::worker_id().is_some()
@@ -61,7 +69,7 @@ pub(super) fn search(args: &SearchArgs) -> SearchResult {
         .is_none_or(|vaults| vaults.iter().any(|vault| vault == VAULT));
     let query = args.query.to_lowercase();
     let items = if wanted {
-        crate::credentials::held()
+        offered()
             .into_iter()
             .filter(|name| name.contains(&query))
             .take(args.limit)
@@ -80,7 +88,7 @@ fn named(vault: &str, name: &str, field: &str) -> Result<String> {
             "a synced credential is synced://synced/NAME",
         ));
     }
-    if !crate::credentials::held().iter().any(|held| held == name) {
+    if !offered().iter().any(|held| held == name) {
         return Err(coded(
             ErrorCode::NotFound,
             "no such credential is synced to this worker",

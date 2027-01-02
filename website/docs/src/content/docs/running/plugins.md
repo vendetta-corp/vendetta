@@ -1,7 +1,7 @@
 ---
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
-lastUpdated: 2026-12-30
+lastUpdated: 2027-01-02
 lead: false
 ---
 
@@ -612,8 +612,8 @@ while True:
 
 On a worker that joined a [coordinator](/running/coordinator/), a plugin that must run once for
 all your workers runs only on the worker that holds its lease. Vendetta's `telegram`
-and `discord` (job `chat:NAME:OWNER_ID`), `telegram-group`, `forges`, and `personal-hub`
-have one. Your own plugin takes `lease` in its table:
+and `discord` (job `chat:NAME:OWNER_ID`), `telegram-group`, `forges`, `github`, and
+`personal-hub` have one. Your own plugin takes `lease` in its table:
 
 ```toml
 [plugins.pager]
@@ -626,7 +626,7 @@ Elsewhere the plugin reads `standby` and is not started; it starts when its work
 the lease and stops when it loses it. The coordinator runs a leased plugin configured in
 `coordinator.toml` on its own computer: a holder on another worker stops its plugin at its next renewal and releases
 the lease once the plugin has exited, so two never run at once. `chat`, `telegram-group`,
-and `forges` keep running while the coordinator is unreachable; `personal-hub` stops
+`forges`, and `github` keep running while the coordinator is unreachable; `personal-hub` stops
 within a minute. Without a `[coordinator]` table, `lease` is ignored and the plugin runs
 as any other.
 

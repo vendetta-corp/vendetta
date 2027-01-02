@@ -658,6 +658,7 @@ pub fn lease_expiry(job: &str) -> Option<Expiry> {
         ["personal-hub"] => Some(Expiry::Strict),
         ["forges"] => Some(Expiry::Held),
         ["telegram-group"] => Some(Expiry::Held),
+        ["github"] => Some(Expiry::Held),
         ["chat", platform, account] if part(platform) && part(account) => Some(Expiry::Held),
         ["refresh", credential] if part(credential) => Some(Expiry::Strict),
         _ => None,

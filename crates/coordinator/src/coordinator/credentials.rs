@@ -3,8 +3,8 @@
 //! pushed. The coordinator reads only names, versions, and which workers
 //! hold a key; it has no data key and no private key, and nothing it keeps
 //! opens a value. A worker's push is refused unless it is the next version,
-//! names enrolled workers only, and, under a `refresh:NAME` lease, carries
-//! the epoch it holds.
+//! names enrolled workers only, and, under its [`lease_of`], carries the
+//! epoch it holds.
 
 use super::now_ms;
 use anyhow::{Context, Result, bail, ensure};
@@ -18,6 +18,13 @@ use std::{
     },
 };
 use vendetta_secrets::sealed::{Kept, Sealed, valid_name};
+
+/// The lease that guards `name`'s value: a plugin's job for `plugin.NAME`,
+/// `refresh:NAME` for any other.
+pub fn lease_of(name: &str) -> String {
+    name.strip_prefix("plugin.")
+        .map_or_else(|| format!("refresh:{name}"), ToOwned::to_owned)
+}
 
 /// The most credentials one coordinator keeps.
 const MAX_CREDENTIALS: usize = 128;
@@ -158,7 +165,7 @@ impl Credentials {
             .collect()
     }
 
-    fn forget(&self, name: &str) -> Result<bool> {
+    pub(super) fn forget(&self, name: &str) -> Result<bool> {
         let _lock = self.lock.lock().unwrap();
         let removed = self.records.remove(name)?;
         if removed {
@@ -193,7 +200,13 @@ pub fn serve(
                     .registry
                     .refuse_provisioned(holder, "gets no synced credential")?;
             }
-            let job = format!("refresh:{name}");
+            let job = lease_of(&name);
+            let plugins = name.starts_with("plugin.");
+            // The same value under one more key: the owner's approval.
+            let approves = plugins
+                && credentials
+                    .get(&name)?
+                    .is_some_and(|current| current.data == put.credential.data);
             let version = credentials.put(from, put.credential, &enrolled, || {
                 match &put.lease {
                     Some(fence) => {
@@ -203,6 +216,17 @@ pub fn serve(
                             fence.job
                         );
                         coordinator.leases.fence(&job, from, fence.epoch)
+                    }
+                    None if approves => Ok(()),
+                    // A plugin's secret no record has yet is taken from whoever
+                    // has it; after that only its holder writes.
+                    None if plugins => {
+                        ensure!(
+                            !coordinator.plugin_state.recorded(&job),
+                            "{}: only the holder of {job} pushes {name}",
+                            vendetta_protocol::rpc::coordinator::LEASE_STALE
+                        );
+                        Ok(())
                     }
                     // Once refreshed under a lease, every push carries its epoch.
                     None if coordinator

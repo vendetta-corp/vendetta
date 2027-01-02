@@ -546,7 +546,7 @@ own Master again.
 
 ## Jobs that run once
 
-Telegram, Telegram group, Discord, forges, and the Personal Hub run on one worker at a time, the one
+Telegram, Telegram group, Discord, forges, GitHub, and the Personal Hub run on one worker at a time, the one
 holding the job's lease ([Plugins](plugins.md#leases)). A leased plugin whose table is in
 `coordinator.toml` runs on the coordinator's own computer: another worker holding the job lets go at
 its next renewal (stopping its plugin first before releasing, so two never run at once), and takes it
@@ -557,8 +557,8 @@ Every computer that may run one needs its [keys](#a-plugins-key-on-every-compute
 
 - A worker that stops answering keeps its jobs for a minute; then another worker that
   runs the plugin takes them.
-- While the coordinator is down, Telegram, Telegram group, Discord, and forges keep running where they
-  were; the Personal Hub stops within a minute and resumes once the coordinator is back.
+- While the coordinator is down, Telegram, Telegram group, Discord, forges, and GitHub keep running
+  where they were; the Personal Hub stops within a minute and resumes once the coordinator is back.
 - A restarted coordinator gives its holders a minute to renew before it moves any job.
 
 What a plugin needs to go on where it stood moves with its job:
@@ -568,6 +568,7 @@ What a plugin needs to go on where it stood moves with its job:
 | Telegram, Discord | Its chats, topics, and where each poll and reply stood |
 | Telegram group | Where its poll stood and the turns under way |
 | Personal Hub | Its reminders and what became of them |
+| GitHub | The connected account, sealed as the [synced credential](#synced-credentials) `plugin.github`; disconnecting takes it from every computer that runs it next. A computer joined later needs `vendetta secret sync approve plugin.github NAME` |
 
 Downloaded media, forge caches, and other plugins' files stay where they are. The copy
 is kept while the plugin runs, so after a sudden loss of power the last second or so may

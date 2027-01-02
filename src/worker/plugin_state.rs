@@ -15,7 +15,9 @@ use std::{
     sync::{Arc, Mutex, TryLockError},
     time::{Duration, Instant},
 };
-use vendetta_coordinator::coordinator::plugin_state::{Content, Kept, folder, may_hold};
+use vendetta_coordinator::coordinator::plugin_state::{
+    Content, Kept, credential, folder, may_hold, secret,
+};
 use vendetta_protocol::{moving, rpc::coordinator::LEASE_STALE};
 
 /// The most the last put after a plugin exited takes.
@@ -85,6 +87,10 @@ fn held(job: &str) -> Option<(String, u64)> {
 /// The supervisors' lease gate: a plugin that keeps state starts only once
 /// its files are those of the job's grant.
 pub fn gate(job: &str) -> bool {
+    // Not asked for, so never held with the plugin kept from starting.
+    if secret(job).is_some() && super::plugin_keys::unheld(job) {
+        return false;
+    }
     let leased = super::leases::gate(job);
     if folder(job).is_none() {
         return leased;
@@ -168,7 +174,10 @@ fn look(job: &str) {
     });
     match held {
         Some((me, epoch)) if ready == Some((me.clone(), epoch)) => {
-            if !lost {
+            if lost {
+            } else if awaits(job) {
+                ask_again(job, &me, epoch, &sent);
+            } else {
                 put(job, &me, epoch, &sent, None);
             }
         }
@@ -186,6 +195,25 @@ fn look(job: &str) {
         None if !handed_in => hand_in(job),
         None => {}
     }
+}
+
+/// Whether the holder has no secret file and has seen no record: a computer
+/// that has the file may still hand it in.
+fn awaits(job: &str) -> bool {
+    secret(job).is_some()
+        && !markers().contains_key(job)
+        && stamps(job).is_ok_and(|stamps| stamps.is_empty())
+}
+
+fn ask_again(job: &str, me: &str, epoch: u64, sent: &Mutex<Sent>) {
+    let waits = sent.lock().unwrap().retry;
+    if waits.is_some_and(|at| Instant::now() < at) {
+        return;
+    }
+    if let Err(error) = sync(job, me, epoch, sent) {
+        say(job, &format!("{error:#}"));
+    }
+    sent.lock().unwrap().retry = Some(Instant::now() + spaced());
 }
 
 /// Logs why `job`'s state is not in step, once for each reason.
@@ -217,15 +245,24 @@ fn sync(job: &str, me: &str, epoch: u64, sent: &Mutex<Sent>) -> Result<()> {
             .as_ref()
             .is_some_and(|mine| mine.worker == me && record.epoch <= mine.epoch)
     };
+    // A file whose credential the owner had forgotten: what is here stays.
+    let mut forgotten = Vec::new();
     if let Some(record) = record.as_ref().filter(|record| newer(record)) {
-        replace(job, me, record)?;
+        forgotten = replace(job, me, record)?;
     }
     let mut sent = sent.lock().unwrap();
     *sent = Sent::default();
     // Whatever the record has that is not here is removed from it.
     let kept = record.iter().flat_map(|record| record.files.keys());
-    sent.files = kept.map(|name| (name.clone(), [0; 32])).collect();
+    sent.files = kept
+        .filter(|name| !forgotten.contains(name))
+        .map(|name| (name.clone(), [0; 32]))
+        .collect();
     send(job, me, epoch, &mut sent, true, CALL)?;
+    // With no record of a secret there is nothing the local files are of.
+    if secret(job).is_some() && record.is_none() && sent.files.is_empty() {
+        return Ok(());
+    }
     let mut markers = markers();
     let worker = me.to_owned();
     markers.insert(job.to_owned(), Marker { worker, epoch });
@@ -306,7 +343,16 @@ fn send(
         let hash: [u8; 32] = Sha256::digest(raw).into();
         if hashes.insert(name.clone(), hash) != Some(hash) {
             big |= raw.len() > BIG;
-            files.insert(name.clone(), Some(Content::pack(raw)?));
+            let content = if secret(job) == Some(name.as_str()) {
+                // The credential first, then the record that names it.
+                let name = credential(job);
+                let epoch = (epoch > 0).then_some(epoch);
+                let version = super::credentials::sync(&name, raw, epoch)?.version;
+                Content::Credential { name, version }
+            } else {
+                Content::pack(raw)?
+            };
+            files.insert(name.clone(), Some(content));
         }
     }
     // Only what is gone here: one left out above stays as it was sent.
@@ -319,9 +365,15 @@ fn send(
     if big && !whole && sent.big.is_some_and(|at| at.elapsed() < spaced()) {
         return Ok(());
     }
-    if whole || !files.is_empty() {
+    // A computer without the secret file makes no record of it.
+    let nothing = secret(job).is_some() && files.is_empty() && sent.files.is_empty();
+    if !nothing && (whole || !files.is_empty()) {
+        let removed = secret(job).is_some_and(|name| files.get(name) == Some(&None));
         let params = json!({"job": job, "epoch": epoch, "files": files});
         call("plugin_state_put", params, time)?;
+        if removed {
+            super::credentials::discard(&credential(job))?;
+        }
     }
     sent.files = hashes;
     sent.stamps = stamps;
@@ -343,6 +395,10 @@ fn outgoing(job: &str, me: &str, stamps: &Stamps) -> BTreeMap<String, Vec<u8>> {
         let Ok(raw) = std::fs::read(directory.join(name)) else {
             continue;
         };
+        if secret(job) == Some(name.as_str()) {
+            files.insert(name.clone(), raw);
+            continue;
+        }
         let left = match name.strip_suffix(CURSORS) {
             Some(state) => match states.get(state) {
                 Some(state) => moving::leaving_cursors(me, state, &raw),
@@ -362,12 +418,21 @@ fn outgoing(job: &str, me: &str, stamps: &Stamps) -> BTreeMap<String, Vec<u8>> {
     files
 }
 
-/// Replaces `job`'s local files with `record`'s.
-fn replace(job: &str, me: &str, record: &Kept) -> Result<()> {
+/// Replaces `job`'s local files with `record`'s; gives those whose
+/// credential there is no more.
+fn replace(job: &str, me: &str, record: &Kept) -> Result<Vec<String>> {
     let mut arrived = Vec::new();
+    let mut forgotten = Vec::new();
     for (name, content) in &record.files {
-        if may_hold(job, name) {
-            arrived.push((name, moving::arriving(me, &content.unpack()?)?));
+        if !may_hold(job, name) {
+            continue;
+        }
+        match content {
+            Content::Gz(_) => arrived.push((name, moving::arriving(me, &content.unpack()?)?)),
+            Content::Credential { name: kept, .. } => match super::credentials::arrive(kept)? {
+                Some(value) => arrived.push((name, value)),
+                None => forgotten.push(name.clone()),
+            },
         }
     }
     let directory = directory(job);
@@ -382,14 +447,19 @@ fn replace(job: &str, me: &str, record: &Kept) -> Result<()> {
     }
     for name in local.keys().filter(|name| !name.ends_with(CURSORS)) {
         // One that cannot be read was never sent: it stays.
-        let read = std::fs::read(directory.join(name));
-        if !record.files.contains_key(name)
-            && read.is_ok_and(|raw| moving::leaving(me, &raw).is_ok())
+        if record.files.contains_key(name) {
+            continue;
+        }
+        if secret(job) == Some(name.as_str()) {
+            std::fs::remove_file(directory.join(name))?;
+            super::credentials::discard(&credential(job))?;
+        } else if std::fs::read(directory.join(name))
+            .is_ok_and(|raw| moving::leaving(me, &raw).is_ok())
         {
             std::fs::remove_file(directory.join(name))?;
         }
     }
-    Ok(())
+    Ok(forgotten)
 }
 
 fn directory(job: &str) -> PathBuf {

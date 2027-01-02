@@ -120,7 +120,7 @@ pub struct Manifest {
 /// The kinds of `lease` a plugin may run under. `chat` is the job
 /// `chat:PLUGIN:OWNER_ID`, named by the chat's owner in its table (never its
 /// token); the others are the job of their name.
-pub const LEASES: [&str; 4] = ["chat", "personal-hub", "forges", "telegram-group"];
+pub const LEASES: [&str; 5] = ["chat", "personal-hub", "forges", "telegram-group", "github"];
 
 const NONE: Manifest = Manifest {
     runs: Runs::Local,
@@ -283,7 +283,13 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
             ..HOST_ONLY
         },
     ),
-    ("github", ONCE),
+    (
+        "github",
+        Manifest {
+            lease: Some("github"),
+            ..ONCE
+        },
+    ),
     // The `pass` secrets provider (docs/dev/plans/secrets.md).
     (
         "proton-pass",

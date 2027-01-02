@@ -40,3 +40,18 @@ The owner's rules: change only when asked.
   said and no more.
 - What leaves the worker is the setting and the reason, never the reference; an environment
   variable's name is printed nowhere.
+
+## A run-once plugin's login
+
+- A state file that is a secret (`plugin_state::secret`) travels as the synced credential
+  `plugin.JOB`; the record names it and its version. The coordinator refuses bytes for it,
+  and a credential for any other file.
+- `plugin.NAME` is guarded by job `NAME`: the credential is pushed under its epoch, then the
+  record. Only the owner's approval of one more worker, which leaves the value, needs none.
+- While there is no record, any computer that has the file brings it, job or not; one without
+  the file makes no record. The holder waits and takes what is brought.
+- A record without files says the login was removed: the next holder removes its file and
+  its copy of the credential, and the coordinator forgets it. A credential the owner forgot
+  leaves the files where they are.
+- A worker the credential exists for and is not sealed to does not ask for the job.
+- A `plugin.` credential is no `synced://` item: agents and sandboxes are not offered it.

@@ -10,7 +10,8 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use std::{sync::Mutex, time::Duration};
+use std::{collections::BTreeSet, sync::Mutex, time::Duration};
+use vendetta_coordinator::coordinator::credentials::lease_of;
 use vendetta_people::credentials::{me, mine, records, value};
 use vendetta_protocol::Event;
 use vendetta_protocol::rpc::people as wire;
@@ -24,6 +25,39 @@ fn keep(sealed: &Sealed) -> Result<()> {
 }
 
 type Publish = Box<dyn Fn(&Event) + Send + Sync>;
+
+vendetta_instance::instance_local! {
+    /// Every synced credential there is, as the coordinator last said.
+    static KNOWN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+}
+
+/// Whether the coordinator has a credential `name`, held here or not.
+pub fn known(name: &str) -> bool {
+    KNOWN.lock().unwrap().contains(name)
+}
+
+/// The coordinator's value of `name`, kept and opened here; `None` when it has
+/// none.
+pub fn arrive(name: &str) -> Result<Option<Vec<u8>>> {
+    let Some(sealed) = current(name)? else {
+        return Ok(None);
+    };
+    ensure!(
+        sealed.name == name,
+        "The coordinator answered another credential"
+    );
+    let value = sealed.open(&me()?, &vendetta_people::identity::seal_secret()?)?;
+    keep(&sealed)?;
+    changed();
+    Ok(Some(value))
+}
+
+/// Drops the copy of `name` kept here.
+pub fn discard(name: &str) -> Result<()> {
+    records().remove(name)?;
+    changed();
+    Ok(())
+}
 
 vendetta_instance::instance_local! {
     static PUBLISH: Mutex<Option<Publish>> = Mutex::new(None);
@@ -54,6 +88,16 @@ fn ask(method: &str, params: Value) -> Result<Value> {
 /// The coordinator said each credential's version: fetch those newer than
 /// the copy kept here sealed to this worker's id, or with none.
 pub fn told(versions: Vec<(String, u64)>) {
+    let names: BTreeSet<String> = versions.iter().map(|(name, _)| name.clone()).collect();
+    let news = {
+        let mut known = KNOWN.lock().unwrap();
+        let news = *known != names;
+        *known = names;
+        news
+    };
+    if news {
+        crate::worker::plugin_keys::changed();
+    }
     let stale: Vec<String> = versions
         .into_iter()
         .filter(|(name, version)| {
@@ -137,7 +181,7 @@ fn current(name: &str) -> Result<Option<Sealed>> {
 
 /// Pushes `sealed`, with this worker's epoch of `refresh:NAME` when it holds it.
 fn push(sealed: &Sealed, epoch: Option<u64>) -> Result<wire::CredentialPushed> {
-    let job = format!("refresh:{}", sealed.name);
+    let job = lease_of(&sealed.name);
     let epoch = epoch.or_else(|| {
         crate::worker::leases::held()
             .into_iter()

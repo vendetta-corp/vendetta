@@ -265,6 +265,19 @@ impl Shared {
             "nodes": {"provider": self.node()}})
     }
 
+    /// An account another computer handed over while this one had none.
+    fn arrived(&self) {
+        let mut stored = self.stored.lock().unwrap();
+        if stored.is_none()
+            && self.flow.lock().unwrap().is_none()
+            && let Some(account) = read_store()
+        {
+            *stored = Some(account);
+            drop(stored);
+            self.set(Status::Connected, None);
+        }
+    }
+
     /// The token, refreshed first when it is about to expire.
     fn token(&self) -> Option<Arc<String>> {
         let mut stored = self.stored.lock().unwrap();
@@ -696,6 +709,7 @@ fn run() -> Result<()> {
         }
         if synced.elapsed() >= RESYNC {
             synced = Instant::now();
+            shared.arrived();
             let connected = matches!(shared.status.lock().unwrap().0, Status::Connected);
             git.sync(&client, connected);
         }

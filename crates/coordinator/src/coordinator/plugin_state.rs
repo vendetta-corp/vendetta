@@ -38,9 +38,21 @@ pub fn folder(job: &str) -> Option<&'static str> {
     match job.split(':').collect::<Vec<_>>().as_slice() {
         ["chat", "telegram" | "discord", owner] if !owner.is_empty() => Some("notifications"),
         ["telegram-group"] => Some("telegram-group"),
+        ["github"] => Some("github"),
         ["personal-hub"] => Some("personal-hub"),
         _ => None,
     }
+}
+
+/// The file of `job` that is a secret: it travels as a synced credential's
+/// name and version ([`credential`]), never as bytes.
+pub fn secret(job: &str) -> Option<&'static str> {
+    (job == "github").then_some("account.json")
+}
+
+/// The synced credential that holds `job`'s [`secret`] file.
+pub fn credential(job: &str) -> String {
+    format!("plugin.{job}")
 }
 
 /// Whether `name`, a file in [`folder`], is `job`'s.
@@ -53,7 +65,7 @@ pub fn may_hold(job: &str, name: &str) -> bool {
         return false;
     }
     let ["chat", platform, owner] = job.split(':').collect::<Vec<_>>()[..] else {
-        return name == "state.json";
+        return name == secret(job).unwrap_or("state.json");
     };
     let state = name.strip_suffix(".cursors").unwrap_or(name);
     state
@@ -62,13 +74,14 @@ pub fn may_hold(job: &str, name: &str) -> bool {
         .is_some_and(|account| !account.is_empty())
 }
 
-/// A file as it travels and is kept. A file kept as a credential's name
-/// would be another variant.
+/// A file as it travels and is kept.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Content {
     /// Gzip, then base64.
     Gz(String),
+    /// A [`secret`] file: the credential that holds it.
+    Credential { name: String, version: u64 },
 }
 
 impl Content {
@@ -79,7 +92,9 @@ impl Content {
     }
 
     pub fn unpack(&self) -> Result<Vec<u8>> {
-        let Self::Gz(packed) = self;
+        let Self::Gz(packed) = self else {
+            anyhow::bail!("A secret file holds no bytes here");
+        };
         let packed = STANDARD.decode(packed).context("A file's base64")?;
         let mut raw = Vec::new();
         GzDecoder::new(packed.as_slice())
@@ -168,24 +183,40 @@ impl PluginState {
         files: BTreeMap<String, Option<Content>>,
     ) -> Result<()> {
         ensure!(folder(job).is_some(), "{job} keeps no state");
-        for name in files.keys() {
+        for (name, content) in &files {
             ensure!(may_hold(job, name), "{name:?} is no file of {job}");
+            let secret = secret(job) == Some(name.as_str());
+            ensure!(
+                match content {
+                    Some(Content::Gz(_)) => !secret,
+                    Some(Content::Credential { name, .. }) => secret && *name == credential(job),
+                    None => true,
+                },
+                "{name:?} of {job} travels as {}",
+                if secret { "its credential" } else { "bytes" }
+            );
         }
         let mut awaited = self.awaited.lock().unwrap();
         let hands_in = awaited.get(job).is_some_and(|holder| holder == from);
+        let path = self.path(job);
+        // A secret file no record has yet is taken from whoever has it.
+        let first = secret(job).is_some() && !path.exists();
+        let brings = epoch == 0 && files.values().any(Option::is_some);
         let epoch = match leases.fence(job, from, epoch) {
             Ok(()) => epoch,
             // From before every grant made since.
-            Err(_) if hands_in => 0,
+            Err(_) if hands_in || first && brings => 0,
             Err(error) => return Err(error),
         };
-        let path = self.path(job);
         let mut record = Self::load(&path)?;
         record.epoch = epoch;
         for (name, content) in files {
             match content {
                 Some(content) => {
-                    let len = content.unpack()?.len() as u64;
+                    let len = match &content {
+                        Content::Gz(_) => content.unpack()?.len() as u64,
+                        Content::Credential { .. } => 0,
+                    };
                     let content = Some(content);
                     record.files.insert(name, Entry { content, len });
                 }
@@ -198,6 +229,11 @@ impl PluginState {
             record.files.values().map(|file| file.len).sum::<u64>() <= MAX_JOB,
             "The files of {job} hold at most 16 MiB"
         );
+        // A record without files says the secret is gone: none is made for
+        // one that never was.
+        if first && record.files.is_empty() {
+            return Ok(());
+        }
         write_private(&path, &serde_json::to_vec(&record)?)?;
         if hands_in {
             awaited.remove(job);
@@ -209,8 +245,14 @@ impl PluginState {
         Ok(())
     }
 
+    /// Whether `job` has a record.
+    pub(crate) fn recorded(&self, job: &str) -> bool {
+        self.path(job).exists()
+    }
+
     /// `job`'s record for its holder `from`: none when there is none, or one
-    /// without files. `name` gives an enrolled worker's name.
+    /// without files, but for a job with a [`secret`], whose empty record says
+    /// it is gone. `name` gives an enrolled worker's name.
     pub fn get(
         &self,
         leases: &Leases,
@@ -227,13 +269,15 @@ impl PluginState {
         {
             anyhow::bail!("{STATE_AWAITED}: {job} waits for {holder} to hand its state in");
         }
-        let record = Self::load(&self.path(job))?;
+        let path = self.path(job);
+        let gone = secret(job).is_some() && path.exists();
+        let record = Self::load(&path)?;
         let files: BTreeMap<String, Content> = record
             .files
             .into_iter()
             .filter_map(|(name, file)| Some((name, file.content?)))
             .collect();
-        Ok((!files.is_empty()).then_some(Kept {
+        Ok((gone || !files.is_empty()).then_some(Kept {
             epoch: record.epoch,
             files,
         }))
@@ -266,7 +310,12 @@ pub fn serve(
     Ok(Some(match method {
         "plugin_state_put" => {
             let put = Put::deserialize(params)?;
+            let removes = secret(&put.job)
+                .is_some_and(|name| put.files.get(name).is_some_and(Option::is_none));
             store.put(leases, from, &put.job, put.epoch, put.files)?;
+            if removes {
+                coordinator.credentials.forget(&credential(&put.job))?;
+            }
             json!({})
         }
         "plugin_state_get" => {
@@ -380,5 +429,32 @@ mod tests {
         let kept = store.get(&leases, B, JOB, second, named).unwrap().unwrap();
         assert_eq!(kept.epoch, 0);
         assert!(store.put(&leases, A, JOB, 0, files(FILE, b"{}")).is_err());
+    }
+
+    #[test]
+    fn a_secret_file_travels_only_as_its_credential() {
+        let dir = tempfile::tempdir().unwrap();
+        let leases = Leases::open(dir.path().join("leases.json"), 0).unwrap();
+        let store = PluginState::open(dir.path().join("plugin-state"), &[]).unwrap();
+        let account =
+            |content: Content| BTreeMap::from([("account.json".to_owned(), Some(content))]);
+        let named = |name: &str| Content::Credential {
+            name: name.to_owned(),
+            version: 1,
+        };
+        let bytes = account(Content::pack(b"{}").unwrap());
+        assert!(store.put(&leases, A, "github", 0, bytes).is_err());
+        let other = account(named("claude"));
+        assert!(store.put(&leases, A, "github", 0, other).is_err());
+        // And no other file travels as one.
+        let epoch = grant(&leases, A, 100_000);
+        let plain = files(FILE, b"{}");
+        let mut as_credential = plain.clone();
+        as_credential.insert(FILE.to_owned(), Some(named("plugin.github")));
+        assert!(store.put(&leases, A, JOB, epoch, as_credential).is_err());
+        // Whoever has it brings the first record; none follows without the job.
+        let right = account(named("plugin.github"));
+        store.put(&leases, A, "github", 0, right.clone()).unwrap();
+        assert!(store.put(&leases, B, "github", 0, right).is_err());
     }
 }
