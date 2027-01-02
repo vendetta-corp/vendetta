@@ -883,6 +883,7 @@ fn spawn(
 /// Wait for the plugin to exit. On shutdown, close its stdin, ask it to
 /// terminate, and kill it only after the grace period, [`SHUTDOWN`] or what `to_end` leaves,
 /// unless it acknowledges handover/drain. Returns how the plugin ended by itself, or none where it was stopped.
+#[allow(clippy::too_many_arguments)]
 fn wait(
     mut child: Child,
     mut stdin: ChildStdin,

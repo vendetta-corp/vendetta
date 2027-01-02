@@ -3386,37 +3386,36 @@ each link `{"credentials": {versions: [[name, version]]}}` when any changed. A
 
 ### Leases
 
-A job that must run once for all the workers runs on the one holding its lease:
-`chat:PLATFORM:ACCOUNT` (Telegram and Discord polling; `ACCOUNT` is the plugin's
-`owner_id`, never its token), `telegram-group`, `forges`, `personal-hub`, and `refresh:CREDENTIAL` (a
-synced credential's refresh). A grant is `{job, holder, epoch, expires_ms}`, for 60 s
-unless renewed; `holder` is a worker id, empty while none holds it. `epoch` rises with
-each grant of a job, restarts included. On the link only, worker to coordinator, as
-control frames on a channel the worker opens (`{"open":{"c":1}}`):
+A job that must run once for all the workers runs on the one holding its lease: a plugin that
+[runs once](plugins.md#plugins-that-run-once), named by its id, or `chat:NAME:OWNER` when its table
+has an `owner_id` (never its token); and `refresh:CREDENTIAL` (a synced credential's refresh). A
+grant is `{job, holder, epoch, expires_ms}`, for 60 s unless renewed; `holder` is a worker id, empty
+while none holds it. `epoch` rises with each grant of a job, restarts included. On the link only,
+worker to coordinator, as control frames on a channel the worker opens (`{"open":{"c":1}}`):
 
 | Method | Result |
 |---|---|
-| `lease_acquire {job}` | The grant: this worker's, or the current holder's. |
-| `lease_renew {job, epoch}` | The renewed grant; `lease_stale` unless this worker holds `job` at `epoch`. |
-| `lease_release {job, epoch}` | `{}`; `lease_stale` as for a renewal. |
+| `leases_sync {held: [{job, epoch}], wants: [{job, lacks?}]}` | `{jobs: [{lease, hand_over?}]}`: renews what is held, and grants of what is wanted what is this worker's to run. |
+| `lease_release {job, epoch}` | `{}`; `lease_stale` unless this worker holds `job` at `epoch`. |
+
+A worker sends `leases_sync` every 10 s and when something changes. `lacks`, why it can't run the
+job, is `{why, says}`: `why` is `missing_program`, `missing_key`, `not_set_up`, or `system`, and
+`says` a sentence. `hand_over` tells the holder to stop the job and release it. A worker releases
+only once its process has exited.
 
 Every write a lease guards carries `lease: {job, epoch}` among its params, and the
 coordinator refuses it `lease_stale`, changing nothing, unless the caller holds that job
 at that epoch. The coordinator sends each linked worker `{"leases": {"grants": [...]}}`
 at welcome and whenever a grant is made or given up.
 
-A holder renews every 20 s. The coordinator grants a job to another worker only once its
-grant expired and its holder's link has been gone 60 s, and after it restarts it grants
-nothing new for 60 s, so holders renew first. It grants to the Master's worker
-(`[coordinator] master_worker`, else the first enrolled) while that worker is linked
-and asks for the job, and for 20 s after it links, so it asks first; otherwise to the
-first linked worker that asks. While the
-coordinator cannot be reached, `chat:*`, `telegram-group`, and `forges` run on with their holder;
-`personal-hub` and `refresh:*` stop when their grant expires. Removing or leaving a
-worker drops its grants.
+A worker stops using a grant 50 s after it sent the call that renewed it, and its process is dead
+8 s later; the coordinator gives the job to another only 60 s after it received that call, and for
+60 s after it restarts grants no job anew. It grants to the linked worker the
+[placement rules](coordinator.md#jobs-that-run-once) put first. A removed worker's grants run out
+by themselves. `lease_acquire` and `lease_renew` are refused `lease_stale`.
 
 `lease_fence {lease: {job, epoch}}` changes nothing: it answers `{}` while the caller
-holds the job at that epoch, for a write elsewhere that its lease guards. A leased plugin
+holds the job at that epoch, for a write elsewhere that its lease guards. A plugin
 asks its worker first with `lease_fence {}` (supervised plugins only): `{}` with no
 coordinator; with one linked, as the coordinator answers for the job its worker holds;
 while it is down, while the grant has not run out. The Personal Hub acknowledges a

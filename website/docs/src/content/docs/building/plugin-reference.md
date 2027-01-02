@@ -1,7 +1,7 @@
 ---
 title: "Writing a plugin"
 description: "A plugin is a program the worker starts, keeps running, and stops with itself; it reaches Vendetta only through the worker's control socket (Control protocol)."
-lastUpdated: 2026-12-30
+lastUpdated: 2027-01-02
 lead: false
 ---
 
@@ -395,7 +395,7 @@ host_only = false                   # the manifest keys of "Turning one on"
 delivers_alerts = false
 live_keys = false
 harness = false
-# lease = "forges"
+runs = "local"                      # once, every, or local
 services = []                       # services it serves
 slots = []                          # nav, chat_menu, connections, new_project, people
 secrets = []                        # in words: "A Forgejo token with repo access"
