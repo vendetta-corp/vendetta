@@ -16,7 +16,7 @@ use vendetta_protocol::{
     secrets::{
         DESCRIBE, DescribeArgs, Described, MAX_VALUE, ProviderState, ProviderStatus, REVEAL,
         RevealArgs, Revealed, SAVE, SEARCH, STATUS, SaveArgs, Saved, SearchArgs, SearchResult,
-        SecretValue, UPDATE, UpdateArgs, Vault as VaultInfo, VaultName,
+        SecretRef, SecretValue, UPDATE, UpdateArgs, Vault as VaultInfo, VaultName,
     },
 };
 
@@ -56,6 +56,21 @@ impl Provider {
             self.store = Some(Store::new(self.root.join("vaults"), key)?);
         }
         Ok(self.store.as_ref().expect("opened above"))
+    }
+
+    /// The value `reference` names, as a worker reads it: describe, then reveal.
+    pub(crate) fn value(&mut self, reference: &SecretRef) -> Result<SecretValue, Fault> {
+        let asked = DescribeArgs {
+            reference: reference.clone(),
+        };
+        let described = self.describe(asked, None)?;
+        let asked = RevealArgs {
+            vault: described.item.vault.id,
+            item: described.item.id,
+            field: described.field,
+            reason: "the coordinator reads a confirmed reference".into(),
+        };
+        Ok(self.reveal(asked, None)?.value)
     }
 
     pub fn handle(

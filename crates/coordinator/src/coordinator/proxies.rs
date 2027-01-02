@@ -799,7 +799,7 @@ pub(super) fn answer(
         "people" => people(coordinator),
         // Items of its own in a provider, and the references it reads.
         method if vendetta_secrets::plugin_api::serves(method) => {
-            super::plugin_secrets::serve(coordinator, plugin, method, params)?
+            super::tools_secrets::serve(coordinator, plugin, method, params)?
         }
         vendetta_protocol::secrets::SECRET_CONFIG => {
             super::plugins::secret_config(coordinator, plugin, params)?
