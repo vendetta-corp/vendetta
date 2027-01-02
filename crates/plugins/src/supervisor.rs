@@ -65,7 +65,7 @@ const IDLE_CHECK: Duration = Duration::from_secs(5);
 pub(crate) struct Bell(Option<std::os::fd::OwnedFd>);
 
 impl Bell {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         #[cfg(target_os = "linux")]
         {
             use std::os::fd::FromRawFd;
@@ -900,7 +900,7 @@ fn spawn(
 /// terminate, and kill it only after the grace period, [`SHUTDOWN`] or what `to_end` leaves,
 /// unless it acknowledges handover/drain. Returns how the plugin ended by itself, or none where it was stopped.
 #[allow(clippy::too_many_arguments)]
-fn wait(
+pub(crate) fn wait(
     mut child: Child,
     mut stdin: ChildStdin,
     ack: HandoverAck,
@@ -924,11 +924,13 @@ fn wait(
             }
             return ended;
         }
+        // Taken before the look: a grant that runs out between them still ends the pause.
+        let pause = check();
         if stop() {
             break;
         }
         match &exits {
-            Some(exits) => bell.wait(Some(exits), check()),
+            Some(exits) => bell.wait(Some(exits), pause),
             None => thread::sleep(POLL),
         }
     }
