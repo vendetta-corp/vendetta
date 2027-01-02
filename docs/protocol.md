@@ -3385,7 +3385,8 @@ each link `{"credentials": {versions: [[name, version]]}}` when any changed. A
 
 A job that must run once for all the workers runs on the one holding its lease: a plugin that
 [runs once](plugins.md#plugins-that-run-once), named by its id, or `chat:NAME:OWNER` when its table
-has an `owner_id` (never its token); and `refresh:CREDENTIAL` (a synced credential's refresh). A
+has an `owner_id` (never its token), as `chat:speech:transcription` and `chat:speech:narration` where
+`speech` has only that half set up; and `refresh:CREDENTIAL` (a synced credential's refresh). A
 grant is `{job, holder, epoch, expires_ms}`, for 60 s unless renewed; `holder` is a worker id, empty
 while none holds it. `epoch` rises with each grant of a job, restarts included. On the link only,
 worker to coordinator, as control frames on a channel the worker opens (`{"open":{"c":1}}`):
