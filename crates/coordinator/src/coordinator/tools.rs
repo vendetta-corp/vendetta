@@ -1,37 +1,21 @@
-//! The coordinator's library (docs/skills-and-tools.md): a worker's pipes to
-//! its tools plugin, which `[plugins.tools]` of `coordinator.toml` runs. The
-//! coordinator joins each to one of the plugin's two sockets after one line
-//! it writes itself, `{"from": WORKER}`, the worker as the registry names it.
-//! Only bytes pass: what the workers and the plugin say to each other is
-//! theirs. `provide` is any process of a worker's account, so it serves the
-//! manifest and files only; `library` is opened by a worker's own control
-//! method after the owner decided there, and the plugin takes it from this
-//! process alone.
-use super::{link::Link, serve::Coordinator};
+//! The fleet's library (docs/skills-and-tools.md): a worker's pipes to the
+//! `library` plugin, on the computer that holds its grant. The coordinator
+//! joins each to one it opens to that computer, after one line it writes
+//! itself, `{"from": WORKER}`, the worker as the registry names it. Only bytes
+//! pass: what the two say to each other is theirs. `provide` is any process of
+//! a worker's account, so it serves the manifest and files only; `library` is
+//! opened by a worker's own control method after the owner decided there.
+use super::{link::Link, serve::Coordinator, who_runs::LIBRARY};
+use anyhow::{Context, Result};
 use serde_json::json;
-use std::{path::PathBuf, sync::Arc};
+use std::{io::Write, os::unix::net::UnixStream, sync::Arc};
 
-/// What a worker's pipe names: `tools:coordinator`, with the socket below.
+/// What a worker's pipe names: `tools:coordinator`, with `provide` or
+/// `library`.
 pub const COORDINATOR: &str = "coordinator";
 
-/// The plugin's socket `name` (`provide` or `library`), in its state.
-fn socket_of(name: &str) -> Option<PathBuf> {
-    let file = match name {
-        "provide" => "provide.sock",
-        "library" => "library.sock",
-        _ => return None,
-    };
-    Some(
-        super::plugins::state_home()
-            .join("vendetta/tools")
-            .join(file),
-    )
-}
-
-fn header(from: &str) -> Vec<u8> {
-    let mut line = json!({ "from": from }).to_string().into_bytes();
-    line.push(b'\n');
-    line
+fn served(socket: &str) -> bool {
+    matches!(socket, "provide" | "library")
 }
 
 /// Worker `id`'s pipe `s` on `link`, asking for `provider`'s `socket`.
@@ -52,33 +36,29 @@ pub fn pipe(
         return link.refuse_pipe(s, "Not linked");
     };
     if provider != COORDINATOR {
-        return link.refuse_pipe(s, "Only the coordinator has a library");
+        return link.refuse_pipe(s, "Only the fleet has a library");
     }
-    let Some(path) = socket_of(socket) else {
+    if !served(socket) {
         return link.refuse_pipe(s, "No such socket");
+    }
+    let Some((_, holder)) = super::proxies::holder(coordinator, LIBRARY) else {
+        return link.refuse_pipe(s, "No computer serves the library now");
     };
-    link.join_pipe_with(s, path, header(&from));
+    match open(&holder, socket, &from) {
+        Ok(near) => link.join_stream(s, near),
+        Err(error) => link.refuse_pipe(s, &format!("{error:#}")),
+    }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_worker_reaches_two_sockets_and_no_other() {
-        assert!(
-            socket_of("provide")
-                .unwrap()
-                .ends_with("tools/provide.sock")
-        );
-        assert!(
-            socket_of("library")
-                .unwrap()
-                .ends_with("tools/library.sock")
-        );
-        for name in ["", "x", "../provide", "provide.sock"] {
-            assert!(socket_of(name).is_none());
-        }
-        assert_eq!(header("laptop"), b"{\"from\":\"laptop\"}\n");
-    }
+/// A stream whose other end is a pipe to the holder's `socket`, the line
+/// naming `from` already in it, before anything the asker sends.
+fn open(holder: &Link, socket: &str, from: &str) -> Result<UnixStream> {
+    let (mut near, far) = UnixStream::pair()?;
+    let mut line = json!({ "from": from }).to_string().into_bytes();
+    line.push(b'\n');
+    near.write_all(&line).context("Naming the asker")?;
+    holder
+        .try_open_pipe(LIBRARY, socket, far)
+        .map_err(|(_, error)| error)?;
+    Ok(near)
 }

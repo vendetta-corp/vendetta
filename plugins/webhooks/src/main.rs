@@ -26,7 +26,7 @@ use std::{
 };
 use vendetta_credentials::TokenSource;
 use vendetta_plugin_rt::plugin_table;
-use vendetta_protocol::rpc::coordinator::{COORDINATOR_UNREACHABLE, WORKER_UNCERTAIN};
+use vendetta_protocol::rpc::coordinator::WORKER_UNCERTAIN;
 use vendetta_protocol::rpc::schedules::TriggerSchedule;
 use vendetta_protocol_rt::{Heartbeat, Kept, control_socket};
 
@@ -476,25 +476,7 @@ fn runs(queue: Receiver<Job>) -> Result<()> {
             run: job.run,
             data: job.data,
         };
-        // Given to no worker yet, it waits for the coordinator to reach one again.
-        let given_up = Instant::now() + RUN_LIMIT;
-        let answer = loop {
-            let closed = control.client().closed();
-            let answer = control.client().request_timeout(&trigger, RUN_LIMIT);
-            // Given to none by the coordinator; a worker's own has its link's word
-            // for it, and is not asked again.
-            let waits = closed
-                || answer.as_ref().is_err_and(|error| {
-                    vendetta_protocol_rt::on_coordinator() && said(error, COORDINATOR_UNREACHABLE)
-                });
-            if !waits || Instant::now() >= given_up {
-                break answer;
-            }
-            if !control.running(&heartbeat)? {
-                return Ok(());
-            }
-            thread::sleep(Duration::from_secs(1));
-        };
+        let answer = control.client().request_timeout(&trigger, RUN_LIMIT);
         match answer {
             Ok(value) => {
                 let status = value

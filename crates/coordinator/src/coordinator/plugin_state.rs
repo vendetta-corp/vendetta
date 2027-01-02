@@ -328,6 +328,7 @@ mod tests {
         let said = LeasesSync {
             held: Vec::new(),
             wants: vec![WantedJob {
+                library: None,
                 job: job.into(),
                 lacks: None,
             }],

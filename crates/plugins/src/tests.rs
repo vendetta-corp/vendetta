@@ -48,43 +48,17 @@ mod secrets_role_tests {
 use std::fs;
 
 #[test]
-fn local_secrets_runs_with_no_table_only_where_it_is_the_coordinators_or_alone() {
+fn the_shipped_plugins_that_run_with_no_table_run_on_joined_workers_too() {
     let none = Plugins::new();
-    assert!(configured_as(&none, "local-secrets", false).is_some());
-    assert!(
-        configured_as(&none, "local-secrets", true).is_none(),
-        "a joined worker"
-    );
-    assert!(
-        configured_as(&none, "tools", true).is_some(),
-        "tools stays on a joined worker"
-    );
-    // A table of its own is the owner's word, joined or not.
-    let mut own = Plugins::new();
-    own.insert("local-secrets".into(), implicit());
-    assert!(configured_as(&own, "local-secrets", true).is_some());
-    // The supervisor's list follows the same rule.
-    let names = |plugins: &Plugins, joined: bool| -> Vec<String> {
-        enabled_as(plugins, |_| true, joined)
+    for joined in [false, true] {
+        let names: Vec<String> = enabled_as(&none, |_| true, joined)
             .map(|(name, _)| name.clone())
-            .collect()
-    };
-    assert!(names(&none, false).contains(&"local-secrets".to_owned()));
-    assert!(!names(&none, true).contains(&"local-secrets".to_owned()));
-    assert!(names(&none, true).contains(&"tools".to_owned()));
-    assert!(names(&own, true).contains(&"local-secrets".to_owned()));
-    // The reserve for the coordinator's Claude login: only joined, unless its
-    // table says otherwise, and never by itself on the coordinator.
-    let reserve = "claude-proxy".to_owned();
-    assert!(names(&none, true).contains(&reserve) && !names(&none, false).contains(&reserve));
-    let mut off = Plugins::new();
-    let mut table = implicit();
-    table.enabled = false;
-    off.insert(reserve.clone(), table);
-    assert!(!names(&off, true).contains(&reserve));
-    let mut coordinator = Plugins::new();
-    with_defaults(&mut coordinator);
-    assert!(coordinator.contains_key("tools") && !coordinator.contains_key(&reserve));
+            .collect();
+        for name in ["tools", "library", "local-secrets"] {
+            assert!(names.contains(&name.to_owned()), "{name}, joined: {joined}");
+            assert!(configured_as(&none, name, joined).is_some());
+        }
+    }
 }
 
 fn load(source: &str) -> Result<Plugins> {
@@ -120,7 +94,7 @@ fn plugin_tables_are_opaque_except_command_and_enabled() {
         enabled_plugins(&config)
             .map(|(name, _)| name.as_str())
             .collect::<Vec<_>>(),
-        ["app", "terminal-tmux", "tools", "local-secrets"]
+        ["app", "terminal-tmux", "tools", "library", "local-secrets"]
     );
     assert_eq!(
         config["terminal-tmux"]
@@ -148,6 +122,7 @@ fn shipped_harnesses_run_without_a_table_until_one_turns_them_off() {
         enabled(&config, true),
         [
             "tools",
+            "library",
             "local-secrets",
             "harness-codex",
             "harness-omp",
@@ -164,6 +139,7 @@ fn shipped_harnesses_run_without_a_table_until_one_turns_them_off() {
         enabled(&config, true),
         [
             "tools",
+            "library",
             "local-secrets",
             "harness-codex",
             "harness-omp",
@@ -268,11 +244,17 @@ fn a_harness_with_no_table_runs_only_with_its_program_on_path() {
     };
     assert_eq!(
         named(&config),
-        ["harness-agy", "tools", "local-secrets", "harness-claude"]
+        [
+            "harness-agy",
+            "tools",
+            "library",
+            "local-secrets",
+            "harness-claude"
+        ]
     );
     assert_eq!(
         named(&load("").unwrap()),
-        ["tools", "local-secrets", "harness-claude"]
+        ["tools", "library", "local-secrets", "harness-claude"]
     );
 }
 
@@ -908,7 +890,8 @@ fn a_reload_starts_stops_and_restarts_only_the_plugins_it_changed() {
         )
     };
     // The plugins that run with no table stay out of it.
-    let off = "[plugins.tools]\nenabled = false\n[plugins.local-secrets]\nenabled = false\n";
+    let off = "[plugins.tools]\nenabled = false\n[plugins.library]\nenabled = false\n\
+               [plugins.local-secrets]\nenabled = false\n";
     let parsed = |text: &str| {
         let text = format!("{off}{text}");
         (load(&text).unwrap(), text.parse::<toml::Table>().unwrap())

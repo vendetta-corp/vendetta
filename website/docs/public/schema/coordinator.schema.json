@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "`coordinator.toml`, read whole: `[coordinator]`, `[app]`, `[[shared]]`,\n`[[placement]]`, `[features]`, and `[plugins.*]` (the five the\ncoordinator's process runs itself). Any other top-level section or plugin\nis refused.",
+  "description": "`coordinator.toml`, read whole: `[coordinator]`, `[app]`, `[[shared]]`,\n`[[placement]]` and `[features]`. Any other top-level section is refused.",
   "properties": {
     "app": {
       "description": "The coordinator's app, which serves the iPhone and web apps: the keys\nof a worker's `[plugins.app]`.\n\nGuide: [The coordinator's apps](coordinator.md#pair-the-apps-with-it)",
@@ -254,13 +254,6 @@
       },
       "type": "array"
     },
-    "plugins": {
-      "additionalProperties": {
-        "type": "object"
-      },
-      "description": "The plugins the coordinator's process serves itself: `tools`\nand `local-secrets`. Any other plugin's settings are `[[shared]]`.\n\nGuide: [Plugins](plugins.md)",
-      "type": "object"
-    },
     "shared": {
       "description": "Settings joined workers take under their own config: each entry's\n`settings` where its `on` selects, a later entry winning per key.\n\nGuide: [Shared settings](coordinator.md#shared-settings)",
       "items": {
@@ -318,7 +311,6 @@
   "required": [
     "coordinator",
     "app",
-    "plugins",
     "placement",
     "shared",
     "features"

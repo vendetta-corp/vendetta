@@ -710,7 +710,7 @@ pub fn run(command: Command) -> Result<()> {
 #[derive(Subcommand)]
 pub enum McpCommand {
     /// Add an MCP server (a URL) for every agent of yours. A header's value is
-    /// a secret reference such as `local://MCP/brave/key`, never the secret.
+    /// a secret reference such as `local://Library/brave/key`, never the secret.
     Add {
         /// What to call it here.
         name: String,
@@ -740,7 +740,7 @@ pub enum McpCommand {
         name: String,
     },
     /// Sign in to a server that asks for it: your browser opens its page, and
-    /// the token is kept in the `[plugins.tools] tokens` vault.
+    /// the token is kept in the `[plugins.library] tokens` vault.
     Login {
         /// The server's name.
         name: String,
@@ -1182,7 +1182,7 @@ mod state_tests {
         let mut keyed = row(McpState::Refused);
         keyed
             .headers
-            .insert("authorization".into(), "local://MCP/shop/key".into());
+            .insert("authorization".into(), "local://Library/shop/key".into());
         assert_eq!(
             state_text(&keyed),
             "token refused: check the secret its header names"
@@ -1254,7 +1254,7 @@ mod mcp_reference_tests {
         let references: Vec<ConfigReference> = entries
             .into_iter()
             .map(|(server, reference, new)| ConfigReference {
-                plugin: "tools".to_owned(),
+                plugin: "library".to_owned(),
                 path: vec!["references".to_owned(), format!("mcp:{server}")],
                 reference: SecretRef::parse(reference).unwrap(),
                 command: Vec::new(),

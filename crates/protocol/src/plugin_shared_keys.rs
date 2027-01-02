@@ -23,6 +23,7 @@ pub const SHIPPED: &[(&str, &[(&str, &str)])] = &[
     ("harness-opencode", &[]),
     ("hud", &[("collapse", "one of manual hover"), ("font_size", "number 6 36"), ("layer", "one of top overlay"), ("opacity", "number 0 1")]),
     ("hud-kitty", &[("font_family", "string"), ("font_size", "number 6 36"), ("max_agents", "integer 1 20")]),
+    ("library", &[]),
     ("local-secrets", &[]),
     ("ntfy", &[("app_links", "bool")]),
     ("personal-hub", &[("poll_seconds", "integer 1 3600")]),

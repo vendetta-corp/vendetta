@@ -43,6 +43,11 @@ def workers(removed: bool) -> bytes:
     return json.dumps({"workers": [{"id": "w3", "tags": []}], "former": former}, indent=2).encode()
 
 
+def leases(**library) -> bytes:
+    grant = {"job": "library", "holder": "w1", "epoch": 3, "expires_ms": 1}
+    return json.dumps({"grants": [grant], "epochs": {"library": 3, "ntfy": 1}, **library}, indent=2).encode()
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="vendetta-repair-") as folder:
         home = Path(folder).resolve()
@@ -74,6 +79,7 @@ def main() -> None:
         write(beside, cursors(own.read_bytes()))
         write(own.with_name("messaging-telegram-1-2.json"), b"cut sho")
         write(coordinator / "workers.json", workers(removed=True))
+        write(coordinator / "leases.json", leases(library={"id": "a", "revision": 38}, named="w1"))
         before = files()
         after = chats(marked={0: 0, 1: 2})  # each chat says that a message may not have arrived
 
@@ -101,7 +107,8 @@ def main() -> None:
             copy.unlink()
         run()
         assert "took" not in run()
-        for path, now in ((own, after), (ann, chats()), (edge, chats()), (beside, cursors(after)), (coordinator / "workers.json", workers(removed=False))):
+        for path, now in ((own, after), (ann, chats()), (edge, chats()), (beside, cursors(after)), (coordinator / "workers.json", workers(removed=False)),
+                          (coordinator / "leases.json", leases())):
             assert path.read_bytes() == now, path
             assert path.stat().st_mode & 0o777 == 0o600
         # What it changed is beside it, and what it had no part in is as it was.

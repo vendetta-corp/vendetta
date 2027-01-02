@@ -72,7 +72,7 @@ vendetta mcp import [--from claude|codex|opencode|omp] [NAME…]
   secret` references, resolved by the gateway on the coordinator. `mcp login` runs the
   server's OAuth flow (discovery, dynamic client registration, PKCE) with the owner's
   browser, and saves the tokens through Vendetta's secrets in the vault set by
-  `[plugins.tools] tokens` (default `local://MCP`, below); the gateway renews them and
+  `[plugins.tools] tokens` (default `local://Library`, below); the gateway renews them and
   writes the new ones back the same way. A token never reaches an
   agent, a log, or an error. Use an established crate for OAuth and the MCP client.
 - A server that needs sign-in or refuses its token shows as such in `mcp list`; its
@@ -109,7 +109,7 @@ Secret providers are per host (a plugin per scheme, `secrets-SCHEME`, as Proton 
   (`vendetta secret confirm`). This replaces "The coordinator holds no vault" in
   `docs/coordinator.md` for providers it runs.
 - `[plugins.tools] tokens` is configurable: any scheme whose provider can save and update
-  (`local://MCP` by default; `pass://Vault` works, at a vault write per renewal).
+  (`local://Library` by default; `pass://Vault` works, at a vault write per renewal).
 - Header references in `mcp add` resolve the same way: `local://` on the coordinator, others
   through the Master's worker.
 - `docs/secrets.md` gets the new provider; `docs/protocol.md` gets `update` and the

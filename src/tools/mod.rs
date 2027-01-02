@@ -217,7 +217,7 @@ fn describe(status: &Value, sources: &Value) -> String {
         "Tools plugin: running, library {}\n",
         match (library["revision"].as_u64(), library["connected"] == true) {
             (Some(revision), true) => format!("at revision {revision}"),
-            (Some(revision), false) => format!("at revision {revision}, the coordinator is away"),
+            (Some(revision), false) => format!("at revision {revision}, the library is away"),
             (None, _) => "not heard yet".to_owned(),
         }
     ));

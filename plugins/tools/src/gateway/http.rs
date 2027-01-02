@@ -124,7 +124,7 @@ impl Session {
     /// log why (the addresses and names it tried stay off the agent's side).
     fn unreachable(&self, id: &Value, failure: &anyhow::Error) {
         eprintln!(
-            "vendetta-tools: {} could not be reached: {failure:#}",
+            "vendetta-library: {} could not be reached: {failure:#}",
             self.name
         );
         self.send(&error(
@@ -566,7 +566,7 @@ mod header_tests {
     fn each_reference_in_a_header_is_read_when_the_call_is_made() {
         let vault = Fake::default();
         vault.put("pass://Homelab/Brave/token", "T-1");
-        vault.put("local://MCP/a/user", "ana");
+        vault.put("local://Library/a/user", "ana");
         let server = Server {
             name: "brave".into(),
             url: "https://x.test/mcp".into(),
@@ -577,7 +577,7 @@ mod header_tests {
                 ),
                 (
                     "X-User".into(),
-                    "{local://MCP/a/user}:{local://MCP/a/user}".into(),
+                    "{local://Library/a/user}:{local://Library/a/user}".into(),
                 ),
                 ("Accept".into(), "text/event-stream".into()),
             ],
@@ -672,8 +672,8 @@ mod send_tests {
     #[test]
     fn a_resolved_value_with_a_line_break_is_refused() {
         let vault = Fake::default();
-        vault.put("local://MCP/a/key", "good");
-        vault.put("local://MCP/a/bad", "x\r\nX-Evil: 1");
+        vault.put("local://Library/a/key", "good");
+        vault.put("local://Library/a/bad", "x\r\nX-Evil: 1");
         let server = |value: &str| Server {
             name: "a".into(),
             url: "https://mcp.example.com/mcp".into(),
@@ -683,12 +683,12 @@ mod send_tests {
             hash: String::new(),
         };
         assert_eq!(
-            headers(&server("Bearer {local://MCP/a/key}"), &vault).unwrap(),
+            headers(&server("Bearer {local://Library/a/key}"), &vault).unwrap(),
             [("Authorization".to_owned(), "Bearer good".to_owned())]
         );
-        assert!(headers(&server("Bearer {local://MCP/a/bad}"), &vault).is_err());
-        assert!(headers(&server("local://MCP/a/bad"), &vault).is_err());
-        let mut caller = server("local://MCP/a/key");
+        assert!(headers(&server("Bearer {local://Library/a/bad}"), &vault).is_err());
+        assert!(headers(&server("local://Library/a/bad"), &vault).is_err());
+        let mut caller = server("local://Library/a/key");
         caller.headers[0].0 = "x-vendetta-caller".into();
         assert!(headers(&caller, &vault).is_err());
     }
@@ -721,7 +721,7 @@ mod failure_tests {
         let outcomes: Arc<Mutex<Vec<Outcome>>> = Arc::default();
         let heard = outcomes.clone();
         let vault: Arc<Fake> = Arc::default();
-        let tokens = Arc::new(Tokens::new(vault.clone(), "local://MCP"));
+        let tokens = Arc::new(Tokens::new(vault.clone(), "local://Library"));
         let serving = std::thread::spawn(move || {
             serve(theirs, &server, &*vault, &tokens, &|outcome| {
                 heard.lock().unwrap().push(outcome)
@@ -768,7 +768,7 @@ mod failure_tests {
             }
         });
         let plain = ("Accept", "text/event-stream");
-        let secret = ("Authorization", "Bearer {local://MCP/fixed/key}");
+        let secret = ("Authorization", "Bearer {local://Library/fixed/key}");
         for (header, query, outcome) in [
             (plain, "", Outcome::SignIn),
             (secret, "", Outcome::Refused),
@@ -786,8 +786,8 @@ mod failure_tests {
             let outcomes: Arc<Mutex<Vec<Outcome>>> = Arc::default();
             let heard = outcomes.clone();
             let vault: Arc<Fake> = Arc::default();
-            vault.put("local://MCP/fixed/key", "x");
-            let tokens = Arc::new(Tokens::new(vault.clone(), "local://MCP"));
+            vault.put("local://Library/fixed/key", "x");
+            let tokens = Arc::new(Tokens::new(vault.clone(), "local://Library"));
             let serving = std::thread::spawn(move || {
                 serve(theirs, &server, &*vault, &tokens, &|outcome| {
                     heard.lock().unwrap().push(outcome)

@@ -177,6 +177,7 @@ other the Linux one.
 ```sh
 vendetta coordinator workers           # name, id, linked, needs update or unreachable, version, build
 vendetta coordinator remove desk       # on the coordinator: refuse its token and drop its chats
+vendetta coordinator library desk      # on the coordinator: its library is the fleet's (moved or lost)
 vendetta coordinator leave             # on the worker: revoke its token and work alone
 ```
 
@@ -214,7 +215,7 @@ on the coordinator.
 One computer can lend your logins to all of them: no other computer needs a Claude or git
 login of its own, and only that one refreshes the lent Claude login. The coordinator keeps
 track of who has them and passes each connection on without reading it. The skills and MCP
-servers you share are one [library](/using/skills-and-tools/) on the coordinator, which every
+servers you share are one [library](/using/skills-and-tools/) on one of your computers, which every
 computer and its agents use.
 
 On the computer that is signed in, add the two plugins to its `config.toml`
@@ -832,10 +833,9 @@ hosts, put TLS in front of it, with the Tailscale plugin's `coordinator` target
 ([above](#set-up-a-coordinator)), `tailscale serve --https=443 http://127.0.0.1:8760`, or your own reverse proxy.
 Workers then join with the `https://` URL.
 
-`coordinator.toml` takes these, and refuses any other top-level section. The coordinator runs the
-plugins of its own named here: add `[plugins.NAME]` and it starts, without a restart. It refuses
-any other plugin's table (the app is `[app]`): a computer's plugin is set in that computer's `config.toml` or in
-[`[[shared]]`](#shared-settings).
+`coordinator.toml` takes these, and refuses any other top-level section. The one plugin the
+coordinator runs is its app, `[app]`: a computer's plugin is set in that computer's `config.toml` or
+in [`[[shared]]`](#shared-settings).
 
 <!-- generated: config-tables coordinator.toml -->
 | Key or table | What it sets | Guide |
@@ -844,20 +844,19 @@ any other plugin's table (the app is `[app]`): a computer's plugin is set in tha
 | `[coordinator]` | The coordinator itself: where it listens and how workers reach it. | [The coordinator's config](/running/coordinator/#the-coordinators-config) |
 | `[features]` | Parts that can be turned off. | [Group chats](/using/groups/#turn-groups-off) |
 | `[[placement]]` | The placement rules every joined worker takes instead of its own. | [Placement rules](/running/coordinator/#placement-rules) |
-| `[plugins.NAME]` | The plugins the coordinator's process serves itself: `tools` and `local-secrets`. Any other plugin's settings are `[[shared]]`. | [Plugins](/running/plugins/) |
 | `[[shared]]` | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. | [Shared settings](/running/coordinator/#shared-settings) |
 <!-- /generated -->
 
 A token in these tables can be a password manager reference,
 `token = { secret = "pass://Vendetta/push" }`. The coordinator reads a `local://VAULT/ITEM` one from
 its own store, with no plugin and no worker up, so a restart with no worker linked still reads it;
-the Master's worker never answers one. Any other scheme (`pass://`) is read by the Master's worker,
+the Master's worker never answers one. Nothing saves into that store: give a new key as
+`{ command = ["cat", "/path/to/key"] }` or a password manager reference. Any other scheme (`pass://`) is read by the Master's worker,
 else the next linked one. You confirm every reference on that worker, whoever reads it: `vendetta secret confirm` there lists
 it as `coordinator-NAME · PATH` and confirms it, and an agent there that runs
 `vendetta secret confirm` shows it on a card in its chat. The
 coordinator remembers that a reference was confirmed (hashes only, in
-`secrets-confirmed.json`) until its table stops naming it. Agents never reach a
-coordinator's `local://`.
+`secrets-confirmed.json`) until its table stops naming it. Agents never reach that store.
 
 <!-- generated: config-keys coordinator.toml [coordinator] -->
 | Key | Type | Default | What it sets |

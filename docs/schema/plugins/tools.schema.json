@@ -1,15 +1,5 @@
 {
   "additionalProperties": false,
-  "description": "The skills and MCP servers `vendetta skill` and `vendetta mcp` keep for every agent of yours, and the sign-ins to those servers.",
-  "properties": {
-    "tokens": {
-      "default": "local://MCP",
-      "description": "Where the sign-ins `vendetta mcp login` makes are kept: a vault of a\nprovider that runs on the gateway's host and can update an item.\nOnly `local://` does this release.",
-      "type": [
-        "string",
-        "null"
-      ]
-    }
-  },
+  "description": "The skills and MCP servers `vendetta skill` and `vendetta mcp` keep, given to the agents, sandboxes and people on this computer.",
   "type": "object"
 }

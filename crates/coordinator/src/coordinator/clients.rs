@@ -1,14 +1,13 @@
-//! The coordinator's control socket's clients, the owner's and its proxy
-//! plugins': each parked between its requests ([`vendetta_base::park`]),
+//! The coordinator's control socket's clients, the owner's and its agents':
+//! each parked between its requests ([`vendetta_base::park`]),
 //! answered on the call pool one request at a time, in order; its events
 //! go out on the one events writer ([`vendetta_base::conduit`]), which no
 //! slow reader holds up. The app's connections are `app.rs`'s.
 
 use super::serve::Coordinator;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
     io::BufReader,
     os::unix::net::UnixStream,
     sync::{
@@ -26,8 +25,8 @@ use vendetta_plugins::Supervision;
 use vendetta_protocol::{
     Event, Frame, Subscribe, Topic, Welcome,
     rpc::coordinator::{
-        CoordinatorInvite, CoordinatorRemove, ListReleases, ListReleasesReply, ListWorkers,
-        ListWorkersReply, PluginRuns, RolloutStart, RolloutStatus, RolloutStatusReply,
+        CoordinatorInvite, CoordinatorLibrary, CoordinatorRemove, ListReleases, ListReleasesReply,
+        ListWorkers, ListWorkersReply, PluginRuns, RolloutStart, RolloutStatus, RolloutStatusReply,
         WorkerSetIcon,
     },
 };
@@ -78,14 +77,11 @@ pub(super) struct Clients {
 }
 
 impl Clients {
-    /// Parks `stream`, a client whose peer is `pid`: one of the proxy
-    /// plugins `proxy` names, the `provider`, else the owner's or an agent's.
+    /// Parks `stream`, a client whose peer is `pid`.
     pub(super) fn add(
         &self,
         stream: UnixStream,
         pid: u32,
-        proxy: Option<String>,
-        provider: Option<String>,
         coordinator: &Arc<Coordinator>,
     ) -> Result<()> {
         let stalled = vendetta_protocol::deadline("CONTROL_STALLED", STALLED);
@@ -100,20 +96,8 @@ impl Clients {
             conduit,
             coordinator: coordinator.clone(),
             subscribers: self.subscribers.clone(),
-            kind: match (proxy, provider) {
-                (Some(plugin), _) => Kind::Proxy {
-                    plugin,
-                    watch: None,
-                },
-                (None, Some(plugin)) => Kind::Provider {
-                    plugin,
-                    connection: NEXT_PROVIDER.fetch_add(1, Ordering::AcqRel),
-                },
-                (None, None) => Kind::Owner {
-                    gate: Gate::new(pid),
-                    pid,
-                },
-            },
+            gate: Gate::new(pid),
+            pid,
             buf: Reply::default(),
             open: self.open.clone(),
         });
@@ -127,39 +111,10 @@ pub(super) struct Client {
     conduit: Arc<Conduit>,
     coordinator: Arc<Coordinator>,
     subscribers: Arc<Subscribers>,
-    kind: Kind,
+    gate: Gate,
+    pid: u32,
     buf: Reply,
     open: Arc<AtomicUsize>,
-}
-
-/// The services registry's number for each provider plugin's connection.
-static NEXT_PROVIDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-enum Kind {
-    /// A password manager the coordinator runs, or the plugin that picks for
-    /// Auto: it serves `secrets-SCHEME` or `places` through the services
-    /// registry, as on a worker (`tools_secrets.rs`).
-    Provider {
-        plugin: String,
-        connection: u64,
-    },
-    Owner {
-        gate: Gate,
-        pid: u32,
-    },
-    /// The coordinator's Claude or git proxy, answered here.
-    Proxy {
-        plugin: String,
-        /// Once it subscribed: a change in the enrolled workers or in a
-        /// worker's targets is told as `proxy_targets`, so a new target is
-        /// served within a moment.
-        watch: Option<Watch>,
-    },
-}
-
-struct Watch {
-    told: (BTreeSet<String>, u64),
-    next: Instant,
 }
 
 impl park::Connection for Client {
@@ -169,18 +124,6 @@ impl park::Connection for Client {
     }
 
     fn serve(&mut self) -> bool {
-        if let Kind::Proxy {
-            watch: Some(watch), ..
-        } = &mut self.kind
-            && Instant::now() >= watch.next
-        {
-            watch.next = Instant::now() + super::proxies::WATCH;
-            let now = super::proxies::watched(&self.coordinator);
-            if now != watch.told {
-                watch.told = now;
-                self.conduit.queue(&Event::ProxyTargets);
-            }
-        }
         loop {
             // Due, or answered all it sent: parked again.
             if self.reader.buffer().is_empty() && !park::readable_now(self.fd()) {
@@ -199,41 +142,15 @@ impl park::Connection for Client {
             let Frame::Request { id, method, params } = frame else {
                 continue;
             };
-            let result = match &mut self.kind {
-                Kind::Owner { gate, pid } => control(
-                    &self.coordinator,
-                    &self.subscribers,
-                    &self.conduit,
-                    gate,
-                    *pid,
-                    &method,
-                    params,
-                ),
-                Kind::Provider { plugin, connection } => {
-                    if method == "hello" {
-                        serde_json::to_value(Welcome {
-                            protocol: vendetta_protocol::PROTOCOL,
-                            tmux_socket: Default::default(),
-                            build: self.coordinator.registry.build().clone(),
-                        })
-                        .map_err(Into::into)
-                    } else if method == "subscribe" {
-                        self.subscribers.add(&self.conduit, params)
-                    } else {
-                        super::tools_secrets::provider_answer(*connection, plugin, &method, params)
-                    }
-                }
-                Kind::Proxy { plugin, watch } => {
-                    let result = super::proxies::answer(&self.coordinator, plugin, &method, params);
-                    if method == "subscribe" && watch.is_none() {
-                        *watch = Some(Watch {
-                            told: super::proxies::watched(&self.coordinator),
-                            next: Instant::now() + super::proxies::WATCH,
-                        });
-                    }
-                    result
-                }
-            };
+            let result = control(
+                &self.coordinator,
+                &self.subscribers,
+                &self.conduit,
+                &self.gate,
+                self.pid,
+                &method,
+                params,
+            );
             if respond(&self.conduit, &mut self.buf, id, result).is_err() {
                 return false;
             }
@@ -242,19 +159,7 @@ impl park::Connection for Client {
 
     fn idle(&mut self) {}
 
-    fn due(&self) -> Option<Instant> {
-        match &self.kind {
-            Kind::Proxy {
-                watch: Some(watch), ..
-            } => Some(watch.next),
-            _ => None,
-        }
-    }
-
     fn end(self) {
-        if let Kind::Provider { connection, .. } = &self.kind {
-            vendetta_plugins::services::forget(*connection);
-        }
         self.conduit.close();
         // Its peer sees the end, though the events writer holds a clone.
         let _ = self
@@ -282,14 +187,6 @@ fn control(
             tmux_socket: Default::default(),
             build: coordinator.registry.build().clone(),
         })?),
-        // Another plugin of the coordinator's reading a `{ secret }` its table names.
-        vendetta_protocol::secrets::SECRET_CONFIG => {
-            let plugin = coordinator
-                .supervision
-                .plugin(pid)
-                .context("secret_config is a plugin's")?;
-            super::plugins::secret_config(coordinator, &plugin, params)
-        }
         "subscribe" => subscribers.add(conduit, params),
         "list_workers" => {
             let _: ListWorkers = serde_json::from_value(params)?;
@@ -341,6 +238,20 @@ fn control(
             coordinator.registry.set_icon(&set.id, set.icon)?;
             Ok(json!({}))
         }
+        "coordinator_library" => {
+            owner(&coordinator.supervision, gate, pid, method)?;
+            let named: CoordinatorLibrary = serde_json::from_value(params)?;
+            ensure!(
+                (coordinator.registry.records().iter())
+                    .any(|record| record.id == named.id && record.provisioned_by.is_none()),
+                "No computer of your own {} is enrolled",
+                named.id
+            );
+            coordinator.leases.library_to(&named.id)?;
+            Ok(serde_json::to_value(
+                vendetta_protocol::rpc::control::Done {},
+            )?)
+        }
         "coordinator_remove" => {
             owner(&coordinator.supervision, gate, pid, method)?;
             let remove: CoordinatorRemove = serde_json::from_value(params)?;
@@ -350,7 +261,7 @@ fn control(
             )?)
         }
         _ => bail!(
-            "Unknown method {method}: this is a coordinator, which serves list_workers, worker_set_icon, coordinator_invite, coordinator_remove, list_releases, rollout_start, and rollout_status"
+            "Unknown method {method}: this is a coordinator, which serves list_workers, worker_set_icon, coordinator_invite, coordinator_remove, coordinator_library, list_releases, rollout_start, and rollout_status"
         ),
     }
 }
@@ -428,7 +339,6 @@ mod tests {
             (Some("telegram"), false),
             (Some("discord"), false),
             (Some("ntfy"), true),
-            (Some("tools"), true),
             (Some("git-proxy"), true),
         ] {
             assert_eq!(asked(plugin), refused, "{plugin:?}");

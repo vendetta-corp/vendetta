@@ -23,7 +23,7 @@ pub mod ui;
 pub use config::{
     Plugin, Plugins, WithCommands, apps_plugin, configured, enabled_plugins, enabled_plugins_where,
     harness_plugin_names, harness_plugins, harness_plugins_off, installed_harness_ids, pairing,
-    sibling, valid_name, validate, with_commands, with_defaults, with_harnesses,
+    sibling, untabled, valid_name, validate, with_commands, with_defaults, with_harnesses,
     without_host_plugins,
 };
 pub use demand::{

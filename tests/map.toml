@@ -2028,13 +2028,6 @@ before = ["itest"]
 note = "Nightly: the in-process `world::secrets` covers visibility, scopes, deciding, revoking, YOLO, the owner's reveal, limits, a provider down or locked, a project grant's end, a new conversation, and the audit; this keeps a worker restart, the `secrets` event, and the upkeep's pruning. Visibility, requests, grants and scopes, YOLO, revoke, audit. PENDING fails unless SECRETS_ALLOW_PENDING=1."
 
 [[test]]
-run = "python3 tests/coordinator_local_secrets.py"
-tier = "nightly"
-paths = ["plugins/local-secrets/**", "crates/coordinator/src/coordinator/tools_secrets.rs", "crates/coordinator/src/coordinator/app_secrets.rs", "crates/coordinator/src/coordinator/plugins.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/clients.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/secrets/src/plugin_api.rs", "crates/secrets/src/plugin_api/**", "crates/secrets/src/client.rs", "tests/coordinator_local_secrets.py", "tests/fixtures/plugin_secrets_stub.py"]
-before = ["itest"]
-note = "The coordinator's local-secrets provider with no worker linked: a plugin's own item saved, updated and read, sealed at rest, read again after a restart."
-
-[[test]]
 run = "python3 tests/secrets_exec.py"
 tier = "nightly"
 paths = ["crates/people/src/secrets/**", "crates/secrets/**", "crates/secret-exec/**", "tests/stand_in_secrets.py", "tests/secrets_exec.py"]
@@ -3128,7 +3121,7 @@ run = "python3 tests/central_coordinator.py"
 tier = "nightly"
 paths = ["crates/library/**", "plugins/tools/**", "src/control/methods/library.rs", "src/tools/**", "crates/coordinator/src/coordinator/plugins.rs", "crates/plugins/src/lib.rs", "tests/central_coordinator.py", "tests/central_mcp.py", "tests/stand_in_mcp.py"]
 before = ["itest"]
-note = "The central library with an owned coordinator and a joined worker, no plugin tables: a skill installed on the worker returns through the manifest, a session calls a server through the coordinator's gateway, mcp list has each state, mcp login's tokens are kept and renewed in the coordinator's local://MCP."
+note = "The central library with an owned coordinator and a joined worker, no plugin tables: a skill installed on the worker returns through the manifest, a session calls a server through the coordinator's gateway, mcp list has each state, mcp login's tokens are kept and renewed in the coordinator's local://Library."
 
 [[test]]
 run = "python3 tests/codex_late_bridge.py"

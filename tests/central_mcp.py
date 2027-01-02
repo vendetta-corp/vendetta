@@ -172,18 +172,18 @@ def main():
                  'the server\'s tools are back')
         assert listed()['stand']['gets']['skipped'] is False
 
-        # With the tools plugin off the server is still listed, its state unknown.
+        # With the library plugin off the server is still listed, its state unknown.
         written = config.read_text()
-        config.write_text(written + '\n[plugins.tools]\nenabled = false\n')
+        config.write_text(written + '\n[plugins.library]\nenabled = false\n')
         world.restart()
         listing = wait_for(lambda: (lambda said: said if said.get('unavailable') else None)(
-            json.loads(vendetta('mcp', 'list', '--json').stdout)), 'the listing says the plugin is off')
+            json.loads(vendetta('mcp', 'list', '--json').stdout)), 'the listing says the library is off')
         assert [row['state'] for row in listing['servers']] == ['unknown'], listing
         assert "No server's state is known" in vendetta('mcp', 'list').stdout
         config.write_text(written)
         world.restart()
         wait_for(lambda: 'unavailable' not in json.loads(vendetta('mcp', 'list', '--json').stdout),
-                 'the tools plugin is back')
+                 'the library is back')
 
         # Removing the last server ends the gateway: the session ends and the entry goes.
         vendetta('mcp', 'remove', 'stand')

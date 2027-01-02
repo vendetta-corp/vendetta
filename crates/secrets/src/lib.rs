@@ -186,17 +186,13 @@ pub trait Providers: Send + Sync {
     fn admin_serves(&self, _scheme: &str, _project: Option<&str>) -> bool {
         false
     }
-    /// Whether `scheme` is the coordinator's, reached over the link, not this worker's own.
-    fn forwarded(&self, _scheme: &str) -> bool {
-        false
-    }
 }
 
 /// Whether a save into a vault the provider does not list yet creates it: only `local://`
-/// does, and an agent only where this worker keeps it itself (not the coordinator's, not
-/// the admin's), so no approval is asked for a vault that cannot be made.
-pub(crate) fn creates_vault(scheme: &str, agent: bool, forwarded: bool, admin: bool) -> bool {
-    scheme == "local" && (!agent || (!forwarded && !admin))
+/// does, and an agent only where this worker keeps it itself (not the admin's), so no
+/// approval is asked for a vault that cannot be made.
+pub(crate) fn creates_vault(scheme: &str, agent: bool, admin: bool) -> bool {
+    scheme == "local" && (!agent || !admin)
 }
 
 pub use asks::Command;

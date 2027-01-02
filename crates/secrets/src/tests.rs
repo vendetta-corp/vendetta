@@ -2465,25 +2465,12 @@ fn a_command_card_is_one_agents_and_one_commands_and_ends_unanswered() {
 fn a_new_local_vault_is_made_for_the_owner_and_for_an_agent_only_where_this_worker_keeps_it() {
     use super::creates_vault;
     assert!(
-        creates_vault("local", false, true, true),
+        creates_vault("local", false, true),
         "the owner, wherever it is kept"
     );
-    assert!(
-        creates_vault("local", true, false, false),
-        "an agent, kept here"
-    );
-    assert!(
-        !creates_vault("local", true, true, false),
-        "an agent, the coordinator's"
-    );
-    assert!(
-        !creates_vault("local", true, false, true),
-        "an agent, the admin's"
-    );
-    assert!(
-        !creates_vault("pass", false, false, false),
-        "no other scheme"
-    );
+    assert!(creates_vault("local", true, false), "an agent, kept here");
+    assert!(!creates_vault("local", true, true), "an agent, the admin's");
+    assert!(!creates_vault("pass", false, false), "no other scheme");
 }
 
 #[test]

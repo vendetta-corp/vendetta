@@ -146,7 +146,7 @@ impl Session {
                 Ok(live)
             }
             Err(error) => {
-                eprintln!("vendetta-tools: start {name}: {error:#}");
+                eprintln!("vendetta-library: start {name}: {error:#}");
                 Err(format!(
                     "{name} couldn't start on {}'s side",
                     gateway.admin.read().unwrap()

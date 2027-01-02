@@ -1,13 +1,11 @@
 //! The owner's skills and MCP servers, shared with the targets they were
 //! picked for: the library's skills linked into each target's folder
 //! (`deliver`), and its servers reached through the target's gateway socket,
-//! which relays to the gateway on the coordinator (`crate::gateway::relay`).
+//! which relays to the library's gateway (`crate::gateway::relay`).
 pub mod deliver;
 
-use crate::gateway::{
-    Gateway,
-    relay::{self, Target},
-};
+use crate::gateway::relay::{self, Target};
+use crate::library::ServerState;
 use crate::listen::{Handler, Limits, Listener, Slots, Spot, listen, stop_listener};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -98,7 +96,7 @@ impl Served {
     }
 }
 
-/// A new connection to the gateway on the coordinator, or on this host.
+/// A new connection to the library's computer.
 pub type Connect = Arc<dyn Fn() -> Result<UnixStream> + Send + Sync>;
 /// Whether a caller token names a live agent of a target (the worker's
 /// `tools_caller`): target, then token.
@@ -122,15 +120,13 @@ impl Sharing {
     }
 
     /// The report of the library's skills and servers for the worker, when
-    /// it changed. `failed` is each server's trouble from the gateway, when
-    /// this plugin runs it.
+    /// it changed. `states` is each server's as the library's gateway said.
     pub fn refresh(
         &mut self,
         skills: &[vendetta_library::entries::ManifestSkill],
         servers: &[String],
-        gateway: Option<&Gateway>,
+        states: &BTreeMap<String, ServerState>,
     ) -> Option<Value> {
-        let listed = gateway.map(Gateway::listed).unwrap_or_default();
         let mcp: Vec<Value> = servers
             .iter()
             .map(|name| {
@@ -138,27 +134,14 @@ impl Sharing {
                     "id": name, "name": name, "transport": "http",
                     "source": "library", "state": "ok", "reason": null,
                 });
-                if let Some(why) = gateway.and_then(|gateway| gateway.trouble(name)) {
-                    item["state"] = json!("failed");
-                    item["reason"] = json!(match why {
-                        crate::gateway::http::Outcome::SignIn =>
-                            format!("Needs sign-in: `vendetta mcp login {name}`"),
-                        crate::gateway::http::Outcome::Refused => format!(
-                            "Refused its token: `vendetta mcp login {name}`, or check the secret its header names or the key in its URL"
-                        ),
-                        crate::gateway::http::Outcome::Confirm =>
-                            "Its secrets wait for you: `vendetta secret confirm`".to_owned(),
-                        _ => "Couldn't be reached; the tools plugin's log says why".to_owned(),
-                    });
-                }
-                if let Some(tools) = listed.get(name) {
-                    item["tools"] = json!(
-                        tools
-                            .iter()
-                            .take(crate::gateway::upstream::MAX_TOOLS)
-                            .map(|(tool, _)| tool)
-                            .collect::<Vec<_>>()
-                    );
+                if let Some(state) = states.get(name) {
+                    if let Some(reason) = &state.reason {
+                        item["state"] = json!("failed");
+                        item["reason"] = json!(reason);
+                    }
+                    if let Some(tools) = &state.tools {
+                        item["tools"] = json!(tools);
+                    }
                 }
                 item
             })

@@ -478,7 +478,7 @@ impl Tokens {
     /// is the token a server just turned down, which is not returned again.
     pub fn token(&self, name: &str, url: &str, refused: Option<&str>) -> Result<String, SignIn> {
         let unread = |error: VaultError| {
-            eprintln!("vendetta-tools: {name}'s sign-in could not be read: {error}");
+            eprintln!("vendetta-library: {name}'s sign-in could not be read: {error}");
             SignIn::Failed
         };
         let access = self.read(name, ACCESS).map_err(|error| match error {
@@ -530,7 +530,7 @@ impl Tokens {
                 Ok(token)
             }
             Err(error) => {
-                eprintln!("vendetta-tools: {name}'s sign-in could not be renewed: {error:#}");
+                eprintln!("vendetta-library: {name}'s sign-in could not be renewed: {error:#}");
                 let why = if error.is::<TurnedDown>() {
                     SignIn::Refused
                 } else {
@@ -758,7 +758,7 @@ mod tests {
             began: Instant::now(),
             found,
         };
-        let tokens = Tokens::new(Arc::new(Fake::default()), "local://MCP");
+        let tokens = Tokens::new(Arc::new(Fake::default()), "local://Library");
         assert!(pending.finish("code", "s", &tokens).is_err());
         assert!(
             !bodies
@@ -782,7 +782,7 @@ mod tests {
             (None, false),
         ] {
             let vault = Arc::new(Fake::default());
-            let tokens = Tokens::new(vault.clone(), "local://MCP");
+            let tokens = Tokens::new(vault.clone(), "local://Library");
             let mut fields: BTreeMap<String, String> = [
                 (ACCESS, "old"),
                 (REFRESH, "refresh-0"),
@@ -819,7 +819,7 @@ mod tests {
     fn a_sign_in_again_keeps_nothing_of_the_old_one() {
         let (base, _) = server();
         let vault = Arc::new(Fake::default());
-        let tokens = Tokens::new(vault.clone(), "local://MCP");
+        let tokens = Tokens::new(vault.clone(), "local://Library");
         let sign_in = |given: Option<Client>| {
             let (_, pending) = begin(
                 "shop",
@@ -836,17 +836,20 @@ mod tests {
             secret: Some("owners-secret".into()),
         }));
         assert_eq!(
-            vault.resolve("local://MCP/shop/client_secret").unwrap(),
+            vault.resolve("local://Library/shop/client_secret").unwrap(),
             "owners-secret"
         );
         sign_in(None);
-        assert_eq!(vault.resolve("local://MCP/shop/client_secret").unwrap(), "");
         assert_eq!(
-            vault.resolve("local://MCP/shop/client_id").unwrap(),
+            vault.resolve("local://Library/shop/client_secret").unwrap(),
+            ""
+        );
+        assert_eq!(
+            vault.resolve("local://Library/shop/client_id").unwrap(),
             "vendetta-client"
         );
         // A renewal sends no secret then.
-        vault.put("local://MCP/shop/expires_at", "1");
+        vault.put("local://Library/shop/expires_at", "1");
         assert!(tokens.token("shop", &base, None).is_ok());
     }
 
@@ -883,7 +886,7 @@ mod tests {
     fn a_sign_in_is_kept_in_the_vault_and_renewed_when_due() {
         let (base, seen) = server();
         let vault = Arc::new(Fake::default());
-        let tokens = Tokens::new(vault.clone(), "local://MCP");
+        let tokens = Tokens::new(vault.clone(), "local://Library");
         let (address, pending) = begin(
             "shop",
             &format!("{base}/mcp"),
@@ -919,11 +922,11 @@ mod tests {
         let renewed = tokens.token("shop", &base, Some("access-1")).unwrap();
         assert_eq!(renewed, "access-2");
         assert_eq!(
-            vault.resolve("local://MCP/shop/refresh_token").unwrap(),
+            vault.resolve("local://Library/shop/refresh_token").unwrap(),
             "refresh-2"
         );
         // One that is about to end is renewed first.
-        vault.put("local://MCP/shop/expires_at", "1");
+        vault.put("local://Library/shop/expires_at", "1");
         assert_eq!(tokens.token("shop", &base, None).unwrap(), "access-3");
         // Signing in again updates the item.
         let (_, again) = begin(
@@ -983,11 +986,11 @@ mod tests {
                 (ENDPOINT, &format!("{endpoint}/token")),
                 (REACH, "loopback"),
             ] {
-                vault.put(&format!("local://MCP/shop/{field}"), value);
+                vault.put(&format!("local://Library/shop/{field}"), value);
             }
-            Tokens::new(vault, "local://MCP")
+            Tokens::new(vault, "local://Library")
         };
-        let none = Tokens::new(Arc::new(Fake::default()), "local://MCP");
+        let none = Tokens::new(Arc::new(Fake::default()), "local://Library");
         assert_eq!(none.token("shop", url, None), Err(SignIn::Missing));
         let ran_out = kept(&silent, "");
         assert_eq!(ran_out.token("shop", url, None), Err(SignIn::Missing));
@@ -1001,8 +1004,8 @@ mod tests {
             .pending
             .lock()
             .unwrap()
-            .push("local://MCP/shop/access_token".into());
-        let unread = Tokens::new(vault, "local://MCP");
+            .push("local://Library/shop/access_token".into());
+        let unread = Tokens::new(vault, "local://Library");
         assert_eq!(unread.token("shop", url, None), Err(SignIn::Failed));
         for (endpoint, why) in [
             (
@@ -1071,7 +1074,7 @@ mod tests {
 
     #[test]
     fn only_a_local_vault_keeps_sign_ins() {
-        assert!(Tokens::check_root("local://MCP").is_ok());
+        assert!(Tokens::check_root("local://Library").is_ok());
         let refused = Tokens::check_root("pass://Vendetta")
             .unwrap_err()
             .to_string();

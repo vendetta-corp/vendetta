@@ -408,7 +408,7 @@ fn a_library_change_is_the_owners_decision() {
     vendetta_layers_testing::serve();
     // Each call, and what it reaches past the owner's check: the library, which
     // no plugin runs here.
-    let library = "The tools plugin is not running";
+    let library = "The library plugin is not running";
     let calls = [
         ("skill_install", json!({"source": "/x"}), library),
         ("skill_update", json!({"name": "x", "commit": "0"}), library),
@@ -1563,6 +1563,7 @@ fn a_worker_alone_reads_its_coordinator_off_and_refuses_a_coordinators_methods()
     for (method, arguments) in [
         ("coordinator_invite", json!({"name": "arch"})),
         ("coordinator_remove", json!({"id": "00112233aabbccdd"})),
+        ("coordinator_library", json!({"id": "00112233aabbccdd"})),
         ("list_releases", json!({})),
         ("rollout_start", json!({"revision": "abc"})),
         ("rollout_status", json!({})),

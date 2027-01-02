@@ -46,7 +46,8 @@ run first and leaves the plugin off. The table names each plugin's `config.toml`
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](/using/webhooks/) |
 | `claude-proxy` | Your Claude login for sandbox projects, yours and people's, through Unix sockets of their own, never a copy | `[plugins.claude-proxy]` | [Claude proxy](#claude-proxy), [sandboxes](/running/sandboxes/#your-claude-login) |
 | `shared-logins` | Your Claude, Codex, and agy logins, lent to your other computers by the one that runs it | `[plugins.shared-logins]` | [Shared logins](#shared-logins) |
-| `tools` | Your library of skills and MCP servers, given to your agents on every host and shared with people and sandbox projects | On with no table, on a coordinator and on a worker; `[plugins.tools] enabled = false` turns it off | [Skills and MCP servers](#skills-and-mcp-servers) |
+| `tools` | Your skills and MCP servers, given to your agents on every computer and shared with people and sandbox projects | On with no table; `[plugins.tools] enabled = false` turns it off | [Skills and MCP servers](#skills-and-mcp-servers) |
+| `library` | The library those are kept in, and the gateway that calls the MCP servers, on one computer | On with no table; `[plugins.library] enabled = false` turns it off | [Skills and MCP servers](#skills-and-mcp-servers) |
 | `git-proxy` | Your git login for the hosts you list, for sandbox projects, yours and people's, through a socket of their own, never a copy | `[plugins.git-proxy]` and its `hosts` | [Git proxy](#git-proxy), [sandboxes](/running/sandboxes/#your-git-login) |
 | `github` | Your own GitHub account, connected with `vendetta providers connect github`: github.com git for you and your sandboxes from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](/building/plugin-reference/#providers) |
 | `personal-hub` | Your [Personal Hub](/using/tasks/) tasks for the chooser, apps, and HUD as the [`tasks` service](/building/protocol/#tasks), and its reminders and captures as the Master's schedules | `[plugins.personal-hub]` with your `vault` | [Tasks](/using/tasks/), [protocol](/building/protocol/#personal-hub) |
@@ -59,7 +60,7 @@ run first and leaves the plugin off. The table names each plugin's `config.toml`
 | `forges` | Issues and pull requests from GitHub, GitLab, and Forgejo for your projects' repositories, beside the Overview: filter, copy a link, send one to an agent, or start an agent on it | `[plugins.forges]` and its `hosts` | [Forges](#forges) |
 | `tailscale` | Your app endpoint and each person's on the tailnet: by port, and at its own name (`vendetta.TAILNET`, `vendetta-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
 | `proton-pass` | Your Proton Pass vaults for [secrets](/building/protocol/#secrets) (`pass://VAULT/ITEM`), through `pass-cli` with a token of its own | `[plugins.proton-pass]` | [Proton Pass](#proton-pass) |
-| `local-secrets` | Tokens and passwords sealed in files on this host, as [secrets](/building/protocol/#secrets) (`local://VAULT/ITEM`); on a coordinator it holds what the coordinator's plugins keep | On with no table, on a coordinator and on a worker with none; a worker that joined one runs it only with `[plugins.local-secrets]` | [Local secrets](#local-secrets) |
+| `local-secrets` | Tokens and passwords sealed in files on this host, as [secrets](/building/protocol/#secrets) (`local://VAULT/ITEM`) | On with no table; `[plugins.local-secrets] enabled = false` turns it off | [Local secrets](#local-secrets) |
 | `harness-omp` | omp's agents: launched, resumed, and changed to another model live, their transcripts read, their questions, images, and reports answered through the extension `vendetta install omp` puts in `~/.omp/agent/extensions` | On when installed and `omp` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-omp]` table or a `[harnesses.omp] command`, whatever `PATH` holds; `[plugins.harness-omp] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
 | `harness-opencode` | OpenCode's agents: launched and resumed, their conversations kept, their questions and images answered through the plugin `vendetta install opencode` puts in its config folder | On when installed and `opencode` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-opencode]` table or a `[harnesses.opencode] command`, whatever `PATH` holds; `[plugins.harness-opencode] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
 | `harness-agy` | Antigravity CLI's agents and their state, from the hooks of the plugin `vendetta install agy` puts in `~/.gemini/config/plugins/vendetta/` | On when installed and `agy` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-agy]` table or a `[harnesses.agy] command`, whatever `PATH` holds; `[plugins.harness-agy] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
@@ -211,12 +212,13 @@ See [sandboxes](/running/sandboxes/#your-git-login) and [people](/running/people
 
 ### Skills and MCP servers
 
-The tools plugin keeps your skills and MCP servers in one library and gives them to every
-agent of yours. What it takes, and how: [Skills and MCP servers](/using/skills-and-tools/).
+The library plugin keeps your skills and MCP servers in one library, on one computer, and
+the tools plugin on each computer gives them to every agent of yours there. What it takes,
+and how: [Skills and MCP servers](/using/skills-and-tools/).
 
 ```toml
-[plugins.tools]                        # optional: on without this table; these are the defaults
-# tokens = "local://MCP"                # where `vendetta mcp login` keeps sign-ins; local:// only
+[plugins.library]                      # optional: on without this table; these are the defaults
+# tokens = "local://Library"                # where `vendetta mcp login` keeps sign-ins; local:// only
 ```
 
 ### Tailscale
@@ -345,9 +347,8 @@ at `https://HOST/api/v3`, and the OAuth App made there.
 ```
 
 The plugin serves `local://VAULT/ITEM[/FIELD]` from sealed files on this host
-([Secrets](/using/secrets/#local-secrets)), with nothing to sign in to. It runs with no table on the
-coordinator (before any worker links) and on a worker with no coordinator; a worker that joined one
-runs it only with its own `[plugins.local-secrets]` table. `enabled = false` turns it off.
+([Secrets](/using/secrets/#local-secrets)), with nothing to sign in to. It runs with no table;
+`enabled = false` turns it off.
 
 ### Proton Pass
 

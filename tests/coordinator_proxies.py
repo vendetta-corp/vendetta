@@ -394,7 +394,7 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         assert joined.returncode == 0, joined
         waiting.wait(lambda: control.call('coordinator_status')['state'] == 'linked', 'the worker did not link', 30)
         status = control.call('coordinator_status')
-        assert status.get('proxies') == {'claude': True, 'git': [HOST], 'tools': True}, status
+        assert status.get('proxies') == {'claude': True, 'git': [HOST]}, status
         text = base.cli(env, config, 'coordinator', 'status').stdout
         assert f'proxies    Claude, git ({HOST}) from the coordinator' in text, text
         waiting.wait(lambda: claude_socket.exists() and git_socket.exists() and gitconfig.exists(),

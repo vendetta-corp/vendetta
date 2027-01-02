@@ -47,8 +47,8 @@ value.
 
 ## Local secrets
 
-`local://VAULT/ITEM[/FIELD]` is a vault kept by Vendetta itself, with no account. It runs with no table
-on a coordinator and on a worker with none; a worker that joined a coordinator runs it only with this table:
+`local://VAULT/ITEM[/FIELD]` is a vault kept by Vendetta itself on this computer, with no account. It
+runs with no table; `enabled = false` turns it off:
 
 ```toml
 [plugins.local-secrets]
@@ -61,16 +61,15 @@ finds a TPM, sealed with `systemd-creds` to this host and its TPM (`key.cred`); 
 that cannot be opened is `locked`: Vendetta never makes another beside it. Back the folder
 up with the key; sealed that way, a vault does not open on another machine.
 
-Save what an agent or you hold with `vendetta secret save --vault local://MCP` as for any vault (a new `local://` name creates its vault);
-agents see it only if `[secrets] agent_vaults` names it. At your terminal on a worker that joined a
-coordinator the same command saves into the coordinator's `local://`, which no agent sees or
-saves into; name it in a server's header (`mcp add … --header 'Authorization=Bearer {local://MCP/ITEM}'`)
-and confirm it with `vendetta secret confirm`. Vendetta's own plugins keep items
-there too: the tools plugin saves each MCP sign-in under `local://MCP` (`[plugins.tools] tokens`),
-which only that plugin reads or changes. Another plugin saving an item under the same title gets `secrets_exists`, so it can learn that a title is taken but never read or change the item. A coordinator's `local://` holds what the
-`tools` plugin keeps and is read by it and its config's `{ secret }` references, never by
-agents ([Coordinator](/running/coordinator/#the-coordinators-config)). `pass://` cannot hold a
-plugin's items, because Proton Pass items are never changed in place.
+Save what an agent or you hold with `vendetta secret save --vault local://Library` as for any vault (a new `local://` name creates its vault);
+agents see it only if `[secrets] agent_vaults` names it. A server's header names it
+(`mcp add … --header 'Authorization=Bearer {local://Library/ITEM}'`), saved on the computer holding the
+[library](/using/skills-and-tools/) and confirmed with `vendetta secret confirm`. Vendetta's own plugins
+keep items there too: the library saves each MCP sign-in under `local://Library`
+(`[plugins.library] tokens`), which only that plugin reads or changes. Another plugin saving an item
+under the same title gets `secrets_exists`, so it can learn that a title is taken but never read or
+change the item. `pass://` cannot hold a plugin's items, because Proton Pass items are never changed
+in place.
 
 ## In your config
 

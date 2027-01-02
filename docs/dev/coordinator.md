@@ -92,13 +92,13 @@ reading for the peer's write deadline is dropped and every call in flight turns 
   sent and the kill follows 1/15 later; the coordinator waits a TTL from receipt. The tenth left is
   for a slow computer to be late in. Both clocks count sleep (`vendetta_protocol_rt::boot_now`).
 - A job is released only once its process has exited. A renewal writes nothing to disk.
+- `library` goes only to a computer whose `library.json` is the fleet's and no older, stays with
+  an away holder; only `coordinator library` changes that.
 - `enrolled` closes every gate before any plugin starts on a joined worker.
 - Grants are in memory on a worker: one restarted while the coordinator is down holds nothing.
 
 ## Where things live
 
-- `coordinator.toml` takes `[coordinator]`, `[app]`, `[[shared]]`, `[[placement]]`, and `[plugins.NAME]`
-  for the two the coordinator's process runs (`tools`, `local-secrets`). It gives no worker plugins: those are `[[shared]]`.
 - The coordinator asks no worker for a list it joins (`joined.rs`). A new list is a line in `LISTS`,
   with the events that may change it.
 - Harnesses are the worker's own but for who asks `harnesses {fleet: true}` (the chat router): those

@@ -271,6 +271,16 @@ pub struct CoordinatorRemove {
 
 request!(CoordinatorRemove = "coordinator_remove" => super::control::Done);
 
+/// Makes the library of an enrolled computer the fleet's, whatever its id and revision:
+/// after it was moved, restored or lost. Owner only, on the coordinator.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorLibrary {
+    pub id: String,
+}
+
+request!(CoordinatorLibrary = "coordinator_library" => super::control::Done);
+
 /// Sets a worker's icon, or with none its default. The owner only; a worker
 /// passes it to its coordinator over the link.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -356,9 +366,6 @@ pub struct Proxies {
     pub claude: bool,
     #[serde(default)]
     pub git: Vec<String>,
-    /// Its own tools plugin runs a gateway for this worker's agents.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub tools: bool,
     /// The plugins offered whose computer is not linked now.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub away: Vec<String>,
@@ -726,12 +733,26 @@ pub struct Lease {
     pub expires_ms: i64,
 }
 
+/// Which library of skills and MCP servers a computer has: `library.json`'s
+/// `id` and `revision`, empty and 0 with none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryClaim {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub revision: u64,
+}
+
 /// A job its worker holds, at the epoch it was granted.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HeldJob {
     pub job: String,
     pub epoch: u64,
+    /// For the library's job: the library this computer has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<LibraryClaim>,
 }
 
 /// A job a worker would run.
@@ -742,6 +763,9 @@ pub struct WantedJob {
     /// Why it can't run there now; it is granted none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lacks: Option<Lacks>,
+    /// As [`HeldJob::library`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<LibraryClaim>,
 }
 
 /// Why a computer can't run a job, with a sentence that says it.
@@ -1164,7 +1188,6 @@ mod tests {
             proxies: Some(Proxies {
                 claude: true,
                 git: vec!["git.example.dev".into()],
-                tools: true,
                 away: Vec::new(),
             }),
             app_url: Some("wss://coordinator-app/v1".into()),
@@ -1260,10 +1283,12 @@ mod tests {
             held: vec![HeldJob {
                 job: "forges".into(),
                 epoch: 4,
+                library: None,
             }],
             wants: vec![WantedJob {
                 job: "ntfy".into(),
                 lacks: Some(Lacks::NotSetUp("its url is not set".into())),
+                library: None,
             }],
         });
     }

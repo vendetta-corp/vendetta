@@ -3,7 +3,6 @@
 //! `secrets-SCHEME` (`providers`), the admin's over a person's link, and what
 //! the sharing store gives an agent's sandbox project.
 
-mod coordinated;
 pub mod providers;
 mod synced;
 
@@ -121,25 +120,13 @@ impl Providers for Served {
             served.push((synced::SCHEME.into(), synced::PLUGIN.into()));
             served.sort();
         }
-        if coordinated::forwarded()
-            && !served
-                .iter()
-                .any(|(scheme, _)| scheme == coordinated::SCHEME)
-        {
-            served.push((coordinated::SCHEME.into(), coordinated::PLUGIN.into()));
-            served.sort();
-        }
         served
     }
     fn started(&self, scheme: &str, plugin: &str) -> Vec<Vec<String>> {
-        // The worker's own, and the coordinator's, which answers for what it runs.
-        let tables = vendetta_plugins::started::tables(plugin);
-        if (scheme == synced::SCHEME && synced::served())
-            || (scheme == coordinated::SCHEME && coordinated::forwarded() && tables.is_empty())
-        {
+        if scheme == synced::SCHEME && synced::served() {
             return vec![Vec::new()];
         }
-        tables
+        vendetta_plugins::started::tables(plugin)
             .iter()
             .map(|table| policy::command(plugin, table.as_ref().as_ref()))
             .collect()
@@ -157,17 +144,6 @@ impl Providers for Served {
         if self.admin_serves(scheme, asker.project.as_deref()) {
             return from_admin(scheme, STATUS, &serde_json::json!({}), asker, stop);
         }
-        if scheme == coordinated::SCHEME && coordinated::forwarded() {
-            if !coordinated::owner(asker) {
-                return Ok(ProviderStatus {
-                    name: "Local".into(),
-                    state: vendetta_protocol::secrets::ProviderState::Ready,
-                    account: None,
-                    vaults: Vec::new(),
-                });
-            }
-            return coordinated::call(STATUS, &serde_json::json!({}), asker);
-        }
         providers::status(scheme, !asker.quiet, stop)
     }
     fn search(
@@ -182,12 +158,6 @@ impl Providers for Served {
         }
         if self.admin_serves(scheme, asker.project.as_deref()) {
             return from_admin(scheme, SEARCH, args, asker, stop);
-        }
-        if scheme == coordinated::SCHEME && coordinated::forwarded() {
-            if !coordinated::owner(asker) {
-                return Ok(SearchResult { items: Vec::new() });
-            }
-            return coordinated::call(SEARCH, args, asker);
         }
         providers::search(scheme, args, !asker.quiet, stop)
     }
@@ -244,9 +214,6 @@ impl Providers for Served {
         if self.admin_serves(scheme, asker.project.as_deref()) {
             return from_admin(scheme, SAVE, args, asker, stop);
         }
-        if scheme == coordinated::SCHEME && coordinated::forwarded() {
-            return coordinated::call(SAVE, args, asker);
-        }
         providers::save(scheme, args, stop)
     }
     fn urls(
@@ -290,8 +257,5 @@ impl Providers for Served {
     }
     fn admin_serves(&self, scheme: &str, project: Option<&str>) -> bool {
         crate::people::secrets::person::admin_serves(scheme, project)
-    }
-    fn forwarded(&self, scheme: &str) -> bool {
-        scheme == coordinated::SCHEME && coordinated::forwarded()
     }
 }

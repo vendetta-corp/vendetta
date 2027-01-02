@@ -15,6 +15,11 @@ path = "src/main.rs"
 # Its tests are in the library.
 test = false
 
+[[bin]]
+name = "vendetta-library"
+path = "src/bin/library.rs"
+test = false
+
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true

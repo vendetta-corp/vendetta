@@ -367,7 +367,7 @@ impl Gateway {
         let path = self.cache.join(format!("{}.json", Self::file_name(name)));
         let body = json!({"name": name, "hash": hash, "tools": tools}).to_string();
         if let Err(error) = vendetta_protocol_rt::write_private(&path, body.as_bytes()) {
-            eprintln!("vendetta-tools: keep {name}'s tools: {error:#}");
+            eprintln!("vendetta-library: keep {name}'s tools: {error:#}");
         }
     }
 
@@ -675,7 +675,7 @@ impl Gateway {
                 }
             }
             Err(error) => {
-                eprintln!("vendetta-tools: list {}'s tools: {error:#}", server.name);
+                eprintln!("vendetta-library: list {}'s tools: {error:#}", server.name);
                 catalog.error = Some(format!("{error:#}"));
                 catalog.retry_at = Some((Instant::now() + retry(), server.hash.clone()));
                 self.version.fetch_add(1, Ordering::AcqRel);
@@ -806,7 +806,7 @@ impl Gateway {
             *before = names.clone();
             let body = serde_json::to_vec(&names).unwrap_or_default();
             if let Err(error) = vendetta_protocol_rt::write_private(&path, &body) {
-                eprintln!("vendetta-tools: keep {id}'s tool names: {error:#}");
+                eprintln!("vendetta-library: keep {id}'s tool names: {error:#}");
             }
         }
         names

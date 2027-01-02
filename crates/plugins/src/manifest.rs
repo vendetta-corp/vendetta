@@ -175,9 +175,9 @@ pub struct Manifest {
     pub harness: bool,
     /// It runs with no `[plugins.NAME]` table, until `enabled = false` turns it off.
     pub default_on: bool,
-    /// With `default_on`: not on a worker that joined a coordinator, which keeps its
-    /// own table's word (the coordinator runs it once for all).
-    pub standalone: bool,
+    /// It keeps the fleet's library: its job goes only to a computer whose
+    /// library is the current one, and stays with its holder while that is away.
+    pub library: bool,
     /// With `default_on`: only on a worker that joined a coordinator.
     pub joined_only: bool,
     /// The `vendetta` commands a plugin Vendetta ships registers; any other's
@@ -211,7 +211,7 @@ const NONE: Manifest = Manifest {
     host_commands: false,
     harness: false,
     default_on: false,
-    standalone: false,
+    library: false,
     joined_only: false,
     commands: &[],
     on_demand: false,
@@ -258,7 +258,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-pub(crate) const SHIPPED: [(&str, Manifest); 39] = [
+pub(crate) const SHIPPED: [(&str, Manifest); 40] = [
     (
         APP,
         Manifest {
@@ -362,6 +362,16 @@ pub(crate) const SHIPPED: [(&str, Manifest); 39] = [
         },
     ),
     (
+        "library",
+        Manifest {
+            // The skills, MCP servers and their gateway, on one computer.
+            runs: Runs::Once,
+            default_on: true,
+            library: true,
+            ..HOST_ONLY
+        },
+    ),
+    (
         "git-proxy",
         Manifest {
             proxies_git: true,
@@ -397,7 +407,6 @@ pub(crate) const SHIPPED: [(&str, Manifest); 39] = [
         "local-secrets",
         Manifest {
             default_on: true,
-            standalone: true,
             ..NONE
         },
     ),

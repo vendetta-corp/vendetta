@@ -18,11 +18,49 @@ folder, never a repository checkout a link points to. A server with a secret in 
 never copied: it says to save the secret and add the server with `vendetta mcp add`. Both
 commands, listing included, need you at a terminal: an agent can't run them for you.
 
-The [coordinator](coordinator.md) holds the library. On a single host with no coordinator, the
-worker holds it. The `tools` plugin runs with no table, on a coordinator and on a worker;
-`local-secrets` runs with no table on a coordinator and on a worker with none, and on a worker that
-joined one only with its own table; `enabled = false` in a plugin's table turns it off. The coordinator runs
-`local-secrets` only as shipped: a changed command or `systemd_creds` is not trusted there.
+The library is on one computer: the `library` plugin keeps it there and runs the gateway that calls
+your MCP servers, and the [coordinator](coordinator.md) picks which of your computers
+([placement rules](coordinator.md#jobs-that-run-once)). With no coordinator it is this computer. Every
+computer runs `tools`, which gives the library to the agents there. `tools`, `library` and
+`local-secrets` run with no table; `enabled = false` in a plugin's table turns one off.
+
+The computer holding the library keeps it: one whose copy is older or another library never takes it,
+and while the holder is away no other takes over, so each computer keeps what it last fetched.
+`vendetta plugin list` says why a computer does not get it.
+
+## Move the library
+
+1. Name the new computer in `coordinator.toml`:
+
+   ```toml
+   [[placement]]
+   plugins = "library"
+   on = { worker = "studio" }
+   ```
+
+2. Stop the workers of both computers.
+3. Copy `library.json` and `store/` from `~/.local/state/vendetta/tools/` on the old computer to the
+   same folder on the new one, replacing what is there. `catalog/` and `names/`, where present, keep
+   the tool names your agents know.
+4. Name it on the coordinator: `vendetta coordinator library studio`.
+5. Start both workers.
+6. Sign in to each MCP server again (`vendetta mcp login NAME`), save each key a server's header names
+   with `vendetta secret save --vault local://VAULT` on the new computer, and confirm them with
+   `vendetta secret confirm`.
+
+## A lost or restored library
+
+When the computer holding the library is gone, or its `library.json` was restored from an older
+backup, no computer's library is current and none runs it. Name one on the coordinator:
+
+```sh
+vendetta coordinator library studio
+```
+
+From then that computer's library is the fleet's, whatever it holds, also none, and no other computer
+runs the library until you name another. It starts there once
+the old computer's grant has run out, within a minute, and a placement rule that names `library` must
+allow it.
 
 ## Who gets what
 
@@ -106,8 +144,8 @@ Every harness sees the one folder; each loads it its own way.
 
 ```sh
 vendetta mcp add NAME URL                          # an https URL; http only on this machine or your tailnet
-vendetta mcp add NAME URL --header X-Api-Key=local://MCP/NAME/key
-vendetta mcp add NAME URL --oauth --client-id ID [--client-secret local://MCP/NAME/secret]
+vendetta mcp add NAME URL --header X-Api-Key=local://Library/NAME/key
+vendetta mcp add NAME URL --oauth --client-id ID [--client-secret local://Library/NAME/secret]
 vendetta mcp add NAME URL --caller                 # send it the calling agent's token (X-Vendetta-Caller)
 vendetta mcp login NAME                            # sign in, when the server asks for it
 vendetta mcp list [--json]                         # URL, state, who gets it
@@ -129,18 +167,18 @@ vendetta mcp remove NAME
   | `needs sign-in` | `vendetta mcp login NAME`. |
   | `token refused` | Sign in again, or check the secret its header names or the key in its URL. |
   | `waits for you` | `vendetta secret confirm`. |
-  | `couldn't start` | The tools plugin's log says why. |
-  | `state unknown` | No agent has used it since the tools plugin started, or that plugin isn't running. |
+  | `couldn't start` | The library plugin's log says why. |
+  | `state unknown` | No agent has used it since the library plugin started, or that plugin isn't running. |
 
   A failed server is tried again every half minute while an agent's session is open. The URL shows `…` for
   the query's values and for long path segments shaped like a key. A short key in the path, or one in the host
   name, is shown: give a key as a header's secret reference where the server takes one.
-- The coordinator is the one gateway. Every agent sees one MCP server, `vendetta`, listing the
+- The library's computer is the one gateway. Every agent sees one MCP server, `vendetta`, listing the
   tools of your servers under their own names (a clash is prefixed `SERVER__TOOL`) and
-  calling each on its server. A worker relays its agents' sessions to the gateway, so a
-  server's URL, headers and token stay on the coordinator.
+  calling each on its server. Every computer relays its agents' sessions to the gateway, so a
+  server's URL, headers and token stay on the library's computer.
 - `mcp login` opens the server's own sign-in page in your browser and keeps the token in the
-  vault named by `[plugins.tools] tokens` (default `local://MCP`, which the coordinator keeps;
+  vault named by `[plugins.library] tokens` (default `local://Library`, on the library's computer;
   only `local://` can hold it for now). It is renewed when due. If the server
   refuses that, or there is nothing to renew it with, `mcp list` says `vendetta mcp login NAME` is needed; if the
   vault or the sign-in server doesn't answer, or the sign-in server has trouble of its own (a 5xx, too many

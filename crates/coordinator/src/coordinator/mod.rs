@@ -41,7 +41,6 @@ pub mod setup;
 pub mod shared;
 pub mod status;
 pub mod tools;
-pub mod tools_secrets;
 pub mod waiting_deletions;
 pub mod who_runs;
 
@@ -119,6 +118,12 @@ pub enum Command {
         /// The device's ID.
         id: String,
     },
+    /// Make the library of an enrolled computer, by name or id, the fleet's: after it was
+    /// moved, restored or lost.
+    Library {
+        /// The computer's name or id.
+        name: String,
+    },
     /// Unenroll a worker, by name or id: its token is refused from now on.
     Remove {
         /// The worker's name or id.
@@ -149,6 +154,7 @@ pub fn command(command: Command) -> Result<()> {
         Command::Run | Command::Setup { .. } => unreachable!("main runs run and setup"),
         Command::Invite { name } => enroll::invite_command(name),
         Command::Remove { name } => enroll::remove_command(&name),
+        Command::Library { name } => enroll::library_command(&name),
         Command::Workers { json } => enroll::workers_command(json),
         Command::Releases => rollout::releases_command(),
         Command::Rollout { revision, json } => rollout::rollout_command(revision, json),

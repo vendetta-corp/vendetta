@@ -175,8 +175,6 @@ pub struct Coordinator {
     pub(super) subscribers: Arc<Subscribers>,
     /// The coordinator stops, and its plugins ended: every link ends.
     pub(super) links_end: std::sync::atomic::AtomicBool,
-    /// Whether it runs the tools plugin, which offers the fleet its gateway.
-    pub tools: bool,
     /// What the computers that serve the proxies keep in their folders.
     pub relay: super::proxies::Relay,
     /// Each worker's targets of them, as it last answered (`proxies.rs`).
@@ -195,8 +193,6 @@ pub struct Coordinator {
     pub commands: std::collections::BTreeMap<String, Vec<String>>,
     /// Which of the references `[app]` and the plugins read the owner confirmed.
     pub app_secrets: super::app_secrets::State,
-    /// What `tools` declared it reads.
-    pub tools_secrets: super::tools_secrets::State,
     /// Whether its app shows approval cards.
     pub approvals: super::approvals::Approvals,
     /// The plugins it runs: those that need no worker at once, the relayed ones once a worker links.
@@ -337,11 +333,6 @@ pub fn serve() -> Result<()> {
         .with_context(|| format!("Listen on {}", config.coordinator.listen))?;
     let address = listener.local_addr()?;
     let subscribers = Arc::new(Subscribers::default());
-    // A provider plugin of the coordinator's hears its calls as a worker's does.
-    vendetta_plugins::services::install({
-        let subscribers = subscribers.clone();
-        Box::new(move |event| subscribers.publish(event))
-    });
     let pools = Pools::new(CALLS);
     let calls = Calls::start("coord-poll-fleet", pools.links.clone(), pools.calls.clone())?;
     let registry = Arc::new(Registry::open(
@@ -403,7 +394,6 @@ pub fn serve() -> Result<()> {
         app_waits: Default::default(),
         app_marks: Default::default(),
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
-        tools: super::proxies::tools_offered(&coordinator_plugins),
         relay: super::proxies::Relay::open(state.join("proxy-folders.json"))?,
         proxy_targets: Default::default(),
         app_url: super::app_url(config.app.as_ref()),
@@ -414,7 +404,6 @@ pub fn serve() -> Result<()> {
             config.placement.clone(),
         ),
         app_secrets: super::app_secrets::State::open(&state)?,
-        tools_secrets: super::tools_secrets::State::open(&state)?,
         approvals: super::approvals::Approvals::open(
             &state,
             vendetta_secrets::policy::coordinator_approvals_off(&coordinator_plugins)
@@ -507,10 +496,8 @@ pub fn serve() -> Result<()> {
             .spawn(move || check_addresses(&registry))?;
     }
     super::plugins::copy_devices(coordinator.clone())?;
-    // Its password managers and `tools` need no worker and start now.
     super::plugins::plugins(&config)?;
-    start_plugins(&coordinator, &config, &socket_path, false);
-    // Nor does the app, which waits only for devices a linked worker may bring.
+    // The app waits only for devices a linked worker may bring.
     // Without one, the devices and key a worker tells are kept for when it is on.
     if coordinator.runs_app {
         let (coordinator, config, socket_path) =
@@ -524,7 +511,7 @@ pub fn serve() -> Result<()> {
                     Duration::ZERO
                 };
                 super::plugins::wait_adopted(within);
-                start_plugins(&coordinator, &config, &socket_path, true);
+                start_app(&coordinator, &config, &socket_path);
             })?;
     }
     eprintln!(
@@ -603,23 +590,17 @@ pub(super) struct Checked {
     at: Instant,
 }
 
-/// Starts the coordinator's app, with `app`, or the rest of its plugins; ends
-/// the process if it can't.
-fn start_plugins(
-    coordinator: &Coordinator,
-    config: &super::Config,
-    control: &std::path::Path,
-    app: bool,
-) {
-    // Held while they start: a coordinator that stops meanwhile waits, then ends them.
+/// Starts the coordinator's app; ends the process if it can't.
+fn start_app(coordinator: &Coordinator, config: &super::Config, control: &std::path::Path) {
+    // Held while it starts: a coordinator that stops meanwhile waits, then ends it.
     let mut supervisors = coordinator.plugins_supervisor.lock().unwrap();
     if stopping().is_some() {
         return;
     }
-    match super::plugins::start(config, control, &coordinator.supervision, app) {
+    match super::plugins::start(config, control, &coordinator.supervision) {
         Ok(supervisor) => supervisors.push(supervisor),
         Err(error) => {
-            eprintln!("Coordinator: its plugins did not start: {error:#}");
+            eprintln!("Coordinator: its app did not start: {error:#}");
             std::process::exit(1);
         }
     }
@@ -781,11 +762,7 @@ fn accept_control(listener: UnixListener, coordinator: Arc<Coordinator>, clients
             continue;
         }
         // Every other is answered here.
-        let provider = plugin
-            .clone()
-            .filter(|plugin| super::tools_secrets::is_provider(plugin));
-        let proxy = plugin.filter(|plugin| super::proxies::is_proxy(plugin));
-        if let Err(error) = clients.add(stream, pid, proxy, provider, &coordinator) {
+        if let Err(error) = clients.add(stream, pid, &coordinator) {
             eprintln!("Coordinator: a client: {error:#}");
         }
     }
@@ -1333,11 +1310,6 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, mut params: Value)
                 coordinator.installs.retry(retry.id)?
             };
             return Ok(serde_json::to_value(entry)?);
-        }
-        // The owner's save into the coordinator's `local://`, whom the asking
-        // worker checked at their terminal.
-        "coordinator_local_secret" => {
-            return super::tools_secrets::owner_call(coordinator, &params);
         }
         "schedules_commit" => {
             let fleet = coordinator.schedule_fleet();

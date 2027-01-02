@@ -304,6 +304,11 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says how a
 | `[[plugins.hud.sections]] seconds` | integer | `10` |  | How long each alert shows while the card is folded, in seconds, 1 to 3600. (only `notifications`) |
 | `[[plugins.hud.sections]] type` | `"agents"`, `"todo"`, `"command"`, `"dictation"`, `"notifications"` |  |  | Which kind: `agents`: Your agents, running first, then the most recent; `todo`: The Personal Hub's tasks; needs a plugin serving tasks, such as `personal-hub`; `command`: A program of your own that prints its section as JSON lines; `dictation`: Where a running dictation's card goes; on top when not listed; `notifications`: The worker's alerts, each shown for `seconds`, with their history. |
 | `[[plugins.hud.sections]] visible` | integer | `8` |  | History rows shown before the rest scroll, 1 to 50. (only `notifications`) |
+| `[plugins.library]` | table |  | some | The library those skills and servers are kept in and the gateway that calls the servers, on one computer of the fleet. |
+| `[plugins.library] command` | list of string |  | confirm | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
+| `[plugins.library] enabled` | boolean | `true` | yes | Run the plugin. |
+| `[plugins.library] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
+| `[plugins.library] tokens` | string | `"local://Library"` | confirm | Where the sign-ins `vendetta mcp login` makes are kept: a vault of a provider that runs on the library's computer and can update an item. Only `local://` does this release. |
 | `[plugins.local-secrets]` | table |  | some | Items sealed in files on this host, as `local://VAULT/ITEM`. |
 | `[plugins.local-secrets] command` | list of string |  | confirm | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.local-secrets] enabled` | boolean | `true` | yes | Run the plugin. |
@@ -462,11 +467,10 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says how a
 | `[plugins.terminal-tmux.keys] master` | string | `""` | yes | Open the Master agent. |
 | `[plugins.terminal-tmux.keys] overview` | string | `""` | yes | The overview. |
 | `[plugins.terminal-tmux.keys] previous` | string | `""` | yes | Open the previously focused agent. |
-| `[plugins.tools]` | table |  | some | The skills and MCP servers `vendetta skill` and `vendetta mcp` keep for every agent of yours, and the sign-ins to those servers. |
+| `[plugins.tools]` | table |  | some | The skills and MCP servers `vendetta skill` and `vendetta mcp` keep, given to the agents, sandboxes and people on this computer. |
 | `[plugins.tools] command` | list of string |  | confirm | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.tools] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.tools] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
-| `[plugins.tools] tokens` | string | `"local://MCP"` | confirm | Where the sign-ins `vendetta mcp login` makes are kept: a vault of a provider that runs on the gateway's host and can update an item. Only `local://` does this release. |
 | `[plugins.usage]` | table |  | some | The apps' Usage page: limits and quotas per subscription. |
 | `[plugins.usage] command` | list of string |  | confirm | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.usage] enabled` | boolean | `true` | yes | Run the plugin. |
@@ -598,7 +602,6 @@ Every key the coordinator's `~/.config/vendetta/coordinator.toml` takes.
 | `[[placement]] on` | table or list of table |  | The places it applies to, every key given matching, or a list of such tables, one of which matches; absent: every place. For `plugins`, earlier in the list is preferred. |
 | `[[placement]] plugins` | string or list of string |  | The plugins it places: a name, a list of names, or `"*"` for all that run once. They run only on the computers `on` names; one that runs once goes to the first of them that can run it. |
 | `[[placement]] reason` | string |  | What a refused start says, and why a plugin does not run where the rule keeps it from. |
-| `[plugins.NAME]` | table |  | The plugins the coordinator's process serves itself: `tools` and `local-secrets`. Any other plugin's settings are `[[shared]]`. |
 | `[[shared]]` | list of table |  | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. |
 | `[[shared]] on` | table |  | The workers it applies to, every key given matching; absent, every worker. |
 | `[[shared]] on.os` | `"linux"`, `"macos"`, `null` |  | `linux` or `macos`. |

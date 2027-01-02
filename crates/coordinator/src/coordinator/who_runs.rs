@@ -10,6 +10,17 @@ use vendetta_base::{
 use vendetta_plugins::{Runs, shipped_manifest};
 use vendetta_protocol::rpc::coordinator::{Lacks, job_plugin};
 
+/// The plugin that keeps the fleet's library, and so its job.
+pub const LIBRARY: &str = "library";
+
+/// Whether `job` is the fleet's library's: its grant stays with its holder while that is
+/// away.
+pub fn keeps_library(job: &str) -> bool {
+    job_plugin(job)
+        .and_then(shipped_manifest)
+        .is_some_and(|shipped| shipped.library)
+}
+
 /// A worker as the decision sees it. Every time here is [`vendetta_protocol_rt::boot_now`]'s.
 #[derive(Clone, Debug)]
 pub struct Computer {
@@ -57,6 +68,8 @@ pub struct Question<'a> {
     pub fleet: &'a [Computer],
     pub asked: &'a HashMap<String, Asked>,
     pub holds: Option<Holds<'a>>,
+    /// The computer the owner named for the library: no other's grant of it outlasts its TTL.
+    pub named: Option<&'a str>,
     /// When this coordinator started.
     pub started: Duration,
     pub now: Duration,
@@ -160,9 +173,14 @@ impl Question<'_> {
     pub fn decide(&self, asks: Option<&str>) -> Decision {
         let known = |id: &str| self.fleet.iter().find(|computer| computer.id == id);
         // Nobody else gets it until its holder, had it heard nothing since, has stopped it.
-        let lasting = self
-            .holds
-            .filter(|holds| self.now < holds.heard.max(self.started) + self.ttl);
+        let lasting = self.holds.filter(|holds| {
+            self.now < holds.heard.max(self.started) + self.ttl
+                || keeps_library(self.job)
+                    && self.named.is_none_or(|named| named == holds.id)
+                    && known(holds.id).is_some_and(|computer| {
+                        matches!(computer.link, Linked::Gone(_)) && self.place(computer).is_ok()
+                    })
+        });
         let (holder, hand_over) = match lasting {
             Some(holds) => {
                 let place = known(holds.id).map(|computer| self.place(computer));
@@ -238,7 +256,9 @@ mod tests {
         asked: HashMap<String, Asked>,
         rules: Vec<Rule>,
         holds: Option<(&'static str, u64)>,
+        named: Option<&'static str>,
         started: u64,
+        job: &'static str,
     }
 
     impl Case {
@@ -267,7 +287,9 @@ mod tests {
                 asked: HashMap::new(),
                 rules: Vec::new(),
                 holds: None,
+                named: None,
                 started: 0,
+                job: "forges",
             };
             for id in ["a", "b", "c"] {
                 case.asks(id, 5, 0, None);
@@ -314,7 +336,7 @@ mod tests {
 
         fn decide(&self, asks: &str) -> Decision {
             Question {
-                job: "forges",
+                job: self.job,
                 rules: &self.rules,
                 fleet: &self.fleet,
                 asked: &self.asked,
@@ -322,6 +344,7 @@ mod tests {
                     id,
                     heard: secs(NOW - ago),
                 }),
+                named: self.named,
                 started: secs(self.started),
                 now: secs(NOW),
                 ttl: secs(TTL),
@@ -338,6 +361,29 @@ mod tests {
             let others = self.decide("nobody").others;
             others.into_iter().find(|(other, _)| other == id).unwrap().1
         }
+    }
+
+    #[test]
+    fn the_library_stays_with_its_holder_while_that_is_away() {
+        let away = |job: &'static str| {
+            let mut case = Case::new().held("b", TTL * 10);
+            case.job = job;
+            case.link("b", Linked::Gone(secs(NOW - TTL * 10)));
+            case
+        };
+        assert_eq!(away("forges").holder("a").as_deref(), Some("a"));
+        assert_eq!(away(LIBRARY).holder("a").as_deref(), Some("b"));
+        // The owner named another's library: this grant runs out like any other.
+        let mut named = away(LIBRARY);
+        named.named = Some("a");
+        assert_eq!(named.holder("a").as_deref(), Some("a"));
+        // The owner's rule moves it all the same.
+        assert_eq!(away(LIBRARY).on(&["a"]).holder("a").as_deref(), Some("a"));
+        // Linked and silent, it holds it no longer than any other job.
+        let mut silent = Case::new().held("b", TTL * 10);
+        silent.job = LIBRARY;
+        silent.asks("b", TTL * 10, 0, None);
+        assert_eq!(silent.holder("a").as_deref(), Some("a"));
     }
 
     #[test]
@@ -506,6 +552,7 @@ mod tests {
             fleet: &case.fleet,
             asked: &case.asked,
             holds: None,
+            named: None,
             started: secs(0),
             now: secs(NOW),
             ttl: secs(TTL),

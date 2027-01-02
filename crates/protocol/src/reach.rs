@@ -111,6 +111,7 @@ pub const OF_THE_OWNER: &[&str] = &[
     "answer_agent_dialog",
     "approve_project_item",
     "coordinator_invite",
+    "coordinator_library",
     "coordinator_remove",
     "credential_approve",
     "credential_forget",
@@ -287,6 +288,7 @@ const TABLE: &[(Reach, &[&str])] = &[
         Fleet,
         &[
             "coordinator_invite",
+            "coordinator_library",
             "coordinator_remove",
             "coordinator_status",
             "credential_approve",
@@ -902,6 +904,7 @@ mod tests {
             "approve_project_item",
             "cancel_alert",
             "chat_log_row",
+            "coordinator_library",
             "coordinator_remove",
             "create_schedule",
             "delete_schedule",

@@ -74,6 +74,9 @@ pub struct OauthClient {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Library {
+    /// Which library this is: a copy of the folder is the same one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
     #[serde(default)]
     pub revision: u64,
     #[serde(default)]

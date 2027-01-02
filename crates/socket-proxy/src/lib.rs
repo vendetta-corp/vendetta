@@ -23,9 +23,3 @@ pub fn program() -> &'static str {
             .unwrap_or_else(|| "vendetta".into())
     })
 }
-
-/// Whether this proxy is a coordinator's, whose every target is a whole
-/// worker: the coordinator starts its plugins with `VENDETTA_COORDINATOR_PLUGIN`.
-pub fn on_coordinator() -> bool {
-    vendetta_protocol_rt::on_coordinator()
-}

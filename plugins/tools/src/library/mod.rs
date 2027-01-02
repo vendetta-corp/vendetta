@@ -78,6 +78,16 @@ pub struct PutSkill {
     pub hash: Option<String>,
 }
 
+/// One server's state as the gateway has it, told to every computer's tools
+/// plugin: why it does not serve, and the tools it last listed.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct ServerState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<String>>,
+}
+
 pub struct Service {
     dir: PathBuf,
     pub store: Arc<Store>,
@@ -88,10 +98,17 @@ pub struct Service {
 impl Service {
     pub fn open(dir: &Path) -> Result<Arc<Self>> {
         std::fs::create_dir_all(dir)?;
+        let mut library = Library::load(&dir.join("library.json"))?;
+        // Which library this is, so that an older or another one is never
+        // granted in its place.
+        if library.id.is_empty() {
+            library.id = vendetta_protocol_rt::process::uuid()?;
+            library.save(&dir.join("library.json"))?;
+        }
         let service = Arc::new(Self {
             dir: dir.to_path_buf(),
             store: Arc::new(Store::new(dir.join("store"))),
-            library: Mutex::new(Library::load(&dir.join("library.json"))?),
+            library: Mutex::new(library),
             changed: (Mutex::new(0), Condvar::new()),
         });
         for (_, files) in builtin::skills() {

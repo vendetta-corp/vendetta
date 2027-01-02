@@ -360,6 +360,21 @@ fn workers() -> Result<(vendetta_protocol_rt::Client, ListWorkersReply)> {
     Ok((client, reply))
 }
 
+pub(crate) fn library_command(name: &str) -> Result<()> {
+    let (client, listed) = workers()?;
+    let worker = listed
+        .workers
+        .iter()
+        .find(|worker| worker.name == name || worker.id == name)
+        .with_context(|| format!("No worker {name} is enrolled"))?;
+    client.call("coordinator_library", serde_json::json!({"id": worker.id}))?;
+    println!(
+        "The library of {} is the fleet's now. It runs there once any other computer's grant has run out.",
+        worker.name
+    );
+    Ok(())
+}
+
 pub(crate) fn remove_command(name: &str) -> Result<()> {
     let (client, listed) = workers()?;
     let worker = listed
@@ -610,7 +625,6 @@ mod tests {
         let all = vendetta_protocol::rpc::coordinator::Proxies {
             claude: true,
             git: vec!["git.example.dev".into()],
-            tools: false,
             away: Vec::new(),
         };
         assert_eq!(proxies::of(&all, &registry, &vm), all);

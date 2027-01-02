@@ -35,7 +35,7 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   destroying a [host](#hosts), `sandbox_project_remove` and `sandbox_recreate`,
   `project_set`, `keep_agents`, `ephemeral_agents`, a change to [people](#people) (`people_add`,
   `people_connect`, `people_rename`, `people_master`, `people_update`, `people_remove`), and
-  the [coordinator](#coordinator)'s `coordinator_invite`, `coordinator_remove`,
+  the [coordinator](#coordinator)'s `coordinator_invite`, `coordinator_library`, `coordinator_remove`,
   `rollout_start` and `worker_set_icon`; and a [service](#services)'s methods for `owner` alone.
 - **Not an agent**: any process of yours that no agent of this worker runs, with no
   agent among it and its ancestors. A provider whose environment names another state
@@ -2716,8 +2716,8 @@ reports a pass's pictures in one call.
 ## Shared skills and MCP tools
 
 The owner's library of skills and MCP servers (`vendetta skill`, `vendetta mcp`;
-[skills and MCP servers](skills-and-tools.md)) is kept by the tools plugin on the coordinator,
-or on the one worker with none. Every agent of the owner's gets all of it but what it skips; a
+[skills and MCP servers](skills-and-tools.md)) is kept by the `library` plugin on the one computer
+with its grant, or on the one with no coordinator. Every agent of the owner's gets all of it but what it skips; a
 sandbox, person or project gets what the [sharing store](#sharing) picked for it as `skill:NAME`,
 `mcp:NAME` (every tool a server lists, later ones too) and `tool:SERVER/TOOL`.
 
@@ -2732,12 +2732,12 @@ its plugin follows the manifest `{revision, skills: [{name, hash, bytes, descrip
 [names], skip}` and fetches a skill's files by hash, through the worker's `coordinator/tools.sock`
 (first line `{"to": "coordinator"}`) over the [coordinator's link](#the-shared-proxies).
 
-The gateway runs on the coordinator. A target's socket on its worker is a relay: the worker's
+The gateway runs with the library. A target's socket on its worker is a relay: the worker's
 plugin opens a connection to the gateway and sends the frame `{"relay": {target, allow, skip}}`
 (`allow` `"all"` or `["mcp:NAME", "tool:SERVER/TOOL"]`), then passes MCP lines both ways. The
 gateway lists the target's tools, each under its own name or, where two clash, the newer
 prefixed `SERVER__TOOL` (a name once given stays while the tool does), and calls each on its
-server over HTTP. A server's URL, headers and sign-in never leave the coordinator; a header
+server over HTTP. A server's URL, headers and sign-in never leave the library's computer; a header
 value is a [secret reference](#plugin-secrets) read when a session starts.
 
 The bridge names the agent it runs under: the first line of each connection is
@@ -2767,8 +2767,8 @@ loopback or the tailnet, and no other call carries one.
 | `mcp_add {name, url, headers, client_id?, client_secret?, caller?}` | the owner | Adds an MCP server: an `https` URL (`http` only on this machine or your tailnet) with no login in it, and header values that are secret references (`scheme://...`, alone or as `{scheme://...}` inside short text), a literal only for a plain header (`accept`, `content-type`, `user-agent`, ...). `client_id` (and `client_secret`, a secret reference) is the OAuth client of a server that registers none, which `mcp_login_begin` then uses. `caller` sends the server `X-Vendetta-Caller` with the calling agent's token; refused unless the host is this machine's loopback or on the tailnet (100.64.0.0/10, fd7a:115c:a1e0::/48, `*.ts.net`). `{name, url, headers, oauth}`. |
 | `mcp_remove {name}` | the owner | Removes a server from the library. |
 | `mcp_login_begin {name, redirect}` | the owner | Begins signing in to a server: `{session, url}`, `url` the address to open, which sends the browser back to `redirect`, a loopback address the caller listens on. |
-| `mcp_login_finish {session, code, state}` | the owner | Exchanges the code the browser brought and keeps the sign-in in the `[plugins.tools] tokens` vault. The server's row. |
-| `mcp_list {}` | any caller | `{revision, skip, servers: [{name, url, headers, oauth, state, gets}], unavailable?}`; headers are references; `url` shows `…` for the query's values and each path segment that is long and shaped like a key, in every server row; a shorter key in the path, or one in the host name, is shown; `gets` as in `skill_list` (a target with only some of its tools reads `TARGET (some tools)`). `state` is how the server was when the tools plugin's gateway last reached for it for an agent's session: `ok`, `needs_sign_in` (`mcp_login_begin`), `refused` (it turned down the token of the sign-in, a header's secret or a key in the URL; a refused call stands until a call is answered, the owner signs in, the definition changes or the plugin restarts; if a listing was refused too, the next one that passes clears it), `needs_confirm` (a header's reference waits for the owner), `failed` (it did not start; the plugin's log says why) or `unknown` (not reached for since the plugin started). `unavailable` says why no state is known: the tools plugin does not answer, and the servers are those it last kept on this host, or it is an older version that does not say. On a worker joined to a coordinator that does not answer, the call fails. |
+| `mcp_login_finish {session, code, state}` | the owner | Exchanges the code the browser brought and keeps the sign-in in the `[plugins.library] tokens` vault. The server's row. |
+| `mcp_list {}` | any caller | `{revision, skip, servers: [{name, url, headers, oauth, state, gets}], unavailable?}`; headers are references; `url` shows `…` for the query's values and each path segment that is long and shaped like a key, in every server row; a shorter key in the path, or one in the host name, is shown; `gets` as in `skill_list` (a target with only some of its tools reads `TARGET (some tools)`). `state` is how the server was when the library's gateway last reached for it for an agent's session: `ok`, `needs_sign_in` (`mcp_login_begin`), `refused` (it turned down the token of the sign-in, a header's secret or a key in the URL; a refused call stands until a call is answered, the owner signs in, the definition changes or the plugin restarts; if a listing was refused too, the next one that passes clears it), `needs_confirm` (a header's reference waits for the owner), `failed` (it did not start; the plugin's log says why) or `unknown` (not reached for since the plugin started). `unavailable` says why no state is known: the library plugin does not answer, and the servers are those it last kept on this host, or it is an older version that does not say. On a worker joined to a coordinator that does not answer, the call fails. |
 | `skip_set {add, remove}` | the owner | Leaves out (`add`) or gives again (`remove`) library entries for the owner's own agents on every host: `skill:NAME`, `mcp:NAME`, `tool:SERVER/TOOL`. The list lives with the library and reaches workers in the manifest. `{skip}`, every skip now. |
 | `share_items_report {skills, mcp}` | the plugin that shares tools | The library's names and states, whole: `skills: [{id, name, description, source, state: "ok", reason}]`, `mcp: [{id, name, transport: "http", tools?, source, state: "ok"\|"failed", reason}]`, `tools` the names its last listing gave; `failed` is a server that would not answer, whose sign-in is missing or refused (`vendetta mcp login NAME`) or whose references wait for you (`vendetta secret confirm`). Kept until the next report or its connection ends. Publishes `sharing` and `proxy`. |
 
@@ -2863,11 +2863,11 @@ and its own methods below, and refuses the rest.
 | `plugin_install_retry {id}` | as `plugin_installs` | The entry, its `retry` set to the store's new version: each worker that failed it fetches and reads it again once it hears a `retry` above the one it last read under. Refused `install_refused:` when no worker failed it. `vendetta plugin fleet retry ID`. |
 | `coordinator_invite {name?}` | the owner, on the coordinator | `{code, expires_ms}`: valid 10 minutes, for one join. A new one replaces the owner's last. |
 | `coordinator_invite_for {name, provisioned_by, run?}` | a worker, on its link | As `coordinator_invite`, for a [host](#hosts) the asking worker makes (`provisioned_by` its own id), beside every other code pending. The worker that joins with it is `provisioned_by` it. Such a worker is never sealed a synced credential (an approval re-wrapping one to it is refused `provisioned_host`), never granted a lease, and makes no hosts. With `run`, its kind, the host is a [run](#hosts): its worker is also offered no git proxy, has no part in a rollout, and runs no project's file. The worker asks it for its owner's `host_create`, or a launch's run. |
-| `coordinator_local_secret {method, args}` | a worker, on its link, for the owner at its terminal | `method` is `status`, `search` or `save` of the coordinator's `local-secrets` ([secrets](#secrets)), `args` as the provider takes them: what `vendetta secret save --vault local://VAULT` sends from a worker that runs no `local-secrets`. Saved as the owner's: no plugin owns the item. Refused `provisioned_host:` for a worker on a host another worker made. |
 | `coordinator_cancel_invite {name}` | a worker, on its link | Ends the code `coordinator_invite_for` gave it for host `name`, used or not: no machine joins with it any more. `{}`, also when there is none. |
 | `coordinator_provisioned {}` | a worker, on its link | `{workers: [{id, name, linked, unlinked_ms}]}`: the workers it made; `unlinked_ms` how long one has not been linked. |
 | `coordinator_remove_provisioned {id}` | a worker, on its link | As `coordinator_remove`, for a worker it made only. `{}`. |
 | `coordinator_remove {id}` | the owner, on the coordinator | Unenrolls it: its token is refused, its leases dropped, later credential syncs leave it out. The [deletions that wait](#deletions-that-wait) for it count as confirmed. `{}`. |
+| `coordinator_library {id}` | the owner, on the coordinator | That computer's library is the fleet's from now, whatever its id and revision, also none, and no other computer is granted `library` until another is named ([skills and MCP servers](skills-and-tools.md#a-lost-or-restored-library)). Saved before it answers; another's grant of `library` is not renewed, and runs out. Refused for a worker not enrolled or made by another. `{}`. |
 | `list_releases {}` | the owner, on the coordinator | `{releases: [manifest]}`, the newest two per triple. |
 | `rollout_start {revision}` | the owner, on the coordinator | Starts a [rollout](#rollouts): the rollout. |
 | `rollout_status {}` | any, on the coordinator | `{rollout?}`, the current or last. |
@@ -2903,7 +2903,7 @@ first line is the worker's:
 
 | First line | Answer |
 |---|---|
-| `{"hello": {worker_id, token, protocol, version, revision?, build, app_url?}}` | `{"welcome": {worker_id, build: {version, revision?, build}, master, proxies: {claude, git, tools?}, protocol?}}` (`protocol`: the coordinator's newest, to a hello of 7 or more), and the link stays open. It speaks the older of the two; a worker that could speak a newer one than its hello said closes it and says hello again. |
+| `{"hello": {worker_id, token, protocol, version, revision?, build, app_url?}}` | `{"welcome": {worker_id, build: {version, revision?, build}, master, proxies: {claude, git}, protocol?}}` (`protocol`: the coordinator's newest, to a hello of 7 or more), and the link stays open. It speaks the older of the two; a worker that could speak a newer one than its hello said closes it and says hello again. |
 | `{"join": {code, name, …}}` (`join`) | `{"joined": {worker_id, token}}`, then the connection closes. |
 | `{"leave": {worker_id, token}}` (`leave`) | `"left"`, then the connection closes. |
 
@@ -3300,8 +3300,8 @@ for the rest, `instance` `worker:ID` or `worker:ID/NAME`. The holder puts each i
 `p/KEY` under its state, and tells the coordinator what they hold with
 `{"holder_folders": {plugin, epoch, folders}}`.
 
-The `welcome` carries `proxies: {claude, git, tools?, away?}`: whether a computer lends the Claude
-login, `tools` whether the coordinator's tools plugin runs a gateway, the git hosts served, and
+The `welcome` carries `proxies: {claude, git, away?}`: whether a computer lends the Claude
+login, the git hosts served, and
 `away` the plugins whose computer is not linked. A change during a link is sent as
 `{"proxies": {...}}`. A joined worker keeps it, holds its own proxy plugins in standby, and
 mirrors each of its targets' folders, which the coordinator sends once it knows the
@@ -3314,9 +3314,10 @@ each way, at most 192 at once) and names with `{"connect": {"s": S, "target": ID
 folder, or answers `{"pipe": {"shut": {"s": S, "error": …}}}`. A link's end shuts its
 pipes.
 
-A worker's tools plugin reaches the coordinator's library and gateway the same way: a pipe naming
-`target` `tools:coordinator` and `socket` `provide` (or `library`). The coordinator joins it to its own tools plugin's socket
-and refuses any other provider with `Only the coordinator has a library`. It writes the first line,
+A worker's tools plugin reaches the library and gateway the same way: a pipe naming
+`target` `tools:coordinator` and `socket` `provide` (or `library`). The coordinator joins it to the
+socket of the computer holding `library` and refuses any other provider with `Only the fleet has a
+library`. It writes the first line,
 `{"from": CONSUMER}`, the consumer's name; the rest is MCP between the two gateways
 ([shared skills and tools](#shared-skills-and-mcp-tools)).
 
@@ -3391,12 +3392,14 @@ worker to coordinator, as control frames on a channel the worker opens (`{"open"
 
 | Method | Result |
 |---|---|
-| `leases_sync {held: [{job, epoch}], wants: [{job, lacks?}]}` | `{jobs: [{lease, hand_over?}]}`: renews what is held, and grants of what is wanted what is this worker's to run. |
+| `leases_sync {held: [{job, epoch, library?}], wants: [{job, lacks?, library?}]}` | `{jobs: [{lease, hand_over?}]}`: renews what is held, and grants of what is wanted what is this worker's to run. |
 | `lease_release {job, epoch}` | `{}`; `lease_stale` unless this worker holds `job` at `epoch`. |
 
 A worker sends `leases_sync` every 10 s and when something changes. `lacks`, why it can't run the
 job, is `{why, says}`: `why` is `missing_program`, `missing_key`, `not_set_up`, or `system`, and
-`says` a sentence. `hand_over` tells the holder to stop the job and release it. A worker releases
+`says` a sentence. `library`, on the job `library`, is `{id, revision}` of the computer's own
+`library.json`: one that is older than the fleet's, or another, gets no grant, and the holder keeps
+it while away. `hand_over` tells the holder to stop the job and release it. A worker releases
 only once its process has exited.
 
 Every write a lease guards carries `lease: {job, epoch}` among its params, and the

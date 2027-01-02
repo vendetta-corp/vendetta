@@ -5,10 +5,10 @@ User docs: `docs/skills-and-tools.md`.
 
 ## Where things live
 
-- The library (`library.json`, a read-only content-addressed `store/`) belongs to the tools
-  plugin on the coordinator, or the one worker with none (`plugins/tools/src/library/`).
-  Workers follow its manifest and fetch skills by hash; no credential is in it.
-- `gateway/`: the MCP gateway, on the same host. A worker's plugin relays each target's
+- The library (`library.json`, a read-only content-addressed `store/`) belongs to the `library`
+  plugin (`src/bin/library.rs`, `src/library/`) on the one computer with its grant; every
+  computer's `tools` follows its manifest and fetches skills by hash. No credential is in it.
+- `gateway/`: the MCP gateway, in `library`. A worker's plugin relays each target's
   sessions to it (`relay.rs`); `http.rs` is the one MCP client; `oauth.rs` signs in.
 - `share/deliver.rs` writes each target's folder in Claude's plugin layout; nothing else does.
 
@@ -24,22 +24,21 @@ User docs: `docs/skills-and-tools.md`.
   secret client, to the `tokens` vault, `local://` only. Vendetta runs no server process.
 - A target is the socket a session arrived on, never a name it sends. The worker takes a session
   only after its first line, a caller token it confirms (`tools_caller`) as a live agent of that
-  target; `provide.sock` and `coordinator/tools.sock` are the tools plugin's alone. The gateway
-  sends `X-Vendetta-Caller` only to servers added with `--caller`, which are on the coordinator's loopback or the tailnet.
+  target; `provide.sock` and `coordinator/tools.sock` are `tools`' alone. The gateway
+  sends `X-Vendetta-Caller` only to servers added with `--caller`, which are on the library's loopback or the tailnet.
 - A plugin never reads or writes another plugin's files.
 - Names a target sees stick while the tool stays allowed; changes arrive as
   `notifications/tools/list_changed`.
 
 ### Changes without restart
 
-- The plugin only reports folders (`tools_report`); the worker registers them and calls each
-  harness's `tools_reload` when a target's revision moves (`docs/protocol.md`, "Harness tools").
-  Claude lists new skills to the model only with a typed prompt, so the Mod appends one row
-  (`$.session.append`, never the owner's input) naming skills that came or went, before the next
-  Vendetta prompt, unless Claude listed them first.
+- The plugin only reports folders (`tools_report`); the worker registers them and calls
+  `tools_reload` when a target's revision moves (`docs/protocol.md`, "Harness tools"). Claude
+  lists new skills only with a typed prompt, so the Mod appends one row (`$.session.append`,
+  never the owner's input) naming what came or went.
 - A container's folder is `vendetta-tools/` inside its target's folder (`shared`, `store`),
   mounted read-only at `/run/vendetta-tools`; its sockets are in `mcp/`, served by its link at
-  `/run/vendetta-link/tools`. The host tells the container's worker the revision (`tools_report`).
+  `/run/vendetta-link/tools`. `tools_report` tells that worker the revision.
 
 ## Validation
 

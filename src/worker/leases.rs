@@ -24,8 +24,8 @@ use vendetta_coordinator::coordinator::leases::{sync_every, ttl};
 use vendetta_protocol::{
     Frame,
     rpc::coordinator::{
-        HeldJob, LEASE_STALE, LEASES_PROTOCOL, Lacks, Lease, LeasesSync, LeasesSynced, WantedJob,
-        job_plugin,
+        HeldJob, LEASE_STALE, LEASES_PROTOCOL, Lacks, Lease, LeasesSync, LeasesSynced,
+        LibraryClaim, WantedJob, job_plugin,
     },
 };
 use vendetta_protocol_rt::boot_now;
@@ -506,6 +506,7 @@ fn next_call(state: &mut State) -> Option<Frame> {
             said.held.push(HeldJob {
                 job: job.clone(),
                 epoch: held.lease.epoch,
+                library: claim(job),
             });
         }
     }
@@ -516,6 +517,7 @@ fn next_call(state: &mut State) -> Option<Frame> {
             said.wants.push(WantedJob {
                 job: job.clone(),
                 lacks: state.lacking(job),
+                library: claim(job),
             });
         }
     }
@@ -525,6 +527,21 @@ fn next_call(state: &mut State) -> Option<Frame> {
     state.sent = Some(now);
     let params = serde_json::to_value(said).expect("serializable");
     Some(state.frame(Call::Sync(at), "leases_sync", params))
+}
+
+/// For the library's job, which library this computer has: the coordinator grants it to
+/// the fleet's current one alone.
+fn claim(job: &str) -> Option<LibraryClaim> {
+    if !vendetta_coordinator::coordinator::who_runs::keeps_library(job) {
+        return None;
+    }
+    let kept = vendetta_protocol_rt::state_directory().join("tools/library.json");
+    // One that cannot be read claims nothing it could lose another by.
+    let library = vendetta_library::entries::Library::load(&kept).unwrap_or_default();
+    Some(LibraryClaim {
+        id: library.id,
+        revision: library.revision,
+    })
 }
 
 /// How long a call may take.

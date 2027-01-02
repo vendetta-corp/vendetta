@@ -138,7 +138,6 @@ mod tests {
                 away: Vec::new(),
                 claude: true,
                 git: vec!["git.example.dev".into()],
-                tools: false,
             }),
             app_url: Some("wss://fleet-app.example/v1".into()),
             web_address: None,

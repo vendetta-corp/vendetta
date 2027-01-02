@@ -381,46 +381,6 @@ fn a_contained_workers_plugins_are_no_part_of_the_fleets_installs() {
     );
 }
 
-#[test]
-fn the_coordinators_plugins_ask_the_owners_workers_alone_of_the_owner() {
-    timers(&[("COORDINATOR_POLL", "100")]);
-    let scratch = vendetta_layers_testing::tempdir().unwrap();
-    let (bridge, socket) = (
-        scratch.path().join("bridge.py"),
-        scratch.path().join("proxy.sock"),
-    );
-    std::fs::write(&bridge, super::app_delete::BRIDGE).unwrap();
-    let coordinator = Coordinator::start(&format!(
-        "[plugins.tools]\ncommand = [\"python3\", {:?}, {:?}]\n",
-        bridge.to_str().unwrap(),
-        socket.to_str().unwrap()
-    ));
-    let says = |name: &'static str| -> Answer {
-        Arc::new(move |method, params| match params["method"].as_str() {
-            Some("people") if method == "proxy_call" => {
-                Ok(json!({"me": {"display_name": name}, "people": []}))
-            }
-            _ => bail!("no {method}"),
-        })
-    };
-    // The Master's, not linked when the plugin asks.
-    let a = StandIn::join(&coordinator, "a");
-    let link_a = a.link(&coordinator, says("a"));
-    let lab = made(&coordinator, &a, &link_a, "a-lab");
-    let _link = lab.link(&coordinator, says("PLANTED"));
-    let plugin = super::app_delete::connect(&socket);
-    let asked = || plugin.call("people", json!({})).unwrap();
-    assert_eq!(asked()["me"]["display_name"], "a");
-    drop(link_a);
-    wait(
-        || format!("still answered: {}", asked()),
-        || (asked() == json!({"people": []})).then_some(()),
-    );
-    let b = StandIn::join(&coordinator, "b");
-    let _link_b = b.link(&coordinator, says("b"));
-    assert_eq!(asked()["me"]["display_name"], "b");
-}
-
 /// Worker `a`'s agent `lead`, listed: its conversation's key there.
 pub(super) fn leads(a: &Worker) -> String {
     let folder = a.0.dir.join("work");

@@ -384,7 +384,7 @@ fn the_coordinators_app_reads_its_local_key_with_no_plugin_and_no_worker() {
     let (toml, socket) = bridge(scratch.path(), "app", None);
     let key = "local://MCP/push/token";
     let toml = format!(
-        "{}token = {{ secret = \"{key}\" }}\n[plugins.local-secrets]\nenabled = false\n",
+        "{}token = {{ secret = \"{key}\" }}\n",
         of_coordinator(&toml)
     );
     let world = crate::world::coordinator::Coordinator::start_on("keys", &toml, &[], |state| {

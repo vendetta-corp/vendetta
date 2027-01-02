@@ -198,7 +198,7 @@ boxes() {
 
 # Vendetta's programs, less `vendetta-`: a plugin's name in a log line is said only when it is one of these.
 known="app apps claude-proxy dashboard desktop-alerts dictation dictation-hyprland diff discord forges git-proxy github \
-guest harness-agy harness-claude harness-codex harness-omp harness-opencode hud hud-kitty local-secrets \
+guest harness-agy harness-claude harness-codex harness-omp harness-opencode hud hud-kitty library local-secrets \
 master-autostart ntfy personal-hub pictures proton-pass provision-docker provision-github provision-microvm \
 provision-podman provision-ssh provision-vm resources scopes shared-logins shortcuts speech tailscale telegram telegram-group \
 terminal-kitty terminal-tmux tools tui usage voice-brain voice-elevenlabs web webhooks"
@@ -343,7 +343,7 @@ install_here() {
         [[ ! -e "$source/.git" ]] || checkout_at "$source" "$commit" || echo "vendetta plugin install needs a clean checkout at ${commit:0:9}, which $source is not"
         (. ./install.sh; save_record "$config/install.toml" "$(record plugins)" "$source" "$commit")
         if [[ -n "$coordinator" ]]; then
-            for name in vendetta-app vendetta-ntfy vendetta-claude-proxy vendetta-git-proxy vendetta-tools vendetta-local-secrets vendetta-webhooks vendetta-web; do
+            for name in vendetta-app vendetta-ntfy vendetta-claude-proxy vendetta-git-proxy vendetta-tools vendetta-library vendetta-local-secrets vendetta-webhooks vendetta-web; do
                 [[ -e "$bin/$name" && -e "../programs/$name" ]] || continue
                 cp "../programs/$name" "$bin/.$name.new"; mv -f "$bin/.$name.new" "$bin/$name"; echo "installed $name"
             done

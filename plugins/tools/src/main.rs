@@ -1,8 +1,9 @@
-//! The admin's skills and MCP gateway for every sandbox and person: each
-//! target the worker names gets its picked skills copied into its folder and
-//! one MCP server, the gateway, on its own socket, listing the tools picked
-//! for it and calling each on its server, run as the admin here. Nothing of
-//! the Claude login: that is the Claude proxy's.
+//! The admin's skills and MCP servers for every sandbox and person on this
+//! computer: each target the worker names gets its picked skills copied into
+//! its folder and one MCP server, the gateway, on its own socket, relayed to
+//! the library's computer (`vendetta-library`), which lists the tools picked
+//! for it and calls each on its server. Nothing of the Claude login: that is
+//! the Claude proxy's.
 use anyhow::{Context, Result};
 use clap::Parser;
 use serde::Deserialize;
@@ -18,13 +19,8 @@ use vendetta_plugin_rt::plugin_table;
 use vendetta_protocol::{Event, Topic};
 use vendetta_protocol_rt::{Client, Heartbeat};
 use vendetta_tools::{
-    gateway::{
-        Gateway,
-        oauth::Tokens,
-        relay::Target as Relay,
-        vault::{Hosted, Vault},
-    },
-    library::{self, Service, consume::Consumer, serve},
+    gateway::relay::Target as Relay,
+    library::{self, consume::Consumer},
     listen::Spot,
     settings::Settings,
     share::{self, Picked, Sharing},
@@ -35,17 +31,15 @@ const RESYNC: Duration = Duration::from_secs(10);
 /// How often the targets' states go to the worker, when they changed;
 /// `VENDETTA_TEST_TOOLS_REPORT_MS` in a test.
 const REPORT: Duration = Duration::from_secs(2);
-/// How long before declaring the servers' references is tried again after it failed.
 /// The longest a call to the worker may wait: under the heartbeat.
 const CALL: Duration = Duration::from_secs(15);
-const RETRY_DECLARE: Duration = Duration::from_secs(5);
 
 #[derive(Parser)]
 #[command(
     name = "vendetta-tools",
     bin_name = "vendetta tools",
     version,
-    about = "The admin's skills and MCP gateway for sandboxes and people; started by the notification worker"
+    about = "The admin's skills and MCP servers for sandboxes and people; started by the notification worker"
 )]
 struct Cli {
     /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
@@ -195,14 +189,6 @@ fn report(targets: &BTreeMap<String, Live>, held: &library::consume::Held) -> Va
     })
 }
 
-/// The admin's display name, which a target is told when a server would not start.
-fn admin_name(client: &Client) -> Option<String> {
-    client
-        .call_timeout("people", json!({}), Duration::from_secs(10))
-        .ok()
-        .and_then(|people| people["me"]["display_name"].as_str().map(str::to_owned))
-}
-
 fn main() {
     vendetta_protocol_rt::run_main("vendetta-tools", run);
 }
@@ -215,13 +201,9 @@ fn run() -> Result<()> {
     vendetta_protocol_rt::supervise()?;
     vendetta_protocol_rt::raise_open_files();
     let config = plugin_table::<Settings>(cli.config.as_deref(), "tools")?;
-    let person = config.person;
-    let settings = config.settings.unwrap_or_default();
     let client = Arc::new(Client::from_env("tools")?);
     let heartbeat = Heartbeat::new("Tools", Duration::from_secs(120));
-    let on_coordinator = vendetta_tools::on_coordinator();
-    let joined = vendetta_base::enrollment::enrolled();
-    if person {
+    if config.person {
         return vendetta_protocol_rt::idle(
             &client,
             &heartbeat,
@@ -229,64 +211,15 @@ fn run() -> Result<()> {
         );
     }
     let state = vendetta_protocol_rt::state_directory();
+    // The library's own folder, here or on another computer; what is held of
+    // it is kept apart, for the library forgets what it does not list.
     let dir = library::dir();
-    let tokens_root = settings.tokens.unwrap_or_else(|| "local://MCP".into());
-    Tokens::check_root(&tokens_root)?;
-    let vault: Arc<dyn Vault> = Arc::new(Hosted::from_env()?);
-    let tokens = Arc::new(Tokens::new(vault.clone(), &tokens_root));
-    struct LibrarySetup {
-        consumer: Consumer,
-        served: Option<serve::Served>,
-        gateway: Option<Arc<Gateway>>,
-        service: Option<Arc<Service>>,
-    }
-
-    // The library and the gateway are this plugin's on the coordinator and on
-    // a worker with none; a joined worker takes the coordinator's.
-    let LibrarySetup {
-        consumer,
-        served,
-        gateway,
-        service,
-    } = if joined && !on_coordinator {
-        let store = Arc::new(vendetta_library::store::Store::new(dir.join("store")));
-        std::fs::create_dir_all(&dir)?;
-        LibrarySetup {
-            consumer: Consumer::remote(
-                library::consume::socket(&state),
-                store,
-                dir.join("manifest.json"),
-            ),
-            served: None,
-            gateway: None,
-            service: None,
-        }
-    } else {
-        let service = Service::open(&dir)?;
-        let gateway = Gateway::new(vault.clone(), tokens, &state);
-        if let Some(name) = admin_name(&client) {
-            *gateway.admin.write().unwrap() = name;
-        }
-        let served = serve::start(&service, &gateway, &dir, true, serve::supervisor())?;
-        LibrarySetup {
-            consumer: Consumer::local(service.clone()),
-            served: Some(served),
-            gateway: Some(gateway),
-            service: Some(service),
-        }
-    };
-    let connect: share::Connect = if joined {
-        let socket = library::consume::socket(&state);
-        Arc::new(move || library::consume::connect(&socket))
-    } else {
-        let socket = dir.join(serve::PROVIDE);
-        Arc::new(move || {
-            let mut stream = std::os::unix::net::UnixStream::connect(&socket)
-                .context("The library is not reachable")?;
-            vendetta_library::wire::write_frame(&mut stream, &json!({"from": "local"}), &[])?;
-            Ok(stream)
-        })
-    };
+    let held = dir.join("held");
+    std::fs::create_dir_all(&held)?;
+    let socket = library::consume::socket(&state);
+    let store = Arc::new(vendetta_library::store::Store::new(held.join("store")));
+    let consumer = Consumer::new(socket.clone(), store, held.join("manifest.json"));
+    let connect: share::Connect = Arc::new(move || library::consume::connect(&socket));
     let callers: share::Callers = {
         let client = client.clone();
         Arc::new(move |target: &str, token: &str| {
@@ -300,10 +233,7 @@ fn run() -> Result<()> {
         })
     };
     let mut sharing = Sharing::new(connect, callers);
-    let mut served_library = (0u64, None::<String>);
-    let mut declare_again = Instant::now();
-    let mut declared_revision = None::<u64>;
-    client.subscribe(&[Topic::Proxy, Topic::Sandboxes, Topic::People])?;
+    client.subscribe(&[Topic::Proxy, Topic::Sandboxes])?;
     client.call("report_health", json!({"state": "running"}))?;
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();
     // Live skills are read and sent on their own thread: a send may wait on the
@@ -338,11 +268,6 @@ fn run() -> Result<()> {
         }
         if event.is_some() || synced.elapsed() >= RESYNC {
             synced = Instant::now();
-            // Joining or leaving a coordinator changes whose library this is.
-            anyhow::ensure!(
-                on_coordinator || vendetta_base::enrollment::enrolled() == joined,
-                "enrollment changed: the library moves, so the plugin starts again"
-            );
             let answer = client.call_timeout("tools_targets", json!({}), CALL)?;
             let wanted: Vec<Target> = serde_json::from_value(answer["targets"].clone())
                 .context("The worker's targets")?;
@@ -395,27 +320,7 @@ fn run() -> Result<()> {
             .as_ref()
             .map(|manifest| manifest.mcp.clone())
             .unwrap_or_default();
-        if let (Some(gateway), Some(service)) = (&gateway, &service) {
-            let library = service.view();
-            let declared = library::references(&library);
-            if library.revision != served_library.0 || served_library.1.is_none() {
-                gateway.set_servers(&library.mcp);
-                served_library = (library.revision, Some(format!("{declared:?}")));
-            }
-            // The references the servers read wait for the owner's word; a
-            // declaration that failed is made again, the servers left as they are.
-            if declared_revision != Some(library.revision) && Instant::now() >= declare_again {
-                match vault.declare(&declared) {
-                    Ok(_) => declared_revision = Some(library.revision),
-                    Err(error) => {
-                        eprintln!("vendetta-tools: declaring the servers' references: {error}");
-                        declare_again = Instant::now() + RETRY_DECLARE;
-                    }
-                }
-            }
-            gateway.tick();
-        }
-        if let Some(items) = sharing.refresh(&skills, &servers, gateway.as_deref()) {
+        if let Some(items) = sharing.refresh(&skills, &servers, &held.servers) {
             client.call_timeout("share_items_report", items, CALL)?;
         }
         for live in targets.values_mut() {
@@ -457,11 +362,5 @@ fn run() -> Result<()> {
     }
     live_stop.store(true, Ordering::Release);
     consumer.stop();
-    if let Some(served) = served {
-        served.stop();
-    }
-    if let Some(gateway) = &gateway {
-        gateway.stop();
-    }
     Ok(())
 }

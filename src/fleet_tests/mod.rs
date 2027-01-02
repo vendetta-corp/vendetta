@@ -36,6 +36,7 @@ mod joined;
 mod joins;
 mod just_linked;
 mod leases;
+mod library;
 mod links;
 mod lists_of_others;
 mod live;
