@@ -9,14 +9,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, TryLockError},
+    sync::{
+        Arc, Mutex, TryLockError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 use vendetta_coordinator::coordinator::plugin_state::{
-    Content, Kept, credential, folder, may_hold, secret,
+    Content, FOLDERS, Kept, MAX_FILE, MAX_JOB, credential, folder, job_of, may_hold, secret,
 };
 use vendetta_protocol::{moving, rpc::coordinator::LEASE_STALE};
 
@@ -56,11 +59,12 @@ struct Job {
     /// The worker id and epoch the local files were made ready for.
     ready: Option<(String, u64)>,
     running: usize,
-    /// Asked whether the coordinator waits for this worker's files.
-    handed_in: bool,
+    /// The last put after an exit has not gone through: the leases still
+    /// count that plugin, so the grant is not given up.
+    owed: bool,
     /// A put was refused `lease_stale`: none follows at that epoch.
     lost: bool,
-    said: String,
+    said: BTreeSet<String>,
     sent: Arc<Mutex<Sent>>,
 }
 
@@ -68,6 +72,11 @@ struct Job {
 struct State {
     jobs: BTreeMap<String, Job>,
     thread: bool,
+}
+
+vendetta_instance::instance_local! {
+    /// Which link this is: what is offered on one ends with it.
+    static LINK: AtomicU64 = AtomicU64::new(0);
 }
 
 vendetta_instance::instance_local! {
@@ -107,38 +116,116 @@ pub fn gate(job: &str) -> bool {
         let entry = state.jobs.entry(job.to_owned()).or_default();
         entry.asked = Some(Instant::now());
         let ready = held.is_some() && entry.ready == held;
-        if !state.thread {
-            state.thread = vendetta_instance::Builder::new()
-                .name("plugin state".into())
-                .spawn(run)
-                .is_ok();
-        }
+        watch(state);
         leased && ready
     })
 }
 
+fn watch(state: &mut State) {
+    if !state.thread {
+        state.thread = vendetta_instance::Builder::new()
+            .name("plugin state".into())
+            .spawn(run)
+            .is_ok();
+    }
+}
+
 /// The supervisors' word that a leased plugin started or has exited. After
-/// an exit its files are put a last time, before the job can be given up.
+/// an exit its files are put a last time, and until they went out the leases
+/// are not told, so the job is not given up.
 pub fn running(job: &str, started: bool) {
-    if folder(job).is_some() {
-        let last = with(|state| {
+    if folder(job).is_none() {
+        return super::leases::plugin_running(job, started);
+    }
+    if started {
+        let counted = with(|state| {
             let entry = state.jobs.entry(job.to_owned()).or_default();
-            if started {
-                entry.running += 1;
-                return None;
-            }
-            entry.running = entry.running.saturating_sub(1);
-            let ready = entry.ready.clone().filter(|_| entry.running == 0);
-            ready
-                .filter(|_| !entry.lost)
-                .map(|(me, epoch)| (me, epoch, entry.sent.clone()))
+            entry.running += 1;
+            // Started again before its last put went out: the leases count
+            // the earlier one still, which is this one now.
+            std::mem::take(&mut entry.owed)
         });
-        if let Some((me, epoch, sent)) = last {
-            let until = Instant::now() + LAST;
-            put(job, &me, epoch, &sent, Some(until));
+        if !counted {
+            super::leases::plugin_running(job, true);
+        }
+        return;
+    }
+    let last = with(|state| {
+        let entry = state.jobs.entry(job.to_owned()).or_default();
+        entry.running = entry.running.saturating_sub(1);
+        let ready = entry.ready.clone().filter(|_| entry.running == 0);
+        let (me, epoch) = ready.filter(|_| !entry.lost)?;
+        entry.owed = true;
+        let sent = entry.sent.clone();
+        watch(state);
+        Some((me, epoch, sent))
+    });
+    let Some((me, epoch, sent)) = last else {
+        return super::leases::plugin_running(job, false);
+    };
+    let until = Instant::now() + LAST;
+    if put(job, &me, epoch, &sent, Some(until), true) {
+        settle(job);
+    }
+}
+
+/// The last put went out or never will: the leases hear of the exit.
+fn settle(job: &str) {
+    let owed = with(|state| {
+        let entry = state.jobs.entry(job.to_owned()).or_default();
+        std::mem::take(&mut entry.owed)
+    });
+    if owed {
+        super::leases::plugin_running(job, false);
+    }
+}
+
+/// A new link: the coordinator may wait for files this worker has, of jobs
+/// its plugins here may not even run. Each is offered once, without a lease.
+pub fn linked() {
+    let link = LINK.fetch_add(1, Ordering::AcqRel) + 1;
+    let _ = vendetta_instance::Builder::new()
+        .name("plugin state offer".into())
+        .spawn(move || offer(link));
+}
+
+pub fn unlinked() {
+    LINK.fetch_add(1, Ordering::AcqRel);
+}
+
+fn offer(link: u64) {
+    let Some(me) = vendetta_base::enrollment::worker_id() else {
+        return;
+    };
+    let mut jobs = BTreeSet::new();
+    for name in FOLDERS {
+        let directory = vendetta_protocol_rt::state_directory().join(name);
+        let entries = std::fs::read_dir(directory).into_iter().flatten();
+        for entry in entries.flatten() {
+            jobs.extend((entry.file_name().to_str()).and_then(|file| job_of(name, file)));
         }
     }
-    super::leases::plugin_running(job, started);
+    let markers = markers();
+    jobs.retain(|job| markers.get(job).is_none_or(|mine| mine.worker != me));
+    while !jobs.is_empty() && LINK.load(Ordering::Acquire) == link {
+        jobs.retain(
+            |job| match send(job, &me, 0, &mut Sent::default(), true, CALL) {
+                Ok(()) => false,
+                Err(error) => {
+                    let why = format!("{error:#}");
+                    // Not waited for.
+                    let refused = why.starts_with(LEASE_STALE);
+                    if !refused {
+                        say(job, &why);
+                    }
+                    !refused
+                }
+            },
+        );
+        if !jobs.is_empty() {
+            std::thread::sleep(spaced());
+        }
+    }
 }
 
 fn run() {
@@ -148,7 +235,7 @@ fn run() {
                 .jobs
                 .iter()
                 .filter(|(_, job)| {
-                    job.running > 0 || job.asked.is_some_and(|at| at.elapsed() < LAST)
+                    job.running > 0 || job.owed || job.asked.is_some_and(|at| at.elapsed() < LAST)
                 })
                 .map(|(name, _)| name.clone())
                 .collect();
@@ -167,18 +254,29 @@ fn run() {
 
 fn look(job: &str) {
     let held = held(job);
-    let (ready, lost, running, handed_in, sent) = with(|state| {
+    let (ready, lost, running, owed, sent) = with(|state| {
         let entry = state.jobs.entry(job.to_owned()).or_default();
         let (ready, sent) = (entry.ready.clone(), entry.sent.clone());
-        (ready, entry.lost, entry.running, entry.handed_in, sent)
+        (ready, entry.lost, entry.running, entry.owed, sent)
     });
+    // By what it was ready for: a job handed over is held no more, yet still
+    // granted until released.
+    if owed && let Some((me, epoch)) = &ready {
+        // No longer of that coordinator, there is no one to put to.
+        if vendetta_base::enrollment::worker_id().as_ref() != Some(me)
+            || put(job, me, *epoch, &sent, None, true)
+        {
+            settle(job);
+        }
+        return;
+    }
     match held {
         Some((me, epoch)) if ready == Some((me.clone(), epoch)) => {
             if lost {
             } else if awaits(job) {
                 ask_again(job, &me, epoch, &sent);
             } else {
-                put(job, &me, epoch, &sent, None);
+                put(job, &me, epoch, &sent, None, false);
             }
         }
         // An earlier process of it still writes.
@@ -192,7 +290,6 @@ fn look(job: &str) {
             }),
             Err(error) => say(job, &format!("{error:#}")),
         },
-        None if !handed_in => hand_in(job),
         None => {}
     }
 }
@@ -220,9 +317,7 @@ fn ask_again(job: &str, me: &str, epoch: u64, sent: &Mutex<Sent>) {
 fn say(job: &str, why: &str) {
     let news = with(|state| {
         let entry = state.jobs.entry(job.to_owned()).or_default();
-        let news = entry.said != why;
-        why.clone_into(&mut entry.said);
-        news
+        entry.said.insert(why.to_owned())
     });
     if news {
         eprintln!("Plugin state of {job}: {why}");
@@ -269,56 +364,53 @@ fn sync(job: &str, me: &str, epoch: u64, sent: &Mutex<Sent>) -> Result<()> {
     vendetta_protocol_rt::write_private(&marker_file(), &serde_json::to_vec(&markers)?)
 }
 
-/// The coordinator may wait for this worker's files, of a job another holds
-/// by now: offered once.
-fn hand_in(job: &str) {
-    let done = || {
-        with(|state| state.jobs.entry(job.to_owned()).or_default().handed_in = true);
-    };
-    let Some(me) = vendetta_base::enrollment::worker_id() else {
-        return;
-    };
-    if markers().contains_key(job) {
-        return done();
-    }
-    match send(job, &me, 0, &mut Sent::default(), true, CALL) {
-        Ok(()) => done(),
-        Err(error) if format!("{error:#}").starts_with(LEASE_STALE) => done(),
-        Err(_) => {}
-    }
-}
-
 /// Puts what changed; `until` for the last put, which waits for one on its
-/// way and for nothing else.
-fn put(job: &str, me: &str, epoch: u64, sent: &Mutex<Sent>, until: Option<Instant>) {
+/// way and for nothing else. `whole` puts at once. Whether nothing is left to
+/// do at this grant: it went through, or the grant is another's.
+fn put(
+    job: &str,
+    me: &str,
+    epoch: u64,
+    sent: &Mutex<Sent>,
+    until: Option<Instant>,
+    whole: bool,
+) -> bool {
     let mut sent = loop {
         match sent.try_lock() {
             Ok(sent) => break sent,
             Err(TryLockError::Poisoned(sent)) => break sent.into_inner(),
             Err(TryLockError::WouldBlock) => {
                 if until.is_none_or(|until| Instant::now() >= until) {
-                    return;
+                    return false;
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
     };
     if until.is_none() && sent.retry.is_some_and(|at| Instant::now() < at) {
-        return;
+        return false;
     }
     let time = until.map_or(CALL, |until| {
         until.saturating_duration_since(Instant::now())
     });
-    let Err(error) = send(job, me, epoch, &mut sent, until.is_some(), time) else {
-        return;
+    let Err(error) = send(job, me, epoch, &mut sent, whole, time) else {
+        return true;
     };
     sent.retry = Some(Instant::now() + spaced());
     drop(sent);
     let why = format!("{error:#}");
-    if why.starts_with(LEASE_STALE) {
-        with(|state| state.jobs.entry(job.to_owned()).or_default().lost = true);
+    let stale = why.starts_with(LEASE_STALE);
+    if stale {
+        with(|state| {
+            let entry = state.jobs.entry(job.to_owned()).or_default();
+            // A grant made ready since is not the one refused.
+            if entry.ready.as_ref().is_some_and(|ready| ready.1 == epoch) {
+                entry.lost = true;
+            }
+        });
     }
     say(job, &why);
+    stale
 }
 
 /// One `plugin_state_put` of the files that differ from what `sent` says.
@@ -385,11 +477,13 @@ fn send(
 }
 
 /// `job`'s files as they leave this computer. A cursors file of another write
-/// of its state file is left out, as is a file that cannot be read.
+/// of its state file is left out, as is a file that cannot be read or that
+/// the coordinator would refuse for its size.
 fn outgoing(job: &str, me: &str, stamps: &Stamps) -> BTreeMap<String, Vec<u8>> {
     let mut files = BTreeMap::new();
     let mut states: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let directory = directory(job);
+    let mut total = 0;
     // A state file sorts before its cursors file.
     for name in stamps.keys() {
         let Ok(raw) = std::fs::read(directory.join(name)) else {
@@ -407,7 +501,11 @@ fn outgoing(job: &str, me: &str, stamps: &Stamps) -> BTreeMap<String, Vec<u8>> {
             None => moving::leaving(me, &raw).map(Some),
         };
         match left {
+            Ok(Some(left)) if !fits(&left, total) => {
+                say(job, &format!("{name} is too large to go along"));
+            }
             Ok(Some(left)) => {
+                total += left.len() as u64;
                 files.insert(name.clone(), left);
                 states.insert(name.clone(), raw);
             }
@@ -416,6 +514,12 @@ fn outgoing(job: &str, me: &str, stamps: &Stamps) -> BTreeMap<String, Vec<u8>> {
         }
     }
     files
+}
+
+/// Whether the coordinator takes a file of `raw` beside `total` bytes of others.
+fn fits(raw: &[u8], total: u64) -> bool {
+    let len = raw.len() as u64;
+    len <= MAX_FILE && total + len <= MAX_JOB
 }
 
 /// Replaces `job`'s local files with `record`'s; gives those whose
@@ -446,7 +550,7 @@ fn replace(job: &str, me: &str, record: &Kept) -> Result<Vec<String>> {
         vendetta_protocol_rt::write_private(&directory.join(name), raw)?;
     }
     for name in local.keys().filter(|name| !name.ends_with(CURSORS)) {
-        // One that cannot be read was never sent: it stays.
+        // One that cannot be read, or is too large, was never sent: it stays.
         if record.files.contains_key(name) {
             continue;
         }
@@ -454,7 +558,7 @@ fn replace(job: &str, me: &str, record: &Kept) -> Result<Vec<String>> {
             std::fs::remove_file(directory.join(name))?;
             super::credentials::discard(&credential(job))?;
         } else if std::fs::read(directory.join(name))
-            .is_ok_and(|raw| moving::leaving(me, &raw).is_ok())
+            .is_ok_and(|raw| moving::leaving(me, &raw).is_ok_and(|left| fits(&left, 0)))
         {
             std::fs::remove_file(directory.join(name))?;
         }

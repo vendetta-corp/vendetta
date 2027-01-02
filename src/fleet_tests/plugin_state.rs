@@ -3,6 +3,7 @@
 //! it on, then one worker's scripted plugin moves to another.
 
 use super::*;
+use std::path::PathBuf;
 use vendetta_coordinator::coordinator::plugin_state::Content;
 
 const JOB: &str = "telegram-group";
@@ -244,8 +245,13 @@ fn a_login_only_another_computer_has_reaches_the_holder() {
     let login = r#"{"access_token":"fixture-handed-in"}"#;
     let coordinator = Coordinator::start("");
     let pids = vendetta_layers_testing::tempdir().unwrap();
-    let worker = |name: &str| {
+    let worker = |name: &str, has: Option<&str>| {
         let worker = Worker::start(name, "icons = \"text\"\n");
+        let file = worker.state().join("github/account.json");
+        if let Some(login) = has {
+            vendetta_protocol_rt::private_state_directory(file.parent().unwrap()).unwrap();
+            vendetta_protocol_rt::write_private(&file, login.as_bytes()).unwrap();
+        }
         worker.join(&coordinator, name);
         let pid = pids.path().join(format!("{name}.pid"));
         let script = format!("echo $$ >> {}; exec cat >/dev/null", pid.display());
@@ -254,11 +260,9 @@ fn a_login_only_another_computer_has_reaches_the_holder() {
             "{plain}\n[plugins.github]\ncommand = [\"/bin/sh\", \"-c\", {}]\n",
             toml::Value::String(script)
         );
-        let file = worker.state().join("github/account.json");
         (worker, file, pid, on)
     };
-    let (a, a_file, a_pid, a_on) = worker("a");
-    let (b, b_file, b_pid, b_on) = worker("b");
+    let (a, a_file, a_pid, a_on) = worker("a", None);
     std::fs::write(a.0.config(), &a_on).unwrap();
     wait(
         || "The plugin did not start on A".into(),
@@ -266,12 +270,162 @@ fn a_login_only_another_computer_has_reaches_the_holder() {
     );
     assert!(!a_file.exists());
 
-    vendetta_protocol_rt::private_state_directory(b_file.parent().unwrap()).unwrap();
-    vendetta_protocol_rt::write_private(&b_file, login.as_bytes()).unwrap();
+    // B comes with a login from before, its plugin never run.
+    let (b, _, b_pid, b_on) = worker("b", Some(login));
     std::fs::write(b.0.config(), &b_on).unwrap();
     wait(
         || "The login did not reach the holder".into(),
         || (std::fs::read_to_string(&a_file).ok()? == login).then_some(()),
     );
     assert!(running(&b_pid).is_none(), "B runs it too");
+}
+
+/// A plugin of a worker, under `JOB`'s lease, saying as it starts what its
+/// file held.
+struct Plugged {
+    worker: Worker,
+    file: PathBuf,
+    seen: PathBuf,
+    pid: PathBuf,
+    /// Its table in the worker's config.
+    table: String,
+}
+
+impl Plugged {
+    fn new(name: &str, at: &std::path::Path, value: &str) -> Self {
+        let worker = Worker::start(name, "icons = \"text\"\n");
+        let file = worker.state().join("telegram-group/state.json");
+        let seen = at.join(format!("{name}.seen"));
+        let pid = at.join(format!("{name}.pid"));
+        let script = format!(
+            "cat {} > {}; echo $$ >> {}; exec cat >/dev/null",
+            file.display(),
+            seen.display(),
+            pid.display(),
+        );
+        let table = format!(
+            "\n[plugins.grouper]\ncommand = [\"/bin/sh\", \"-c\", {}]\nlease = \"{JOB}\"\n",
+            toml::Value::String(script)
+        );
+        vendetta_protocol_rt::private_state_directory(file.parent().unwrap()).unwrap();
+        vendetta_protocol_rt::write_private(&file, value.as_bytes()).unwrap();
+        Self {
+            worker,
+            file,
+            seen,
+            pid,
+            table,
+        }
+    }
+
+    fn turn_on(&self) {
+        let config = self.worker.0.config();
+        let plain = std::fs::read_to_string(config).unwrap();
+        std::fs::write(config, format!("{plain}{}", self.table)).unwrap();
+    }
+
+    fn turn_off(&self) {
+        let config = self.worker.0.config();
+        let on = std::fs::read_to_string(config).unwrap();
+        let off = on.replace(
+            "[plugins.grouper]\n",
+            "[plugins.grouper]\nenabled = false\n",
+        );
+        std::fs::write(config, off).unwrap();
+    }
+
+    fn started(&self) -> i32 {
+        wait(
+            || format!("The plugin did not start: {}", self.pid.display()),
+            || running(&self.pid),
+        )
+    }
+
+    fn saw(&self) -> String {
+        std::fs::read_to_string(&self.seen).unwrap_or_default()
+    }
+}
+
+#[test]
+fn a_last_put_made_with_the_link_away_goes_out_before_the_job_is_given_up() {
+    // A grant that outlasts the cut.
+    timers(&[
+        ("LEASE_TTL", "8000"),
+        ("COORDINATOR_POLL", "100"),
+        ("PLUGIN_STATE", "50"),
+    ]);
+    let coordinator = Coordinator::start("");
+    let at = vendetta_layers_testing::tempdir().unwrap();
+    let a = Plugged::new("a", at.path(), "[1]");
+    a.turn_on();
+    a.worker.join(&coordinator, "a");
+    // It runs alone before it joined, and again under its lease.
+    let holds = || a.worker.status()["leases"].as_array().map(Vec::len) == Some(1);
+    wait(|| "A was not granted".into(), || holds().then_some(()));
+    let markers = a.worker.state().join("plugin-state.json");
+    wait(
+        || "A's state was not in step".into(),
+        || markers.exists().then_some(()),
+    );
+    let pid = a.started();
+    let b = Plugged::new("b", at.path(), "[0]");
+    b.turn_on();
+    b.worker.join(&coordinator, "b");
+
+    coordinator.cut();
+    vendetta_protocol_rt::write_private(&a.file, b"[9]").unwrap();
+    a.turn_off();
+    wait(
+        || "The plugin did not stop".into(),
+        || (!alive(pid)).then_some(()),
+    );
+    // Past the time an unused job is kept: the put is still owed.
+    thread::sleep(Duration::from_secs(4));
+    coordinator.restore();
+    wait(
+        || format!("B's plugin saw {:?}", b.saw()),
+        || (b.saw() == "[9]" && holds_job(&b)).then_some(()),
+    );
+}
+
+fn holds_job(plugged: &Plugged) -> bool {
+    plugged.worker.status()["leases"].as_array().map(Vec::len) == Some(1)
+}
+
+#[test]
+fn the_awaited_worker_hands_its_files_in_with_the_plugin_off() {
+    timers(&[
+        ("LEASE_TTL", "1000"),
+        ("COORDINATOR_POLL", "100"),
+        ("PLUGIN_STATE", "50"),
+    ]);
+    let mut coordinator = Coordinator::start("");
+    let at = vendetta_layers_testing::tempdir().unwrap();
+    // A's files, its plugin off; the grant as a coordinator of before left it.
+    let a = Plugged::new("a", at.path(), "[7]");
+    a.worker.join(&coordinator, "a");
+    {
+        let old = StandIn::of(&a.worker, "a-before");
+        let linked = old.link(&coordinator, refuse_all());
+        wait(
+            || "No grant for A".into(),
+            || {
+                let grant = linked.call("lease_acquire", json!({"job": JOB})).ok()?;
+                (grant["holder"] == old.id.as_str()).then_some(())
+            },
+        );
+    }
+    let state = coordinator
+        .world
+        .run(vendetta_coordinator::coordinator::state_directory);
+    coordinator.restart("", &[], || {
+        std::fs::remove_dir_all(state.join("plugin-state")).unwrap();
+    });
+    let b = Plugged::new("b", at.path(), "[0]");
+    b.turn_on();
+    b.worker.join(&coordinator, "b");
+    wait(
+        || format!("B's plugin saw {:?}", b.saw()),
+        || (b.saw() == "[7]").then_some(()),
+    );
 }

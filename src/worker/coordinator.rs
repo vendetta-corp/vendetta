@@ -643,6 +643,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             },
         );
         super::leases::unlinked();
+        super::plugin_state::unlinked();
         if let Some(protocol) = again {
             hello_protocol = protocol;
             fast_retry = true;
@@ -797,6 +798,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
     // Deletions made while unlinked, or that it did not answer.
     crate::worker::fleet::retell_deleted();
     vendetta_agents::agents::message_log::linked();
+    super::plugin_state::linked();
     vendetta_agents::agents::homes::linked(negotiated >= HOMES_PROTOCOL);
     vendetta_projects::projects::registry::want_sync();
     *WANT_APP.lock().unwrap() = None;

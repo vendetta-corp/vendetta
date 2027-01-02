@@ -25,9 +25,9 @@ use vendetta_protocol_rt::write_private;
 pub const STATE_AWAITED: &str = "state_awaited";
 
 /// The most a file holds, unpacked: the chat router's own limit.
-const MAX_FILE: u64 = 8 * 1024 * 1024;
+pub const MAX_FILE: u64 = 8 * 1024 * 1024;
 /// The most a job's files hold together, unpacked.
-const MAX_JOB: u64 = 16 * 1024 * 1024;
+pub const MAX_JOB: u64 = 16 * 1024 * 1024;
 const MAX_NAME: usize = 200;
 /// A record as stored: packed files, should none pack at all.
 const MAX_RECORD: u64 = 3 * MAX_JOB;
@@ -72,6 +72,22 @@ pub fn may_hold(job: &str, name: &str) -> bool {
         .strip_prefix(&format!("messaging-{platform}-"))
         .and_then(|rest| rest.strip_suffix(&format!("-{owner}.json")))
         .is_some_and(|account| !account.is_empty())
+}
+
+/// The folders [`folder`] names.
+pub const FOLDERS: [&str; 4] = ["notifications", "telegram-group", "personal-hub", "github"];
+
+/// The job whose file `name` in `folder_name` is, if it is any job's.
+pub fn job_of(folder_name: &str, name: &str) -> Option<String> {
+    let job = if folder_name == "notifications" {
+        let rest = name.strip_prefix("messaging-")?.strip_suffix(".json")?;
+        let (platform, rest) = rest.split_once('-')?;
+        let (_, owner) = rest.rsplit_once('-')?;
+        format!("chat:{platform}:{owner}")
+    } else {
+        folder_name.to_owned()
+    };
+    (folder(&job) == Some(folder_name) && may_hold(&job, name)).then_some(job)
 }
 
 /// A file as it travels and is kept.
@@ -173,7 +189,8 @@ impl PluginState {
     }
 
     /// Worker `from` puts what changed of `job`'s files; none removes one.
-    /// The worker awaited hands in whether or not it still holds the job.
+    /// The worker awaited hands in whether or not it still holds the job. Any
+    /// put ends the wait: what is kept then is newer than its files.
     pub fn put(
         &self,
         leases: &Leases,
@@ -235,8 +252,7 @@ impl PluginState {
             return Ok(());
         }
         write_private(&path, &serde_json::to_vec(&record)?)?;
-        if hands_in {
-            awaited.remove(job);
+        if awaited.remove(job).is_some() {
             write_private(
                 &self.dir.join("awaited.json"),
                 &serde_json::to_vec(&*awaited)?,
@@ -401,6 +417,32 @@ mod tests {
         let kept = store.get(&leases, A, JOB, epoch, named).unwrap().unwrap();
         assert_eq!(kept.epoch, epoch);
         assert_eq!(kept.files.keys().collect::<Vec<_>>(), [FILE]);
+    }
+
+    #[test]
+    fn a_put_by_the_holder_ends_the_wait_for_a_removed_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let leases = Leases::open(dir.path().join("leases.json"), 0).unwrap();
+        let first = grant(&leases, A, 100_000);
+        let folder = dir.path().join("plugin-state");
+        let store = PluginState::open(folder.clone(), &leases.all()).unwrap();
+        leases.release(A, JOB, first).unwrap();
+        let second = grant(&leases, B, 300_000);
+        // A is removed, so B puts; A joins again with its old files.
+        assert!(
+            store
+                .get(&leases, B, JOB, second, |_| None)
+                .unwrap()
+                .is_none()
+        );
+        store
+            .put(&leases, B, JOB, second, files(FILE, b"[2]"))
+            .unwrap();
+        let store = PluginState::open(folder, &leases.all()).unwrap();
+        assert!(store.put(&leases, A, JOB, 0, files(FILE, b"[1]")).is_err());
+        let kept = store.get(&leases, B, JOB, second, |_| None).unwrap();
+        assert_eq!(kept.unwrap().files[FILE].unpack().unwrap(), b"[2]");
+        assert_eq!(job_of("notifications", FILE).as_deref(), Some(JOB));
     }
 
     #[test]
