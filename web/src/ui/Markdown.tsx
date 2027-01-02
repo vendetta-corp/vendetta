@@ -2,8 +2,8 @@
 // copy. Long text shows a part (the start, or for live progress the end).
 import { agentLine } from "../model/command";
 import { AgentRow, UnknownAgentRow, useAgentRow, useInCommand } from "./AgentRow";
-import { Check, ChevronDown, ChevronUp, Copy, FilePen, FileText, Globe, ListChecks, Search, SquareTerminal, Users, Wrench } from "lucide-react";
-import { Fragment, type ReactNode, memo, useMemo, useState } from "react";
+import { Check, ChevronDown, ChevronUp, FilePen, FileText, Globe, ListChecks, Search, SquareTerminal, Users, Wrench } from "lucide-react";
+import { Fragment, type ReactNode, memo, useMemo } from "react";
 import { type Callout, linked, type MarkdownBlock, type Rendered, rendered, type Run } from "../kit/markdown";
 import { codeTokens } from "../kit/rust";
 import { photoLink } from "../kit/mentions";
@@ -11,7 +11,7 @@ import { type MentionLink, type ToolKind, kindOf } from "../kit/models";
 import { parseReference, webLink } from "../kit/references";
 import { hostOf } from "../kit/serverLink";
 import { appLink, store, useApp } from "../model/store";
-import { cx } from "./common";
+import { CopyButton, cx } from "./common";
 
 // The kit colors code (crates/kit/src/highlight.rs, fixtures/kit/highlight.json).
 function highlight(code: string, language?: string): ReactNode[] {
@@ -152,25 +152,10 @@ function Anchor({ href, children, onLink }: { href: string; children: ReactNode;
 }
 
 function CodeBlock({ language, code, unfinished }: { language?: string; code: string; unfinished?: boolean }) {
-  const [copied, setCopied] = useState(false);
   const highlighted = useMemo(() => highlight(code, language), [code, language]);
   return (
     <figure className="code" aria-label={language ? `Code, ${language}` : "Code"}>
-      {!unfinished && (
-        <button
-          type="button"
-          className="code__copy"
-          aria-label="Copy code"
-          title={copied ? "Copied" : "Copy code"}
-          onClick={() => {
-            navigator.clipboard?.writeText(code);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-          }}
-        >
-          {copied ? <Check size={14} /> : <Copy size={14} />}
-        </button>
-      )}
+      {!unfinished && <CopyButton text={code} label="Copy code" />}
       <pre>
         <code>{highlighted}</code>
       </pre>

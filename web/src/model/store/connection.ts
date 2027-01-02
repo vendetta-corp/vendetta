@@ -13,7 +13,7 @@ import type * as Wire from "../../kit/wire";
 import { answers } from "../hosts";
 import { keptMedia } from "../kept";
 import * as webPush from "../push";
-import { pushesFromHere, pushesOn } from "../servers";
+import { here, pushesFromHere, pushesOn } from "../servers";
 import { type Credentials, type LinkState, type NetworkPath, Session, pathReconnects } from "../session";
 import { base64ToBlob, credentials, draftAttachments, heldSends, keptVoice, persistence, readHere, writeHere, writeLocal } from "../storage";
 import { uploads as uploaded } from "../upload";
@@ -172,7 +172,10 @@ export class ConnectionSlice {
     // As it is now: another tab may have turned them on, or given them to another server, since this one opened.
     const pushed = pushesOn();
     const unsubscribed = pushed ? webPush.unsubscribe().catch(() => {}) : undefined;
-    if (pushed) writeLocal("webPush", false);
+    if (pushed) {
+      writeLocal("webPush", false);
+      writeLocal("pushInPage", null);
+    }
     this.pushEnabled = false;
     this.session?.stop();
     this.session = undefined;
@@ -487,6 +490,9 @@ export class ConnectionSlice {
       if (event.type === "voice_provider") this.voiceCall?.provider(event as unknown as Wire.VoiceCallProvider);
       if (event.type !== "message") return;
       const message = event.message as Record<string, unknown>;
+      // A note that mentions this person is pushed to them, and is no incoming reply.
+      const noted = message?.note && !message.history ? chat.find(this.state, message.topic as string | undefined, String(message.id)) : undefined;
+      if (noted && !chat.find(stateBefore, noted.topic, noted.id) && !this.isViewing(noted.topic)) this.notify(noted);
       const client = typeof message?.client_id === "string" ? message.client_id : undefined;
       const uploads = client ? this.localUploads.get(client) : undefined;
       // A kept voice note follows its message and its attachments' new names, after a reload too.
@@ -676,7 +682,7 @@ export class ConnectionSlice {
         return [];
       });
       // Another server's notices name other chats by the same ids.
-      if (this.pushEnabled && pushesFromHere()) webPush.closeShown(clears).catch(() => {});
+      webPush.closeShown(clears, (server) => (server ? server === here : pushesFromHere())).catch(() => {});
       this.updateBadge();
     });
     attempt("live text", () => this.syncLiveText());

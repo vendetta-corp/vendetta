@@ -55,13 +55,14 @@ async function open(page: Page, context: BrowserContext, route: string) {
 const frames = async () => (await (await fetch(`${MOCK}/web-push`)).json()) as Record<string, any>[];
 const features = async () => (await (await fetch(`${MOCK}/features`)).json()) as Record<string, any>;
 
-test("push notifications subscribe with the server's key and again on each connection", async ({ page, context }) => {
+test("notifications subscribe with the server's key and again on each connection", async ({ page, context }) => {
   await open(page, context, "#/settings");
-  const toggle = page.getByRole("switch", { name: "Push notifications" });
+  const toggle = page.getByRole("switch", { name: "Notifications" });
   await expect(toggle).toHaveAttribute("aria-checked", "false");
-  await expect(page.getByText("reach this browser with no tab open")).toBeVisible();
+  await expect(page.getByText("while you are elsewhere")).toBeVisible();
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByText("reach this browser with no tab open")).toBeVisible();
   const key = (await features()).web_push_key;
   await expect.poll(frames).toEqual([
     {
@@ -75,9 +76,9 @@ test("push notifications subscribe with the server's key and again on each conne
   await online(page);
   await expect.poll(async () => (await frames()).length).toBe(2);
   expect(await page.evaluate(() => (window as unknown as { __subscribes: number }).__subscribes)).toBe(0);
-  await expect(page.getByRole("switch", { name: "Push notifications" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("switch", { name: "Notifications" })).toHaveAttribute("aria-checked", "true");
 
-  await page.getByRole("switch", { name: "Push notifications" }).click();
+  await page.getByRole("switch", { name: "Notifications" }).click();
   await expect.poll(async () => (await frames()).at(-1)?.type).toBe("web_push_unsubscribe");
   expect(await page.evaluate(() => sessionStorage.getItem("standInSubscription"))).toBeNull();
 });
@@ -103,7 +104,7 @@ async function inBackground(worker: Worker) {
 
 test("the service worker shows a push and its click opens the chat", async ({ page, context }) => {
   await open(page, context, "#/settings");
-  await page.getByRole("switch", { name: "Push notifications" }).click();
+  await page.getByRole("switch", { name: "Notifications" }).click();
   await expect.poll(async () => (await frames()).length).toBe(1);
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
   // A tab in front shows it in the page: the browser shows nothing.
@@ -157,7 +158,7 @@ test("the service worker shows a push and its click opens the chat", async ({ pa
 
 test("an alert push's click opens the agent's chat, and a root-chat alert's the root chat", async ({ page, context }) => {
   await open(page, context, "#/settings");
-  await page.getByRole("switch", { name: "Push notifications" }).click();
+  await page.getByRole("switch", { name: "Notifications" }).click();
   await expect.poll(async () => (await frames()).length).toBe(1);
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
   await inBackground(worker);
@@ -185,6 +186,22 @@ test("an alert push's click opens the agent's chat, and a root-chat alert's the 
   await expect(page).toHaveURL(/#\/notices\/202$/);
 });
 
+test("a tab left untouched in front shows nothing, so the worker does", async ({ page, context }) => {
+  await page.clock.install();
+  await open(page, context, "#/settings");
+  await page.getByRole("switch", { name: "Notifications" }).click();
+  await expect.poll(async () => (await frames()).length).toBe(1);
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  // Two minutes pass with no key or pointer.
+  await page.clock.fastForward("02:01");
+  await worker.evaluate(() => {
+    const sw = self as unknown as WorkerScope;
+    sw.dispatchEvent(new sw.PushEvent("push", { data: JSON.stringify({ title: "Build", body: "Done.", topic: "t1", message: "400" }) }));
+  });
+  await worker.evaluate("turn");
+  expect(await worker.evaluate(async () => (await (self as unknown as WorkerScope).registration.getNotifications()).length)).toBe(1);
+});
+
 /** Shows `notice` as the worker would, then clicks it. */
 async function showAndClick(worker: Worker, notice: Record<string, unknown>) {
   await worker.evaluate(async (notice) => {
@@ -210,7 +227,7 @@ test("a push from another endpoint of the fleet opens its chat by its fleet key,
   await page.goto("/#/settings");
   await page.reload();
   await online(page);
-  await page.getByRole("switch", { name: "Push notifications" }).click();
+  await page.getByRole("switch", { name: "Notifications" }).click();
   await expect.poll(async () => (await frames()).length).toBe(1);
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
   await inBackground(worker);
@@ -230,13 +247,208 @@ test("a push from another endpoint of the fleet opens its chat by its fleet key,
   await expect(fresh.locator(".chat__head")).toBeVisible();
 });
 
-test("push notifications say why they cannot turn on", async ({ page, context }) => {
+test("a server with Web Push turned off leaves the switch on, its notices coming while a tab is open", async ({ page, context }) => {
   await open(page, context, "#/settings");
   await fetch(`${MOCK}/features?web_push=off`);
   await page.reload();
   await online(page);
-  await page.getByRole("switch", { name: "Push notifications" }).click();
-  await expect(page.getByText("The server has Web Push turned off.")).toBeVisible();
-  await expect(page.getByRole("switch", { name: "Push notifications" })).toHaveAttribute("aria-checked", "false");
+  const toggle = page.getByRole("switch", { name: "Notifications" });
+  await toggle.click();
+  await expect(page.getByText("The server has Web Push turned off, so these come only while a Vendetta tab is open.")).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
   expect(await frames()).toEqual([]);
+});
+
+test("either old switch turns the one on, and a browser without Web Push shows notices from its tabs", async ({ page, context }) => {
+  await open(page, context, "#/settings");
+  const toggle = page.getByRole("switch", { name: "Notifications" });
+  // "Desktop notifications" alone: push comes with it, on the next connection.
+  await page.evaluate(() => localStorage.setItem("vendetta.notifications", "true"));
+  await page.reload();
+  await online(page);
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect.poll(async () => (await frames()).at(-1)?.type).toBe("web_push_subscribe");
+  expect(await page.evaluate(() => localStorage.getItem("vendetta.notifications"))).toBe("false");
+  // Off in one tab is off in the others.
+  const second = await context.newPage();
+  await second.goto("/#/settings");
+  await online(second);
+  const other = second.getByRole("switch", { name: "Notifications" });
+  await expect(other).toHaveAttribute("aria-checked", "true");
+  await toggle.click();
+  await expect.poll(async () => (await frames()).at(-1)?.type).toBe("web_push_unsubscribe");
+  await expect(other).toHaveAttribute("aria-checked", "false");
+  await second.close();
+  await page.reload();
+  await online(page);
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+
+  await context.addInitScript(() => delete (window as { PushManager?: unknown }).PushManager);
+  await page.reload();
+  await online(page);
+  await toggle.click();
+  await expect(page.getByText("This browser has no push service, so these come only while a Vendetta tab is open.")).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+});
+
+/** A push service that refuses, as Brave's does with Google's services off, until `pushAccepts` is stored. */
+function refusingPushService() {
+  const subscribe = PushManager.prototype.subscribe;
+  PushManager.prototype.subscribe = function (options?: PushSubscriptionOptionsInit) {
+    if (localStorage.getItem("pushAccepts")) return subscribe.call(this, options);
+    // Not answered yet, as for the first moments of a load.
+    if (localStorage.getItem("pushSlow")) return new Promise<PushSubscription>(() => {});
+    return Promise.reject(new DOMException("Registration failed - push service error", "AbortError"));
+  };
+}
+
+const ONLY_OPEN = "only while a Vendetta tab is open";
+const MAC_TOO = "macOS must allow them too";
+
+for (const { name, agent, brave, mac } of [
+  { name: "Brave on a Mac", agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/140.0", brave: true, mac: true },
+  { name: "another browser elsewhere", agent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0", brave: false, mac: false },
+]) {
+  test(`a refused push service leaves the switch on with why, in ${name}`, async ({ page, context }) => {
+    await context.addInitScript(
+      ([agent, brave]) => {
+        Object.defineProperty(navigator, "userAgent", { get: () => agent });
+        if (brave) Object.defineProperty(navigator, "brave", { value: {} });
+        else delete (Navigator.prototype as { brave?: unknown }).brave;
+      },
+      [agent, brave] as const,
+    );
+    await open(page, context, "#/settings");
+    await context.addInitScript(refusingPushService);
+    await page.reload();
+    await online(page);
+    const toggle = page.getByRole("switch", { name: "Notifications" });
+    await toggle.click();
+    await expect(page.getByText(ONLY_OPEN)).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByText("brave://settings/privacy")).toHaveCount(brave ? 1 : 0);
+    await expect(page.getByRole("button", { name: "Copy address" })).toHaveCount(brave ? 1 : 0);
+    await expect(page.getByText(MAC_TOO)).toHaveCount(mac ? 1 : 0);
+    expect(await frames()).toEqual([]);
+    await toggle.click();
+    await expect(page.getByText(ONLY_OPEN)).toHaveCount(0);
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+  });
+}
+
+/** The tab goes behind another: it is not in front, and its chats are not read. */
+const behind = (page: Page) =>
+  page.evaluate(() => {
+    document.hasFocus = () => false;
+    window.dispatchEvent(new Event("blur"));
+  });
+
+const say = (topic: string, text: string) => fetch(`${MOCK}/say?topic=${topic}&text=${encodeURIComponent(text)}`);
+
+/** Counts what pages hand the worker and what it shows. */
+const watch = (worker: Worker) =>
+  worker.evaluate(() => {
+    const sw = self as unknown as WorkerScope & { handed: number; bodies: string[] };
+    sw.handed = 0;
+    sw.bodies = [];
+    sw.addEventListener("message", () => void sw.handed++);
+    const show = sw.registration.showNotification.bind(sw.registration);
+    sw.registration.showNotification = (title, options) => {
+      sw.bodies.push(options?.body ?? "");
+      return show(title, options);
+    };
+  });
+
+/** What was shown, once `handed` notices came from pages and each was dealt with. */
+async function shownAfter(worker: Worker, handed: number): Promise<string[]> {
+  await expect.poll(() => worker.evaluate(() => (self as unknown as { handed: number }).handed)).toBeGreaterThanOrEqual(handed);
+  await worker.evaluate("turn");
+  return worker.evaluate(() => (self as unknown as { bodies: string[] }).bodies);
+}
+
+const open_ = (worker: Worker) => worker.evaluate(async () => (await (self as unknown as WorkerScope).registration.getNotifications()).map((n) => n.body));
+
+test("where pushes are refused, open tabs show each notice once, and pushes take over once accepted", async ({ page, context }) => {
+  await open(page, context, "#/topic/t4");
+  await context.addInitScript(refusingPushService);
+  await page.goto("/#/settings");
+  await page.reload();
+  await online(page);
+  await page.getByRole("switch", { name: "Notifications" }).click();
+  await expect(page.getByText(ONLY_OPEN)).toBeVisible();
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  await watch(worker);
+
+  // The chat in front shows what is said, and no notice.
+  await page.goto("/#/topic/t4");
+  await say("t4", "Seen as it came.");
+  await expect(page.getByText("Seen as it came.").first()).toBeVisible();
+
+  const second = await context.newPage();
+  await second.goto("/#/settings");
+  await online(second);
+  await expect(second.getByText(ONLY_OPEN)).toBeVisible();
+  await behind(page);
+  await behind(second);
+  await inBackground(worker);
+
+  await say("t4", "Done.");
+  expect(await shownAfter(worker, 2)).toEqual(["Done."]);
+
+  // Both tabs are elsewhere, so only the click can open the chat.
+  await page.evaluate(() => void (location.hash = "#/settings"));
+  await worker.evaluate(async () => {
+    const sw = self as unknown as WorkerScope;
+    const [notification] = await sw.registration.getNotifications();
+    sw.dispatchEvent(new sw.NotificationEvent("notificationclick", { notification }));
+  });
+  await expect.poll(() => [page.url(), second.url()].filter((url) => url.endsWith("#/topic/t4")).length).toBeGreaterThan(0);
+
+  await say("t7", "Next set.");
+  expect(await shownAfter(worker, 4)).toEqual(["Done.", "Next set."]);
+  expect(await open_(worker)).toContain("Next set.");
+  // Read in a tab in front, its notice goes.
+  const reader = await context.newPage();
+  await reader.goto("/#/topic/t7");
+  await online(reader);
+  await expect.poll(() => open_(worker)).not.toContain("Next set.");
+  await reader.close();
+  await second.close();
+
+  // A load starts from the last answer: what comes before this one's is shown.
+  await page.evaluate(() => localStorage.setItem("pushSlow", "true"));
+  await page.goto("/#/settings");
+  await page.reload();
+  await online(page);
+  await expect(page.getByText(ONLY_OPEN)).toBeVisible();
+  await behind(page);
+  await say("t4", "Before the answer.");
+  await expect.poll(() => open_(worker)).toContain("Before the answer.");
+  await page.evaluate(() => localStorage.removeItem("pushSlow"));
+
+  // The owner allows the push service: the next connection subscribes, and the line goes.
+  await page.evaluate(() => localStorage.setItem("pushAccepts", "true"));
+  await page.goto("/#/settings");
+  await page.reload();
+  await online(page);
+  await expect.poll(async () => (await frames()).at(-1)?.type).toBe("web_push_subscribe");
+  await expect(page.getByText(ONLY_OPEN)).toHaveCount(0);
+  await expect(page.getByRole("switch", { name: "Notifications" })).toHaveAttribute("aria-checked", "true");
+  await watch(worker);
+  await behind(page);
+  await say("t4", "Pushed now.");
+  await page.goto("/#/topic/t4");
+  await expect(page.getByText("Pushed now.").first()).toBeVisible();
+  expect(await shownAfter(worker, 0)).toEqual([]);
+
+  // Off ends both: the subscription here and at the server, and the tab's own notices.
+  await page.goto("/#/settings");
+  await page.getByRole("switch", { name: "Notifications" }).click();
+  await expect.poll(async () => (await frames()).at(-1)?.type).toBe("web_push_unsubscribe");
+  await page.evaluate(() => localStorage.removeItem("pushAccepts"));
+  await behind(page);
+  await say("t4", "Nobody told.");
+  await page.goto("/#/topic/t4");
+  await expect(page.getByText("Nobody told.").first()).toBeVisible();
+  expect(await shownAfter(worker, 0)).toEqual([]);
 });

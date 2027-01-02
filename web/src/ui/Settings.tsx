@@ -5,9 +5,10 @@ import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { type PairingLink, enteredPairing, parsePairingLink } from "../kit/support";
 import { inPolicy } from "../model/hosts";
 import { choose, lastPlace, linked, nextPairing, pairNext, placeHere, pushPlace, pushesFor } from "../model/servers";
-import { PROJECT_LIMITS, store, useApp } from "../model/store";
+import { onMac } from "../model/push";
+import { PROJECT_LIMITS, type PushInPage, store, useApp } from "../model/store";
 import { AllowPage } from "./Bars";
-import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
+import { Button, type Confirmation, ConfirmDialog, CopyButton, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
 import { ShortcutsPanel } from "./shortcuts";
 
 function deviceName(): string {
@@ -158,12 +159,34 @@ function SettingGroup({ title, note, children }: { title: string; note?: string;
   );
 }
 
+/** Why notifications are on and no push brings them, so they come from the tab itself. */
+function PushInTab({ why, said }: PushInPage) {
+  const open = "only while a Vendetta tab is open";
+  if (why === "server") return <>The server has Web Push turned off, so these come {open}.</>;
+  if (why === "none") return <>This browser has no push service, so these come {open}.</>;
+  if (why === "failed") return <>{said}, so these come {open}. It is tried again on the next connection.</>;
+  if (!("brave" in navigator)) return <>This browser's push service refused, so these come {open}.</>;
+  const address = "brave://settings/privacy";
+  return (
+    <>
+      These come {open}. To get them with no tab open too, turn on “Use Google services for push messaging” in Brave's privacy settings and restart Brave.
+      <span className="push-note">
+        <span className="push-address">
+          <span className="mono small">{address}</span>
+          <CopyButton text={address} label="Copy address" className="push-copy" />
+        </span>
+      </span>
+    </>
+  );
+}
+
 /** Whose pushes this browser takes, or would once turned on here. */
 function PushesFrom({ on }: { on: boolean }) {
   const from = pushPlace();
   const ours = pushesFor();
   const whichever = ours?.coordinator ? ", whichever of its computers this page is on" : "";
   if (from && !on) return `They come from ${from.name}. Turned on here, they come from ${ours?.name} instead${whichever}.`;
+  if (!on) return "Messages, questions, and alerts while you are elsewhere. A click opens the chat.";
   return `Messages, questions, and alerts reach this browser with no tab open. ${ours ? `They come from ${ours.name}${whichever}. ` : ""}A click opens the chat.`;
 }
 
@@ -230,9 +253,9 @@ export function Settings({ section }: { section?: "shortcuts" }) {
   const showLiveDiffs = useApp((s) => s.showLiveDiffs);
   const projectLimit = useApp((s) => s.projectLimit);
   const followProjects = useApp((s) => s.followProjects);
-  const notifications = useApp((s) => s.notificationsEnabled);
   const push = useApp((s) => s.pushEnabled);
   const pushProblem = useApp((s) => s.pushProblem);
+  const pushInPage = useApp((s) => s.pushInPage);
   const managerUpdates = useApp((s) => s.managerUpdates);
   const alertSounds = useApp((s) => s.alertSounds);
   const matchProjects = useApp((s) => s.matchProjects);
@@ -244,6 +267,7 @@ export function Settings({ section }: { section?: "shortcuts" }) {
     if (link.kind === "online") void store.loadManagerUpdates();
   }, [link.kind]);
   const [permission, setPermission] = useState(() => ("Notification" in window ? Notification.permission : "unsupported"));
+  const on = push && !pushProblem && permission === "granted";
   const host = server ? new URL(server.replace(/^ws/, "http")).host : "Not paired";
   const status =
     link.kind === "online" ? "Connected" : link.kind === "connecting" ? "Connecting" : link.kind === "waiting" ? "Reconnecting" : link.kind === "refused" ? link.message : "Idle";
@@ -353,40 +377,21 @@ export function Settings({ section }: { section?: "shortcuts" }) {
           </SettingGroup>
           <SettingGroup title="Notifications">
             <SettingRow
-              title="Desktop notifications"
+              title="Notifications"
               control={
                 <Switch
-                  checked={notifications && permission === "granted"}
-                  label="Desktop notifications"
-                  disabled={permission === "denied" || permission === "unsupported"}
-                  onChange={async (on) => {
-                    if (on) setPermission(await store.enableNotifications());
-                    else store.disableNotifications();
-                  }}
-                />
-              }
-            >
-              {permission === "denied"
-                ? "Blocked in the browser's site settings."
-                : permission === "unsupported"
-                  ? "This browser has no notifications."
-                  : "New messages while this tab is hidden or on another chat. A focused tab also quiets the phone."}
-            </SettingRow>
-            <SettingRow
-              title="Push notifications"
-              control={
-                <Switch
-                  checked={push && !pushProblem}
-                  label="Push notifications"
-                  onChange={async (on) => {
-                    if (on) await store.enablePush();
+                  checked={on}
+                  label="Notifications"
+                  onChange={async (turn) => {
+                    if (turn) await store.enablePush();
                     else await store.disablePush();
                     if ("Notification" in window) setPermission(Notification.permission);
                   }}
                 />
               }
             >
-              {pushProblem ? <span className="push-problem">{pushProblem}</span> : <PushesFrom on={push} />}
+              {pushProblem ? <span className="push-problem">{pushProblem}</span> : on && pushInPage ? <PushInTab {...pushInPage} /> : <PushesFrom on={on} />}
+              {on && onMac() && <span className="push-note">macOS must allow them too: System Settings → Notifications → your browser.</span>}
             </SettingRow>
             <SettingRow title="Manager updates" control={<Switch checked={!!managerUpdates} label="Manager updates" disabled={managerUpdates === undefined} onChange={(on) => void store.setManagerUpdates(on)} />}>
               A manager's replies to its team's updates alert you too. While off, they fold in its chat. Each manager's menu can override this.
@@ -408,24 +413,6 @@ export function Settings({ section }: { section?: "shortcuts" }) {
                 </div>
               }
             />
-            <SettingRow
-              title="Alerts in the background"
-              control={
-                permission === "default" && (
-                  <Button size="sm" onClick={async () => setPermission(await store.allowNotifications())}>
-                    Allow notifications
-                  </Button>
-                )
-              }
-            >
-              {permission === "granted"
-                ? "An alert also shows as a notification while this tab is hidden."
-                : permission === "denied"
-                  ? "Blocked in the browser's site settings."
-                  : permission === "unsupported"
-                    ? "This browser has no notifications."
-                    : "Allow notifications so an alert also shows while this tab is hidden."}
-            </SettingRow>
           </SettingGroup>
           <SettingGroup title="Listening">
             <SettingRow title="Voice">{narration ? "The server's voice reads replies. This browser keeps them, so a replay is instant." : (narrationAway ?? "The server has no voice service, so the browser's own voice reads replies.")}</SettingRow>

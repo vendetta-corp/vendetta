@@ -69,6 +69,12 @@ function worker(build: string) {
     await Promise.all(waits);
   };
   return {
+    shown,
+    /** A page handing over a notice and a push bringing one, each as it comes: no wait in between. */
+    notices: async (...from: ["page" | "push", Record<string, unknown>][]) => {
+      await Promise.all(from.map(([by, notice]) => (by === "push" ? run("push", { data: { json: () => notice } }) : run("message", { data: { type: "vendetta-notice", notice } }))));
+      return shown;
+    },
     /** The notices shown for a push while `open` are the pages. */
     push: async (open: unknown[]) => {
       windows = open;
@@ -111,6 +117,12 @@ describe("a push", () => {
     focus: vi.fn(async () => {}),
   });
 
+  it("asks the page in front whether it shows it, not which tab a click opens", async () => {
+    const page = client(true);
+    await worker("a").push([page]);
+    expect(page.postMessage.mock.calls[0][0]).not.toHaveProperty("click");
+  });
+
   it("is left to the page in front only where that one shows it", async () => {
     for (const [answers, notices] of [[[true], 0], [[false], 1], [[undefined], 1], [[], 1]] as const) {
       const shown = await worker("a").push(answers.map(client));
@@ -121,11 +133,37 @@ describe("a push", () => {
   it("opens, clicked, in a tab of its server before one on another", async () => {
     const [other, own] = [client(false), { ...client(true), focused: false }];
     await worker("a").click([other, own]);
+    expect(own.postMessage.mock.calls[0][0]).toMatchObject({ type: "vendetta-shows", click: true });
     expect(own.focus).toHaveBeenCalled();
     expect(other.focus).not.toHaveBeenCalled();
     const alone = client(false);
     await worker("a").click([alone]);
     expect(alone.postMessage).toHaveBeenLastCalledWith({ type: "vendetta-open", topic: "t1", fleetKey: null, message: null });
+  });
+});
+
+describe("a message's notice", () => {
+  const said = (message: string) => ({ title: `Said ${message}`, topic: "t1", message });
+
+  it("shows once, whoever brings it and however close together, also to a worker started again", async () => {
+    const a = worker("a");
+    expect(await a.notices(["page", said("1")], ["page", said("1")], ["push", said("1")], ["page", said("2")])).toEqual(["Said 1", "Said 2"]);
+    expect(await worker("a").notices(["push", said("2")], ["page", said("1")], ["page", said("3")])).toEqual(["Said 3"]);
+  });
+
+  it("shows, and a push's too, where the store of what was shown fails", async () => {
+    const working = caches.open.bind(caches);
+    const full = () => Promise.reject(new Error("QuotaExceededError"));
+    for (const broken of ["open", "match", "put", "keys"]) {
+      caches.open = broken === "open" ? full : async (name) => ({ ...(await working(name)), [broken]: full });
+      expect(await worker("a").notices(["push", said(`${broken}-1`)], ["page", said(`${broken}-2`)]), broken).toEqual([`Said ${broken}-1`, `Said ${broken}-2`]);
+    }
+  });
+
+  it("remembers the latest messages only", async () => {
+    const a = worker("a");
+    for (let id = 0; id < 202; id++) await a.notices(["page", said(String(id))]);
+    expect(caches.sets.get("shown")!.size).toBe(200);
   });
 });
 

@@ -36,7 +36,7 @@ With a new install's config, Vendetta itself connects to nothing. Each row below
 | Telegram's Bot API | What your topics show: replies, progress, questions, media | `[plugins.telegram]` |
 | Discord | The same, for your channels | `[plugins.discord]` |
 | Apple's push service | Notice titles, and up to 150 characters of each message unless `preview = false`; Live Activity contents | `[plugins.app.apns]` |
-| A browser's push service | The same notices, encrypted for that browser | A browser turning on Push notifications in its Settings; `[plugins.app.web_push] enabled = false` turns it off for all |
+| A browser's push service | The same notices, encrypted for that browser | A browser turning on Notifications in its Settings; `[plugins.app.web_push] enabled = false` turns it off for all |
 | Your ntfy server | The provider, the event, and your label; the title and the start of the reply only when `[notifications]` opts in. Never prompts or paths. | `[plugins.ntfy] url` |
 | ElevenLabs, ChatGPT, or the endpoint you name | Your voice recordings, for transcription | `[plugins.speech.transcription] provider` set to `elevenlabs`, `chatgpt`, or `codex-lb`. `command` stays local. |
 | ElevenLabs | The text of replies you listen to | `[plugins.speech.narration] provider = "elevenlabs"`. `command` stays local. |

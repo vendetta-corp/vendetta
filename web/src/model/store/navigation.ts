@@ -8,7 +8,7 @@ import type { LinkedChat, RunKind } from "../../kit/wire";
 import { workerIcon } from "../../kit/workers";
 import * as webPush from "../push";
 import { writeHere } from "../storage";
-import { here, pushPlace } from "../servers";
+import { here, places, pushPlace } from "../servers";
 import { testMs } from "../words";
 import { sectionsNow } from "../sections";
 import type { AppStore } from "../store";
@@ -62,7 +62,8 @@ export class NavigationSlice {
    * push's, the page goes to that one if the chat is not listed soon: no choice of the owner's.
    */
   openPush(this: AppStore, target: webPush.PushTarget) {
-    const from = pushPlace();
+    // A notice the page showed names its server; a push comes from the one that pushes.
+    const from = target.server ? places().find((place) => place.key === target.server) : pushPlace();
     const visit = () => void this.moveTo(from, { hash: webPush.pushLink(target), visit: "notification" });
     // A server of another coordinator knows neither the chat nor its key.
     if (from && !this.sameFleet(from)) return visit();
