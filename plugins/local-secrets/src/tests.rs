@@ -17,7 +17,7 @@ use std::{
 use tempfile::TempDir;
 use vendetta_protocol::{
     Caller, CallerKind,
-    secrets::{ErrorCode, on_behalf_of},
+    secrets::{ErrorCode, SecretRef, on_behalf_of},
 };
 
 const TOKEN: &str = "pp-fixture-access-token-Vq7Lw3Zd9Ks2";
@@ -700,4 +700,17 @@ fn it_runs_the_program_it_was_started_with_whatever_the_file_names() {
             Some(PathBuf::from(runs))
         );
     }
+}
+
+#[test]
+fn a_store_is_read_with_no_plugin_and_a_read_makes_none() {
+    let dir = TempDir::new().unwrap();
+    let store = dir.path().join("local-secrets");
+    let reference = SecretRef::parse("local://MCP/push/access_token").unwrap();
+    let missing = vendetta_local_secrets::read(&store, &reference).unwrap_err();
+    assert_eq!(code(missing), ErrorCode::NotFound);
+    assert!(!store.exists());
+    save(&mut provider(dir.path()), "MCP", "push", None);
+    let value = vendetta_local_secrets::read(&store, &reference).unwrap();
+    assert_eq!(value.expose(), TOKEN);
 }

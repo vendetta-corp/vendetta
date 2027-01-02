@@ -61,7 +61,7 @@ saves into; name it in a server's header (`mcp add … --header 'Authorization=B
 and confirm it with `vendetta secret confirm`. Vendetta's own plugins keep items
 there too: the tools plugin saves each MCP sign-in under `local://MCP` (`[plugins.tools] tokens`),
 which only that plugin reads or changes. Another plugin saving an item under the same title gets `secrets_exists`, so it can learn that a title is taken but never read or change the item. A coordinator's `local://` holds what the
-coordinator's plugins keep and is read by them and its config's `{ secret }` references, never by
+`tools` plugin keeps and is read by it and its config's `{ secret }` references, never by
 agents ([Coordinator](coordinator.md#the-coordinators-config)). `pass://` cannot hold a
 plugin's items, because Proton Pass items are never changed in place.
 

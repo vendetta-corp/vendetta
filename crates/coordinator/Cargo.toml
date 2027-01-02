@@ -30,6 +30,7 @@ vendetta-group-host = { path = "../group-host" }
 vendetta-handover = { path = "../handover" }
 vendetta-kit = { path = "../kit" }
 vendetta-link = { path = "../link" }
+vendetta-local-secrets = { path = "../../plugins/local-secrets" }
 vendetta-people = { path = "../people" }
 memchr = "2"
 vendetta-plugins = { path = "../plugins" }

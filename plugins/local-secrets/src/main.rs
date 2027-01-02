@@ -3,11 +3,6 @@
 //! Items live in a private file per vault, sealed under a key that
 //! `systemd-creds` seals to this host and its TPM where there is one, else a private file.
 //! Values travel only in a call's answer; nothing is logged.
-mod fault;
-mod key;
-mod provider;
-mod vault;
-
 use anyhow::Result;
 use serde::Deserialize;
 use serde_json::json;
@@ -21,6 +16,9 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime},
 };
+#[cfg(test)]
+use vendetta_local_secrets::vault;
+use vendetta_local_secrets::{fault, key, provider};
 use vendetta_plugin_rt::{control_socket, plugin_table};
 use vendetta_protocol::{
     Event, MethodDeclaration, ServiceCall, ServiceDeclaration, Topic,
