@@ -239,3 +239,161 @@ fn with_no_rules_every_plugin_that_runs_once_is_granted() {
         },
     );
 }
+
+/// Replaces the coordinator's placement rules, which it rereads as it runs.
+fn rules(coordinator: &Coordinator, placement: &str) {
+    let path = coordinator
+        .world
+        .run(vendetta_base::settings::coordinator_file::config_path);
+    let config = std::fs::read_to_string(&path).unwrap();
+    let kept = config.split("[[placement]]").next().unwrap();
+    std::fs::write(&path, format!("{kept}{placement}")).unwrap();
+}
+
+fn pager_on(workers: &str) -> String {
+    format!("[[placement]]\nplugins = \"pager\"\non = {workers}\n")
+}
+
+/// `name` starts it, and `other`'s process is gone by then.
+fn moves(shared: &Path, name: &str, other: i32) -> i32 {
+    let new = starts(shared, name);
+    assert!(!alive(other), "the one before still runs it");
+    never_twice(shared);
+    new
+}
+
+#[test]
+fn it_goes_back_to_the_preferred_computer_only_once_that_one_is_steady() {
+    const STEADY: Duration = Duration::from_secs(6);
+    timers(&[("LEASE_STEADY", "6000")]);
+    let two = two(TTL_MS);
+    let shared = two.shared.path();
+    rules(
+        &two.coordinator,
+        &pager_on(r#"[{ worker = "b" }, { worker = "a" }]"#),
+    );
+    add(&two.a, &pager(shared, "a", POLITE));
+    let first = starts(shared, "a");
+    add(&two.b, &pager(shared, "b", POLITE));
+
+    // It flaps for twice the steady time: each loss of its link starts that anew.
+    let flapping = Instant::now();
+    while flapping.elapsed() < 2 * STEADY {
+        // sleep-ok: linked for a third of the steady time
+        thread::sleep(STEADY / 3);
+        two.relay.cut(true);
+        two.relay.cut(false);
+        two.b.0.linked_to(&two.coordinator.world, "b");
+    }
+    assert_eq!(pids(shared, "b"), [0; 0]);
+    assert_eq!(pid(shared, "a"), Some(first));
+
+    let steady = Instant::now();
+    moves(shared, "b", first);
+    assert!(steady.elapsed() > STEADY / 2, "moved at once");
+}
+
+#[test]
+fn a_changed_rule_moves_it_and_one_that_forbids_it_everywhere_stops_it() {
+    let two = two(TTL_MS);
+    let shared = two.shared.path();
+    add(&two.a, &pager(shared, "a", POLITE));
+    let first = starts(shared, "a");
+    add(&two.b, &pager(shared, "b", POLITE));
+
+    rules(&two.coordinator, &pager_on(r#"{ worker = "b" }"#));
+    let second = moves(shared, "b", first);
+
+    rules(&two.coordinator, &pager_on(r#"{ worker = "nowhere" }"#));
+    wait(
+        || "it runs on though no computer may".into(),
+        || (!alive(second)).then_some(()),
+    );
+    // sleep-ok: nobody starts it in twice the LEASE_TTL
+    thread::sleep(2 * ttl());
+    assert_eq!(pids(shared, "a"), [first]);
+    assert_eq!(pids(shared, "b"), [second]);
+}
+
+#[test]
+fn a_computer_without_the_program_is_passed_over() {
+    let two = two(TTL_MS);
+    let shared = two.shared.path();
+    let missing = "[plugins.pager]\ncommand = [\"/nonexistent/pager\"]\nruns = \"once\"\n";
+    add(&two.a, missing);
+    add(&two.b, &pager(shared, "b", POLITE));
+    starts(shared, "b");
+    // The first grant of all: `a`, enrolled first, never had it.
+    let first = wait(|| "b holds nothing".into(), || epoch(&two.b));
+    assert_eq!(first, 1);
+}
+
+#[test]
+fn a_computer_without_a_setting_it_needs_is_passed_over() {
+    const NAME: &str = "telegram-group";
+    let two = two(TTL_MS);
+    let shared = two.shared.path();
+    let table = |name: &str| {
+        pager(shared, name, POLITE).replace("[plugins.pager]", &format!("[plugins.{NAME}]"))
+    };
+    add(&two.a, &table("a"));
+    let mut set = table("b");
+    let effective = toml::from_str(&format!("[plugins.{NAME}]")).unwrap();
+    let needs = crate::worker::config_check::lacks(NAME, &effective);
+    assert!(!needs.is_empty(), "{NAME} needs no setting");
+    for (parts, node) in needs {
+        let value = if node.is_table() {
+            "{ env = \"PAGER_KEY\" }"
+        } else {
+            "\"1\""
+        };
+        set.push_str(&format!("{} = {value}\n", parts.last().unwrap()));
+    }
+    add(&two.b, &set);
+    starts(shared, "b");
+    assert_eq!(pids(shared, "a"), [0; 0]);
+}
+
+#[test]
+fn three_failed_starts_pass_it_on() {
+    timers(&[("PLUGIN_RESTART", "100")]);
+    let two = two(TTL_MS);
+    let shared = two.shared.path();
+    add(&two.a, &pager(shared, "a", "exit 1"));
+    tried(shared, "a");
+    add(&two.b, &pager(shared, "b", POLITE));
+    starts(shared, "b");
+    assert_eq!(pids(shared, "a").len(), 3);
+    never_twice(shared);
+}
+
+/// Waits until `name` has tried to start it once.
+fn tried(shared: &Path, name: &str) {
+    wait(
+        || format!("{name} did not try it"),
+        || (!pids(shared, name).is_empty()).then_some(()),
+    );
+}
+
+#[test]
+fn turned_off_on_the_holder_the_next_starts_only_once_its_process_has_exited() {
+    // The exit outlasts the time an unasked job is kept, within the time the grant gives it.
+    const SLOW: &str = "trap 'sleep 5; exit 0' TERM; while :; do sleep 0.05; done";
+    let two = two(9000);
+    let shared = two.shared.path();
+    add(&two.a, &pager(shared, "a", SLOW));
+    let first = starts(shared, "a");
+    add(&two.b, &pager(shared, "b", POLITE));
+
+    let path = two.a.0.config();
+    let config = std::fs::read_to_string(path).unwrap();
+    let off = config.replace("runs = \"once\"", "runs = \"once\"\nenabled = false");
+    std::fs::write(path, off).unwrap();
+    let turned_off = Instant::now();
+    two.a.call("config_reload", json!({}));
+    moves(shared, "b", first);
+    assert!(
+        turned_off.elapsed() >= Duration::from_secs(5),
+        "it was not slow"
+    );
+}
