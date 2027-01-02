@@ -38,6 +38,8 @@ pub(crate) fn told(name: &str, entries: &[Entry], placement: &[Rule]) {
     let told = (name.to_owned(), entries.to_vec(), placement.to_vec());
     let failed = !apply(&told);
     *PENDING.lock().unwrap() = failed.then(|| (told, Instant::now()));
+    // A rule may move a plugin: the coordinator is asked now.
+    super::leases::soon();
     // Its card shows at once what waits now.
     vendetta_people::secrets::worker().check_owner_agents();
 }

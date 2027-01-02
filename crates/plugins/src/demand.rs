@@ -42,7 +42,8 @@ pub(crate) fn rings(name: &str, bell: &Arc<Bell>) {
     bells.push((name.to_owned(), Arc::downgrade(bell)));
 }
 
-fn ring(names: &BTreeSet<String>) {
+/// The supervising threads of plugins `names` look again now whether they may run.
+pub fn ring(names: &BTreeSet<String>) {
     let bells = BELLS.lock().unwrap();
     for (_, bell) in bells.iter().filter(|(name, _)| names.contains(name)) {
         if let Some(bell) = bell.upgrade() {

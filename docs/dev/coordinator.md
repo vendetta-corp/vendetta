@@ -84,16 +84,22 @@ reading for the peer's write deadline is dropped and every call in flight turns 
 - Short socket read and write timeouts once the link runs (`serve::prepare`, `worker::coordinator::prepare`).
 - A wake fd every queued line writes wakes it, so a line goes out at once.
 
-## Leases on a worker
+## Grants
 
+- One decision, `coordinator::who_runs`, pure; `coordinator::leases` keeps the facts, `worker::leases`
+  gates. Only a `Runs::Once` plugin's supervisor and `refresh:CREDENTIAL` ask.
+- The holder is dead before the job is given away: its gate shuts 5/6 TTL after the renewing call was
+  sent and the kill follows 2/15 later; the coordinator waits a TTL from receipt. Both clocks count
+  sleep (`vendetta_protocol_rt::boot_now`).
+- A job is released only once its process has exited. A renewal writes nothing to disk.
 - `enrolled` closes every gate before any plugin starts on a joined worker.
-- Leases are in memory: a worker restarted while the coordinator is down holds nothing.
+- Grants are in memory on a worker: one restarted while the coordinator is down holds nothing.
 
 ## Where things live
 
 - `coordinator.toml` takes `[coordinator]`, `[[shared]]`, `[[placement]]`, and `[plugins.NAME]` for
-  the eight the coordinator's process runs (`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`,
-  `local-secrets`, `webhooks`, `places`). It gives no worker plugins: those are `[[shared]]`.
+  the six the coordinator's process runs (`app`, `ntfy`, `tools`, `local-secrets`, `webhooks`,
+  `places`). It gives no worker plugins: those are `[[shared]]`.
 - The coordinator asks no worker for a list it joins (`joined.rs`). A new list is a line in `LISTS`,
   with the events that may change it.
 - Harnesses are the worker's own but for who asks `harnesses {fleet: true}` (the chat router): those

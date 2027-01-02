@@ -27,7 +27,8 @@ use vendetta_protocol::{
     Event, Frame, Subscribe, Topic, Welcome,
     rpc::coordinator::{
         CoordinatorInvite, CoordinatorRemove, ListReleases, ListReleasesReply, ListWorkers,
-        ListWorkersReply, RolloutStart, RolloutStatus, RolloutStatusReply, WorkerSetIcon,
+        ListWorkersReply, PluginRuns, RolloutStart, RolloutStatus, RolloutStatusReply,
+        WorkerSetIcon,
     },
 };
 
@@ -325,6 +326,11 @@ fn control(
                 worker.sandboxes = sandboxes.get(&worker.id).cloned().unwrap_or_default();
             }
             Ok(serde_json::to_value(ListWorkersReply { workers })?)
+        }
+        "plugin_runs" => {
+            owner(&coordinator.supervision, gate, pid, method)?;
+            let _: PluginRuns = serde_json::from_value(params)?;
+            Ok(serde_json::to_value(super::leases::runs(coordinator))?)
         }
         "coordinator_invite" => {
             owner(&coordinator.supervision, gate, pid, method)?;

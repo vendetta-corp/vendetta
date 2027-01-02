@@ -1,6 +1,6 @@
 # Placement rules
 
-Which harness, with which logins, may start on which place (`[[placement]]`; contract: `plans/placement-rules.md`). Read with `agents.md` and `coordinator.md`.
+Which harness, with which logins, may start on which place, and which computers run a plugin (`[[placement]]`; contract: `plans/placement-rules.md`). Read with `agents.md` and `coordinator.md`.
 
 ## Where it's enforced
 
@@ -8,6 +8,7 @@ Every new start path must check: `create_agent`, `resume_agent`, the sandbox rou
 
 ## Behavior to preserve
 
+- A `plugins` rule only chooses computers: the manifest's `runs` alone says whether a plugin runs on one (`once`, with a grant) or on every match. `"*"` is the run-once ones. Harness rules ignore `plugins` rules.
 - Default allow; last match wins. Running agents are never stopped by a rule change.
 - A joined worker uses the coordinator's rules, never its own (warned once).
 - A login named with its source is never swapped: denied is refused. One named by its provider alone (`--login claude`) moves to that provider's allowed source, never to another provider. A start naming no login moves to the first allowed.

@@ -416,7 +416,7 @@ impl Joined {
     }
 
     /// Every enrolled owner worker's plugin offers, sorted in the one fleet
-    /// routing order (coordinator host → Master → join order). Linked workers
+    /// routing order (Master → join order). Linked workers
     /// use their live offers; offline workers keep their last-known offers
     /// once any restart wait (`registry.comes`) is over; workers older than
     /// `OFFERS_PROTOCOL` offer nothing.

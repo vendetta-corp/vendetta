@@ -39,10 +39,7 @@ use std::{
     time::Duration,
 };
 use vendetta_base::link::wire::{File, Folder};
-use vendetta_protocol::{
-    Welcome,
-    rpc::coordinator::{Lease, Proxies},
-};
+use vendetta_protocol::{Welcome, rpc::coordinator::Proxies};
 
 pub const CLAUDE: &str = "shared-logins";
 pub const GIT: &str = "git-proxy";
@@ -252,33 +249,29 @@ impl Targets {
 
 // The holder.
 
-/// The grant of `plugin`, held or not linked; none while no worker asked.
-fn grant(coordinator: &Coordinator, plugin: &str) -> Option<Lease> {
-    let grant = coordinator.leases.holder(plugin).ok()?;
-    (!grant.holder.is_empty()).then_some(grant)
+/// Whether any worker was granted `plugin`, linked or not.
+fn granted(coordinator: &Coordinator, plugin: &str) -> bool {
+    (coordinator.leases.all().iter()).any(|grant| grant.job == plugin)
 }
 
-/// The linked worker that holds `plugin` now, and its link: one of the
-/// owner's own.
+/// The linked worker that holds `plugin` now, and its link.
 pub(super) fn holder(
     coordinator: &Coordinator,
     plugin: &str,
-) -> Option<(Lease, Arc<super::link::Link>)> {
-    let grant = grant(coordinator, plugin)?;
-    if !coordinator.registry.is_owner_worker(&grant.holder) {
-        return None;
-    }
-    let link = coordinator.router.linked(&grant.holder)?;
-    Some((grant, link))
+) -> Option<(String, Arc<super::link::Link>)> {
+    let id = coordinator.runs_plugin(plugin)?;
+    let link = coordinator.router.linked(&id)?;
+    Some((id, link))
 }
 
 /// What worker `id` is offered: what has a holder, its git hosts as that
 /// holder said, and which of the holders are not linked now.
 pub(super) fn offered(coordinator: &Coordinator, id: &str) -> Proxies {
-    let claude = grant(coordinator, CLAUDE).is_some();
-    let git = match grant(coordinator, GIT) {
-        Some(_) => coordinator.relay.hosts(),
-        None => Vec::new(),
+    let claude = granted(coordinator, CLAUDE);
+    let git = if granted(coordinator, GIT) {
+        coordinator.relay.hosts()
+    } else {
+        Vec::new()
     };
     let proxies = Proxies {
         claude,
@@ -766,7 +759,7 @@ pub fn linked(coordinator: &Coordinator, id: &str) {
     let reports = coordinator.proxy_targets.reports.lock().unwrap().clone();
     for (method, report) in reports {
         let plugin = if method == "git_report" { GIT } else { CLAUDE };
-        if grant(coordinator, plugin).is_none() {
+        if !granted(coordinator, plugin) {
             continue;
         }
         tell(

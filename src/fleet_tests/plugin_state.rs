@@ -31,11 +31,7 @@ fn a_jobs_file_is_in_place_before_the_next_holder_runs_and_a_late_put_is_refused
         );
         // What the world wrote of the config stays, its plugin added and taken out.
         let plain = std::fs::read_to_string(worker.0.config()).unwrap();
-        let config = format!(
-            "{plain}\n[plugins.grouper]\ncommand = [\"/bin/sh\", \"-c\", {}]\n\
-             lease = \"{JOB}\"\n",
-            toml::Value::String(script)
-        );
+        let config = format!("{plain}{}", table(script));
         vendetta_protocol_rt::private_state_directory(file.parent().unwrap()).unwrap();
         vendetta_protocol_rt::write_private(&file, br#"{"last_update_id":1}"#).unwrap();
         (worker, file, seen, pid, config)
@@ -44,13 +40,7 @@ fn a_jobs_file_is_in_place_before_the_next_holder_runs_and_a_late_put_is_refused
 
     let old = StandIn::join(&coordinator, "x");
     let linked = old.link(&coordinator, refuse_all());
-    let grant = wait(
-        || "The stand-in did not get the job".into(),
-        || {
-            let grant = linked.call("lease_acquire", json!({"job": JOB})).ok()?;
-            (grant["holder"] == old.id.as_str()).then_some(grant)
-        },
-    );
+    let grant = granted(&linked, &old.id, "The stand-in did not get the job");
     let epoch = grant["epoch"].clone();
     let put = |value: &str| {
         let files = json!({"state.json": Content::pack(value.as_bytes()).unwrap()});
@@ -80,8 +70,8 @@ fn a_jobs_file_is_in_place_before_the_next_holder_runs_and_a_late_put_is_refused
     vendetta_protocol_rt::write_private(&a_file, br#"{"last_update_id":9}"#).unwrap();
     let joined = std::fs::read_to_string(a.0.config()).unwrap();
     let off = joined.replace(
-        "[plugins.grouper]\n",
-        "[plugins.grouper]\nenabled = false\n",
+        "[plugins.telegram-group]\n",
+        "[plugins.telegram-group]\nenabled = false\n",
     );
     std::fs::write(a.0.config(), off).unwrap();
     wait(
@@ -93,6 +83,38 @@ fn a_jobs_file_is_in_place_before_the_next_holder_runs_and_a_late_put_is_refused
 
     let error = put(r#"{"last_update_id":2}"#).unwrap_err();
     assert!(format!("{error:#}").contains("lease_stale"), "{error:#}");
+}
+
+/// `JOB`'s table: the shipped plugin, running `script` instead, with what it can't run
+/// without set to something.
+fn table(script: String) -> String {
+    let effective = toml::from_str(&format!("[plugins.{JOB}]")).unwrap();
+    let mut table = format!(
+        "\n[plugins.{JOB}]\ncommand = [\"/bin/sh\", \"-c\", {}]\n",
+        toml::Value::String(script)
+    );
+    for (parts, node) in crate::worker::config_check::lacks(JOB, &effective) {
+        let value = if node.is_table() {
+            "{ env = \"GROUP_KEY\" }"
+        } else {
+            "\"1\""
+        };
+        table.push_str(&format!("{} = {value}\n", parts.last().unwrap()));
+    }
+    table
+}
+
+/// A stand-in's grant of `JOB`.
+fn granted(linked: &Linked, id: &str, why: &str) -> Value {
+    wait(
+        || why.into(),
+        || {
+            let said = json!({"held": [], "wants": [{"job": JOB}]});
+            let synced = linked.call("leases_sync", said).ok()?;
+            let lease = synced["jobs"][0]["lease"].clone();
+            (lease["holder"] == id).then_some(lease)
+        },
+    )
 }
 
 /// A plugin of a worker, under `JOB`'s lease, saying as it starts what its
@@ -118,10 +140,7 @@ impl Plugged {
             seen.display(),
             pid.display(),
         );
-        let table = format!(
-            "\n[plugins.grouper]\ncommand = [\"/bin/sh\", \"-c\", {}]\nlease = \"{JOB}\"\n",
-            toml::Value::String(script)
-        );
+        let table = table(script);
         vendetta_protocol_rt::private_state_directory(file.parent().unwrap()).unwrap();
         vendetta_protocol_rt::write_private(&file, value.as_bytes()).unwrap();
         Self {
@@ -143,8 +162,8 @@ impl Plugged {
         let config = self.worker.0.config();
         let on = std::fs::read_to_string(config).unwrap();
         let off = on.replace(
-            "[plugins.grouper]\n",
-            "[plugins.grouper]\nenabled = false\n",
+            "[plugins.telegram-group]\n",
+            "[plugins.telegram-group]\nenabled = false\n",
         );
         std::fs::write(config, off).unwrap();
     }
@@ -159,6 +178,23 @@ impl Plugged {
     fn saw(&self) -> String {
         std::fs::read_to_string(&self.seen).unwrap_or_default()
     }
+}
+
+#[test]
+fn an_enrolled_worker_with_no_coordinator_table_starts_a_plugin_that_keeps_state() {
+    timers(&[("PLUGIN_STATE", "50"), ("COORDINATOR_POLL", "100")]);
+    let at = vendetta_layers_testing::tempdir().unwrap();
+    let a = Plugged::new("a", at.path(), "[1]");
+    // Joined once, its table since taken out.
+    a.worker.0.run(|| {
+        let directory = vendetta_base::enrollment::directory();
+        vendetta_protocol_rt::private_state_directory(&directory).unwrap();
+        let enrolled = br#"{"worker_id":"00112233aabbccdd","token":"none"}"#;
+        vendetta_protocol_rt::write_private(&directory.join("enrollment.json"), enrolled).unwrap();
+    });
+    a.turn_on();
+    a.started();
+    assert_eq!(a.saw(), "[1]");
 }
 
 #[test]
@@ -207,6 +243,45 @@ fn a_last_put_made_with_the_link_away_goes_out_before_the_job_is_given_up() {
 
 fn holds_job(plugged: &Plugged) -> bool {
     plugged.worker.status()["leases"].as_array().map(Vec::len) == Some(1)
+}
+
+#[test]
+fn a_holder_on_the_internet_alone_runs_on_though_its_puts_cannot_go_out() {
+    let _internet = super::leases::Internet::up();
+    timers(&[
+        ("LEASE_TTL", "3000"),
+        ("COORDINATOR_POLL", "100"),
+        ("PLUGIN_STATE", "50"),
+    ]);
+    let coordinator = Coordinator::start("");
+    let at = vendetta_layers_testing::tempdir().unwrap();
+    let a = Plugged::new("a", at.path(), "[1]");
+    a.turn_on();
+    a.worker.join(&coordinator, "a");
+    wait(
+        || "A was not granted".into(),
+        || holds_job(&a).then_some(()),
+    );
+    let first = a.started();
+
+    coordinator.cut();
+    vendetta_protocol_rt::write_private(&a.file, b"[2]").unwrap();
+    // sleep-ok: two LEASE_TTLs, in which every put fails
+    std::thread::sleep(Duration::from_secs(6));
+    assert_eq!(running(&a.pid), Some(first));
+
+    coordinator.restore();
+    a.worker.0.linked_to(&coordinator.world, "a");
+    let b = Plugged::new("b", at.path(), "[0]");
+    b.turn_on();
+    b.worker.join(&coordinator, "b");
+    assert_eq!(running(&a.pid), Some(first));
+    a.turn_off();
+    b.started();
+    wait(
+        || format!("B started from {}", b.saw()),
+        || (b.saw() == "[2]").then_some(()),
+    );
 }
 
 #[test]

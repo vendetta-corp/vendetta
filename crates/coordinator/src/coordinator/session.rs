@@ -16,11 +16,16 @@ use std::{
     time::{Duration, Instant},
 };
 use tungstenite::WebSocket;
+use vendetta_base::settings::placement::{Ons, Rule};
 use vendetta_base::{
     link::{Driver, Handler, Lines, Link, Pass},
     park::{self, Connection},
 };
-use vendetta_protocol::{Event, rpc::coordinator::LINK_PROTOCOL, secrets::Changed};
+use vendetta_protocol::{
+    Event,
+    rpc::coordinator::{LEASES_PROTOCOL, LINK_PROTOCOL},
+    secrets::Changed,
+};
 
 /// Passes one turn on the pool runs at most while messages keep coming;
 /// past them the link is due at once, behind the jobs already waiting.
@@ -67,6 +72,8 @@ struct At {
     name: String,
     session: u64,
     moves: bool,
+    /// The link protocol it speaks.
+    protocol: u32,
     /// It hears of the proxies' holders.
     holds: bool,
 }
@@ -215,6 +222,7 @@ impl Session {
             name: name.to_owned(),
             session,
             moves,
+            protocol: peer_protocol,
             holds,
         };
         let mut session = Self {
@@ -634,7 +642,7 @@ impl Told {
                 version: held.version,
                 name: name.to_owned(),
                 entries: held.entries,
-                placement: held.placement,
+                placement: rules_for(held.placement, at.protocol),
             }))?;
         }
         // Plugins installed where enabled, at first and on each change.
@@ -650,9 +658,51 @@ impl Told {
     }
 }
 
+/// The rules as a link of `protocol` reads them. One too old for [`LEASES_PROTOCOL`] drops
+/// the link over a field it does not know: it gets no `plugins` rules, and a rule with a list
+/// of places as one rule for each, in its place and order, which means the same.
+fn rules_for(rules: Vec<Rule>, protocol: u32) -> Vec<Rule> {
+    if protocol >= LEASES_PROTOCOL {
+        return rules;
+    }
+    (rules.into_iter())
+        .filter(|rule| rule.plugins.is_none())
+        .flat_map(|rule| match &rule.on {
+            Some(Ons::Many(all)) => (all.iter())
+                .map(|on| Rule {
+                    on: Some(Ons::One(on.clone())),
+                    ..rule.clone()
+                })
+                .collect(),
+            _ => vec![rule],
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_older_link_gets_only_rules_it_reads() {
+        #[derive(serde::Deserialize)]
+        struct Rules {
+            placement: Vec<Rule>,
+        }
+        let rules = |text| toml::from_str::<Rules>(text).unwrap().placement;
+        let all = rules(
+            "[[placement]]\nplugins = '*'\n\
+             [[placement]]\ndeny = 'omp'\non = [{ worker = 'a' }, { os = 'macos' }]\n\
+             [[placement]]\nallow = 'omp'\n",
+        );
+        let old = rules(
+            "[[placement]]\ndeny = 'omp'\non = { worker = 'a' }\n\
+             [[placement]]\ndeny = 'omp'\non = { os = 'macos' }\n\
+             [[placement]]\nallow = 'omp'\n",
+        );
+        assert_eq!(rules_for(all.clone(), LEASES_PROTOCOL - 1), old);
+        assert_eq!(rules_for(all.clone(), LEASES_PROTOCOL), all);
+    }
 
     #[test]
     fn a_tick_of_no_time_is_the_shortest() {

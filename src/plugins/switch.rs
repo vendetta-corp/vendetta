@@ -13,6 +13,7 @@ use std::{
 };
 use vendetta_base::settings::shared::{Layers, lookup};
 use vendetta_base::worker_state::{Paths, WorkerState};
+use vendetta_protocol::rpc::coordinator::{PluginRun, PluginRuns, PluginRunsReply};
 
 /// How long `enable` waits to see the plugin start.
 const STARTS: Duration = Duration::from_secs(5);
@@ -149,7 +150,9 @@ fn doing(name: &str, states: Option<&BTreeMap<String, String>>) -> String {
         Some("standby") if vendetta_base::proxies::offered(name) => {
             "another computer serves it".to_owned()
         }
-        Some("standby") if manifest.lease.is_some() => "another worker runs it now".to_owned(),
+        Some("standby") if manifest.runs == vendetta_plugins::Runs::Once => {
+            "another computer runs it now".to_owned()
+        }
         Some("standby") => "starts when needed".to_owned(),
         Some("unavailable") => "does not start".to_owned(),
         Some(state) => state.to_owned(),
@@ -166,8 +169,62 @@ fn plugins(config_path: &Path) -> Result<vendetta_plugins::Plugins> {
     )
 }
 
+/// Where one job of a run-once plugin runs, in a line.
+fn place(run: &PluginRun) -> String {
+    match (&run.runs_on, &run.next) {
+        (Some(on), Some(next)) => format!("runs on {on}, next {next}"),
+        (Some(on), None) => format!("runs on {on}"),
+        (None, Some(next)) => format!("runs nowhere yet, next {next}"),
+        (None, None) => {
+            let why = run
+                .cannot
+                .iter()
+                .map(|one| format!("{}: {}", one.computer, one.why));
+            match why.collect::<Vec<_>>().join("; ") {
+                why if why.is_empty() => "runs nowhere".to_owned(),
+                why => format!("runs nowhere: {why}"),
+            }
+        }
+    }
+}
+
+/// `row`'s lines of where it runs: one per job, none unless it runs once and there is a
+/// coordinator that knows of it.
+fn places(row: &Row, runs: &PluginRunsReply) -> Vec<String> {
+    if row.runs != vendetta_plugins::Runs::Once {
+        return Vec::new();
+    }
+    let lines: Vec<String> = runs
+        .jobs
+        .iter()
+        .filter(|run| run.plugin == row.name)
+        .map(place)
+        .collect();
+    if !runs.away {
+        lines
+    } else if !lines.is_empty() {
+        let away = |line| format!("{line} (the coordinator can't be reached)");
+        lines.into_iter().map(away).collect()
+    } else if row.on {
+        vec!["does not run here (the coordinator can't be reached)".to_owned()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// What the worker on the config at `config_path` says of where plugins run; nothing when
+/// none runs, or to a caller it does not tell.
+fn where_they_run(config_path: &Path) -> PluginRunsReply {
+    if config_path != vendetta_base::config::default_path() {
+        return PluginRunsReply::default();
+    }
+    vendetta_protocol_rt::worker("cli")
+        .and_then(|worker| worker.request(&PluginRuns {}))
+        .unwrap_or_default()
+}
+
 /// `row` as `vendetta plugin list --json` prints it.
-fn as_json(row: &Row) -> serde_json::Value {
+fn as_json(row: &Row, runs: &PluginRunsReply) -> serde_json::Value {
     let mut value = row
         .record
         .as_ref()
@@ -182,6 +239,11 @@ fn as_json(row: &Row) -> serde_json::Value {
         value["lacks"] = lacks.clone().into();
     }
     value["runs"] = row.runs.as_str().into();
+    value["mode"] = row.runs.label().into();
+    let places = places(row, runs);
+    if !places.is_empty() {
+        value["where"] = places.into();
+    }
     value["shipped"] = vendetta_plugins::shipped_manifest(&row.name)
         .is_some()
         .into();
@@ -191,8 +253,9 @@ fn as_json(row: &Row) -> serde_json::Value {
 /// `vendetta plugin list`.
 pub(crate) fn list(config_path: &Path, json: bool) -> Result<()> {
     let rows = rows(config_path)?;
+    let runs_now = where_they_run(config_path);
     if json {
-        let list: Vec<_> = rows.iter().map(as_json).collect();
+        let list: Vec<_> = rows.iter().map(|row| as_json(row, &runs_now)).collect();
         println!("{}", serde_json::to_string_pretty(&list)?);
         return Ok(());
     }
@@ -234,6 +297,9 @@ pub(crate) fn list(config_path: &Path, json: bool) -> Result<()> {
             }
             if let Some(lacks) = &row.lacks {
                 println!("  {:width$}  {lacks}", "");
+            }
+            for line in places(row, &runs_now) {
+                println!("  {:width$}  {line}", "");
             }
         }
         println!();
@@ -499,7 +565,7 @@ mod tests {
             let rows = rows(path).unwrap();
             let notes = rows.iter().find(|row| row.name == "notes").unwrap();
             assert_eq!(notes.summary, format!("{} 0.1.0", tests::SHOWN));
-            let json = as_json(notes);
+            let json = as_json(notes, &PluginRunsReply::default());
             assert_eq!(json["source"]["url"], tests::SHOWN);
             assert!(!json.to_string().contains("invented-pw"), "{json}");
         });
@@ -539,5 +605,85 @@ mod tests {
         assert_eq!(keys("personal-hub"), ["vault"]);
         assert_eq!(keys("github"), ["client_id"]);
         assert!(keys("dashboard").is_empty());
+    }
+    use vendetta_protocol::rpc::coordinator::CannotRun;
+
+    fn forges(on: bool) -> Row {
+        Row {
+            name: "forges".into(),
+            summary: String::new(),
+            on,
+            installed: true,
+            state: String::new(),
+            runs: vendetta_plugins::Runs::Once,
+            record: None,
+            lacks: None,
+        }
+    }
+
+    fn reply(away: bool, runs_on: Option<&str>, next: Option<&str>) -> PluginRunsReply {
+        PluginRunsReply {
+            away,
+            jobs: vec![PluginRun {
+                plugin: "forges".into(),
+                job: "forges".into(),
+                runs_on: runs_on.map(str::to_owned),
+                next: next.map(str::to_owned),
+                cannot: Vec::new(),
+            }],
+        }
+    }
+
+    #[test]
+    fn a_run_once_plugin_says_where_it_runs() {
+        let line = |reply: &PluginRunsReply| places(&forges(true), reply);
+        let one = |reply| line(&reply).join("\n");
+        assert_eq!(
+            one(reply(false, Some("desk"), Some("studio"))),
+            "runs on desk, next studio"
+        );
+        assert_eq!(one(reply(false, Some("desk"), None)), "runs on desk");
+        assert_eq!(
+            one(reply(false, None, Some("studio"))),
+            "runs nowhere yet, next studio"
+        );
+        let mut nowhere = reply(false, None, None);
+        assert_eq!(line(&nowhere), ["runs nowhere"]);
+        nowhere.jobs[0].cannot = [
+            ("desk", "its key can't be read"),
+            ("studio", "a placement rule keeps it off"),
+        ]
+        .map(|(computer, why)| CannotRun {
+            computer: computer.into(),
+            why: why.into(),
+        })
+        .into();
+        assert_eq!(
+            one(nowhere),
+            "runs nowhere: desk: its key can't be read; studio: a placement rule keeps it off"
+        );
+    }
+
+    #[test]
+    fn with_the_coordinator_away_it_says_so_and_what_is_known_here() {
+        let held = reply(true, Some("desk"), None);
+        assert_eq!(
+            places(&forges(true), &held),
+            ["runs on desk (the coordinator can't be reached)"]
+        );
+        let nothing = PluginRunsReply {
+            away: true,
+            jobs: Vec::new(),
+        };
+        assert_eq!(
+            places(&forges(true), &nothing),
+            ["does not run here (the coordinator can't be reached)"]
+        );
+        assert!(places(&forges(false), &nothing).is_empty());
+        // With no coordinator, and for a plugin that does not run once, there is no line.
+        assert!(places(&forges(true), &PluginRunsReply::default()).is_empty());
+        let mut every = forges(true);
+        every.runs = vendetta_plugins::Runs::Every;
+        assert!(places(&every, &held).is_empty());
     }
 }
