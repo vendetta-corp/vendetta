@@ -292,6 +292,7 @@ fn an_enrolled_worker_with_no_coordinator_table_starts_a_plugin_that_keeps_state
         vendetta_protocol_rt::write_private(&directory.join("enrollment.json"), enrolled).unwrap();
     });
     a.turn_on();
+    a.worker.call("config_reload", json!({}));
     a.started();
     assert_eq!(a.saw(), "[1]");
 }
