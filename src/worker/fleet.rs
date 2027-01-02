@@ -2382,7 +2382,7 @@ vendetta_instance::instance_local! {
 }
 
 /// All owner computers' plugin offers, ordered by the one fleet routing rule
-/// (caller's own computer first, then coordinator host, Master, join order).
+/// (caller's own computer first, then the Master's, then join order).
 /// `None` when not coordinated, contained, unlinked, or speaking an older link protocol.
 pub(crate) fn plugin_offers() -> Option<Vec<vendetta_base::link::offers::WorkerOffers>> {
     use vendetta_base::link::offers::{self, WorkerOffers};
@@ -2399,7 +2399,6 @@ pub(crate) fn plugin_offers() -> Option<Vec<vendetta_base::link::offers::WorkerO
         name: registry::me(),
         linked: true,
         caller: true,
-        coordinator_host: false,
         master: false,
         enrolled_ms: 0,
         plugins: crate::control::server::local_plugin_offers().plugins,
@@ -2443,7 +2442,6 @@ pub(crate) fn plugin_offers() -> Option<Vec<vendetta_base::link::offers::WorkerO
                         name: entry["name"].as_str().unwrap_or_default().to_owned(),
                         linked: entry["linked"] == true,
                         caller: false,
-                        coordinator_host: entry["coordinator_host"] == true,
                         master: entry["master"] == true,
                         enrolled_ms: entry["enrolled_ms"].as_i64().unwrap_or(0),
                         plugins,

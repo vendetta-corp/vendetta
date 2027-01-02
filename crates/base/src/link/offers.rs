@@ -29,8 +29,6 @@ pub struct WorkerOffers {
     pub linked: bool,
     /// Whether this is the caller's own computer.
     pub caller: bool,
-    /// Whether this is the coordinator's own computer's worker.
-    pub coordinator_host: bool,
     /// Whether this is the Master's worker.
     pub master: bool,
     /// Enrollment time in ms (for join-order tie-breaking).
@@ -39,57 +37,22 @@ pub struct WorkerOffers {
     pub plugins: Vec<PluginOffer>,
 }
 
-/// Sorts computers into the one fleet routing priority order:
-/// 1. The caller's own computer
-/// 2. The coordinator's own computer's worker
-/// 3. The Master's worker
-/// 4. Other computers in the order they joined (`enrolled_ms`, then `id`).
+/// The one fleet routing order: the caller's own computer, the Master's, then
+/// the others in the order they joined (`enrolled_ms`, then `id`). Every pick
+/// takes a linked computer before one that is away.
+fn priority(w: &WorkerOffers) -> (bool, bool, i64, &str) {
+    (!w.caller, !w.master, w.enrolled_ms, w.id.as_str())
+}
+
+/// Sorts computers by [`priority`].
 pub fn order(workers: &mut [WorkerOffers]) {
-    workers.sort_by(|a, b| {
-        (
-            !a.caller,
-            !a.coordinator_host,
-            !a.master,
-            a.enrolled_ms,
-            a.id.as_str(),
-        )
-            .cmp(&(
-                !b.caller,
-                !b.coordinator_host,
-                !b.master,
-                b.enrolled_ms,
-                b.id.as_str(),
-            ))
-    });
+    workers.sort_by(|a, b| priority(a).cmp(&priority(b)));
 }
 
-/// Priority key for sorting [`WorkerOffers`]:
-/// - `runs = "once"`: caller → coordinator host → Master → join order
-/// - `runs = "every"`: caller → Master → coordinator host → join order
-fn priority(w: &WorkerOffers, every: bool) -> (bool, bool, bool, i64, &str) {
-    if every {
-        (
-            !w.caller,
-            !w.master,
-            !w.coordinator_host,
-            w.enrolled_ms,
-            w.id.as_str(),
-        )
-    } else {
-        (
-            !w.caller,
-            !w.coordinator_host,
-            !w.master,
-            w.enrolled_ms,
-            w.id.as_str(),
-        )
-    }
-}
-
-/// Returns references to `workers` ordered by [`priority`] for `every` vs `once`.
-fn ordered(workers: &[WorkerOffers], every: bool) -> Vec<&WorkerOffers> {
+/// `workers` by [`priority`].
+fn ordered(workers: &[WorkerOffers]) -> Vec<&WorkerOffers> {
     let mut list: Vec<&WorkerOffers> = workers.iter().collect();
-    list.sort_by(|a, b| priority(a, every).cmp(&priority(b, every)));
+    list.sort_by(|a, b| priority(a).cmp(&priority(b)));
     list
 }
 
@@ -99,14 +62,6 @@ pub fn is_every_plugin(workers: &[WorkerOffers], plugin: &str) -> bool {
         .iter()
         .flat_map(|w| &w.plugins)
         .any(|offer| offer.plugin == plugin && offer.runs == "every")
-}
-
-/// Whether `service` is offered by a `runs = "every"` plugin on any computer.
-fn is_every_service(workers: &[WorkerOffers], service: &str) -> bool {
-    workers
-        .iter()
-        .flat_map(|w| &w.plugins)
-        .any(|offer| offer.runs == "every" && offer.services.iter().any(|s| s.name == service))
 }
 
 /// Marks a plugin page name with the worker id that owns it (`w-<16-hex>-<page>`).
@@ -253,11 +208,8 @@ fn find_service_method<'a>(
 }
 
 /// Picks where `(service, method)` runs among `workers`.
-/// `once` services use caller → coordinator host → Master → join order;
-/// `every` services use caller → Master → coordinator host → join order.
 pub fn pick_service(workers: &[WorkerOffers], service: &str, method: &str) -> ServicePick {
-    let every = is_every_service(workers, service);
-    let ordered = ordered(workers, every);
+    let ordered = ordered(workers);
     let mut linked = Vec::new();
     for worker in ordered.iter().copied().filter(|w| w.linked) {
         if let Some((offer, found)) = find_service_method(worker, service, method) {
@@ -379,7 +331,8 @@ pub fn context_worker(params: &Value) -> Option<&str> {
 }
 
 /// Picks which computer runs UI plugin `plugin`, preferring `chat_worker` when
-/// the call's context names a chat whose computer runs `plugin`.
+/// the call's context names a chat whose computer runs `plugin`. While that one
+/// is away, a plugin that runs once is taken from whoever runs it now.
 pub fn pick_ui_plugin_for_chat(
     workers: &[WorkerOffers],
     plugin: &str,
@@ -391,6 +344,7 @@ pub fn pick_ui_plugin_for_chat(
             .plugins
             .iter()
             .find(|offer| offer.plugin == plugin && has_ui(offer))
+        && (worker.linked || offer.runs == "every")
     {
         if worker.linked {
             return UiPick::Linked {
@@ -441,11 +395,8 @@ pub fn pick_ui_plugin_at(workers: &[WorkerOffers], plugin: &str, target_id: &str
 }
 
 /// Picks which computer runs UI plugin `plugin` among `workers`.
-/// `once` plugins use caller → coordinator host → Master → join order;
-/// `every` plugins use caller → Master → coordinator host → join order.
 pub fn pick_ui_plugin(workers: &[WorkerOffers], plugin: &str) -> UiPick {
-    let every = is_every_plugin(workers, plugin);
-    let ordered = ordered(workers, every);
+    let ordered = ordered(workers);
     for worker in ordered.iter().copied().filter(|w| w.linked) {
         if worker
             .plugins
@@ -478,8 +429,7 @@ pub fn pick_ui_plugin(workers: &[WorkerOffers], plugin: &str) -> UiPick {
 }
 
 /// Merges `ui_contributions` across `workers`: union over computers, each
-/// plugin once from its picked linked computer (respecting `once` vs `every`
-/// priority), or with `away` set from the first offline computer whose
+/// plugin once from its picked linked computer, or with `away` set from the first offline computer whose
 /// last-known offer had it.
 pub fn merge_contributions(workers: &[WorkerOffers]) -> ContributionList {
     let mut plugins: BTreeSet<&str> = BTreeSet::new();
@@ -492,8 +442,7 @@ pub fn merge_contributions(workers: &[WorkerOffers]) -> ContributionList {
     }
     let mut all: Vec<PluginContribution> = Vec::new();
     for plugin in plugins {
-        let every = is_every_plugin(workers, plugin);
-        let ordered = ordered(workers, every);
+        let ordered = ordered(workers);
         let picked_linked = ordered.iter().copied().filter(|w| w.linked).find_map(|w| {
             w.plugins
                 .iter()
@@ -546,7 +495,7 @@ pub fn merge_contributions(workers: &[WorkerOffers]) -> ContributionList {
 }
 
 /// Merges `services` across linked `workers`: union of services and methods,
-/// each method taken from its highest-priority linked worker (`once` vs `every`).
+/// each method taken from its highest-priority linked worker.
 pub fn merge_services(workers: &[WorkerOffers]) -> ServiceList {
     let mut service_names: BTreeSet<&str> = BTreeSet::new();
     for worker in workers {
@@ -562,8 +511,7 @@ pub fn merge_services(workers: &[WorkerOffers]) -> ServiceList {
     let mut away: Vec<AwayService> = Vec::new();
     let mut away_seen: BTreeSet<(String, String)> = BTreeSet::new();
     for service_name in service_names {
-        let every = is_every_service(workers, service_name);
-        let ordered = ordered(workers, every);
+        let ordered = ordered(workers);
         for worker in ordered.iter().copied().filter(|w| w.linked) {
             for offer in &worker.plugins {
                 if offer.runs == "local" {
@@ -776,16 +724,12 @@ mod tests {
     }
 
     #[test]
-    fn order_prefers_caller_then_coordinator_host_then_master_then_join_order() {
+    fn order_prefers_caller_then_master_then_join_order() {
         let mut workers = vec![
             worker("w3", "third", true, 300, vec![]),
             WorkerOffers {
                 master: true,
                 ..worker("w2", "master", true, 200, vec![])
-            },
-            WorkerOffers {
-                coordinator_host: true,
-                ..worker("w4", "coord", true, 400, vec![])
             },
             worker("w1", "first", true, 100, vec![]),
             WorkerOffers {
@@ -795,7 +739,7 @@ mod tests {
         ];
         order(&mut workers);
         let names: Vec<&str> = workers.iter().map(|w| w.name.as_str()).collect();
-        assert_eq!(names, ["me", "coord", "master", "first", "third"]);
+        assert_eq!(names, ["me", "master", "first", "third"]);
     }
 
     #[test]
@@ -1035,72 +979,29 @@ mod tests {
     }
 
     #[test]
-    fn once_prefers_coordinator_host_while_every_prefers_master() {
-        let nav = |id: &str, label: &str| Contribution {
-            id: id.into(),
-            slot: "nav".into(),
-            label: label.into(),
-            on: json!({"page": id}),
+    fn a_plugin_that_runs_once_is_taken_from_the_linked_computer() {
+        let offer = || PluginOffer {
+            plugin: "forges".into(),
+            runs: "once".into(),
+            contributions: vec![Contribution {
+                id: "issues".into(),
+                slot: "nav".into(),
+                label: "Issues".into(),
+                ..Default::default()
+            }],
             ..Default::default()
         };
-        let mut edge = worker(
-            "0123456789abcdef",
-            "edge",
-            true,
-            100,
-            vec![
-                PluginOffer {
-                    plugin: "forges".into(),
-                    runs: "once".into(),
-                    contributions: vec![nav("issues", "Issues")],
-                    ..Default::default()
-                },
-                PluginOffer {
-                    plugin: "diff".into(),
-                    runs: "every".into(),
-                    contributions: vec![nav("changes", "Changes")],
-                    ..Default::default()
-                },
-            ],
-        );
-        edge.coordinator_host = true;
-        let mut master = worker(
-            "fedcba9876543210",
-            "studio",
-            true,
-            200,
-            vec![
-                PluginOffer {
-                    plugin: "forges".into(),
-                    runs: "once".into(),
-                    contributions: vec![nav("issues", "Issues")],
-                    ..Default::default()
-                },
-                PluginOffer {
-                    plugin: "diff".into(),
-                    runs: "every".into(),
-                    contributions: vec![nav("changes", "Changes")],
-                    ..Default::default()
-                },
-            ],
-        );
-        master.master = true;
-        let mut workers = vec![master, edge];
-        order(&mut workers);
-
+        let mut away = worker("a", "studio", false, 100, vec![offer()]);
+        away.master = true;
+        let workers = vec![away, worker("b", "laptop", true, 200, vec![offer()])];
+        let linked = UiPick::Linked {
+            worker_id: "b".into(),
+            worker_name: "laptop".into(),
+        };
+        assert_eq!(pick_ui_plugin(&workers, "forges"), linked);
         assert_eq!(
-            pick_ui_plugin(&workers, "forges"),
-            UiPick::Linked {
-                worker_id: "0123456789abcdef".into(),
-                worker_name: "edge".into(),
-            }
-        );
-        assert_eq!(
-            pick_ui_plugin(&workers, "diff"),
-            UiPick::Linked {
-                worker_id: "fedcba9876543210".into(),
-                worker_name: "studio".into(),
-            }
+            pick_ui_plugin_for_chat(&workers, "forges", Some("a")),
+            linked
         );
     }
 

@@ -416,7 +416,7 @@ impl Joined {
     }
 
     /// Every enrolled owner worker's plugin offers, sorted in the one fleet
-    /// routing order (coordinator host → Master → join order). Linked workers
+    /// routing order (Master → join order). Linked workers
     /// use their live offers; offline workers keep their last-known offers
     /// once any restart wait (`registry.comes`) is over; workers older than
     /// `OFFERS_PROTOCOL` offer nothing.
@@ -467,7 +467,6 @@ impl Joined {
                     name: record.name.clone(),
                     linked: linked && speaks,
                     caller: false,
-                    coordinator_host: coordinator.registry.is_coordinator_host(&record.id),
                     master: master.as_deref() == Some(record.id.as_str()),
                     enrolled_ms: record.enrolled_ms,
                     plugins,
@@ -612,7 +611,6 @@ impl Joined {
                         "id": w.id,
                         "name": w.name,
                         "linked": w.linked,
-                        "coordinator_host": w.coordinator_host,
                         "master": w.master,
                         "enrolled_ms": w.enrolled_ms,
                         "result": {"plugins": w.plugins},

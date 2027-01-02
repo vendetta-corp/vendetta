@@ -398,11 +398,6 @@ impl Registry {
         }
     }
 
-    /// Whether worker `id` runs on the coordinator's own computer.
-    pub(super) fn is_coordinator_host(&self, id: &str) -> bool {
-        super::local_worker(self).as_deref() == Some(id)
-    }
-
     /// Whether agents may start on the coordinator's own computer.
     pub(super) fn agents_here(&self) -> bool {
         self.agents_here.load(Ordering::Acquire)
