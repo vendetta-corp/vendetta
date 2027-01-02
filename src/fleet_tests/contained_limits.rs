@@ -682,26 +682,14 @@ fn a_contained_workers_own_changes_over_the_bound_are_made_later_and_none_is_los
     assert!((keys.iter()).all(|key| muted.as_array().unwrap().contains(key)));
 }
 
-/// A made host's push goes to the computer that made it, once: listed to that
-/// one's own plugins, and not back to the coordinator, whose app has it from
-/// the host itself. No alert is set.
+/// A host another computer made runs no `ntfy`: its alerts come in the app.
 #[test]
-fn a_made_hosts_notification_reaches_its_makers_plugins_once() {
-    timers(&[("COORDINATOR_POLL", "100")]);
+fn a_made_host_runs_no_ntfy() {
     let scratch = vendetta_layers_testing::tempdir().unwrap();
-    let (coordinator, socket) = super::served::bridged(scratch.path(), "app");
+    let coordinator = Coordinator::start("");
     let maker = Worker::start("a", "");
     let id = maker.join(&coordinator, "a");
-    let app = super::app_delete::connect(&socket);
-    app.subscribe(&[vendetta_protocol::Topic::Notifications])
-        .unwrap();
-    // As its ntfy does: a worker keeps notifications only while one subscribes.
-    let ntfy = maker
-        .0
-        .run(|| vendetta_protocol_rt::worker("test"))
-        .unwrap();
-    ntfy.subscribe(&[vendetta_protocol::Topic::Notifications])
-        .unwrap();
+    let host = Worker::start("lab", "");
     let code = maker
         .0
         .run(|| {
@@ -709,45 +697,35 @@ fn a_made_hosts_notification_reaches_its_makers_plugins_once() {
             vendetta_base::link::coordinator_call("coordinator_invite_for", asked)
         })
         .unwrap();
-    let lab = StandIn::join_with(&coordinator, code["code"].as_str().unwrap(), "lab");
-    let now = chrono::Utc::now().timestamp_millis();
-    let row = json!({"id": 1, "agent": "build", "project": "", "pane": "", "provider": "omp",
-        "event": "finished", "text": "PASSED_ON", "at_ms": now,
-        "push": {"title": "lab · omp", "body": "Done", "chat": null,
-            "expires_ms": now + 60_000}});
-    let told = json!({"notifications": [row]});
-    let _lab = lab.link_listing(
-        &coordinator,
-        Arc::new(move |method, _| match method {
-            "hello" => Ok(
-                json!({"protocol": vendetta_protocol::PROTOCOL, "tmux_socket": "",
-                "build": {"version": "0"}}),
-            ),
-            "notifications" => Ok(told.clone()),
-            _ => bail!("lab serves no {method}"),
-        }),
-    );
-    let count = |value: Value| value.to_string().matches("PASSED_ON").count();
-    wait(
-        || "its maker lists it".into(),
-        || (count(maker.call("notifications", json!({}))) == 1).then_some(()),
-    );
-    // One of the maker's own, which the app hears of, after it.
-    let own = json!({"text": "Group: OWN", "target": {"kind": "group"}});
-    maker
-        .0
-        .run(|| vendetta_protocol_rt::worker("test")?.call("alert", own))
+    let code = code["code"].as_str().unwrap();
+    host.0
+        .enroll(&coordinator.url, code, Some("lab"), &[])
         .unwrap();
-    thread::sleep(Duration::from_millis(500));
-    assert_eq!(count(maker.call("notifications", json!({}))), 1);
-    let told = wait(
-        || "the app lists the host's".into(),
-        || {
-            let told = app.call("notifications", json!({})).ok()?;
-            (count(told.clone()) > 0).then_some(told)
-        },
+    host.0.linked_to(&coordinator.world, "lab");
+    wait(
+        || "lab hears that it was made".into(),
+        || (host.0.run(vendetta_projects::projects::registry::contained)).then_some(()),
     );
-    assert_eq!(count(told.clone()), 1, "{told}");
-    let alerts = maker.call("alerts", json!({}));
-    assert_eq!(count(alerts.clone()), 0, "{alerts}");
+    // Each plugin leaves a mark as it starts.
+    let started = |worker: &Worker, name: &str| {
+        let [ntfy, other] = ["ntfy", "other"].map(|plugin| {
+            let mark = scratch.path().join(format!("{name}-{plugin}"));
+            let command = format!("touch {mark:?} && exec sleep 600");
+            let table = format!("[plugins.{plugin}]\ncommand = [\"sh\", \"-c\", '{command}']\n");
+            (table, mark)
+        });
+        let url = "url = \"https://ntfy.invalid/topic\"\n";
+        worker
+            .0
+            .configure(&format!("{}{url}{}", ntfy.0, other.0))
+            .unwrap();
+        wait(
+            || format!("{name}'s other plugin starts"),
+            || other.1.exists().then_some(()),
+        );
+        ntfy.1
+    };
+    let mark = started(&maker, "a");
+    wait(|| "a's ntfy starts".into(), || mark.exists().then_some(()));
+    assert!(!started(&host, "lab").exists());
 }

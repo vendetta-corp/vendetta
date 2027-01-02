@@ -118,6 +118,16 @@ Set `[plugins.webhooks]` on one joined computer, or list several in
 runs its schedule on the computer that runs that schedule, and that computer's history has
 the run.
 
+To publish the hooks on the internet, name `webhooks` in the
+[Tailscale plugin's](plugins.md#public-paths) `public` on the computer that runs them: it
+publishes `/hooks` with Funnel at `https://NODE.TAILNET.ts.net:8443/hooks/NAME`. The host name
+in that address is the computer's that runs it, and changes when another takes over.
+
+```toml
+[plugins.tailscale]
+public = ["webhooks"]
+```
+
 ## Reaching it from outside
 
 Expose the port with [Tailscale Serve](https://tailscale.com/kb/1312/serve), for your own

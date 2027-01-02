@@ -62,8 +62,6 @@ pub(super) struct Hub {
     pub(super) deliverers: HashMap<u64, String>,
     /// The notifications that tell of a group chat.
     pub(super) of_groups: HashSet<u64>,
-    /// The notifications that are a made host's, by id.
-    pub(super) passed: HashSet<u64>,
     /// Each test notification's deliveries: by plugin, whether it reported delivery.
     pub(super) tests: HashMap<u64, std::collections::BTreeMap<String, Option<bool>>>,
     /// Agents' alerts, pending and recently fired, kept in memory only.
@@ -242,16 +240,6 @@ impl Hub {
         self.notifications.truncate(NOTIFICATIONS);
         self.publish(&Event::Notifications);
         Some(self.notified)
-    }
-
-    /// [`Self::notify`], of a made host's: the coordinator, which has it from
-    /// the host itself, does not list it here.
-    fn notify_passed(&mut self, notice: rpc_plugins::Notification) {
-        if let Some(id) = self.notify(notice) {
-            self.passed.insert(id);
-            let kept = &self.notifications;
-            (self.passed).retain(|id| kept.iter().any(|notice| notice.id == *id));
-        }
     }
 
     /// [`Self::notify`], of something that is told of a group chat: `text`, after the group's `title`.
@@ -632,15 +620,6 @@ pub(super) fn alert(
                 kind,
                 name: target.name.and_then(|name| bounded(&name, 128)),
             })
-        });
-    }
-    if let Some(notice) = request.passed.filter(|_| control.is_coordinator_link()) {
-        hub.lock().unwrap().notify_passed(*notice);
-        return answer(vendetta_protocol::rpc::alerts::AlertSet {
-            id: 0,
-            at_ms: now,
-            conversation_key: None,
-            origin,
         });
     }
     // The coordinator's, of a group it keeps: told as a worker tells of its own.

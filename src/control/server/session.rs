@@ -336,9 +336,6 @@ impl Session {
                         let hub = hub.lock().unwrap();
                         let mut notifications: Vec<_> = hub.notifications.iter().cloned().collect();
                         let of_groups = hub.of_groups.clone();
-                        if control.tells_coordinator() {
-                            notifications.retain(|notice| !hub.passed.contains(&notice.id));
-                        }
                         drop(hub);
                         if !of_groups.is_empty() && !hears_groups(peer, control) {
                             notifications.retain(|notice| !of_groups.contains(&notice.id));

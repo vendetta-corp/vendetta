@@ -12,8 +12,8 @@ Read `coordinator.md` first. Contracts: docs/protocol.md
   its calls.
 - One push per alert: while a worker is linked, the coordinator's app pushes for the whole
   fleet and the worker's own app pushes nothing (no Live Activity either). Each computer's
-  `ntfy` sends its own alerts; a made host's go to its maker's alone (`alert {passed}`),
-  never back to the coordinator's listing, each lasting a minute, six in one (`joined::Pushed`).
+  `ntfy` sends its own alerts. A made host runs no `ntfy` (`leases::Grants::placed`): its
+  alerts come in the app alone, each lasting a minute, six in one (`joined::Pushed`).
 - Apps get no address where nothing serves (`client::app_answers`); one it can't judge stays.
 - The coordinator runs no tailscale plugin; the worker on the same host serves its ports while
   `[plugins.tailscale] coordinator` is set.

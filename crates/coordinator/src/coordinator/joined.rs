@@ -34,7 +34,7 @@ use vendetta_protocol::{
     rpc::coordinator::{HARNESSES_PROTOCOL, OFFERS_PROTOCOL},
     rpc::harnesses::{HarnessList, HarnessLogo},
     rpc::overview::Dashboard,
-    rpc::plugins::{Notification, PluginOffer, PluginOffersReply},
+    rpc::plugins::{PluginOffer, PluginOffersReply},
     worker_identity, worker_key,
 };
 
@@ -117,8 +117,6 @@ struct Worker {
     gone: HashSet<String>,
     /// Of a made host's.
     pushed: Pushed,
-    /// A made host's notifications passed on already, by id and time.
-    passed: HashSet<(u64, i64)>,
 }
 
 /// The pushes taken of a made host in the last minute, by what each says.
@@ -370,34 +368,6 @@ impl Joined {
             }
         }
         changed || right_again
-    }
-
-    /// The notifications of made host `id` to pass on now, each once: those
-    /// [`Pushed::bound`] leaves a push.
-    pub(super) fn to_pass(&self, id: &str) -> Vec<Notification> {
-        let mut state = self.lock();
-        let Some(worker) = state.workers.get_mut(id) else {
-            return Vec::new();
-        };
-        let list = lists::list("notifications").zip(worker.lists.get("notifications"));
-        let Some(mut answer) = list.map(|(list, kept)| list.answer(kept.copy.last())) else {
-            return Vec::new();
-        };
-        let Some(rows) = answer["notifications"].as_array_mut() else {
-            return Vec::new();
-        };
-        worker.pushed.bound(rows, now_ms(), Instant::now());
-        let listed: Vec<Notification> = (rows.iter())
-            .filter(|row| row["push"].is_object())
-            .filter_map(|row| Notification::deserialize(row).ok())
-            .collect();
-        let before = std::mem::take(&mut worker.passed);
-        let key = |notice: &Notification| (notice.id, notice.at_ms);
-        worker.passed = listed.iter().map(key).collect();
-        // Oldest first.
-        (listed.into_iter().rev())
-            .filter(|notice| !before.contains(&key(notice)))
-            .collect()
     }
 
     /// Worker `id` answered that it deleted the conversation or process `key`,
