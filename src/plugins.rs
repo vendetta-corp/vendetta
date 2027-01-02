@@ -69,6 +69,7 @@ pub(crate) fn judge(config: &Config, raw: &toml::Table) {
     use vendetta_protocol::rpc::coordinator::Lacks;
     let mut found = std::collections::BTreeMap::new();
     let mut barred = std::collections::BTreeSet::new();
+    let mut absent = std::collections::BTreeMap::new();
     let place = vendetta_projects::rules::place("");
     let mut plugins = config.plugins.clone();
     vendetta_plugins::with_defaults(&mut plugins);
@@ -82,26 +83,26 @@ pub(crate) fn judge(config: &Config, raw: &toml::Table) {
         let Some(job) = plugin.job(name) else {
             continue;
         };
-        let installed = plugin.argv(name).is_ok_and(|argv| {
-            argv.first().is_some_and(|program| {
-                if program.contains('/') {
-                    std::path::Path::new(program).exists()
-                } else {
-                    vendetta_protocol_rt::programs::on_path(program).is_ok()
-                }
-            })
-        });
-        if !installed {
-            found.insert(
-                job,
-                Lacks::MissingProgram("its program is not installed".into()),
-            );
-        } else if let Some((parts, _)) = crate::worker::config_check::lacks(name, raw).first() {
+        if let Ok(argv) = plugin.argv(name)
+            && let Some(program) = argv.first().filter(|program| !installed(program))
+        {
+            absent.insert(job.clone(), program.clone());
+        }
+        if let Some((parts, _)) = crate::worker::config_check::lacks(name, raw).first() {
             let key = parts.join(".");
             found.insert(job, Lacks::NotSetUp(format!("it needs {key}")));
         }
     }
-    crate::worker::leases::judged(found, barred);
+    crate::worker::leases::judged(found, absent, barred);
+}
+
+/// Whether `program`, a path or a name on `PATH`, is here.
+pub(crate) fn installed(program: &str) -> bool {
+    if program.contains('/') {
+        std::path::Path::new(program).exists()
+    } else {
+        vendetta_protocol_rt::programs::on_path(program).is_ok()
+    }
 }
 
 /// Keeps the declarations of the enabled harness plugins and forgets the

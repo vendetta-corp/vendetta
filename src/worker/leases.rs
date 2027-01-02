@@ -27,6 +27,10 @@ use vendetta_protocol_rt::boot_now;
 /// A job nothing asked about this long is let go.
 const UNWANTED: Duration = Duration::from_secs(3);
 
+/// How often a missing program is looked for again: as often as a supervisor retries one
+/// that keeps failing.
+const PROGRAM_LOOK: Duration = Duration::from_secs(60);
+
 struct Held {
     lease: Lease,
     /// When this worker stops using it, by [`boot_now`].
@@ -59,6 +63,9 @@ struct State {
     wanted: BTreeMap<String, Instant>,
     /// What the config says this computer lacks for a job.
     found: BTreeMap<String, Lacks>,
+    /// The programs of jobs that are not installed, and when they were last looked for.
+    absent: BTreeMap<String, String>,
+    looked: Option<Instant>,
     /// Jobs whose plugin does not start here, until when.
     failed: BTreeMap<String, Instant>,
     held: BTreeMap<String, Held>,
@@ -84,6 +91,10 @@ impl State {
     fn lacking(&self, job: &str) -> Option<Lacks> {
         if self.failed.contains_key(job) {
             return Some(Lacks::NotSetUp("it did not start".into()));
+        }
+        if self.absent.contains_key(job) {
+            let says = "its program is not installed".into();
+            return Some(Lacks::MissingProgram(says));
         }
         self.found.get(job).cloned()
     }
@@ -181,12 +192,17 @@ pub(super) fn plugin_running(job: &str, running: bool) {
     })
 }
 
-/// What the config says of this computer: what it lacks for each job, and the plugins
-/// needing no grant which a rule keeps off it.
-pub fn judged(found: BTreeMap<String, Lacks>, barred: BTreeSet<String>) {
+/// What the config says of this computer: what it lacks for each job, the jobs' programs
+/// that are not installed, and the plugins needing no grant which a rule keeps off it.
+pub fn judged(
+    found: BTreeMap<String, Lacks>,
+    absent: BTreeMap<String, String>,
+    barred: BTreeSet<String>,
+) {
     let moved = with(|state| {
-        let moved = state.found != found || state.barred != barred;
+        let moved = state.found != found || state.absent != absent || state.barred != barred;
         state.soon |= moved;
+        state.absent = absent;
         state.found = found;
         state.barred = barred;
         moved
@@ -335,6 +351,19 @@ fn next_call(state: &mut State) -> Option<Frame> {
     let before = state.failed.len();
     state.failed.retain(|_, until| *until > now);
     state.soon |= state.failed.len() != before;
+    let every = vendetta_protocol::timer("PROGRAM_LOOK", PROGRAM_LOOK);
+    if !state.absent.is_empty()
+        && state
+            .looked
+            .is_none_or(|at| now.duration_since(at) >= every)
+    {
+        state.looked = Some(now);
+        let before = state.absent.len();
+        state
+            .absent
+            .retain(|_, program| !crate::plugins::installed(program));
+        state.soon |= state.absent.len() != before;
+    }
     let running = &state.running;
     state
         .held
@@ -498,6 +527,30 @@ mod tests {
             "hand_over": hand_over,
         }]});
         answered(id, Some(answer), None);
+    }
+
+    #[test]
+    fn a_missing_program_is_looked_for_again() {
+        vendetta_instance::Instance::new("grants-program").run(|| {
+            // SAFETY: each test runs in a process of its own, set before its threads.
+            unsafe { std::env::set_var("VENDETTA_TEST_PROGRAM_LOOK_MS", "0") };
+            let directory = tempfile::tempdir().unwrap();
+            let program = directory.path().join("pager");
+            let absent = [("forges".to_owned(), program.display().to_string())];
+            judged(Default::default(), absent.into(), Default::default());
+            enrolled(Some(ME));
+            linked(LEASES_PROTOCOL);
+            assert!(!gate("forges"));
+            let (id, said) = sync_call();
+            assert!(matches!(
+                said.wants[0].lacks,
+                Some(Lacks::MissingProgram(_))
+            ));
+            answered(id, Some(json!({"jobs": []})), None);
+            std::fs::write(&program, "").unwrap();
+            let (_, said) = sync_call();
+            assert_eq!(said.wants[0].lacks, None);
+        });
     }
 
     #[test]
