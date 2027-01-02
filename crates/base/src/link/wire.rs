@@ -68,6 +68,16 @@ pub enum Own {
     ProxyFolders {
         folders: Vec<Folder>,
     },
+    /// Coordinator to worker: what is offered, whenever it changes.
+    Proxies(Proxies),
+    /// Worker to coordinator, the holder of `plugin`'s grant at `epoch`: every
+    /// folder its proxy keeps for the fleet's targets, whenever any changed; a
+    /// folder's files only when they changed.
+    HolderFolders {
+        plugin: String,
+        epoch: u64,
+        folders: Vec<Folder>,
+    },
     Joined(Joined),
     Left,
     Refused {

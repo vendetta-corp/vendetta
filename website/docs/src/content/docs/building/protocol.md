@@ -2660,6 +2660,8 @@ These carry names, states, and counts, never a token.
 | `proxy_sync {}` | any | Publishes `proxy`, so the proxies reread their targets now; `vendetta sandbox` calls it before a sandbox starts. `{}`. |
 | `proxy_target {sandbox}` | any, on a person's worker (`vendetta sandbox` asks it) | Asks the admin over the link to make the sandbox's targets, the Claude proxy's and the git proxy's; `{claude, git, git_served, claude_login}`, each folder, whether the admin's git proxy serves (without it, no git folder comes), and whether the sandbox takes the admin's Claude login. `proxy_unavailable` without a link to the admin. |
 | `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends; the coordinator's for the targets it serves, kept apart. A login that is not `present` could not be read, unless its `refresh` is `signed_out`: the plugin looked, and there is none. |
+| `claude_sync {has_login}` | the plugin that proxies | `{synced, holder?, token?}`: whether the owner [synced](/running/coordinator/#synced-credentials) the `claude` credential, then whether this computer, with its own login, holds `refresh:claude`; any other gets the synced token. |
+| `claude_push {access, expires_ms}` | the plugin that proxies | `{version}`: the holder's refreshed token, sealed, sent under the `refresh` lease it holds. |
 | `claude_login {}` | any (`vendetta claude-proxy status`) | `{plugin, default: {setting, login}, coordinator, source, sources: {own, coordinator}, reserve?, targets}`: `plugin` `running` while either side serves, else `unavailable`; `default` `[claude] login` (`auto`, `own`, `coordinator`) and the source it gives now; `coordinator` `serving`, `unreachable`, `no_proxy`, or `off`; each side's `source` (`source` this worker's while a target takes it, else the coordinator's); `reserve` `{state, label, text}`, joined to a coordinator that runs the proxy: this worker's login while the coordinator does not answer, `state` `off`, `starting`, `missing`, `expired`, `ready`, or `in_use`, `label` and `text` in words, with what to do; every target that takes Claude, `host` (this worker's agents) included, with `login` (`own`, `coordinator`) and its side's report row, `state: "unavailable"` and `error` when that side cannot serve it. |
 
 `source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null, limits?, account?, organization?, email?, codex, agy}`,
@@ -2735,7 +2737,7 @@ one MCP entry `vendetta` that runs `vendetta mcp-bridge SOCKET` on the target's 
 `/run/vendetta-tools` and its link serves the sockets at `/run/vendetta-link/tools`. A worker with a coordinator takes the library from it:
 its plugin follows the manifest `{revision, skills: [{name, hash, bytes, description}], mcp:
 [names], skip}` and fetches a skill's files by hash, through the worker's `coordinator/tools.sock`
-(first line `{"to": "coordinator"}`) over the [coordinator's link](#the-coordinators-proxies).
+(first line `{"to": "coordinator"}`) over the [coordinator's link](#the-shared-proxies).
 
 The gateway runs on the coordinator. A target's socket on its worker is a relay: the worker's
 plugin opens a connection to the gateway and sends the frame `{"relay": {target, allow, skip}}`
@@ -2859,8 +2861,8 @@ and its own methods below, and refuses the rest.
 
 | Method | Callers | Result |
 |---|---|---|
-| `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, worker_name?, since_ms?, leases, master?: {id, name}, proxies?: {claude, git}, app_url?, web_address?, awaits_homes_ms?}`: its link, its name in the fleet as the coordinator last said, the [leases](#leases) it holds, the worker that runs the Master as the coordinator last said, the coordinator's [proxies](#the-coordinators-proxies) this worker uses (`git` their hosts), absent when none, and the coordinator's own app as it last answered `coordinator_app` (`wss://…/v1`), absent when it runs none, with the web app's address its links open at. `awaits_homes_ms` is how long, just started or linked, it still waits to hear [which of its chats moved](#chats-that-moved). Event `coordinator`. `vendetta coordinator status [--json]` prints it. |
-| `list_workers {}` | any | `{workers: [{id, name, os, arch, tags, state: "linked"\|"needs_update"\|"unreachable", awaited?, last_seen_ms, version, revision?, build, outdated, app_url?, icon?, run?, sandboxes: [{name, state, version?, outdated}], leases}]}`. `awaited: true`: linked as the coordinator last stopped and not back yet, for 30 s after its start at most. `needs_update`: linked by a link protocol older than 12. The coordinator still tells it its update and its [proxies](#the-coordinators-proxies)', but no other worker reaches it, nor it them: a call to it or of its own is refused `worker_unreachable: NAME needs the update`, and no listing has it. A worker whose coordinator is the older one sends it no call: `coordinator_unreachable: the coordinator needs the update`. `outdated`: another commit (`revision`) than the coordinator's, or another `build` when either has no revision; a sandbox's, another than its worker's (recreate it to update). `icon`: the owner's pick, one of `linux`, `apple`, `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, the default for its `os`. `run`: set for a [run](#hosts)'s worker, its kind as `list_projects` gives it: what its agents' chats show. On a worker, the list its coordinator last gave it (kept in `coordinator/workers.json`), every other worker `unreachable` while its link is down; `{workers: []}` with no coordinator. Event `workers`. |
+| `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, worker_name?, since_ms?, leases, master?: {id, name}, proxies?: {claude, git}, app_url?, web_address?, awaits_homes_ms?}`: its link, its name in the fleet as the coordinator last said, the [leases](#leases) it holds, the worker that runs the Master as the coordinator last said, the coordinator's [proxies](#the-shared-proxies) this worker uses (`git` their hosts), absent when none, and the coordinator's own app as it last answered `coordinator_app` (`wss://…/v1`), absent when it runs none, with the web app's address its links open at. `awaits_homes_ms` is how long, just started or linked, it still waits to hear [which of its chats moved](#chats-that-moved). Event `coordinator`. `vendetta coordinator status [--json]` prints it. |
+| `list_workers {}` | any | `{workers: [{id, name, os, arch, tags, state: "linked"\|"needs_update"\|"unreachable", awaited?, last_seen_ms, version, revision?, build, outdated, app_url?, icon?, run?, sandboxes: [{name, state, version?, outdated}], leases}]}`. `awaited: true`: linked as the coordinator last stopped and not back yet, for 30 s after its start at most. `needs_update`: linked by a link protocol older than 12. The coordinator still tells it its update and its [proxies](#the-shared-proxies)', but no other worker reaches it, nor it them: a call to it or of its own is refused `worker_unreachable: NAME needs the update`, and no listing has it. A worker whose coordinator is the older one sends it no call: `coordinator_unreachable: the coordinator needs the update`. `outdated`: another commit (`revision`) than the coordinator's, or another `build` when either has no revision; a sandbox's, another than its worker's (recreate it to update). `icon`: the owner's pick, one of `linux`, `apple`, `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, the default for its `os`. `run`: set for a [run](#hosts)'s worker, its kind as `list_projects` gives it: what its agents' chats show. On a worker, the list its coordinator last gave it (kept in `coordinator/workers.json`), every other worker `unreachable` while its link is down; `{workers: []}` with no coordinator. Event `workers`. |
 | `worker_set_icon {id, icon?}` | the owner | `{}`: sets worker `id`'s icon, none for its default; refused `invalid icon:` outside the set and not one emoji. The coordinator keeps it in its registry; a worker passes it on over its link, refused `coordinator_unreachable:` while its link is down. Event `workers`. |
 | `plugin_runs {}` | the owner and supervised plugins, on any of the owner's computers or the coordinator | `{away, jobs: [{plugin, job, runs_on?, next?, cannot: [{computer, why}]}]}`: where each job of a [plugin that runs once](/running/coordinator/#jobs-that-run-once) runs, computers by name: the one that has it (`the coordinator` for one it runs itself), the one that gets it next, and the others that can't run it now, each with why. With the coordinator unreachable a worker answers `away: true` and only the jobs it holds; with no coordinator, `{away: false, jobs: []}`. Read it when shown; event `coordinator` follows a change of the grants. `vendetta plugin list` prints it. |
 | `plugin_installs {}` | the owner, at their terminal (no agent or plugin), on a worker | `{version, entries: [{id, plugin, source, commit, asks, confirmed, retry?, workers: [{id, name, state}]}]}`: the coordinator's [fleet installs](/running/coordinator/#installing-plugins-on-every-worker), one entry per plugin, source (without user info), commit, and asks some worker's config turns on and lacks. `state` is `{state: "needs_confirm"\|"installing"\|"installed"}`, `{state: "failed", reason}`, or `{state: "keeps", source}`; `commit` is empty where no worker could read one. A worker passes it on over its link, refused `coordinator_unreachable:` while its link is down. `vendetta plugin fleet list` prints those unconfirmed or failed somewhere. |
@@ -3300,22 +3302,24 @@ each chat with that `fleet_key` up to the marker and what landed there within 2 
 a chat that has something unread there. A read missed on one link goes again with the next
 change or link, whole.
 
-### The coordinator's proxies
+### The shared proxies
 
-`coordinator.toml`'s `[plugins.claude-proxy]` and `[plugins.git-proxy]` run on the
-coordinator once a first worker links. Their targets, reports, own names, and service
-calls are each linked worker's: the coordinator asks it on a channel it opens with
-`proxy_call {method, params}`, which only the coordinator's link may call and which the
-worker answers as its own proxy plugin's (`proxy_targets`, `git_targets`, `proxy_report`,
-`git_report`, `people`). Shared skills and tools are each worker's own tools plugin's. A worker's targets are wrapped as its own: `id` `worker:ID` for
-its host's (`id` `host` on the worker, `kind` `worker`) and `worker:ID/INNER` for the rest,
-`instance` `worker:ID` or `worker:ID/NAME`, `dir` the coordinator's `p/KEY`; a report's
-targets go back to their worker unwrapped. `claude_sync` is
-`{synced: false}`. `claude_push {access, expires_ms}`, the Claude proxy's only, pushes the
-holder's refreshed token back, sealed, under the `refresh` lease it holds.
+A computer serves `shared-logins` and `git-proxy` for the fleet while it holds the plugin's
+grant. It asks the coordinator on its link, `fleet_proxy {method, epoch, params, hosts}`,
+answered only to the holder at that epoch: `proxy_targets` and `git_targets` give every
+linked worker's targets, and `proxy_report` and `git_report` are told to each worker as its
+own. The coordinator asks each worker for them on a channel it opens with
+`proxy_call {method, params}`, which only the coordinator's link may call (`proxy_targets`,
+`git_targets`, `proxy_report`, `git_report`). A worker's targets are wrapped: `id`
+`worker:ID` for its host's (`id` `host` on the worker, `kind` `worker`) and `worker:ID/INNER`
+for the rest, `instance` `worker:ID` or `worker:ID/NAME`. The holder puts each in a folder
+`p/KEY` under its state, and tells the coordinator what they hold with
+`{"holder_folders": {plugin, epoch, folders}}`.
 
-The `welcome` carries `proxies: {claude, git, tools?}`, whether the Claude proxy runs, `tools` whether its own tools plugin runs a gateway, and the git
-proxy's hosts. A joined worker keeps it, holds its own proxy plugins in standby, and
+The `welcome` carries `proxies: {claude, git, tools?, away?}`: whether a computer lends the Claude
+login, `tools` whether the coordinator's tools plugin runs a gateway, the git hosts served, and
+`away` the plugins whose computer is not linked. A change during a link is sent as
+`{"proxies": {...}}`. A joined worker keeps it, holds its own proxy plugins in standby, and
 mirrors each of its targets' folders, which the coordinator sends once it knows the
 worker's targets and whenever one changes as `{"proxy_folders": {"folders": [{target, sockets, files?}]}}`:
 `sockets` the folder's (`claude.sock`, `git.sock`), `files`, only when they changed, each

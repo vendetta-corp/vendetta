@@ -219,11 +219,12 @@ pub fn gate(job: &str) -> bool {
     left(job).is_some()
 }
 
-/// The epoch `job` is held at here now.
+/// The epoch `job` is held at here now; none for a grant that is to be handed over or has run
+/// out.
 pub fn epoch(job: &str) -> Option<u64> {
     with(|state| {
         let held = state.held.get(job)?;
-        held.current(boot_now()).then_some(held.lease.epoch)
+        (held.current(boot_now()) && !held.hand_over).then_some(held.lease.epoch)
     })
 }
 
@@ -395,7 +396,12 @@ pub fn fence(job: &str) -> anyhow::Result<()> {
     if with(|state| state.me.is_none()) {
         return Ok(());
     }
-    let Some(epoch) = epoch(job) else {
+    let now = boot_now();
+    let held = with(|state| {
+        let held = state.held.get(job).filter(|held| held.current(now))?;
+        Some(held.lease.epoch)
+    });
+    let Some(epoch) = held else {
         anyhow::bail!("{LEASE_STALE}: this worker does not hold {job}");
     };
     crate::worker::fleet::lease_fence(job, epoch).unwrap_or(Ok(()))

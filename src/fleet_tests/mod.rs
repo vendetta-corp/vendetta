@@ -28,6 +28,7 @@ mod fleet_projects;
 mod groups;
 mod harness_limits;
 mod held_replies;
+mod holders;
 mod homes;
 mod host_devices;
 mod hosts;
@@ -810,6 +811,19 @@ impl StandIn {
         self.link_as(coordinator, LINK_PROTOCOL, answer, tells)
     }
 
+    /// The welcome a hello at link protocol `protocol` gets.
+    pub(crate) fn welcome(&self, coordinator: &Coordinator, protocol: u32) -> Own {
+        let _entered = self.instance.enter();
+        let mut socket = client::dial(&coordinator.direct, WAIT).unwrap();
+        let hello = LinkHello {
+            protocol,
+            ..self.hello("stand-in")
+        };
+        serve::send(&mut socket, &Line::Other(Own::Hello(hello))).unwrap();
+        client::tick(&socket, Duration::from_millis(100)).unwrap();
+        client::answer(&mut socket, WAIT).unwrap()
+    }
+
     /// [`Self::link`], by link protocol `protocol`.
     pub(crate) fn link_speaking(
         &self,
@@ -905,6 +919,7 @@ impl StandIn {
         let heard = Arc::new((Mutex::new(Vec::<Own>::new()), Condvar::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let (wake, woken) = Wake::new();
+        let serves: Arc<Mutex<Option<Serves>>> = Arc::default();
         let looked = Arc::new(AtomicUsize::new(0));
         let looks = Arc::<Looks>::default();
         let listed = Arc::new(AtomicUsize::new(0));
@@ -939,6 +954,7 @@ impl StandIn {
         {
             let (link, heard, stop) = (link.clone(), heard.clone(), stop.clone());
             let (wake, looks) = (wake.clone(), looks.clone());
+            let (pipes, serves) = (link.clone(), serves.clone());
             vendetta_instance::Builder::new()
                 .name("stand-in link".into())
                 .spawn(move || {
@@ -955,6 +971,21 @@ impl StandIn {
                             }
                             if let Own::ListAgain { list } = &own {
                                 looks.again(list);
+                            }
+                            // Joined on the link's thread, as a worker does: what
+                            // the peer sends next is for a pipe that is there.
+                            if let (
+                                Own::Connect {
+                                    s,
+                                    target,
+                                    socket,
+                                    id,
+                                },
+                                Some(serves),
+                            ) = (&own, &*serves.lock().unwrap())
+                            {
+                                let path = serves(target, socket);
+                                pipes.join_pipe_resumable(*s, id.clone(), target, socket, path);
                             }
                             heard.0.lock().unwrap().push(own);
                             heard.1.notify_all();
@@ -977,6 +1008,7 @@ impl StandIn {
             wake,
             looked,
             looks,
+            serves,
             instance: self.instance.clone(),
         };
         if tells == Tells::Lists {
@@ -992,8 +1024,83 @@ impl StandIn {
     }
 }
 
+/// A stand-in that holds both proxies' grants, as a computer that serves
+/// them: its targets are none of its own, the coordinator is told its git
+/// `hosts`, and each pipe the coordinator opens to it is joined to what
+/// `serves` gives for the target and socket, or refused. A test of it sets a
+/// short `LEASE_TTL`, as nothing is granted for one after a start.
+pub(crate) struct Holder {
+    pub standin: StandIn,
+    pub linked: Arc<Linked>,
+    pub claude: u64,
+    pub git: u64,
+}
+
+pub(crate) type Serves = Arc<dyn Fn(&str, &str) -> Option<PathBuf> + Send + Sync>;
+
+pub(crate) fn holder(
+    coordinator: &Coordinator,
+    name: &str,
+    hosts: &[&str],
+    serves: Serves,
+) -> Holder {
+    let standin = StandIn::join(coordinator, name);
+    let linked = Arc::new(standin.link(
+        coordinator,
+        Arc::new(|method, _| {
+            Ok(match method {
+                "proxy_call" => json!({"targets": []}),
+                _ => json!({}),
+            })
+        }),
+    ));
+    linked.serve_pipes(serves);
+    let jobs = ["shared-logins", "git-proxy"];
+    let wants = json!({"wants": jobs.map(|job| json!({"job": job}))});
+    let [claude, git] = wait(
+        || format!("{name} was not granted the proxies"),
+        || {
+            let said = linked.call("leases_sync", wants.clone()).ok()?;
+            let epoch = |job: &str| {
+                let granted = said["jobs"].as_array()?.iter().find(|one| {
+                    one["lease"]["job"] == job && one["lease"]["holder"] == standin.id.as_str()
+                })?;
+                granted["lease"]["epoch"].as_u64()
+            };
+            Some([epoch(jobs[0])?, epoch(jobs[1])?])
+        },
+    );
+    // Renewed as a worker does, until its link ends.
+    let renews = linked.clone();
+    let held = json!({"held": [{"job": jobs[0], "epoch": claude}, {"job": jobs[1], "epoch": git}]});
+    vendetta_instance::Builder::new()
+        .name("stand-in grants".into())
+        .spawn(move || {
+            while renews.call("leases_sync", held.clone()).is_ok() {
+                std::thread::sleep(vendetta_coordinator::coordinator::leases::sync_every()); // sleep-ok: renews as a worker does
+            }
+        })
+        .unwrap();
+    let params = json!({"method": "git_targets", "epoch": git, "hosts": hosts});
+    linked.call("fleet_proxy", params).unwrap();
+    Holder {
+        standin,
+        linked,
+        claude,
+        git,
+    }
+}
+
+impl Linked {
+    /// Joins each pipe the coordinator opens from now on, as `serves` says.
+    fn serve_pipes(&self, serves: Serves) {
+        *self.serves.lock().unwrap() = Some(serves);
+    }
+}
+
 /// A stand-in's live link.
 pub(crate) struct Linked {
+    serves: Arc<Mutex<Option<Serves>>>,
     pub link: Arc<Link>,
     /// The fleet's events it was told.
     pub events: Arc<Mutex<Vec<vendetta_protocol::Event>>>,

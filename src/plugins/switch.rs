@@ -148,7 +148,7 @@ fn doing(name: &str, states: Option<&BTreeMap<String, String>>) -> String {
     let manifest = vendetta_plugins::shipped_manifest(name).unwrap_or_default();
     match states.get(name).map(String::as_str) {
         Some("standby") if vendetta_base::proxies::offered(name) => {
-            "the coordinator runs it".to_owned()
+            "another computer serves it".to_owned()
         }
         Some("standby") if manifest.runs == vendetta_plugins::Runs::Once => {
             "another computer runs it now".to_owned()

@@ -251,9 +251,14 @@ pub fn connect_handover(path: &Path) -> Result<Option<(Vec<u8>, Vec<OwnedFd>)>> 
     }
 }
 
-/// The handover socket path for `vendetta-claude-proxy`.
-pub fn claude_proxy_socket() -> PathBuf {
-    vendetta_protocol_rt::state_directory().join("h-cp.sock")
+/// The handover socket path of the login proxy that runs as `plugin`.
+pub fn login_proxy_socket(plugin: &str) -> PathBuf {
+    let name = if plugin == "shared-logins" {
+        "h-sl.sock"
+    } else {
+        "h-cp.sock"
+    };
+    vendetta_protocol_rt::state_directory().join(name)
 }
 
 fn inode(path: &Path) -> Option<(u64, u64)> {

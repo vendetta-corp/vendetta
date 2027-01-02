@@ -95,6 +95,7 @@ bin vendetta-provision-microvm
 bin vendetta-provision-github
 bin vendetta-guest vendetta-vm
 bin vendetta-claude-proxy
+bin vendetta-shared-logins vendetta-claude-proxy
 bin vendetta-git-proxy vendetta-git-proxy-plugin
 bin vendetta-tools
 

@@ -958,6 +958,15 @@ pub(super) fn try_handle(
         "proxy_targets" => (|| -> Result<Value> {
             proxy_role(peer, as_proxy, "proxy_targets")?;
             let _: vendetta_protocol::rpc::ui::ProxyTargets = serde_json::from_value(params)?;
+            // The fleet's logins are lent to the fleet's targets alone.
+            if peer
+                .plugin()
+                .is_some_and(|name| name == vendetta_base::proxies::LOGINS_PLUGIN)
+            {
+                let targets =
+                    crate::worker::proxies::holder::targets(vendetta_base::proxies::LOGINS_PLUGIN);
+                return Ok(serde_json::json!({ "targets": targets }));
+            }
             Ok(serde_json::to_value(
                 vendetta_people::claude_proxy::targets_value(if as_proxy.is_some() {
                     vendetta_base::logins::Login::Coordinator
@@ -968,6 +977,15 @@ pub(super) fn try_handle(
         })(),
         "proxy_report" => (|| -> Result<Value> {
             proxy_role(peer, as_proxy, "proxy_report")?;
+            if peer
+                .plugin()
+                .is_some_and(|name| name == vendetta_base::proxies::LOGINS_PLUGIN)
+            {
+                let plugin = vendetta_base::proxies::LOGINS_PLUGIN;
+                crate::worker::proxies::holder::report(plugin, params)
+                    .unwrap_or_else(|error| eprintln!("Coordinator proxies: report: {error:#}"));
+                return Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?);
+            }
             let args: vendetta_protocol::rpc::ui::ProxyReport =
                 serde_json::from_value(params).context("proxy_report takes {source, targets}")?;
             if !crate::worker::proxies::counts(as_proxy, vendetta_base::proxies::CLAUDE_PLUGIN) {
@@ -1043,12 +1061,25 @@ pub(super) fn try_handle(
         "git_targets" => (|| -> Result<Value> {
             git_proxy_role(peer, as_proxy, "git_targets")?;
             let _: vendetta_protocol::rpc::ui::GitTargets = serde_json::from_value(params)?;
+            // A joined computer's git proxy serves the fleet alone, its own
+            // agents as everybody's, through the sockets mirrored here.
+            if as_proxy.is_none() && vendetta_base::proxies::joined() {
+                let targets =
+                    crate::worker::proxies::holder::targets(vendetta_base::proxies::GIT_PLUGIN);
+                return Ok(serde_json::json!({ "targets": targets }));
+            }
             Ok(serde_json::to_value(
                 vendetta_people::git_proxy::targets_value(),
             )?)
         })(),
         "git_report" => (|| -> Result<Value> {
             git_proxy_role(peer, as_proxy, "git_report")?;
+            if as_proxy.is_none() && vendetta_base::proxies::joined() {
+                let plugin = vendetta_base::proxies::GIT_PLUGIN;
+                crate::worker::proxies::holder::report(plugin, params)
+                    .unwrap_or_else(|error| eprintln!("Coordinator proxies: report: {error:#}"));
+                return Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?);
+            }
             let args: vendetta_protocol::rpc::ui::GitReport =
                 serde_json::from_value(params).context("git_report takes {source, targets}")?;
             if !crate::worker::proxies::counts(as_proxy, vendetta_base::proxies::GIT_PLUGIN) {

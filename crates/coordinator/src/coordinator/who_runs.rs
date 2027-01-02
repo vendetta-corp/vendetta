@@ -2,6 +2,7 @@
 //! placement rules, what each worker said, and the time (docs/coordinator.md, "Jobs that run
 //! once"). `leases.rs` keeps the facts and acts on it.
 
+use super::proxies::HELD;
 use std::{collections::HashMap, time::Duration};
 use vendetta_base::{
     placement::{Place, plugin_on},
@@ -87,6 +88,9 @@ impl Question<'_> {
     fn place(&self, computer: &Computer) -> Result<usize, String> {
         if let Some(why) = self.none_may {
             return Err(why.to_owned());
+        }
+        if computer.made && HELD.contains(&self.job) {
+            return Err("it is not your own computer".into());
         }
         if computer.made {
             return Err("it is a host another computer made".into());
