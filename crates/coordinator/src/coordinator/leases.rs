@@ -395,7 +395,14 @@ pub fn serve(
                 // A made host's worker holds no lease, only the owner's own
                 // serve for the others, and only the fleet's library is
                 // served: it reads standby.
-                return Ok(serde_json::to_value(leases.holder(&job)?)?);
+                let holder = leases.holder(&job)?;
+                // Its own grant, for a library no longer the fleet's, is not
+                // told back to it as held.
+                ensure!(
+                    holder.holder != id,
+                    "{LEASE_STALE}: {job} is not this worker's"
+                );
+                return Ok(serde_json::to_value(holder)?);
             }
             let grant = leases.acquire(id, &job, &fleet(), now)?;
             if let Some(claim) = library.filter(|_| grant.holder == id) {
@@ -455,6 +462,37 @@ mod tests {
 
     fn open(dir: &std::path::Path, started: i64) -> Leases {
         Leases::open(dir.join("leases.json"), started).unwrap()
+    }
+
+    /// The fleet's library is never lost to an older or another one.
+    #[test]
+    fn only_the_fleets_library_has_the_grant() {
+        let claim = |id: &str, revision: u64| LibraryClaim {
+            id: id.into(),
+            revision,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let leases = open(dir.path(), 0);
+        // With no library yet, one that has its own goes before one without.
+        assert!(leases.library_may(B, &claim("", 0), 1));
+        assert!(leases.library_may(A, &claim("one", 3), 1));
+        assert!(!leases.library_may(B, &claim("", 0), 2));
+        leases.library_is(&claim("one", 3)).unwrap();
+        for (kept, may) in [
+            (claim("one", 3), true),
+            (claim("one", 4), true),
+            (claim("one", 2), false),
+            (claim("two", 9), false),
+            (claim("", 0), false),
+        ] {
+            assert_eq!(leases.library_may(B, &kept, 3), may, "{kept:?}");
+        }
+        // Only forward, and kept across a restart.
+        leases.library_is(&claim("one", 5)).unwrap();
+        leases.library_is(&claim("two", 9)).unwrap();
+        let again = open(dir.path(), 0);
+        assert!(!again.library_may(A, &claim("one", 4), 4));
+        assert!(again.library_may(A, &claim("one", 5), 4));
     }
 
     #[test]
