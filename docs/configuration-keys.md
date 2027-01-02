@@ -308,7 +308,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says how a
 | `[plugins.library] command` | list of string |  | confirm | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.library] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.library] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
-| `[plugins.library] tokens` | string | `"local://MCP"` | confirm | Where the sign-ins `vendetta mcp login` makes are kept: a vault of a provider that runs on the library's computer and can update an item. Only `local://` does this release. |
+| `[plugins.library] tokens` | string | `"local://Library"` | confirm | Where the sign-ins `vendetta mcp login` makes are kept: a vault of a provider that runs on the library's computer and can update an item. Only `local://` does this release. |
 | `[plugins.local-secrets]` | table |  | some | Items sealed in files on this host, as `local://VAULT/ITEM`. |
 | `[plugins.local-secrets] command` | list of string |  | confirm | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.local-secrets] enabled` | boolean | `true` | yes | Run the plugin. |

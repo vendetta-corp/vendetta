@@ -42,7 +42,7 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   destroying a [host](#hosts), `sandbox_project_remove` and `sandbox_recreate`,
   `project_set`, `keep_agents`, `ephemeral_agents`, a change to [people](#people) (`people_add`,
   `people_connect`, `people_rename`, `people_master`, `people_update`, `people_remove`), and
-  the [coordinator](#coordinator)'s `coordinator_invite`, `coordinator_remove`,
+  the [coordinator](#coordinator)'s `coordinator_invite`, `coordinator_library`, `coordinator_remove`,
   `rollout_start` and `worker_set_icon`; and a [service](#services)'s methods for `owner` alone.
 - **Not an agent**: any process of yours that no agent of this worker runs, with no
   agent among it and its ancestors. A provider whose environment names another state
@@ -2874,6 +2874,7 @@ and its own methods below, and refuses the rest.
 | `coordinator_provisioned {}` | a worker, on its link | `{workers: [{id, name, linked, unlinked_ms}]}`: the workers it made; `unlinked_ms` how long one has not been linked. |
 | `coordinator_remove_provisioned {id}` | a worker, on its link | As `coordinator_remove`, for a worker it made only. `{}`. |
 | `coordinator_remove {id}` | the owner, on the coordinator | Unenrolls it: its token is refused, its leases dropped, later credential syncs leave it out. The [deletions that wait](#deletions-that-wait) for it count as confirmed. `{}`. |
+| `coordinator_library {id}` | the owner, on the coordinator | That computer's library is the fleet's from now, whatever its id and revision, also none ([skills and MCP servers](/using/skills-and-tools/#a-lost-or-restored-library)). Saved before it answers; another's grant of `library` is not renewed, and runs out. Refused for a worker not enrolled or made by another. `{}`. |
 | `list_releases {}` | the owner, on the coordinator | `{releases: [manifest]}`, the newest two per triple. |
 | `rollout_start {revision}` | the owner, on the coordinator | Starts a [rollout](#rollouts): the rollout. |
 | `rollout_status {}` | any, on the coordinator | `{rollout?}`, the current or last. |

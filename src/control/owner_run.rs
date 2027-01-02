@@ -68,6 +68,7 @@ const NOT_AS_OWNER: &[&str] = &[
     "chat_takes",
     "take_waiting",
     "coordinator_invite",
+    "coordinator_library",
     "coordinator_remove",
     "delete_bound_chats",
     "deletions_list",
@@ -617,6 +618,7 @@ mod tests {
         }
         for not_owner in [
             "coordinator_invite",
+            "coordinator_library",
             "coordinator_remove",
             "delete_bound_chats",
             "deletions_list",

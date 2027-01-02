@@ -101,3 +101,47 @@ fn with_its_computer_away_no_other_takes_the_library_over() {
     let asker = asker.link(&coordinator, refuse_all());
     assert_eq!(ask(&asker, "provide").read(&mut [0; 1]).unwrap(), 0);
 }
+
+/// The holder is gone for good: the owner names another computer's library, which gets the
+/// job once the old grant has run out, and no sooner.
+#[test]
+fn the_owner_names_another_library_when_the_holder_is_gone() {
+    const TTL: Duration = Duration::from_millis(1500);
+    timers(&[("COORDINATOR_POLL", "100"), ("LEASE_TTL", "1500")]);
+    let coordinator = Coordinator::start("");
+    let gone = StandIn::join(&coordinator, "gone");
+    let link = gone.link(&coordinator, refuse_all());
+    let library = json!({"id": "one", "revision": 3});
+    let claim = json!({"held": [], "wants": [{"job": JOB, "library": library}]});
+    let epoch_held = wait(
+        || "no library grant".into(),
+        || {
+            let synced = link.call("leases_sync", claim.clone()).ok()?;
+            let lease = &synced["jobs"][0]["lease"];
+            (lease["holder"] == gone.id.as_str()).then(|| lease["epoch"].clone())
+        },
+    );
+
+    let newer = Worker::start("newer", KEEPS);
+    library_of(&newer, "two", 1);
+    let newer_id = newer.join(&coordinator, "newer");
+    wait(
+        || format!("no refusal: {}", coordinator.call("plugin_runs", json!({}))),
+        || {
+            let runs = coordinator.call("plugin_runs", json!({})).to_string();
+            runs.contains("vendetta coordinator library newer")
+                .then_some(())
+        },
+    );
+
+    // Its last renewal, and then it is gone.
+    let renewed = Instant::now();
+    let held = json!({"held": [{"job": JOB, "epoch": epoch_held, "library": library}],
+        "wants": []});
+    let synced = link.call("leases_sync", held).unwrap();
+    assert_eq!(synced["jobs"][0]["lease"]["holder"], gone.id.as_str());
+    drop(link);
+    coordinator.call("coordinator_library", json!({"id": newer_id}));
+    wait(|| "not granted".into(), || epoch(&newer));
+    assert!(renewed.elapsed() >= TTL, "{:?}", renewed.elapsed());
+}

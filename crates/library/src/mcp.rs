@@ -306,10 +306,10 @@ mod tests {
     fn a_header_may_hold_references_in_braces_inside_short_text() {
         let url = "https://mcp.example.com/mcp";
         for value in [
-            "local://MCP/brave/token",
+            "local://Library/brave/token",
             "Bearer {pass://Homelab/Brave Browser MCP bearer token}",
-            "Bearer {local://MCP/a/token}",
-            "{local://MCP/a/user}:{local://MCP/a/pass}",
+            "Bearer {local://Library/a/token}",
+            "{local://Library/a/user}:{local://Library/a/pass}",
         ] {
             let made = entry("brave", url, headers(&[("Authorization", value)]));
             assert!(made.is_ok(), "{value}: {made:?}");
@@ -317,9 +317,9 @@ mod tests {
         for value in [
             "Bearer abc123",
             "Bearer {not a reference}",
-            "Bearer {local://MCP/a/token",
-            "Bearer local://MCP/a/token}",
-            "sk-live-0123456789abcdef0123456789 {local://MCP/a/token}",
+            "Bearer {local://Library/a/token",
+            "Bearer local://Library/a/token}",
+            "sk-live-0123456789abcdef0123456789 {local://Library/a/token}",
             "{}",
         ] {
             assert!(
@@ -328,14 +328,14 @@ mod tests {
             );
         }
         assert_eq!(
-            references_in("{local://MCP/a/user}:{local://MCP/a/pass}"),
-            ["local://MCP/a/user", "local://MCP/a/pass"]
+            references_in("{local://Library/a/user}:{local://Library/a/pass}"),
+            ["local://Library/a/user", "local://Library/a/pass"]
         );
         assert_eq!(
-            pieces("Bearer {local://MCP/a/token}").unwrap(),
+            pieces("Bearer {local://Library/a/token}").unwrap(),
             [
                 Piece::Text("Bearer "),
-                Piece::Reference("local://MCP/a/token")
+                Piece::Reference("local://Library/a/token")
             ]
         );
     }
@@ -381,7 +381,7 @@ mod tests {
             "brave",
             "https://mcp.example.com/mcp",
             headers(&[
-                ("Authorization", "local://MCP/brave/token"),
+                ("Authorization", "local://Library/brave/token"),
                 ("Accept", "text/event-stream"),
             ]),
         );
@@ -415,7 +415,7 @@ mod tests {
             })
         };
         assert!(with_client(base(), client(None)).is_ok());
-        assert!(with_client(base(), client(Some("local://MCP/a/secret"))).is_ok());
+        assert!(with_client(base(), client(Some("local://Library/a/secret"))).is_ok());
         assert!(with_client(base(), client(Some("hunter2"))).is_err());
         assert!(
             with_client(
@@ -546,11 +546,15 @@ mod host_tests {
             entry(
                 "a",
                 url,
-                headers("Authorization", "Bearer {local://MCP/a\n/b}")
+                headers("Authorization", "Bearer {local://Library/a\n/b}")
             )
             .is_err()
         );
-        let caller = entry("a", url, headers("x-vendetta-caller", "local://MCP/a/b"));
+        let caller = entry(
+            "a",
+            url,
+            headers("x-vendetta-caller", "local://Library/a/b"),
+        );
         assert!(caller.unwrap_err().to_string().contains("--caller"));
         assert!(entry("a", url, headers("Accept", "text/plain")).is_ok());
     }

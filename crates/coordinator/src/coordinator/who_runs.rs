@@ -68,6 +68,8 @@ pub struct Question<'a> {
     pub fleet: &'a [Computer],
     pub asked: &'a HashMap<String, Asked>,
     pub holds: Option<Holds<'a>>,
+    /// The computer the owner named for the library: no other's grant of it outlasts its TTL.
+    pub named: Option<&'a str>,
     /// When this coordinator started.
     pub started: Duration,
     pub now: Duration,
@@ -174,6 +176,7 @@ impl Question<'_> {
         let lasting = self.holds.filter(|holds| {
             self.now < holds.heard.max(self.started) + self.ttl
                 || keeps_library(self.job)
+                    && self.named.is_none_or(|named| named == holds.id)
                     && known(holds.id).is_some_and(|computer| {
                         matches!(computer.link, Linked::Gone(_)) && self.place(computer).is_ok()
                     })
@@ -253,6 +256,7 @@ mod tests {
         asked: HashMap<String, Asked>,
         rules: Vec<Rule>,
         holds: Option<(&'static str, u64)>,
+        named: Option<&'static str>,
         started: u64,
         job: &'static str,
     }
@@ -283,6 +287,7 @@ mod tests {
                 asked: HashMap::new(),
                 rules: Vec::new(),
                 holds: None,
+                named: None,
                 started: 0,
                 job: "forges",
             };
@@ -339,6 +344,7 @@ mod tests {
                     id,
                     heard: secs(NOW - ago),
                 }),
+                named: self.named,
                 started: secs(self.started),
                 now: secs(NOW),
                 ttl: secs(TTL),
@@ -367,6 +373,10 @@ mod tests {
         };
         assert_eq!(away("forges").holder("a").as_deref(), Some("a"));
         assert_eq!(away(LIBRARY).holder("a").as_deref(), Some("b"));
+        // The owner named another's library: this grant runs out like any other.
+        let mut named = away(LIBRARY);
+        named.named = Some("a");
+        assert_eq!(named.holder("a").as_deref(), Some("a"));
         // The owner's rule moves it all the same.
         assert_eq!(away(LIBRARY).on(&["a"]).holder("a").as_deref(), Some("a"));
         // Linked and silent, it holds it no longer than any other job.
@@ -542,6 +552,7 @@ mod tests {
             fleet: &case.fleet,
             asked: &case.asked,
             holds: None,
+            named: None,
             started: secs(0),
             now: secs(NOW),
             ttl: secs(TTL),

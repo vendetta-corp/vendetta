@@ -93,7 +93,7 @@ reading for the peer's write deadline is dropped and every call in flight turns 
   for a slow computer to be late in. Both clocks count sleep (`vendetta_protocol_rt::boot_now`).
 - A job is released only once its process has exited. A renewal writes nothing to disk.
 - `library` goes only to a computer whose `library.json` is the fleet's and no older, and stays
-  with its holder while that is away (`who_runs::keeps_library`).
+  with its holder while away; only `coordinator library` changes it.
 - `enrolled` closes every gate before any plugin starts on a joined worker.
 - Grants are in memory on a worker: one restarted while the coordinator is down holds nothing.
 

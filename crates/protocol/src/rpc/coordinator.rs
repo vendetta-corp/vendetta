@@ -271,6 +271,16 @@ pub struct CoordinatorRemove {
 
 request!(CoordinatorRemove = "coordinator_remove" => super::control::Done);
 
+/// Makes the library of an enrolled computer the fleet's, whatever its id and revision:
+/// after it was moved, restored or lost. Owner only, on the coordinator.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorLibrary {
+    pub id: String,
+}
+
+request!(CoordinatorLibrary = "coordinator_library" => super::control::Done);
+
 /// Sets a worker's icon, or with none its default. The owner only; a worker
 /// passes it to its coordinator over the link.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

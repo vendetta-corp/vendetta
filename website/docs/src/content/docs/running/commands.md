@@ -3528,7 +3528,7 @@ vendetta mcp [OPTIONS] <COMMAND>
 
 ### `vendetta mcp add`
 
-Add an MCP server (a URL) for every agent of yours. A header's value is a secret reference such as `local://MCP/brave/key`, never the secret
+Add an MCP server (a URL) for every agent of yours. A header's value is a secret reference such as `local://Library/brave/key`, never the secret
 
 ```text
 vendetta mcp add [OPTIONS] <NAME> <URL>
@@ -3564,7 +3564,7 @@ Arguments:
 
 ### `vendetta mcp login`
 
-Sign in to a server that asks for it: your browser opens its page, and the token is kept in the `[plugins.tools] tokens` vault
+Sign in to a server that asks for it: your browser opens its page, and the token is kept in the `[plugins.library] tokens` vault
 
 ```text
 vendetta mcp login [OPTIONS] <NAME>
@@ -4472,6 +4472,19 @@ vendetta coordinator revoke [OPTIONS] <ID>
 ```text
 Arguments:
   <ID>  The device's ID
+```
+
+### `vendetta coordinator library`
+
+Make the library of an enrolled computer, by name or id, the fleet's: after it was moved, restored or lost
+
+```text
+vendetta coordinator library [OPTIONS] <NAME>
+```
+
+```text
+Arguments:
+  <NAME>  The computer's name or id
 ```
 
 ### `vendetta coordinator remove`

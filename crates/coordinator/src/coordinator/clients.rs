@@ -25,8 +25,8 @@ use vendetta_plugins::Supervision;
 use vendetta_protocol::{
     Event, Frame, Subscribe, Topic, Welcome,
     rpc::coordinator::{
-        CoordinatorInvite, CoordinatorRemove, ListReleases, ListReleasesReply, ListWorkers,
-        ListWorkersReply, PluginRuns, RolloutStart, RolloutStatus, RolloutStatusReply,
+        CoordinatorInvite, CoordinatorLibrary, CoordinatorRemove, ListReleases, ListReleasesReply,
+        ListWorkers, ListWorkersReply, PluginRuns, RolloutStart, RolloutStatus, RolloutStatusReply,
         WorkerSetIcon,
     },
 };
@@ -238,6 +238,20 @@ fn control(
             coordinator.registry.set_icon(&set.id, set.icon)?;
             Ok(json!({}))
         }
+        "coordinator_library" => {
+            owner(&coordinator.supervision, gate, pid, method)?;
+            let named: CoordinatorLibrary = serde_json::from_value(params)?;
+            ensure!(
+                (coordinator.registry.records().iter())
+                    .any(|record| record.id == named.id && record.provisioned_by.is_none()),
+                "No computer of your own {} is enrolled",
+                named.id
+            );
+            coordinator.leases.library_to(&named.id)?;
+            Ok(serde_json::to_value(
+                vendetta_protocol::rpc::control::Done {},
+            )?)
+        }
         "coordinator_remove" => {
             owner(&coordinator.supervision, gate, pid, method)?;
             let remove: CoordinatorRemove = serde_json::from_value(params)?;
@@ -247,7 +261,7 @@ fn control(
             )?)
         }
         _ => bail!(
-            "Unknown method {method}: this is a coordinator, which serves list_workers, worker_set_icon, coordinator_invite, coordinator_remove, list_releases, rollout_start, and rollout_status"
+            "Unknown method {method}: this is a coordinator, which serves list_workers, worker_set_icon, coordinator_invite, coordinator_remove, coordinator_library, list_releases, rollout_start, and rollout_status"
         ),
     }
 }

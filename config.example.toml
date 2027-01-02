@@ -520,7 +520,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # them and calls the servers, on one computer of yours. Both run with no table;
 # `enabled = false` turns one off. These are the defaults.
 # [plugins.library]
-# tokens = "local://MCP" # Where `vendetta mcp login` keeps sign-ins; a vault that can update an item (local:// only).
+# tokens = "local://Library" # Where `vendetta mcp login` keeps sign-ins; a vault that can update an item (local:// only).
 
 # Your git login for a git host, for sandboxes and people's, never copied: one
 # socket each (docs/plugins.md#git-proxy). `vendetta git-proxy status` shows it.

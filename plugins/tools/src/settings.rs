@@ -20,7 +20,7 @@ pub struct Library {
     /// Where the sign-ins `vendetta mcp login` makes are kept: a vault of a
     /// provider that runs on the library's computer and can update an item.
     /// Only `local://` does this release.
-    #[schemars(extend("default" = "local://MCP"))]
+    #[schemars(extend("default" = "local://Library"))]
     pub tokens: Option<String>,
 }
 

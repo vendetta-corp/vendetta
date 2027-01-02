@@ -177,6 +177,7 @@ other the Linux one.
 ```sh
 vendetta coordinator workers           # name, id, linked, needs update or unreachable, version, build
 vendetta coordinator remove desk       # on the coordinator: refuse its token and drop its chats
+vendetta coordinator library desk      # on the coordinator: its library is the fleet's (moved or lost)
 vendetta coordinator leave             # on the worker: revoke its token and work alone
 ```
 

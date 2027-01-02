@@ -710,7 +710,7 @@ pub fn run(command: Command) -> Result<()> {
 #[derive(Subcommand)]
 pub enum McpCommand {
     /// Add an MCP server (a URL) for every agent of yours. A header's value is
-    /// a secret reference such as `local://MCP/brave/key`, never the secret.
+    /// a secret reference such as `local://Library/brave/key`, never the secret.
     Add {
         /// What to call it here.
         name: String,
@@ -1182,7 +1182,7 @@ mod state_tests {
         let mut keyed = row(McpState::Refused);
         keyed
             .headers
-            .insert("authorization".into(), "local://MCP/shop/key".into());
+            .insert("authorization".into(), "local://Library/shop/key".into());
         assert_eq!(
             state_text(&keyed),
             "token refused: check the secret its header names"

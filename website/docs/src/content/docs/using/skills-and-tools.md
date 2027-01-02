@@ -33,6 +33,7 @@ computer runs `tools`, which gives the library to the agents there. `tools`, `li
 
 The computer holding the library keeps it: one whose copy is older or another library never takes it,
 and while the holder is away no other takes over, so each computer keeps what it last fetched.
+`vendetta plugin list` says why a computer does not get it.
 
 ## Move the library
 
@@ -52,6 +53,19 @@ and while the holder is away no other takes over, so each computer keeps what it
 5. Sign in to each MCP server again (`vendetta mcp login NAME`), save each key a server's header names
    with `vendetta secret save --vault local://VAULT` on the new computer, and confirm them with
    `vendetta secret confirm`.
+
+## A lost or restored library
+
+When the computer holding the library is gone, or its `library.json` was restored from an older
+backup, no computer's library is current and none runs it. Name one on the coordinator:
+
+```sh
+vendetta coordinator library studio
+```
+
+From then that computer's library is the fleet's, whatever it holds, also none. It starts there once
+the old computer's grant has run out, within a minute, and a placement rule that names `library` must
+allow it.
 
 ## Who gets what
 
@@ -135,8 +149,8 @@ Every harness sees the one folder; each loads it its own way.
 
 ```sh
 vendetta mcp add NAME URL                          # an https URL; http only on this machine or your tailnet
-vendetta mcp add NAME URL --header X-Api-Key=local://MCP/NAME/key
-vendetta mcp add NAME URL --oauth --client-id ID [--client-secret local://MCP/NAME/secret]
+vendetta mcp add NAME URL --header X-Api-Key=local://Library/NAME/key
+vendetta mcp add NAME URL --oauth --client-id ID [--client-secret local://Library/NAME/secret]
 vendetta mcp add NAME URL --caller                 # send it the calling agent's token (X-Vendetta-Caller)
 vendetta mcp login NAME                            # sign in, when the server asks for it
 vendetta mcp list [--json]                         # URL, state, who gets it
@@ -169,7 +183,7 @@ vendetta mcp remove NAME
   calling each on its server. Every computer relays its agents' sessions to the gateway, so a
   server's URL, headers and token stay on the library's computer.
 - `mcp login` opens the server's own sign-in page in your browser and keeps the token in the
-  vault named by `[plugins.library] tokens` (default `local://MCP`, on the library's computer;
+  vault named by `[plugins.library] tokens` (default `local://Library`, on the library's computer;
   only `local://` can hold it for now). It is renewed when due. If the server
   refuses that, or there is nothing to renew it with, `mcp list` says `vendetta mcp login NAME` is needed; if the
   vault or the sign-in server doesn't answer, or the sign-in server has trouble of its own (a 5xx, too many

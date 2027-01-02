@@ -211,7 +211,7 @@ and how: [Skills and MCP servers](skills-and-tools.md).
 
 ```toml
 [plugins.library]                      # optional: on without this table; these are the defaults
-# tokens = "local://MCP"                # where `vendetta mcp login` keeps sign-ins; local:// only
+# tokens = "local://Library"                # where `vendetta mcp login` keeps sign-ins; local:// only
 ```
 
 ### Tailscale

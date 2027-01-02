@@ -59,7 +59,7 @@ Rules:
 - Every key and prompt the app has names its worker (`computers`), the rest's worker's too:
   compare them whole.
 - Secrets: the rest's hello carries `[app]`'s `{ secret }` references, names only; tables handed on
-  to its computer's worker are read by that worker alone, as its own, for `coordinator-NAME` alone.
+  to its computer's worker are read by that worker alone, for `coordinator-NAME`.
 - An app whose `secret_approvals = false` goes shows cards only once the owner confirmed it
   on the rest's worker (`approvals.rs`); that worker being away, or a file
   that can't be read, leaves it off.

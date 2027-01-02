@@ -7,9 +7,9 @@
 
 use super::*;
 use vendetta_protocol::rpc::coordinator::{
-    CoordinatorInvite, CoordinatorRemove, CoordinatorStatus, CoordinatorStatusReply, ListReleases,
-    ListWorkers, NOT_COORDINATOR, PluginInstallConfirm, PluginInstallRetry, PluginInstalls,
-    PluginRuns, RolloutStart, RolloutStatus, WorkerSetIcon,
+    CoordinatorInvite, CoordinatorLibrary, CoordinatorRemove, CoordinatorStatus,
+    CoordinatorStatusReply, ListReleases, ListWorkers, NOT_COORDINATOR, PluginInstallConfirm,
+    PluginInstallRetry, PluginInstalls, PluginRuns, RolloutStart, RolloutStatus, WorkerSetIcon,
 };
 
 pub(super) const METHODS: &[Method] = &[
@@ -28,6 +28,7 @@ pub(super) const METHODS: &[Method] = &[
     ),
     ("coordinator_invite", not_coordinator::<CoordinatorInvite>),
     ("coordinator_remove", not_coordinator::<CoordinatorRemove>),
+    ("coordinator_library", not_coordinator::<CoordinatorLibrary>),
     ("list_releases", not_coordinator::<ListReleases>),
     ("rollout_start", not_coordinator::<RolloutStart>),
     ("rollout_status", not_coordinator::<RolloutStatus>),

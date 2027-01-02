@@ -76,7 +76,7 @@ fn run() -> Result<()> {
         .settings
         .unwrap_or_default()
         .tokens
-        .unwrap_or_else(|| "local://MCP".into());
+        .unwrap_or_else(|| "local://Library".into());
     Tokens::check_root(&tokens_root)?;
     let vault: Arc<dyn Vault> = Arc::new(Hosted::from_env()?);
     let tokens = Arc::new(Tokens::new(vault.clone(), &tokens_root));

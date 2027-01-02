@@ -433,7 +433,7 @@ mod tests {
         let vault = Arc::new(crate::gateway::vault::fake::Fake::default());
         let tokens = Arc::new(crate::gateway::oauth::Tokens::new(
             vault.clone(),
-            "local://MCP",
+            "local://Library",
         ));
         crate::gateway::Gateway::new(vault, tokens, dir)
     }

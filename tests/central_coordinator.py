@@ -6,7 +6,7 @@ Checks: a skill installed on the worker is in the library of the worker the coor
 not in the coordinator's state, and comes back through the manifest into the worker's host folder; a
 session of a live host agent on the worker's gateway socket lists and calls the tools of a local
 server through the gateway; `mcp login` to an OAuth server keeps its tokens in that worker's
-`local://MCP` vault, renewed there, and no token is anywhere else or in either log.
+`local://Library` vault, renewed there, and no token is anywhere else or in either log.
 
 Usage, after cargo build --profile itest --locked: tests/central_coordinator.py
 """
@@ -231,9 +231,9 @@ def main():
         print('PASS  a server with no registration signs in with the owner\'s client id')
 
         # The tokens are in the library computer's sealed vault, nowhere else.
-        vault = next(world.state.rglob('MCP.vault'), None)
+        vault = next(world.state.rglob('Library.vault'), None)
         assert vault is not None and vault.read_bytes()[:4] == b'VLS1', list(world.state.rglob('*.vault'))
-        assert not list((root / 'c/state').rglob('MCP.vault'))
+        assert not list((root / 'c/state').rglob('Library.vault'))
         issued = (oauth_state / 'issued').read_text().split() + (given_state / 'issued').read_text().split()
         session.close()
         for path in [*root.rglob('*'), *world.root.rglob('*')]:
@@ -242,7 +242,7 @@ def main():
                 for token in issued:
                     assert token.encode() not in data, f'{path} holds a token'
         assert b'shop' not in vault.read_bytes(), 'the vault shows a title'
-        print('PASS  the sign-in is sealed in the library computer\'s local://MCP and nowhere else')
+        print('PASS  the sign-in is sealed in the library computer\'s local://Library and nowhere else')
 
         # A key the owner saves on the library's computer, named by a server's header and
         # confirmed by the owner, is sent by the gateway.
@@ -252,13 +252,13 @@ def main():
         keyed_port = root / 'keyed-port'
         stands.append(subprocess.Popen([sys.executable, str(STAND_IN), 'http', str(keyed_port), value]))
         wait_for(keyed_port.exists, 'the token-checking stand-in started')
-        saved = subprocess.run([str(BINARY), '--config', str(world.config), 'secret', 'save', '--vault', 'local://MCP', '--title', 'keyed'],
+        saved = subprocess.run([str(BINARY), '--config', str(world.config), 'secret', 'save', '--vault', 'local://Library', '--title', 'keyed'],
                                env=env, input=value, capture_output=True, text=True, timeout=120)
         assert saved.returncode == 0, (saved.stdout, saved.stderr)
         assert value not in saved.stdout + saved.stderr
-        assert 'local://MCP/keyed' in saved.stdout, saved.stdout
+        assert 'local://Library/keyed' in saved.stdout, saved.stdout
         vendetta('mcp', 'add', 'keyed', f'http://127.0.0.1:{keyed_port.read_text()}/mcp',
-                 '--header', 'Authorization=Bearer {local://MCP/keyed}')
+                 '--header', 'Authorization=Bearer {local://Library/keyed}')
         pending = wait_for(lambda: world.owner('secret_policy').get('config_pending'), 'the header reference waits')
         world.owner('secret_policy_confirm', {'hash': pending['hash']})
         names = lambda: [tool['name'] for tool in session2.call('tools/list')['result']['tools']]

@@ -1563,6 +1563,7 @@ fn a_worker_alone_reads_its_coordinator_off_and_refuses_a_coordinators_methods()
     for (method, arguments) in [
         ("coordinator_invite", json!({"name": "arch"})),
         ("coordinator_remove", json!({"id": "00112233aabbccdd"})),
+        ("coordinator_library", json!({"id": "00112233aabbccdd"})),
         ("list_releases", json!({})),
         ("rollout_start", json!({"revision": "abc"})),
         ("rollout_status", json!({})),

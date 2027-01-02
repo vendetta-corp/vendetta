@@ -94,6 +94,7 @@ pub fn typed_methods() -> Vec<Typed> {
         typed::<rpc::agents::CommandFeedTake>(),
         typed::<rpc::coordinator::CoordinatorInvite>(),
         typed::<rpc::coordinator::CoordinatorRemove>(),
+        typed::<rpc::coordinator::CoordinatorLibrary>(),
         typed::<rpc::coordinator::CoordinatorStatus>(),
         typed::<rpc::launch::CreateAgent>(),
         typed::<rpc::schedules::CreateSchedule>(),

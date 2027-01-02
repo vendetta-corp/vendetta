@@ -54,6 +54,10 @@ struct File {
     /// The fleet's library, as a holder of its job last said it.
     #[serde(default)]
     library: Option<LibraryClaim>,
+    /// The computer the owner named, whose library is the fleet's: until it says one with
+    /// entries, there is no other record and no other computer gets the job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    named: Option<String>,
 }
 
 /// What decides a grant, as it is now.
@@ -72,6 +76,7 @@ struct State {
     /// What each worker last said of a job it would run.
     asked: HashMap<String, HashMap<String, Asked>>,
     library: Option<LibraryClaim>,
+    named: Option<String>,
     /// The revision each worker asking for the library's job last had, and when.
     claims: HashMap<String, (u64, Duration)>,
 }
@@ -89,6 +94,9 @@ impl State {
         ttl: Duration,
     ) -> bool {
         self.claims.insert(worker.to_owned(), (claim.revision, now));
+        if let Some(named) = &self.named {
+            return named == worker;
+        }
         match &self.library {
             Some(library) => claim.id == library.id && claim.revision >= library.revision,
             None => {
@@ -110,6 +118,7 @@ impl State {
                 .is_none_or(|library| library.id == claim.id && library.revision < claim.revision);
         if newer {
             self.library = Some(claim);
+            self.named = None;
         }
         newer
     }
@@ -132,6 +141,7 @@ impl Leases {
         let mut state = State {
             epochs: file.epochs,
             library: file.library,
+            named: file.named,
             ..State::default()
         };
         for grant in file.grants {
@@ -154,6 +164,7 @@ impl Leases {
             grants: state.grants.values().cloned().collect(),
             epochs: state.epochs.clone(),
             library: state.library.clone(),
+            named: state.named.clone(),
         };
         write_private(&self.path, &serde_json::to_vec_pretty(&file)?)
     }
@@ -161,6 +172,15 @@ impl Leases {
     /// Rises whenever the grants change.
     pub fn version(&self) -> u64 {
         self.version.load(Ordering::Acquire)
+    }
+
+    /// The library of computer `worker` is the fleet's from now, whatever its id and
+    /// revision. Another's live grant is not renewed, and runs out.
+    pub fn library_to(&self, worker: &str) -> Result<()> {
+        let mut state = self.state.lock().unwrap();
+        state.library = None;
+        state.named = Some(worker.to_owned());
+        self.changed(&state)
     }
 
     /// Every grant.
@@ -228,8 +248,13 @@ impl Leases {
                 && !matches!(says, Err(Some(_)))
                 && !state.may_keep(worker, &claim, now, self.ttl);
             if let (true, Err(lacks)) = (older, &mut says) {
-                let why = "its library is not the fleet's";
-                *lacks = Some(Lacks::NotSetUp(why.into()));
+                let name = (facts.fleet.iter())
+                    .find(|computer| computer.id == worker)
+                    .map_or(worker, |computer| &computer.place.name);
+                let why = format!(
+                    "its library is not the fleet's (`vendetta coordinator library {name}` makes it so)"
+                );
+                *lacks = Some(Lacks::NotSetUp(why));
             }
             // Whether it holds the grant it says it does.
             let renews = !older
@@ -275,6 +300,7 @@ impl Leases {
                     id: &grant.holder,
                     heard,
                 }),
+                named: state.named.as_deref(),
                 started: self.started,
                 now,
                 ttl: self.ttl,
@@ -349,6 +375,7 @@ impl Leases {
                         id: &grant.holder,
                         heard: self.heard(&state, job),
                     }),
+                    named: state.named.as_deref(),
                     started: self.started,
                     now,
                     ttl: self.ttl,
@@ -628,5 +655,33 @@ mod tests {
         assert!(!state.library_is(claim("one", 4)));
         assert!(!state.library_is(claim("two", 9)));
         assert!(!state.may_keep(A, &claim("one", 4), now, ttl));
+    }
+
+    /// The owner names whose library is the fleet's: that one alone, whatever it has, even
+    /// none, until it says one with entries; and it is saved at once.
+    #[test]
+    fn the_owner_names_whose_library_is_the_fleets() {
+        let claim = |id: &str, revision: u64| LibraryClaim {
+            id: id.into(),
+            revision,
+        };
+        let (ttl, now) = (ttl(), ttl());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("leases.json");
+        let leases = Leases::open(path.clone(), now).unwrap();
+        assert!(leases.state.lock().unwrap().library_is(claim("one", 9)));
+        leases.library_to(B).unwrap();
+        let leases = Leases::open(path, now).unwrap();
+        let mut state = leases.state.lock().unwrap();
+        for kept in [claim("", 0), claim("one", 2), claim("two", 1)] {
+            assert!(state.may_keep(B, &kept, now, ttl), "{kept:?}");
+            assert!(!state.may_keep(A, &claim("one", 9), now, ttl));
+        }
+        assert!(!state.library_is(claim("", 0)), "an empty one is no record");
+        assert!(!state.may_keep(A, &claim("one", 9), now, ttl));
+        assert!(state.library_is(claim("two", 1)));
+        assert!(state.may_keep(B, &claim("two", 1), now, ttl));
+        assert!(!state.may_keep(B, &claim("two", 0), now, ttl));
+        assert!(!state.may_keep(A, &claim("one", 9), now, ttl));
     }
 }

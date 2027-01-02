@@ -61,11 +61,11 @@ finds a TPM, sealed with `systemd-creds` to this host and its TPM (`key.cred`); 
 that cannot be opened is `locked`: Vendetta never makes another beside it. Back the folder
 up with the key; sealed that way, a vault does not open on another machine.
 
-Save what an agent or you hold with `vendetta secret save --vault local://MCP` as for any vault (a new `local://` name creates its vault);
+Save what an agent or you hold with `vendetta secret save --vault local://Library` as for any vault (a new `local://` name creates its vault);
 agents see it only if `[secrets] agent_vaults` names it. A server's header names it
-(`mcp add … --header 'Authorization=Bearer {local://MCP/ITEM}'`), saved on the computer holding the
+(`mcp add … --header 'Authorization=Bearer {local://Library/ITEM}'`), saved on the computer holding the
 [library](/using/skills-and-tools/) and confirmed with `vendetta secret confirm`. Vendetta's own plugins
-keep items there too: the library saves each MCP sign-in under `local://MCP`
+keep items there too: the library saves each MCP sign-in under `local://Library`
 (`[plugins.library] tokens`), which only that plugin reads or changes. Another plugin saving an item
 under the same title gets `secrets_exists`, so it can learn that a title is taken but never read or
 change the item. `pass://` cannot hold a plugin's items, because Proton Pass items are never changed

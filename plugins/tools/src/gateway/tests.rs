@@ -138,7 +138,7 @@ fn library(servers: &[Entry]) -> Vec<vendetta_library::entries::McpEntry> {
 }
 
 fn gateway(state: &Path, vault: Arc<vault::fake::Fake>) -> Arc<Gateway> {
-    let tokens = Arc::new(Tokens::new(vault.clone(), "local://MCP"));
+    let tokens = Arc::new(Tokens::new(vault.clone(), "local://Library"));
     Gateway::new(vault, tokens, state)
 }
 
@@ -203,10 +203,10 @@ fn a_target_lists_its_picks_calls_them_and_hears_of_changes() {
         stand("two", &["search", "other"]),
     );
     let vault = Arc::new(vault::fake::Fake::default());
-    vault.put("local://MCP/one/key", "sekret-one");
+    vault.put("local://Library/one/key", "sekret-one");
     let gateway = gateway(dir.path(), vault);
     gateway.set_servers(&library(&[
-        ("one", &one, &[("X-Api-Key", "local://MCP/one/key")]),
+        ("one", &one, &[("X-Api-Key", "local://Library/one/key")]),
         ("two", &two, &[]),
     ]));
     let picks = allow(&["mcp:one", "tool:two/search"]);
@@ -383,17 +383,17 @@ fn a_reference_awaiting_the_owner_keeps_its_server_down() {
     let dir = tempfile::tempdir().unwrap();
     let one = stand("one", &["search"]);
     let vault = Arc::new(vault::fake::Fake::default());
-    vault.put("local://MCP/one/key", "x");
+    vault.put("local://Library/one/key", "x");
     vault
         .pending
         .lock()
         .unwrap()
-        .push("local://MCP/one/key".into());
+        .push("local://Library/one/key".into());
     let gateway = gateway(dir.path(), vault.clone());
     gateway.set_servers(&library(&[(
         "one",
         &one,
-        &[("X-Api-Key", "local://MCP/one/key")],
+        &[("X-Api-Key", "local://Library/one/key")],
     )]));
     wait("the start failed", || {
         gateway.upkeep(&["one".to_owned()].into());
@@ -431,15 +431,15 @@ fn the_library_lists_each_servers_state() {
         status: Arc::default(),
     };
     let vault = Arc::new(vault::fake::Fake::default());
-    vault.put("local://MCP/keyed/key", "KEY-VALUE");
-    vault.put("local://MCP/waits/key", "KEY-VALUE");
+    vault.put("local://Library/keyed/key", "KEY-VALUE");
+    vault.put("local://Library/waits/key", "KEY-VALUE");
     vault
         .pending
         .lock()
         .unwrap()
-        .push("local://MCP/waits/key".into());
+        .push("local://Library/waits/key".into());
     // Signed in, the token refused now and nothing to renew it with.
-    vault.put("local://MCP/shop/access_token", "ACCESS-VALUE");
+    vault.put("local://Library/shop/access_token", "ACCESS-VALUE");
     let service = Service::open(&dir.path().join("tools")).unwrap();
     for entry in library(&[
         ("fine", &fine, &[]),
@@ -447,8 +447,16 @@ fn the_library_lists_each_servers_state() {
         ("asks-late", &asks_late, &[]),
         ("shop", &denies, &[]),
         ("lost", &denies, &[]),
-        ("keyed", &denies, &[("X-Api-Key", "local://MCP/keyed/key")]),
-        ("waits", &fine, &[("X-Api-Key", "local://MCP/waits/key")]),
+        (
+            "keyed",
+            &denies,
+            &[("X-Api-Key", "local://Library/keyed/key")],
+        ),
+        (
+            "waits",
+            &fine,
+            &[("X-Api-Key", "local://Library/waits/key")],
+        ),
         ("gone", &gone, &[]),
         ("unused", &fine, &[]),
         ("url-keyed", &asks, &[]),
@@ -549,9 +557,9 @@ fn a_key_put_right_is_known_by_the_next_listing() {
         let dir = tempfile::tempdir().unwrap();
         let shop = stand("shop", &["buy"]);
         let vault = Arc::new(vault::fake::Fake::default());
-        vault.put("local://MCP/shop/key", "x");
+        vault.put("local://Library/shop/key", "x");
         let gateway = gateway(dir.path(), vault);
-        let entries = library(&[("shop", &shop, &[("X-Api-Key", "local://MCP/shop/key")])]);
+        let entries = library(&[("shop", &shop, &[("X-Api-Key", "local://Library/shop/key")])]);
         gateway.set_servers(&entries);
         let server = gateway.server("shop").unwrap();
         let relist = || gateway.list(server.clone(), None, Arc::default(), false);
@@ -588,7 +596,7 @@ fn a_call_that_failed_for_the_vault_is_cleared_by_a_listing() {
     let dir = tempfile::tempdir().unwrap();
     let shop = stand("shop", &["buy"]);
     let vault = Arc::new(vault::fake::Fake::default());
-    vault.put("local://MCP/shop/access_token", "x");
+    vault.put("local://Library/shop/access_token", "x");
     let gateway = gateway(dir.path(), vault.clone());
     let mut entries = library(&[("shop", &shop, &[])]);
     entries[0].oauth = true;
@@ -599,7 +607,7 @@ fn a_call_that_failed_for_the_vault_is_cleared_by_a_listing() {
     let mut agent = calling(&gateway, "shop");
     assert!(buy(&mut agent, 1)["result"]["isError"].is_null());
     *shop.refuses.lock().unwrap() = vec!["tools/call"];
-    let token = "local://MCP/shop/access_token".to_owned();
+    let token = "local://Library/shop/access_token".to_owned();
     vault.pending.lock().unwrap().push(token);
     assert_eq!(buy(&mut agent, 2)["result"]["isError"], true);
     wait("the failed call is known", || {
