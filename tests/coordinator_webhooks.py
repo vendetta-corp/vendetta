@@ -44,7 +44,9 @@ def main():
         def environment(name):
             env = {**base, 'XDG_STATE_HOME': str(temp / name / 'state'),
                    'XDG_CONFIG_HOME': str(temp / name / 'config'),
-                   'VENDETTA_TEST_COORDINATOR_POLL_MS': '200'}
+                   'VENDETTA_TEST_COORDINATOR_POLL_MS': '200',
+                   # A coordinator grants nothing for one of these after it starts.
+                   'VENDETTA_TEST_LEASE_TTL_MS': '6000'}
             (temp / name / 'config/vendetta').mkdir(parents=True)
             return env
 

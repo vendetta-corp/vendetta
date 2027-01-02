@@ -185,4 +185,4 @@ app_links = false     # tapping opens the chat in the Vendetta app
   announces, up to 12 s, so the push never beats the message.
 - Each computer's `ntfy` sends that computer's alerts only: with a
   [coordinator](/running/coordinator/), set it for all in [`[[shared]]`](/running/coordinator/#shared-settings).
-  Alerts of a host Vendetta made go to the computer that made it, six a minute at most.
+  A host Vendetta made runs no `ntfy`: its alerts come in the app.

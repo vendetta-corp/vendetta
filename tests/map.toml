@@ -700,6 +700,13 @@ paths = ["apps/tui/src/scheduling_ui/**", "apps/tui/src/ui/event_loop/**", "thir
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/webhooks_public.py"
+tier = "nightly"
+paths = ["plugins/webhooks/**", "tests/webhooks_public.py", "crates/people/src/people/tailnet.rs"]
+before = ["itest"]
+note = "Webhooks' `/hooks` published with the Tailscale plugin on the stand-in while it runs, unpublished once off."
+
+[[test]]
 run = "python3 tests/webhooks.py"
 tier = "nightly"
 paths = ["plugins/webhooks/**"]

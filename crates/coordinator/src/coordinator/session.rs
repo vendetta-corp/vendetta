@@ -430,9 +430,6 @@ impl At {
                 let before = (list == "plugin_offers").then(|| coordinator.joined.live_offers(id));
                 let news = (coordinator.joined).told((id, name), !contained, link, &list, told);
                 if news {
-                    if contained && list == "notifications" {
-                        pass_on(coordinator, id);
-                    }
                     if let Some(before) = before {
                         let after = coordinator.joined.live_offers(id);
                         let (services_changed, ui_plugins) =
@@ -680,27 +677,6 @@ fn rules_for(rules: Vec<Rule>, protocol: u32) -> Vec<Rule> {
             _ => vec![rule],
         })
         .collect()
-}
-
-/// Passes a made host's new notifications to the computer that made it, whose
-/// own `ntfy` sends them. That computer away, they are dropped: each lasts a
-/// minute.
-fn pass_on(coordinator: &Coordinator, id: &str) {
-    let maker = (coordinator.registry.records().into_iter())
-        .find(|record| record.id == id)
-        .and_then(|record| record.provisioned_by);
-    let Some(maker) = maker else {
-        return;
-    };
-    // Taken though the maker is away, so none comes late.
-    let notices = coordinator.joined.to_pass(id);
-    let Ok(link) = coordinator.router.link(&maker) else {
-        return;
-    };
-    for notice in notices {
-        let params = serde_json::json!({"text": notice.event, "passed": notice});
-        super::message_logs::call_alert(link.clone(), params, || {});
-    }
 }
 
 #[cfg(test)]
