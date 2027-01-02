@@ -3,7 +3,7 @@
 `shared-logins` (the Claude proxy's code) and `git-proxy` each run on the one computer holding
 its grant and serve every worker's agents and sandboxes; the coordinator keeps the targets and
 folders and passes connections on unread (`coordinator/proxies.rs`, `worker/proxies/holder.rs`).
-Shared skills and MCP tools are each worker's own tools plugin's (`plugins/tools/AGENTS.md`).
+`library`'s pipes are joined in `coordinator/tools.rs`; `plugins/tools/AGENTS.md`.
 Read `coordinator.md` and `plugins/{claude-proxy,git-proxy}/AGENTS.md` first.
 
 ## Behavior to preserve

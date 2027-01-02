@@ -158,8 +158,8 @@ vendetta mcp remove NAME
   | `needs sign-in` | `vendetta mcp login NAME`. |
   | `token refused` | Sign in again, or check the secret its header names or the key in its URL. |
   | `waits for you` | `vendetta secret confirm`. |
-  | `couldn't start` | The tools plugin's log says why. |
-  | `state unknown` | No agent has used it since the tools plugin started, or that plugin isn't running. |
+  | `couldn't start` | The library plugin's log says why. |
+  | `state unknown` | No agent has used it since the library plugin started, or that plugin isn't running. |
 
   A failed server is tried again every half minute while an agent's session is open. The URL shows `…` for
   the query's values and for long path segments shaped like a key. A short key in the path, or one in the host

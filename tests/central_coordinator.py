@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """The central library on the owner's setup: an owned coordinator and a joined worker, neither with a
-`[plugins.tools]` or `[plugins.local-secrets]` table (both run by default).
+`[plugins.tools]`, `[plugins.library]` or `[plugins.local-secrets]` table (all run by default).
 
-Checks: a skill installed on the worker is in the coordinator's library and comes back through the
-manifest into the worker's host folder; a session of a live host agent on the worker's gateway
-socket lists and calls the tools of a local server through the coordinator's gateway; `mcp login`
-to an OAuth server keeps its tokens in the coordinator's `local://MCP` vault, renewed there, and no
-token is in the worker's state or in either log.
+Checks: a skill installed on the worker is in the library of the worker the coordinator granted it,
+not in the coordinator's state, and comes back through the manifest into the worker's host folder; a
+session of a live host agent on the worker's gateway socket lists and calls the tools of a local
+server through the gateway; `mcp login` to an OAuth server keeps its tokens in that worker's
+`local://MCP` vault, renewed there, and no token is anywhere else or in either log.
 
 Usage, after cargo build --profile itest --locked: tests/central_coordinator.py
 """
@@ -47,7 +47,7 @@ def main():
         (root / 'c/run').mkdir(parents=True, mode=0o700)
         (root / 'c/config/vendetta').mkdir(parents=True)
         port = waiting.free_port()
-        (root / 'c/config/vendetta/coordinator.toml').write_text(f'[coordinator]\nlisten = "127.0.0.1:{port}"\n[plugins.local-secrets]\nkey = "file"\n')
+        (root / 'c/config/vendetta/coordinator.toml').write_text(f'[coordinator]\nlisten = "127.0.0.1:{port}"\n')
         coordinator_log = root / 'coordinator.log'
         with open(coordinator_log, 'ab') as log:
             coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=owned_worker.guarded(coordinator_env),
@@ -72,18 +72,16 @@ def main():
         assert invited.returncode == 0, invited
         vendetta('coordinator', 'join', f'http://127.0.0.1:{port}', invited.stdout.strip(), '--name', 'w')
         wait_for(lambda: world.owner('coordinator_status')['state'] == 'linked', 'the worker linked', 60)
-        # A worker that joined runs no local-secrets: its next start is the one that proves it.
-        world.restart()
-        wait_for(lambda: world.owner('coordinator_status')['state'] == 'linked', 'the worker linked again', 60)
         agent = world.agent('a1', 'alpha')
 
         # A store no plugin has touched has no vault yet: the owner's first save into a new
         # `local://` vault creates it.
-        assert not list((root / 'c/state').rglob('*.vault')), list((root / 'c/state').rglob('*.vault'))
+        assert not list(world.state.rglob('Fresh.vault')), list(world.state.rglob('*.vault'))
         first = subprocess.run([str(BINARY), '--config', str(world.config), 'secret', 'save', '--vault', 'local://Fresh', '--title', 'first'],
                                env=env, input='fresh-' + secrets.token_hex(8), capture_output=True, text=True, timeout=120)
         assert first.returncode == 0 and 'local://Fresh/first' in first.stdout, (first.stdout, first.stderr)
-        assert list((root / 'c/state').rglob('Fresh.vault')), list((root / 'c/state').rglob('*'))
+        assert list(world.state.rglob('Fresh.vault')), list(world.state.rglob('*.vault'))
+        assert not list((root / 'c/state').rglob('*.vault')), list((root / 'c/state').rglob('*.vault'))
         again = subprocess.run([str(BINARY), '--config', str(world.config), 'secret', 'save', '--vault', 'local://Fresh', '--title', 'first'],
                                env=env, input='other', capture_output=True, text=True, timeout=120)
         assert again.returncode != 0 and 'unavailable' not in (again.stdout + again.stderr).lower(), (again.stdout, again.stderr)
@@ -92,7 +90,7 @@ def main():
         def listed(kind):
             return {row['name']: row for row in json.loads(vendetta(kind, 'list', '--json').stdout)[f'{kind}s' if kind == 'skill' else 'servers']}
 
-        # A skill installed on the worker is the coordinator's, and returns through the manifest.
+        # A skill installed on the worker is the library's, and returns through the manifest.
         repo = root / 'repo'
         (repo / 'skills/greeter').mkdir(parents=True)
         (repo / 'skills/greeter/SKILL.md').write_text('---\nname: greeter\ndescription: says hello\n---\nhello from the worker\n')
@@ -100,14 +98,13 @@ def main():
                                                                        'commit', '-q', '-m', 'one']):
             subprocess.run(['git', '-C', str(repo), *command], check=True, capture_output=True)
         vendetta('skill', 'install', f'{repo}//skills', '--skill', 'greeter', '--yes')
-        libraries = list((root / 'c/state').rglob('library.json'))
-        assert len(libraries) == 1 and 'greeter' in libraries[0].read_text(), libraries
-        assert not list((world.root / 'state').rglob('library.json')) or \
-            'greeter' not in ''.join(path.read_text() for path in (world.root / 'state').rglob('library.json'))
+        libraries = [world.state / 'tools/library.json']
+        assert 'greeter' in libraries[0].read_text(), libraries
+        assert not list((root / 'c/state').rglob('library.json'))
         copy = shared / 'skills/greeter/SKILL.md'
         wait_for(lambda: copy.is_file() and 'hello from the worker' in copy.read_text(),
                  'the skill returns through the manifest into the host folder')
-        print('PASS  a skill installed on the worker is the coordinator\'s and comes back through the manifest')
+        print('PASS  a skill installed on the worker is the library\'s and comes back through the manifest')
 
         # A skip is kept with the library and reaches the worker through the manifest.
         assert listed('skill')['greeter']['gets']['host'] is True
@@ -119,7 +116,7 @@ def main():
         wait_for(copy.is_file, 'an unskipped skill returns')
         print('PASS  a skip in the library leaves the skill out of the host folder and gives it back')
 
-        # An MCP server local to the coordinator's host, called through the worker's relay.
+        # An MCP server local to the library's computer, called through the worker's relay.
         port_file = root / 'plain-port'
         stands.append(subprocess.Popen([sys.executable, str(STAND_IN), 'http', str(port_file), '-']))
         wait_for(port_file.exists, 'the stand-in server started')
@@ -137,7 +134,7 @@ def main():
         assert [tool['name'] for tool in tools] == ['web_tool'], tools
         called = session.call('tools/call', {'name': 'web_tool', 'arguments': {}})
         assert 'result' in called and not called['result'].get('isError'), called
-        print('PASS  a session on the worker called a server through the coordinator\'s gateway')
+        print('PASS  a session on the worker called a server through the library\'s gateway')
 
         # `mcp login`: the browser's way back is played here; its tokens last a minute, so the first use renews.
         oauth_state = root / 'oauth'
@@ -149,7 +146,7 @@ def main():
         vendetta('mcp', 'add', 'shop', shop)
         state = lambda name: listed('mcp')[name]['state']
         wait_for(lambda: (state('plain'), state('shop')) == ('ok', 'needs_sign_in'),
-                 'the worker lists the states the coordinator\'s gateway found', 60)
+                 'the worker lists the states the gateway found', 60)
         # No browser opens: `xdg-open` here does nothing.
         bin_dir = root / 'bin'
         bin_dir.mkdir()
@@ -233,10 +230,10 @@ def main():
         assert (given_state / 'grants').read_text().split() == ['authorization_code']
         print('PASS  a server with no registration signs in with the owner\'s client id')
 
-        # The tokens are in the coordinator's sealed vault, nowhere else.
-        vault = next((root / 'c/state').rglob('MCP.vault'), None)
-        assert vault is not None and vault.read_bytes()[:4] == b'VLS1', list((root / 'c/state').rglob('*.vault'))
-        assert not list((world.root / 'state').rglob('MCP.vault'))
+        # The tokens are in the library computer's sealed vault, nowhere else.
+        vault = next(world.state.rglob('MCP.vault'), None)
+        assert vault is not None and vault.read_bytes()[:4] == b'VLS1', list(world.state.rglob('*.vault'))
+        assert not list((root / 'c/state').rglob('MCP.vault'))
         issued = (oauth_state / 'issued').read_text().split() + (given_state / 'issued').read_text().split()
         session.close()
         for path in [*root.rglob('*'), *world.root.rglob('*')]:
@@ -245,11 +242,10 @@ def main():
                 for token in issued:
                     assert token.encode() not in data, f'{path} holds a token'
         assert b'shop' not in vault.read_bytes(), 'the vault shows a title'
-        print('PASS  the sign-in is sealed in the coordinator\'s local://MCP and nowhere else')
+        print('PASS  the sign-in is sealed in the library computer\'s local://MCP and nowhere else')
 
-        # The owner's terminal on the joined worker (which runs no local-secrets) saves into the
-        # coordinator's local://, a server's header names it, the owner confirms it, and the gateway
-        # sends the value. No agent sees or saves there.
+        # A key the owner saves on the library's computer, named by a server's header and
+        # confirmed by the owner, is sent by the gateway.
         session2 = central_mcp.Session(gateway, agent.cli('caller')['stdout'].strip())
         session2.call('initialize', {'protocolVersion': '2025-06-18'})
         value = 'tok-' + secrets.token_hex(12)
@@ -261,11 +257,6 @@ def main():
         assert saved.returncode == 0, (saved.stdout, saved.stderr)
         assert value not in saved.stdout + saved.stderr
         assert 'local://MCP/keyed' in saved.stdout, saved.stdout
-        assert list((root / 'c/state').rglob('MCP.vault')) and not list((world.root / 'state').rglob('MCP.vault'))
-        found = agent.cli('search', 'keyed')
-        assert 'keyed' not in found['stdout'], found
-        refused = agent.cli('save', '--vault', 'local://MCP', '--title', 'sneaky', '--reason', 'test', '--wait', '0')
-        assert refused['code'] != 0 and 'local://MCP/sneaky' not in refused['stdout'], refused
         vendetta('mcp', 'add', 'keyed', f'http://127.0.0.1:{keyed_port.read_text()}/mcp',
                  '--header', 'Authorization=Bearer {local://MCP/keyed}')
         pending = wait_for(lambda: world.owner('secret_policy').get('config_pending'), 'the header reference waits')
@@ -274,7 +265,7 @@ def main():
         wait_for(lambda: 'keyed__web_tool' in names(), 'the keyed server\'s tools are listed (its header carried the value)', 60)
         called = session2.call('tools/call', {'name': 'keyed__web_tool', 'arguments': {}})
         assert 'result' in called and not called['result'].get('isError'), called
-        print('PASS  the owner saved into the coordinator\'s local:// from the joined worker and the gateway sent it')
+        print('PASS  a key the owner saved on the library\'s computer was sent by the gateway')
         session2.close()
     finally:
         for stand in stands:

@@ -343,7 +343,7 @@ install_here() {
         [[ ! -e "$source/.git" ]] || checkout_at "$source" "$commit" || echo "vendetta plugin install needs a clean checkout at ${commit:0:9}, which $source is not"
         (. ./install.sh; save_record "$config/install.toml" "$(record plugins)" "$source" "$commit")
         if [[ -n "$coordinator" ]]; then
-            for name in vendetta-app vendetta-ntfy vendetta-claude-proxy vendetta-git-proxy vendetta-tools vendetta-local-secrets vendetta-webhooks vendetta-web; do
+            for name in vendetta-app vendetta-ntfy vendetta-claude-proxy vendetta-git-proxy vendetta-tools vendetta-library vendetta-local-secrets vendetta-webhooks vendetta-web; do
                 [[ -e "$bin/$name" && -e "../programs/$name" ]] || continue
                 cp "../programs/$name" "$bin/.$name.new"; mv -f "$bin/.$name.new" "$bin/$name"; echo "installed $name"
             done

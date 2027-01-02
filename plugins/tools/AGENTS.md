@@ -32,14 +32,13 @@ User docs: `docs/skills-and-tools.md`.
 
 ### Changes without restart
 
-- The plugin only reports folders (`tools_report`); the worker registers them and calls each
-  harness's `tools_reload` when a target's revision moves (`docs/protocol.md`, "Harness tools").
-  Claude lists new skills to the model only with a typed prompt, so the Mod appends one row
-  (`$.session.append`, never the owner's input) naming skills that came or went, before the next
-  Vendetta prompt, unless Claude listed them first.
+- The plugin only reports folders (`tools_report`); the worker registers them and calls
+  `tools_reload` when a target's revision moves (`docs/protocol.md`, "Harness tools"). Claude
+  lists new skills only with a typed prompt, so the Mod appends one row (`$.session.append`,
+  never the owner's input) naming what came or went.
 - A container's folder is `vendetta-tools/` inside its target's folder (`shared`, `store`),
   mounted read-only at `/run/vendetta-tools`; its sockets are in `mcp/`, served by its link at
-  `/run/vendetta-link/tools`. The host tells the container's worker the revision (`tools_report`).
+  `/run/vendetta-link/tools`. `tools_report` tells that worker the revision.
 
 ## Validation
 

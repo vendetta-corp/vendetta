@@ -376,7 +376,7 @@ fn mcp_remove(control: &mut Control, name: &str, arguments: Value) -> Result<Val
     Ok(serde_json::to_value(Done {})?)
 }
 
-/// The library and each server's state, as the tools plugin's gateway knows
+/// The library and each server's state, as the library's gateway knows
 /// it. When that plugin does not answer, the library it last kept on this
 /// host, no state, and why; a coordinator's library is not here to read.
 fn servers() -> Result<(Library, BTreeMap<String, McpState>, Option<String>)> {
@@ -394,7 +394,7 @@ fn servers() -> Result<(Library, BTreeMap<String, McpState>, Option<String>)> {
                     .collect()
             });
             let older = states.is_none().then(|| {
-                "The tools plugin is an older version that does not say: update Vendetta where it runs"
+                "The library plugin is an older version that does not say: update Vendetta where it runs"
                     .to_owned()
             });
             return Ok((library, states.unwrap_or_default(), older));

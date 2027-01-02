@@ -8,8 +8,7 @@ Read `coordinator.md` first. Contracts: docs/protocol.md
 - When the coordinator is down, the owner can choose a worker in an app, which takes the same
   token (the `workers` list); no app moves by itself. An empty `workers`, as after a restart, never clears the list an app knows.
 - A coordinator that stops ends its plugins before its links, and one that started says nothing of reach while a worker is `awaited`: apps never show a computer away because the coordinator restarts.
-- The coordinator's app is the shipped plugin, never reimplemented: the coordinator answers
-  its calls.
+- The coordinator's app is the shipped plugin, never reimplemented.
 - One push per alert: while a worker is linked, the coordinator's app pushes for the whole
   fleet and the worker's own app pushes nothing (no Live Activity either). Each computer's
   `ntfy` sends its own alerts. A made host runs no `ntfy` (`leases::Grants::placed`): its
@@ -59,10 +58,8 @@ Rules:
 - Starting the fleet's Master is the rest's worker's `master_start` to allow.
 - Every key and prompt the app has names its worker (`computers`), the rest's worker's too:
   compare them whole.
-- Secrets: the rest's hello carries the `{ secret }` references of the app,
-  names only, never values; tables handed on to its computer's worker are read by that
-  worker alone. It reads them as its own, for `coordinator-NAME` alone; `local://` only the
-  coordinator reads, from its store.
+- Secrets: the rest's hello carries `[app]`'s `{ secret }` references, names only; tables handed on
+  to its computer's worker are read by that worker alone, as its own, for `coordinator-NAME` alone.
 - An app whose `secret_approvals = false` goes shows cards only once the owner confirmed it
   on the rest's worker (`approvals.rs`); that worker being away, or a file
   that can't be read, leaves it off.
