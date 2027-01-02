@@ -412,8 +412,8 @@ pub struct Router {
     voice_retries: Vec<VoiceRetry>,
     local_deletions: HashSet<String>,
     deletions_cache: std::sync::Mutex<Option<(u64, Vec<vendetta_protocol::Deletion>)>>,
-    /// The service its plugin declares `bound_topics` under, its platform's: only
-    /// deletions of chats that service named are its.
+    /// The service its plugin declares `bound_topics` under
+    /// (`service::name`): only deletions of chats that service named are its.
     service: String,
     sessions: vendetta_protocol::SessionSettings,
     /// None until the worker said it (`launch.rs`).
@@ -734,6 +734,12 @@ impl Router {
 
     pub(crate) fn configure_progress(&mut self, content: vendetta_protocol::ProgressContent) {
         self.progress_content = content;
+    }
+
+    /// The service its plugin declares `bound_topics` under, when not its
+    /// platform's: the coordinator's own plugin's (`service::name`).
+    pub fn configure_service(&mut self, service: String) {
+        self.service = service;
     }
 
     /// Whether secret requests' approval cards show here.

@@ -79,6 +79,18 @@ fn declaration(platform: &str, apps: bool) -> Value {
     json!([{"name": platform, "methods": methods}])
 }
 
+/// The service plugin `plugin` declares: its own name, or, for the
+/// coordinator's own plugin, the name the worker it is relayed to serves it
+/// as (`coordinator-NAME`), so it never meets that worker's plugin of the same
+/// name.
+pub fn name(plugin: &str) -> String {
+    if vendetta_protocol_rt::on_coordinator() {
+        format!("coordinator-{plugin}")
+    } else {
+        plugin.to_owned()
+    }
+}
+
 /// Declares the service, then answers its calls on a thread of its own until
 /// the plugin ends, over each connection it makes. Declared before it returns, so the worker
 /// can ask for the endpoint at once.
@@ -88,7 +100,10 @@ pub fn start(
     apps: Option<Apps>,
     directory: PathBuf,
 ) -> Result<()> {
-    let service = platform.to_owned();
+    let service = name(platform);
+    // The coordinator's own declares which chats are bound alone: its
+    // endpoint and pairing are the coordinator's, never the worker's.
+    let apps = apps.filter(|_| service == platform);
     let declared = json!({"services": declaration(&service, apps.is_some())});
     let mut kept = Kept::start(control.to_owned(), platform, move |client| {
         client.subscribe(&[Topic::ServiceCalls])?;
