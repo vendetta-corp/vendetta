@@ -67,6 +67,8 @@ struct At {
     name: String,
     session: u64,
     moves: bool,
+    /// It hears of the proxies' holders.
+    holds: bool,
 }
 
 /// What this worker was last told on its link.
@@ -84,8 +86,12 @@ struct Told {
     /// Its own link changed the list: it asks once linked, not again for that.
     workers: u64,
     master: Option<vendetta_protocol::rpc::coordinator::MasterWorker>,
-    folders: super::proxies::Told,
+    folders: super::proxies::Sent,
     folders_at: Instant,
+    /// What it was last told is offered, and the targets' version it heard of
+    /// while it serves a proxy.
+    proxies: vendetta_protocol::rpc::coordinator::Proxies,
+    watched: Option<(std::collections::BTreeSet<String>, u64)>,
 }
 
 impl Session {
@@ -101,12 +107,17 @@ impl Session {
         slot: Slot,
     ) -> Option<Self> {
         let master_told = coordinator.master.resolve(&coordinator.registry);
-        let proxies = super::proxies::of(&coordinator.proxies, &coordinator.registry, id);
+        let holds = peer_protocol >= vendetta_protocol::rpc::coordinator::HOLDERS_PROTOCOL;
+        let mut proxies = super::proxies::offered(coordinator, id);
+        // An older worker reads no field it doesn't know.
+        if !holds {
+            proxies.away.clear();
+        }
         let welcome = Line::Other(Own::Welcome {
             worker_id: id.to_owned(),
             build: coordinator.registry.build().clone(),
             master: master_told.clone(),
-            proxies,
+            proxies: proxies.clone(),
             protocol: (peer_protocol >= 7).then_some(LINK_PROTOCOL),
         });
         if let Err(error) = send(&mut socket, &welcome) {
@@ -166,8 +177,10 @@ impl Session {
             credentials: 0,
             workers: coordinator.registry.version(),
             master: master_told,
-            folders: super::proxies::Told::default(),
+            folders: super::proxies::Sent::default(),
             folders_at: Instant::now() - FOLDERS,
+            proxies,
+            watched: None,
         };
         coordinator.joined.linked(id, &link);
         coordinator.router.add(id, name, link.clone());
@@ -202,6 +215,7 @@ impl Session {
             name: name.to_owned(),
             session,
             moves,
+            holds,
         };
         let mut session = Self {
             socket,
@@ -443,6 +457,18 @@ impl At {
                 }
             }
             // A connection to one of its own proxy targets, never another's.
+            Own::HolderFolders {
+                plugin,
+                epoch,
+                folders,
+            } => {
+                // One granted to another meanwhile says nothing that counts.
+                if let Err(error) =
+                    super::proxies::holder_folders(coordinator, id, &plugin, epoch, folders)
+                {
+                    eprintln!("Coordinator: {name}'s folders: {error:#}");
+                }
+            }
             Own::Connect {
                 s,
                 target,
@@ -454,13 +480,9 @@ impl At {
                 }
                 // Another gateway's, this worker's tools plugin asking.
                 Some(provider) => super::tools::pipe(coordinator, id, link, s, provider, &socket),
-                None => link.join_pipe_resumable(
-                    s,
-                    pipe_id,
-                    &target,
-                    &socket,
-                    super::proxies::socket(coordinator, id, &target, &socket),
-                ),
+                None => {
+                    super::proxies::connect(coordinator, id, link, s, pipe_id, &target, &socket)
+                }
             },
             Own::ResumePipe {
                 s,
@@ -540,11 +562,34 @@ impl Told {
             link.send(&Line::Other(Own::Master(now.clone())))?;
             self.master = now;
         }
-        // Its proxy targets' folders, for it to mirror, when they change.
+        // What is offered, and its proxy targets' folders, for it to mirror,
+        // when they change.
         if self.folders_at.elapsed() >= FOLDERS {
             self.folders_at = Instant::now();
+            let proxies = super::proxies::offered(coordinator, id);
+            if at.holds && proxies != self.proxies {
+                link.send(&Line::Other(Own::Proxies(proxies.clone())))?;
+                self.proxies = proxies;
+            }
             if let Some(own) = self.folders.next(coordinator, id) {
                 link.send(&Line::Other(own))?;
+            }
+            // The one that serves a proxy hears when the targets may have changed.
+            let serves = (coordinator.leases.held_by(id).iter())
+                .any(|grant| super::proxies::HELD.contains(&grant.job.as_str()));
+            let watched = serves.then(|| super::proxies::watched(coordinator));
+            if watched != self.watched {
+                if watched.is_some() {
+                    link.event(&Event::ProxyTargets);
+                }
+                self.watched = watched;
+            }
+        }
+        // The pipes it was serving when its last link ended.
+        if link.resumable_pipes() {
+            let opened = super::serve::take_opened_pipes(coordinator, id);
+            if !opened.is_empty() {
+                link.resume_pipes(opened);
             }
         }
         // Teams, mutes, order, and pins, whole, at first and whenever one changes.

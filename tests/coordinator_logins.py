@@ -2,9 +2,9 @@
 """Harnesses on the coordinator's logins, on owned processes, synthetic logins, and
 loopback stand-ins (Anthropic API, ChatGPT, Cloud Code) only: never the owner's logins.
 
-An owned coordinator runs the real `vendetta-claude-proxy` on synthetic logins; an owned
-worker with no proxy or login of its own joins it, so its host's agents take the
-coordinator's logins. The worker starts each harness through `create_agent`, a stand-in
+An owned coordinator, an owned computer that lends its synthetic logins
+(`vendetta-shared-logins`), and an owned worker with no proxy or login of its own,
+so its host's agents take the lent logins. The worker starts each harness through `create_agent`, a stand-in
 on PATH that records its launch and runs the real harness. omp-claude, codex, and
 omp-codex share one coordinator and worker; agy runs on its own, in a private mount and
 network namespace (bubblewrap): agy's folders (`~/.gemini`, `~/.config/antigravity`)
@@ -71,7 +71,7 @@ import claude_proxy as proxy  # noqa: E402
 from fixtures import build, omp_extension, waiting  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
-PLUGIN = build.BIN / 'vendetta-claude-proxy'
+PLUGIN = build.BIN / 'vendetta-shared-logins'
 HARNESSES = ('omp-claude', 'codex', 'omp-codex', 'agy')
 BINARIES = {'omp-claude': 'omp', 'omp-codex': 'omp', 'codex': 'codex', 'agy': 'agy'}
 ISOLATED = 'VENDETTA_TEST_AGY_ISOLATED'
@@ -391,8 +391,9 @@ class Fleet:
         port = waiting.free_port()
         coordinator_toml = f'''[coordinator]
 listen = "127.0.0.1:{port}"
-
-[plugins.claude-proxy]
+'''
+        lends = f'''
+[plugins.shared-logins]
 credentials = "{login}"
 claude = "{no_refresh}"
 upstream = "http://127.0.0.1:{ports['anthropic']}"
@@ -402,7 +403,7 @@ codex_upstream = "http://127.0.0.1:{ports['chatgpt']}"
 '''
         # Named also where there is none: left out, the proxy looks in the desktop's keyring, the owner's.
         agy_auth = temp / 'c/agy/antigravity-oauth-token'
-        coordinator_toml += f'agy_auth = "{agy_auth}"\nagy = "{no_refresh}"\n'
+        lends += f'agy_auth = "{agy_auth}"\nagy = "{no_refresh}"\n'
         if 'agy' in harnesses:
             # Only in agy's namespace: the worker writes the placeholder into agy's token file.
             agy_auth.parent.mkdir(parents=True)
@@ -411,7 +412,7 @@ codex_upstream = "http://127.0.0.1:{ports['chatgpt']}"
                 'expiry': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + 8 * 3600))}}))
             agy_auth.chmod(0o600)
             origin = f'http://127.0.0.1:{ports["google"]}'
-            coordinator_toml += f'''agy_upstream = "{origin}"
+            lends += f'''agy_upstream = "{origin}"
 agy_userinfo_upstream = "{origin}"
 '''
         (temp / 'c/config/vendetta/coordinator.toml').write_text(coordinator_toml)
@@ -427,6 +428,13 @@ agy_userinfo_upstream = "{origin}"
         stack.callback(stop_coordinator)
         waiting.wait(lambda: 'Coordinator running' in coordinator_log.read_text(),
                      'the coordinator did not start', 30)
+
+        # The computer that serves the fleet's logins.
+        holder_env = {**environment('holder'), 'HOME': coordinator_env['HOME']}
+        lender, _ = stack.enter_context(owned_worker.holder(
+            BINARY, temp / 'holder', coordinator_env, f'http://127.0.0.1:{port}', lends, holder_env))
+        waiting.wait(lambda: (lender.call('coordinator_status').get('proxies') or {}).get('claude'),
+                     'the holder was not granted the shared logins', 30)
 
         self.env = env = environment('w')
         bin_dir = temp / 'bin'

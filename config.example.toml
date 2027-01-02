@@ -511,6 +511,10 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # agy_upstream = "https://daily-cloudcode-pa.googleapis.com" # Cloud Code; http:// only to loopback.
 # agy_userinfo_upstream = "https://www.googleapis.com" # http:// only to loopback.
 
+# Your Claude, Codex, and agy logins, lent to your other computers by this one
+# (docs/coordinator.md#claude-and-git-for-every-computer). Takes [plugins.claude-proxy]'s keys.
+# [plugins.shared-logins]
+
 # Your library of skills and MCP servers, given to every agent of yours
 # (docs/skills-and-tools.md). It runs with no table, on a coordinator (which keeps the
 # library) and on a worker; `enabled = false` turns it off. These are the defaults.
@@ -790,11 +794,11 @@ ephemeral_after = "30m" # 1m to 6d
 # writes it, and `leave` removes it. Without it, this worker works alone. With it,
 # Telegram, Discord, forges, and the Personal Hub run only on the worker holding their
 # lease; your own plugin opts in with `lease = "chat"` (and its `owner_id`),
-# "personal-hub", or "forges" (docs/plugins.md, Leases). When the coordinator runs the
-# Claude and git proxies, this worker's agents, sandboxes, and people's sandboxes use its
-# logins, and [plugins.git-proxy] here waits unused until it leaves; [plugins.claude-proxy]
-# runs, with or without a table, for targets that take this worker's own login ([claude]
-# login, People) and as the reserve while the coordinator does not answer;
+# "personal-hub", or "forges" (docs/plugins.md, Leases). Where a computer lends the fleet its
+# logins ([plugins.shared-logins]) or serves its git, this worker's agents, sandboxes, and
+# people's sandboxes use them; [plugins.git-proxy] here waits unused until it leaves or
+# serves the others itself; [plugins.claude-proxy] runs, with or without a table, for targets
+# that take this worker's own login ([claude] login, People) and as the reserve;
 # [plugins.tools] keeps running (docs/coordinator.md, Claude and git from the coordinator).
 # [coordinator]
 # url = "https://coordinator.example.ts.net"

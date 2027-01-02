@@ -74,6 +74,13 @@
   binds those sockets and reads those logins only while some target gets them, and refreshes
   one only while its socket is in use.
 
+### Two plugins
+
+- `vendetta-shared-logins` is the same code lending this computer's logins to the fleet
+  (`run::Serving`): its own state, policy, and handover files, the fleet's limits. Both may refresh
+  one login: each refresh holds that login's lock (`token::refresh_lock`) and reads it again
+  first, as a refresh token may be used once only.
+
 ### Independence
 
 - It carries no git, skills, or MCP tools (`plugins/tools/AGENTS.md`): it runs, and targets get

@@ -50,7 +50,7 @@ impl Default for Settings {
 }
 
 /// `coordinator.toml`, read whole: `[coordinator]`, `[[shared]]`,
-/// `[[placement]]`, `[features]`, and `[plugins.*]` (the eight the
+/// `[[placement]]`, `[features]`, and `[plugins.*]` (the six the
 /// coordinator's process runs itself). Any other top-level section or plugin
 /// is refused.
 #[derive(Clone, Debug, Default, PartialEq, schemars::JsonSchema)]
@@ -61,8 +61,7 @@ pub struct Config {
     /// Guide: [The coordinator's config](coordinator.md#the-coordinators-config)
     pub coordinator: Settings,
     /// The plugins the coordinator's process serves itself: `app`, `ntfy`,
-    /// `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`,
-    /// `places`. Any other plugin's settings are `[[shared]]`.
+    /// `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`.
     ///
     /// Guide: [Plugins](plugins.md)
     #[schemars(schema_with = "plugin_tables")]

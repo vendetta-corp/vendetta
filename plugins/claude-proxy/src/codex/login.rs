@@ -233,6 +233,7 @@ impl Login {
 
     /// Runs the admin's Codex once for the current expiry, on its own thread.
     pub fn start_refresh(self: &Arc<Self>) {
+        let due;
         {
             let mut state = self.state.lock().unwrap();
             Self::reread(&self.path, &mut state.read);
@@ -243,14 +244,23 @@ impl Login {
             {
                 return;
             }
-            state.tried_for = Some(token.expires_ms);
+            due = token.expires_ms;
+            state.tried_for = Some(due);
             state.refresh = Some(Refresh::Running);
         }
         let login = self.clone();
         let spawned = thread::Builder::new()
             .name("codex-refresh".into())
             .spawn(move || {
-                let ok = run_refresh(&login.codex, login.home.as_deref());
+                let ok = crate::token::refresh_lock("codex").is_some_and(|_lock| {
+                    let mut state = login.state.lock().unwrap();
+                    Self::reread(&login.path, &mut state.read);
+                    let renewed =
+                        (state.read.token.login()).is_some_and(|token| token.expires_ms != due);
+                    drop(state);
+                    // Another proxy renewed it while this one waited.
+                    renewed || run_refresh(&login.codex, login.home.as_deref())
+                });
                 let mut state = login.state.lock().unwrap();
                 Self::reread(&login.path, &mut state.read);
                 let fresh = state

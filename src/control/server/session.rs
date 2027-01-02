@@ -517,9 +517,11 @@ impl Session {
         if self.registrations.proxy_reported {
             vendetta_people::claude_proxy::forget(connection);
         }
-        if self.registrations.git_reported
-            && !crate::worker::proxies::elsewhere(vendetta_base::proxies::GIT_PLUGIN)
-        {
+        // A plugin serving the fleet took its sockets with it.
+        if let Some(plugin) = self.peer.plugin() {
+            crate::worker::proxies::holder::ended(&plugin);
+        }
+        if self.registrations.git_reported && !vendetta_base::proxies::joined() {
             vendetta_people::git_proxy::forget();
         }
         if self.registrations.shares_reported

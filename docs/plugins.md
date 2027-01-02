@@ -38,6 +38,7 @@ run first and leaves the plugin off. The table names each plugin's `config.toml`
 | `scopes` | Linux: each agent in its own systemd user scope with CPU, IO, task, and memory limits, stopped with whatever the agent left running once it exits | `[plugins.scopes]` | [Agent scopes](#agent-scopes) |
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](webhooks.md) |
 | `claude-proxy` | Your Claude login for sandbox projects, yours and people's, through Unix sockets of their own, never a copy | `[plugins.claude-proxy]` | [Claude proxy](#claude-proxy), [sandboxes](sandboxes.md#your-claude-login) |
+| `shared-logins` | Your Claude, Codex, and agy logins, lent to your other computers by the one that runs it | `[plugins.shared-logins]` | [Shared logins](#shared-logins) |
 | `tools` | Your library of skills and MCP servers, given to your agents on every host and shared with people and sandbox projects | On with no table, on a coordinator and on a worker; `[plugins.tools] enabled = false` turns it off | [Skills and MCP servers](#skills-and-mcp-servers) |
 | `git-proxy` | Your git login for the hosts you list, for sandbox projects, yours and people's, through a socket of their own, never a copy | `[plugins.git-proxy]` and its `hosts` | [Git proxy](#git-proxy), [sandboxes](sandboxes.md#your-git-login) |
 | `github` | Your own GitHub account, connected with `vendetta providers connect github`: github.com git for you and your sandboxes from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](plugin-authoring.md#providers) |
@@ -146,10 +147,25 @@ Refreshes on live events without reading or storing credentials or prompts. See 
 Each sandbox project with Claude on its [Sharing list](people.md#sharing) (your own
 always) gets `claude.sock` in a folder of its own ([sandboxes](sandboxes.md#your-claude-login)).
 `vendetta claude-proxy status` shows the login and each target. On a worker joined to a
-coordinator that serves your Claude login it runs without a table, as the
+coordinator where a computer lends your Claude login it runs without a table, as the
 [reserve](coordinator.md#when-the-coordinator-does-not-answer); `enabled = false` turns that off.
 
+### Shared logins
+
+```toml
+[plugins.shared-logins]   # the keys of [plugins.claude-proxy]
+```
+
+Lends this computer's Claude, Codex, and agy logins to every computer joined to your
+coordinator ([how they reach them](coordinator.md#claude-and-git-for-every-computer)). One
+computer runs it at a time, among those with the table and a login signed in, and it stops
+where there is none. The tokens never leave that computer. It runs beside that computer's
+Claude proxy, which keeps serving its own.
+
 ### Git proxy
+
+Joined to a coordinator, one computer with hosts set serves the git of all of them
+([how](coordinator.md#claude-and-git-for-every-computer)).
 
 ```toml
 # Your git login for a host, for every sandbox project with Git (your own always).

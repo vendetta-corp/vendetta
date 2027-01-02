@@ -391,7 +391,7 @@ fn the_coordinators_plugins_ask_the_owners_workers_alone_of_the_owner() {
     );
     std::fs::write(&bridge, super::app_delete::BRIDGE).unwrap();
     let coordinator = Coordinator::start(&format!(
-        "[plugins.claude-proxy]\ncommand = [\"python3\", {:?}, {:?}]\n",
+        "[plugins.tools]\ncommand = [\"python3\", {:?}, {:?}]\n",
         bridge.to_str().unwrap(),
         socket.to_str().unwrap()
     ));

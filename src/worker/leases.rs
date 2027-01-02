@@ -114,6 +114,18 @@ pub fn gate(job: &str) -> bool {
     })
 }
 
+/// The epoch this worker holds `job` at for its coordinator; none while it
+/// holds no grant, or has no coordinator.
+pub fn epoch(job: &str) -> Option<u64> {
+    with(|state| {
+        state.me.as_ref()?;
+        if state.handover.contains_key(job) {
+            return None;
+        }
+        state.held.get(job).map(|held| held.lease.epoch)
+    })
+}
+
 /// This worker's coordinator enrollment: `None` with no coordinator.
 /// Another id forgets every lease.
 pub fn enrolled(id: Option<&str>) {
