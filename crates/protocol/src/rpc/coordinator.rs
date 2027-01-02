@@ -205,6 +205,44 @@ pub struct ListWorkersReply {
     pub workers: Vec<Worker>,
 }
 
+/// Where each plugin that runs once runs, as the coordinator decides it. The owner and
+/// supervised plugins, on any computer.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginRuns {}
+
+request!(PluginRuns = "plugin_runs" => PluginRunsReply);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginRunsReply {
+    /// The coordinator can't be reached: only what this computer holds is listed.
+    #[serde(default)]
+    pub away: bool,
+    #[serde(default)]
+    pub jobs: Vec<PluginRun>,
+}
+
+/// One job of a plugin that runs once, its computers by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginRun {
+    pub plugin: String,
+    pub job: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_on: Option<String>,
+    /// Who gets it after that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    /// The other computers that can't run it now.
+    #[serde(default)]
+    pub cannot: Vec<CannotRun>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct CannotRun {
+    pub computer: String,
+    pub why: String,
+}
+
 /// A single-use code a worker joins with, for 10 minutes. Owner only,
 /// on the coordinator.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

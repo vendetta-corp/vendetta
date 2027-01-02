@@ -290,6 +290,37 @@ fn taken_over_meanwhile_it_stops_once_linked_again() {
 }
 
 #[test]
+fn every_computer_reads_where_it_runs_by_name() {
+    let two = two(TTL_MS);
+    let shared = two.shared.path();
+    add(&two.a, &pager(shared, "a", POLITE));
+    starts(shared, "a");
+    add(&two.b, &pager(shared, "b", POLITE));
+    let run = json!({"plugin": "pager", "job": "pager", "runs_on": "a", "next": "b",
+        "cannot": []});
+    for worker in [&two.a, &two.b] {
+        let said = std::cell::RefCell::new(Value::Null);
+        wait(
+            || format!("said {}", said.borrow()),
+            || {
+                *said.borrow_mut() = worker.owner("plugin_runs", json!({}));
+                (*said.borrow() == json!({"away": false, "jobs": [run]})).then_some(())
+            },
+        );
+    }
+
+    // Away, the one that holds it says what it knows.
+    two.coordinator.cut();
+    wait(
+        || "a does not say the coordinator is away".into(),
+        || {
+            let said = two.a.owner("plugin_runs", json!({}));
+            (said["away"] == true).then_some(())
+        },
+    );
+}
+
+#[test]
 fn two_that_start_together_run_it_once() {
     let two = two(TTL_MS);
     let shared = two.shared.path();

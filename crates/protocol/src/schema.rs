@@ -154,6 +154,7 @@ pub fn typed_methods() -> Vec<Typed> {
         typed::<rpc::coordinator::ListReleases>(),
         typed::<rpc::agents::ListTmuxSessions>(),
         typed::<rpc::coordinator::ListWorkers>(),
+        typed::<rpc::coordinator::PluginRuns>(),
         typed::<rpc::desktop::MasterLocation>(),
         typed::<rpc::teams::MuteAgents>(),
         typed::<rpc::teams::GetAgentOrder>(),

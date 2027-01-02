@@ -345,6 +345,9 @@ pub(super) fn answered(
             .and_then(|set| coordinator.registry.set_icon(&set.id, set.icon))
             .map(|()| json!({})),
         ),
+        "plugin_runs" => {
+            Some(serde_json::to_value(super::leases::runs(coordinator)).map_err(Into::into))
+        }
         "list_workers" => Some(
             serde_json::to_value(ListWorkersReply {
                 workers: coordinator.registry.list(),

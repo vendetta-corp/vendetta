@@ -297,6 +297,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "plugin_install_confirm",
             "plugin_install_retry",
             "plugin_installs",
+            "plugin_runs",
             "rollout_start",
             "rollout_status",
             "worker_set_icon",
@@ -702,6 +703,7 @@ pub fn is_read_method(name: &str) -> bool {
                 | "pictures"
                 | "pins"
                 | "plugin_offers"
+                | "plugin_runs"
                 | "waiting_deletions"
                 | "preview_schedule"
                 | "read_page"

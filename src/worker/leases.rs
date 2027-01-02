@@ -80,8 +80,10 @@ struct State {
     sent: Option<Instant>,
     /// Something changed: the next call goes now.
     soon: bool,
-    /// What is held changed since the link last looked.
+    /// What is held, or who holds what, changed since the link last looked.
     changed: bool,
+    /// Every grant as the coordinator last said: job, holder, epoch.
+    grants: Vec<(String, String, u64)>,
     next: u64,
 }
 
@@ -500,6 +502,12 @@ pub fn answered(id: u64, result: Option<Value>, error: Option<String>) {
 /// lost; a wanted job nobody holds is asked for at once.
 pub fn told(grants: &[Lease]) {
     let lost = with(|state| {
+        let said = grants
+            .iter()
+            .map(|grant| (grant.job.clone(), grant.holder.clone(), grant.epoch));
+        let said: Vec<_> = said.collect();
+        state.changed |= state.grants != said;
+        state.grants = said;
         let lost: Vec<String> = state
             .held
             .iter()

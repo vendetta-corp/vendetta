@@ -99,6 +99,8 @@ pub const CALLS: &[(&str, For)] = &[
     ("plugin_install_confirm", For::Owners),
     ("plugin_install_retry", For::Owners),
     ("plugin_installs", For::Owners),
+    // The owner's computers by name.
+    ("plugin_runs", For::Owners),
     ("projects_bindings", For::Owners),
     ("projects_set", For::Owners),
     ("projects_trust", For::Owners),
