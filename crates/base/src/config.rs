@@ -258,13 +258,9 @@ pub fn layered_with_unknown(
     path: &std::path::Path,
     raw: &str,
 ) -> Result<(String, Config, Vec<String>)> {
-    let (text, mut coord_problem) =
-        vendetta_protocol_rt::config::layered_text_with_problem(path, raw)?;
+    let text = vendetta_protocol_rt::config::layered_text(path, raw)?;
     let error = match Config::parse_with_unknown(&text, path) {
-        Ok((config, unknown)) => {
-            vendetta_protocol_rt::config::report_coordinator_problem(coord_problem);
-            return Ok((text, config, unknown));
-        }
+        Ok((config, unknown)) => return Ok((text, config, unknown)),
         Err(error) => error,
     };
     if text == raw {
@@ -282,54 +278,6 @@ pub fn layered_with_unknown(
     if loads(&own, &toml::Table::new()).is_err() {
         return Err(own_error());
     }
-    let coord = match vendetta_protocol_rt::config::read_local_coordinator_plugins(path, &own) {
-        Ok(Some(coord_table)) => {
-            let coord_path = vendetta_protocol::config::coordinator_path(path);
-            let mut kept = toml::Table::new();
-            let mut bad = Vec::new();
-            if let Some(plugins) = coord_table.get("plugins").and_then(toml::Value::as_table) {
-                for (name, value) in plugins {
-                    let mut candidate = kept.clone();
-                    candidate.insert(name.clone(), value.clone());
-                    let wrapped = toml::Table::from_iter([(
-                        "plugins".to_owned(),
-                        toml::Value::Table(candidate),
-                    )]);
-                    let merged = vendetta_protocol_rt::config::layered_with_coordinator(
-                        own.clone(),
-                        Some(wrapped),
-                        None,
-                    );
-                    match toml::to_string(&merged)
-                        .map_err(anyhow::Error::from)
-                        .and_then(|text| Config::parse(&text, &coord_path))
-                    {
-                        Ok(_) => {
-                            kept.insert(name.clone(), value.clone());
-                        }
-                        Err(err) => {
-                            bad.push(format!("[plugins.{name}]: {err:#}"));
-                        }
-                    }
-                }
-            }
-            if !bad.is_empty() {
-                coord_problem = Some(format!(
-                    "{} ignored: {}",
-                    coord_path.display(),
-                    bad.join("; ")
-                ));
-            }
-            (!kept.is_empty())
-                .then(|| toml::Table::from_iter([("plugins".to_owned(), toml::Value::Table(kept))]))
-        }
-        Ok(None) => None,
-        Err(reason) => {
-            coord_problem = Some(reason);
-            None
-        }
-    };
-    vendetta_protocol_rt::config::report_coordinator_problem(coord_problem);
     let shared_path = vendetta_protocol::config::shared_path(path);
     let shared = match std::fs::read_to_string(&shared_path) {
         Ok(shared) => shared
@@ -340,22 +288,14 @@ pub fn layered_with_unknown(
             return Err(error).with_context(|| format!("Read {}", shared_path.display()));
         }
     };
-    let (kept, ignored) = fitting_with_coordinator(
-        &own,
-        coord.as_ref(),
-        vendetta_protocol_rt::config::shareable(shared),
-    );
+    let (kept, ignored) = fitting(&own, vendetta_protocol_rt::config::shareable(shared));
     for reason in ignored {
         eprintln!(
             "{}: a shared setting ignored: {reason}",
             shared_path.display()
         );
     }
-    let text = toml::to_string(&vendetta_protocol_rt::config::layered_with_coordinator(
-        own,
-        coord,
-        Some(kept),
-    ))?;
+    let text = toml::to_string(&vendetta_protocol_rt::config::layered(own, Some(kept)))?;
     let (config, unknown) = Config::parse_with_unknown(&text, path)?;
     Ok((text, config, unknown))
 }
@@ -363,15 +303,7 @@ pub fn layered_with_unknown(
 /// What of the shared `layer` the config `own`, which loads alone, loads under,
 /// and why each other setting was left out ([`vendetta_protocol_rt::config::fitting`]).
 pub fn fitting(own: &toml::Table, layer: toml::Table) -> (toml::Table, Vec<String>) {
-    fitting_with_coordinator(own, None, layer)
-}
-
-fn fitting_with_coordinator(
-    own: &toml::Table,
-    coord: Option<&toml::Table>,
-    layer: toml::Table,
-) -> (toml::Table, Vec<String>) {
-    if loads_with_coordinator(own, coord, &layer).is_ok() {
+    if loads(own, &layer).is_ok() {
         return (layer, Vec::new());
     }
     let mut found = Vec::new();
@@ -380,27 +312,13 @@ fn fitting_with_coordinator(
         .into_iter()
         .map(|(path, value)| (path, value.clone()))
         .collect();
-    vendetta_protocol_rt::config::fitting(toml::Table::new(), found, |layer| {
-        loads_with_coordinator(own, coord, layer)
-    })
-    .unwrap_or_default()
+    vendetta_protocol_rt::config::fitting(toml::Table::new(), found, |layer| loads(own, layer))
+        .unwrap_or_default()
 }
 
 /// Whether the config `own` loads under the shared `layer`.
 pub fn loads(own: &toml::Table, layer: &toml::Table) -> Result<()> {
-    loads_with_coordinator(own, None, layer)
-}
-
-fn loads_with_coordinator(
-    own: &toml::Table,
-    coord: Option<&toml::Table>,
-    layer: &toml::Table,
-) -> Result<()> {
-    let merged = vendetta_protocol_rt::config::layered_with_coordinator(
-        own.clone(),
-        coord.cloned(),
-        Some(layer.clone()),
-    );
+    let merged = vendetta_protocol_rt::config::layered(own.clone(), Some(layer.clone()));
     Config::parse(
         &toml::to_string(&merged)?,
         std::path::Path::new(vendetta_protocol::config::SHARED_FILE),
@@ -558,8 +476,6 @@ struct CachedConfig {
     path: PathBuf,
     own: Option<FileStamp>,
     shared: Option<FileStamp>,
-    same_host: bool,
-    coordinator: Option<FileStamp>,
     config: Config,
 }
 
@@ -568,17 +484,13 @@ vendetta_instance::instance_local! {
 }
 
 /// The configuration the worker and its commands run with now, cached until
-/// `config.toml`, `shared.toml`, or (on the coordinator's computer)
-/// `coordinator.toml` changes.
+/// `config.toml` or `shared.toml`
+/// changes.
 pub fn load_current() -> Result<Config> {
     let explicit = running().map(ToOwned::to_owned);
     let path = explicit.clone().unwrap_or_else(default_path);
     let own = file_stamp(&path);
     let shared = file_stamp(&vendetta_protocol::config::shared_path(&path));
-    let same_host = vendetta_protocol_rt::config::same_host_coordinator();
-    let coordinator = same_host
-        .then(|| file_stamp(&vendetta_protocol::config::coordinator_path(&path)))
-        .flatten();
     if let Some(cached) = CURRENT_CACHE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -586,8 +498,6 @@ pub fn load_current() -> Result<Config> {
         && cached.path == path
         && cached.own == own
         && cached.shared == shared
-        && cached.same_host == same_host
-        && cached.coordinator == coordinator
     {
         return Ok(cached.config.clone());
     }
@@ -598,8 +508,6 @@ pub fn load_current() -> Result<Config> {
         path,
         own,
         shared,
-        same_host,
-        coordinator,
         config: config.clone(),
     });
     Ok(config)
@@ -682,88 +590,5 @@ mod tests {
             assert!(config.tui.is_empty());
             assert_eq!(unknown, [expected_unknown]);
         }
-    }
-
-    #[test]
-    fn bad_coordinator_table_is_logged_once_and_stays_reported_until_fixed() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = dir.path().join("state");
-        let cfg = dir.path().join("config");
-        std::fs::create_dir_all(&state).unwrap();
-        std::fs::create_dir_all(&cfg).unwrap();
-
-        let instance = vendetta_instance::Instance::new("coord-problem-test");
-        instance.set_var("XDG_STATE_HOME", &state);
-        instance.set_var("XDG_CONFIG_HOME", &cfg);
-        instance.run(|| {
-            let token = "a";
-            let digest = "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb";
-            let worker_coord = state.join("vendetta").join("coordinator");
-            let coord_state = state.join("vendetta-coordinator");
-            std::fs::create_dir_all(&worker_coord).unwrap();
-            std::fs::create_dir_all(&coord_state).unwrap();
-            std::fs::write(
-                worker_coord.join("enrollment.json"),
-                format!(r#"{{"worker_id":"0011223344556677","token":"{token}"}}"#),
-            )
-            .unwrap();
-            std::fs::write(
-                coord_state.join("workers.json"),
-                format!(
-                    r#"{{"workers":[{{"id":"0011223344556677","name":"here","token_sha256":"{digest}"}}]}}"#
-                ),
-            )
-            .unwrap();
-
-            let config_path = cfg.join("config.toml");
-            let coord_path = cfg.join("coordinator.toml");
-            let own = "[coordinator]\nurl = 'http://127.0.0.1:8760'\n";
-            std::fs::write(&config_path, own).unwrap();
-            std::fs::write(
-                &coord_path,
-                "[plugins.speech]\nenabled = true\n[plugins.telegram]\nenabled = 'nope'\n",
-            )
-            .unwrap();
-
-            let before = vendetta_protocol_rt::config::coordinator_problem_logs();
-            for _ in 0..10 {
-                let (_, config, _) = layered_with_unknown(&config_path, own).unwrap();
-                assert!(config.plugins.get("speech").is_some_and(|p| p.enabled));
-                assert!(!config.plugins.contains_key("telegram"));
-                assert!(
-                    vendetta_protocol_rt::config::coordinator_problem()
-                        .as_deref()
-                        .is_some_and(|msg| msg.contains("telegram")),
-                    "problem must stay reported on every read"
-                );
-                // Reading a single good plugin must not clear the whole-read problem.
-                let _: toml::Table = vendetta_protocol_rt::config::read_plugin(
-                    &config_path,
-                    own,
-                    "speech",
-                    |text| Ok(toml::from_str(text)?),
-                )
-                .unwrap();
-                assert!(
-                    vendetta_protocol_rt::config::coordinator_problem().is_some(),
-                    "read_plugin for a good plugin must not clear coordinator_problem"
-                );
-            }
-            assert_eq!(
-                vendetta_protocol_rt::config::coordinator_problem_logs() - before,
-                1,
-                "bad coordinator.toml table must be logged once, not on every read"
-            );
-
-            // Once fixed, the next full read clears the problem.
-            std::fs::write(
-                &coord_path,
-                "[plugins.speech]\nenabled = true\n[plugins.telegram]\nenabled = true\n",
-            )
-            .unwrap();
-            let (_, config, _) = layered_with_unknown(&config_path, own).unwrap();
-            assert!(config.plugins.get("telegram").is_some_and(|p| p.enabled));
-            assert_eq!(vendetta_protocol_rt::config::coordinator_problem(), None);
-        });
     }
 }

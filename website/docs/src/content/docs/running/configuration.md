@@ -1,7 +1,7 @@
 ---
 title: "Configuration"
 description: "Change everyday settings with commands, and leave the file for the host itself:"
-lastUpdated: 2027-01-01
+lastUpdated: 2027-01-02
 lead: false
 ---
 
@@ -43,8 +43,8 @@ Vendetta reads two config files:
 - **`~/.config/vendetta/config.toml`**: every worker's own. Agents, harnesses, plugins,
   sandboxes, and everything else this host runs.
 - **`~/.config/vendetta/coordinator.toml`**: the [coordinator](/running/coordinator/)'s, read
-  by `vendetta coordinator run`, with the `[plugins.*]` it runs. For a plugin in several
-  files, `config.toml` wins over `coordinator.toml`, then `shared.toml`.
+  by `vendetta coordinator run`, with the `[plugins.*]` it runs itself. For a worker's plugin,
+  `config.toml` wins over the coordinator's [shared settings](/running/coordinator/#shared-settings).
 
 Each file takes only its own keys, and a table of the same name means different things
 in each: `[coordinator]` in `config.toml` names the coordinator this worker joined, in
@@ -263,8 +263,7 @@ places where their harness is denied. The coordinator doesn't pick a worker that
 Master's harness to run the Master. Running agents keep running when a rule changes.
 
 A worker joined to a [coordinator](/running/coordinator/#placement-rules) applies the coordinator's
-rules and ignores its own; `vendetta config check` and the log warn when it has some. No rule opens the
-coordinator's own computer: [`[coordinator] agents`](/running/coordinator/#agents-on-the-coordinators-computer) does.
+rules and ignores its own; `vendetta config check` and the log warn when it has some.
 `vendetta config check` reports a rule with both or neither of `deny`/`allow`, or an unknown
 harness, provider, source, `on` key, or OS.
 
@@ -277,7 +276,6 @@ says how to run and reach it. It takes these keys, and refuses any other section
 | Key | Type | Default | What it sets |
 | --- | --- | --- | --- |
 | `[coordinator]` | table |  | The coordinator itself: where it listens and how workers reach it. |
-| `[coordinator] agents` | boolean | `false` | Whether agents may start on the coordinator's own computer. |
 | `[coordinator] listen` | string | `"127.0.0.1:8760"` | Where workers dial, a loopback address: TLS comes from `tailscale serve` or a reverse proxy. |
 | `[coordinator] master_worker` | string |  | The worker that runs the Master, by name; the first enrolled when unset. |
 | `[coordinator] public_url` | string |  | The URL workers join with, as they reach it. |
@@ -294,7 +292,7 @@ says how to run and reach it. It takes these keys, and refuses any other section
 | `[[placement]] on.tag` | string |  | One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`). |
 | `[[placement]] on.worker` | string |  | A worker's name: its host and its sandboxes. |
 | `[[placement]] reason` | string |  | What a refused start says. |
-| `[plugins.NAME]` | table |  | Plugins on the coordinator's computer: the eight the coordinator's process serves itself (`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`), and every other plugin, which runs on the worker of the coordinator's computer. |
+| `[plugins.NAME]` | table |  | The plugins the coordinator's process serves itself: `app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. |
 | `[[shared]]` | list of table |  | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. |
 | `[[shared]] on` | table |  | The workers it applies to, every key given matching; absent, every worker. |
 | `[[shared]] on.os` | `"linux"`, `"macos"`, `null` |  | `linux` or `macos`. |

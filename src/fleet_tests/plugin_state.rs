@@ -195,7 +195,8 @@ fn a_last_put_made_with_the_link_away_goes_out_before_the_job_is_given_up() {
         || (!alive(pid)).then_some(()),
     );
     // Past the time an unused job is kept: the put is still owed.
-    thread::sleep(Duration::from_secs(4));
+    // sleep-ok: an unused job is let go after 3 s with no event when it is not, which is proved.
+    thread::sleep(Duration::from_millis(3500));
     coordinator.restore();
     wait(
         || format!("B's plugin saw {:?}", b.saw()),
