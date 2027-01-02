@@ -198,6 +198,7 @@ export class ConnectionSlice {
     await keptVoice.save([]);
     await this.log.clear();
     this.state = chat.emptyState();
+    this.unsentReads.clear();
     // Nothing on its way to this server goes to the next one paired. Their
     // messages went with the state, so none is saved again as failed.
     for (const clientId of [...this.uploading.keys()]) this.stopUpload(clientId);
@@ -552,6 +553,7 @@ export class ConnectionSlice {
         case "connected":
           // Each connection names this browser's subscription again, as the iPhone app sends its token.
           void this.syncPush();
+          this.sendHeldReads();
           break;
         case "sendAgain":
           this.sendAgain(effect.topic, effect.afterMs);

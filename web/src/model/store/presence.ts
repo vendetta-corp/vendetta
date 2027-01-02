@@ -74,10 +74,22 @@ export class PresenceSlice {
     // Without a mark too: the engine may report what the drawing of a chat changed.
     if (next === before) return;
     this.state = next;
-    if (mark) this.sendFrame({ type: "read", topic: topic ?? null, ...mark });
+    if (mark && !this.sendFrame({ type: "read", topic: topic ?? null, ...mark })) this.holdRead({ topic: topic ?? null, ...mark });
     this.updateBadge();
     this.scheduleSave();
     this.changed();
+  }
+
+  /**
+   * Keeps a `read` that could not go, as on a page still connecting: the chat reads as read here,
+   * so nothing would mark it again.
+   */
+  holdRead(this: AppStore, read: { topic: string | null } & chat.ReadMark) {
+    this.unsentReads.set(read.topic, { ...this.unsentReads.get(read.topic), ...read });
+  }
+
+  sendHeldReads(this: AppStore) {
+    if (this.unsentReads.size && this.sendFrame({ type: "read", reads: [...this.unsentReads.values()] })) this.unsentReads.clear();
   }
 
   /** Whether Mark as read for these would mark anything. */
@@ -137,7 +149,7 @@ export class PresenceSlice {
     }
     if (state !== before) {
       this.state = state;
-      if (reads.length) this.sendFrame({ type: "read", reads });
+      if (reads.length && !this.sendFrame({ type: "read", reads })) reads.forEach((read) => this.holdRead(read));
       this.updateBadge();
       this.scheduleSave();
       this.changed();

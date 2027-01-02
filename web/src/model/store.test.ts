@@ -1945,6 +1945,19 @@ describe("the browser's own notifications", () => {
     await handed({ message: "14" });
   });
 
+  it("sends what was read while the link was down with the next connection", () => {
+    const { store, sent, receive } = connected();
+    let up = false;
+    Object.assign(store, { session: { send: (frame: Record<string, unknown>) => up && sent.push(frame) > 0, nudge() {} } });
+    const snapshot = { type: "snapshot", epoch: "e", seq: 1, device: "d", features, groups: [], topics: [topic], messages: [{ id: "7", topic: "t1", from: "agent", ts: 1, kind: "text", text: "Hi", format: "plain" }], root_read: "0", queues: [] };
+    receive(snapshot);
+    store.markRead("t1");
+    up = true;
+    receive(snapshot);
+    receive(snapshot);
+    expect(sent.filter((frame) => frame.type === "read")).toEqual([{ type: "read", reads: [{ topic: "t1", upto: "7" }] }]);
+  });
+
   it("reports foreground only while visible, focused, and active within 2 min, renews every 60 s, and stops auto-reading when idle", () => {
     vi.useFakeTimers();
     clearListeners();
