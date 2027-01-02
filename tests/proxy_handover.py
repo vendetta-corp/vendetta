@@ -482,9 +482,11 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
             next_s = 1
             pipe_s = None
             sent_req = False
+            # As a real worker: it connects once told which sockets to serve.
+            told = False
             deadline = time.monotonic() + 20
             while time.monotonic() < deadline:
-                if pipe_s is None:
+                if told and pipe_s is None:
                     pipe_s = next_s
                     next_s += 2
                     ws_send(w6_conn, json.dumps({
@@ -504,6 +506,8 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
                     raise AssertionError(f'unexpected v7 line to v6 worker: {msg}')
                 if 'ping' in msg:
                     ws_send(w6_conn, json.dumps({'pong': None}), masked=True)
+                elif 'proxy_folders' in msg:
+                    told = True
                 elif 'open' in msg:
                     pass
                 elif 'frame' in msg:
@@ -527,8 +531,9 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
                         v6_reply.extend(base64.b64decode(p['data']['data']))
                         if b'{"input_tokens":7}' in v6_reply:
                             break
-                    elif 'shut' in p and p['shut'].get('s') == pipe_s:
-                        # Proxy target not registered yet on first tick; retry with a new s.
+                    elif any(end in p and p[end].get('s') == pipe_s for end in ('shut', 'eof')):
+                        # The holder has no socket for this worker yet: ask again.
+                        time.sleep(0.2)
                         pipe_s = None
                         sent_req = False
             assert b'HTTP/1.1 200 OK' in v6_reply and b'{"input_tokens":7}' in v6_reply, v6_reply
