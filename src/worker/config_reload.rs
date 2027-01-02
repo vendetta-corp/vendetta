@@ -212,14 +212,8 @@ pub(crate) fn applied(path: &Path, parts: &[String]) {
     let layers = vendetta_base::settings::shared::Layers::read(path).unwrap_or_default();
     let at: Vec<&str> = parts.iter().map(String::as_str).collect();
     if !at.is_empty() {
-        match layers.source(&at) {
-            vendetta_base::settings::shared::Source::Coordinator => {
-                println!("The coordinator's value applies now");
-            }
-            vendetta_base::settings::shared::Source::CoordinatorFile => {
-                println!("The coordinator.toml value applies now");
-            }
-            _ => {}
+        if layers.source(&at) == vendetta_base::settings::shared::Source::Coordinator {
+            println!("The coordinator's value applies now");
         }
     }
     match at.first() {
@@ -638,23 +632,9 @@ fn watch(path: &Path, asks: &Asks) {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
         .to_owned();
-    // The config, the coordinator's shared layer, and (on the coordinator's
-    // computer) coordinator.toml beside it. Enrollment is tracked by the
-    // boolean `same_host_coordinator()` result so unrelated writes to
-    // workers.json reload nothing and restart no plugin.
+    // The config and the coordinator's shared layer beside it.
     let shared = vendetta_protocol::config::shared_path(path);
-    let coordinator = vendetta_protocol::config::coordinator_path(path);
-    let read = || {
-        let same_host = vendetta_protocol_rt::config::same_host_coordinator();
-        (
-            std::fs::read(path).ok(),
-            std::fs::read(&shared).ok(),
-            same_host,
-            same_host
-                .then(|| std::fs::read(&coordinator).ok())
-                .flatten(),
-        )
-    };
+    let read = || (std::fs::read(path).ok(), std::fs::read(&shared).ok());
     let mut wake = vendetta_base::file_wake::Wake::new();
     let mut last = read();
     loop {

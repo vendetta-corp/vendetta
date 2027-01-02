@@ -2682,48 +2682,6 @@ fn an_unreadable_config_changes_no_platforms_cards() {
     assert!(!setup.secrets.approvals_on("telegram").unwrap());
 }
 
-/// While a layer can't be read, what `config.toml` says and the owner confirmed
-/// works on, a provider's own command counts, and nothing can be confirmed.
-#[test]
-fn a_layer_left_out_leaves_the_rest_as_it_is() {
-    let mut setup = setup();
-    let write = |setup: &Setup, text: &str| *setup.config.lock().unwrap() = text.to_owned();
-    let off = "[plugins.discord]\nsecret_approvals = false\n";
-    write(&setup, &format!("{CONFIG}{off}"));
-    setup.secrets.check_pending();
-    let text = setup.config.clone();
-    setup.secrets.config = Box::new(move || {
-        let mut found = policy::parse_config(&text.lock().unwrap())?;
-        found.problem = Some("coordinator.toml ignored".into());
-        Ok(found)
-    });
-    let more = "[plugins.local-secrets]\ncommand = [\"mine\"]\n";
-    write(&setup, &format!("{CONFIG}{more}"));
-    (setup.served.lock().unwrap()).push(("local".into(), "local-secrets".into()));
-
-    let read = methods::serve(
-        &setup.secrets,
-        "secret_config",
-        serde_json::json!({"reference": "test://Agents/GitHub PAT"}),
-        Ok(TELEGRAM()),
-        &stop(),
-    );
-    assert_eq!(read.unwrap()["value"], VALUE);
-    let trusted = setup.secrets.trusted_providers();
-    assert_eq!(trusted, [("test".to_owned(), "fake".to_owned())]);
-    let view = setup.secrets.policy_view().unwrap();
-    assert_eq!(view.effective.agent_vaults.len(), 1);
-    assert!(view.config_pending.is_none());
-    setup.secrets.check_pending();
-    assert!(setup.secrets.requests(&Who::Owner).is_empty());
-    assert!(!setup.secrets.approvals_on("discord").unwrap());
-    let refused = setup.secrets.confirm(&Who::Owner, "any").unwrap_err();
-    assert!(
-        format!("{refused:#}").contains("coordinator.toml"),
-        "{refused:#}"
-    );
-}
-
 /// The app shows no card while its own are off, so the owner is told.
 #[test]
 fn the_owner_is_told_when_the_apps_own_cards_wait() {

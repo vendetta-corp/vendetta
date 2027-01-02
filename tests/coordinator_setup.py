@@ -5,8 +5,6 @@ Checked: the config it writes (loopback listen, public_url, master_worker) runs 
 owned coordinator; the unit is placed when missing, then reloaded, enabled, and
 restarted; an existing config is refused without --force and replaced with it;
 with no user manager it says to run the coordinator by hand and starts nothing.
-Where a worker's service is enabled, agents may start on it: `agents = true`, and it says so;
-a `config.toml` alone, which install.sh always writes, is no worker.
 `vendetta web setup` does the same for `vendetta-web`, and says how to get it while missing."""
 import contextlib
 import os
@@ -26,7 +24,6 @@ STAND_IN = '''#!/bin/sh
 echo "$*" >> {log}
 case "$*" in
 *show-environment*) exit {manager} ;;
-*is-enabled*) test -e {enabled}; exit ;;
 esac
 exit 0
 '''
@@ -42,12 +39,9 @@ def main():
         fake.mkdir()
         log = temp / 'systemctl.log'
         systemctl = fake / 'systemctl'
-        # There while the worker's service is enabled.
-        enabled = temp / 'worker-enabled'
-        looks = ['--user show-environment', '--user is-enabled --quiet vendetta-notify.service']
 
         def stand_in(manager):
-            systemctl.write_text(STAND_IN.format(log=log, manager=0 if manager else 1, enabled=enabled))
+            systemctl.write_text(STAND_IN.format(log=log, manager=0 if manager else 1))
             systemctl.chmod(0o755)
             log.write_text('')
         env = {key: value for key, value in os.environ.items() if key not in ('TMUX', 'TMUX_PANE')}
@@ -70,14 +64,12 @@ def main():
             and 'master_worker = "desk"' in text, text
         assert unit.read_text() == (ROOT / 'integrations/vendetta-coordinator.service').read_text()
         assert log.read_text().splitlines() == [
-            *looks, '--user show-environment', '--user daemon-reload',
+            '--user show-environment', '--user daemon-reload',
             '--user enable vendetta-coordinator.service', '--user restart vendetta-coordinator.service',
         ], log.read_text()
         said = done.stdout
         assert 'vendetta coordinator invite' in said and \
             'vendetta coordinator join https://fleet.example.ts.net CODE' in said, said
-        # No worker here, so nothing about agents.
-        assert 'agents' not in text and 'agents' not in said, (text, said)
         print('PASS setup writes listen, public_url, and master_worker, places the unit, and enables and restarts it')
 
         # The config it wrote runs a coordinator, as the unit would.
@@ -111,7 +103,7 @@ def main():
         alone = setup('--force')
         assert alone.returncode == 0, alone
         assert 'vendetta coordinator run' in alone.stdout, alone.stdout
-        assert log.read_text().splitlines() == ['--user show-environment'] * 2, log.read_text()
+        assert log.read_text().splitlines() == ['--user show-environment'], log.read_text()
         print('PASS with no user service manager, setup starts nothing and says how to run it')
 
         # The web app's service: only with its program there.
@@ -140,21 +132,6 @@ def main():
         assert gone.returncode == 0 and not (temp / 'prefix/bin/vendetta-web').exists(), gone
         assert '--user disable --now vendetta-web.service' in log.read_text().splitlines(), log.read_text()
         print("PASS web setup places, enables, and starts the web app's unit, once its program is there; removing web disables it")
-
-        # Installed, and its worker declined: nothing about agents.
-        (temp / 'config/vendetta/config.toml').write_text('')
-        log.write_text('')
-        declined = setup('--force', '--listen', f'127.0.0.1:{port}')
-        assert declined.returncode == 0 and log.read_text().splitlines()[:2] == looks, (declined, log.read_text())
-        assert 'agents' not in config.read_text() and 'agents' not in declined.stdout, (config.read_text(), declined)
-        # A worker is here already, so its agents stay allowed.
-        enabled.write_text('')
-        log.write_text('')
-        beside = setup('--force', '--listen', f'127.0.0.1:{port}')
-        assert beside.returncode == 0 and 'Remove that line to keep them off' in beside.stdout, beside
-        assert 'agents = true' in config.read_text(), config.read_text()
-        assert '--user restart vendetta-coordinator.service' in log.read_text(), log.read_text()
-        print('PASS where a worker is already, setup lets agents start on it and says so; its config alone is none')
 
 
 if __name__ == '__main__':

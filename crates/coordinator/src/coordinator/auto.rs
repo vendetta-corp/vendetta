@@ -13,7 +13,6 @@ use std::{
     sync::{Mutex, atomic::AtomicBool},
     time::{Duration, Instant},
 };
-use vendetta_base::settings::placement::NO_AGENTS;
 use vendetta_plugins::services;
 use vendetta_protocol::rpc::{
     coordinator::{
@@ -21,7 +20,7 @@ use vendetta_protocol::rpc::{
         PickPlace, PickProject, PickedPlace, WorkerState,
     },
     launch::none_starts,
-    projects::{CHATS_ID, HOST, ProjectRecord, refusals::HARNESS_DENIED},
+    projects::{CHATS_ID, HOST, ProjectRecord},
 };
 
 /// Whose turn was last, by name.
@@ -193,7 +192,6 @@ impl Auto {
         let known = clones
             || registry.list().iter().any(|worker| {
                 registry.is_owner_worker(&worker.id)
-                    && !worker.no_agents
                     && !asked.refused.contains(&worker.name)
                     && worker.state == WorkerState::Linked
                     && checkout(record, &worker.id).is_some_and(|place| {
@@ -205,10 +203,6 @@ impl Auto {
         for worker in registry.list() {
             // Hosts that workers made, runs among them, take no turn.
             if !registry.is_owner_worker(&worker.id) || asked.refused.contains(&worker.name) {
-                continue;
-            }
-            if worker.no_agents {
-                why.insert(worker.name, format!("{HARNESS_DENIED}: {NO_AGENTS}"));
                 continue;
             }
             let place = match clones {
@@ -553,60 +547,6 @@ mod tests {
         let local = of("local:x");
         assert_eq!(local[1].place, "b/box");
         assert!(local[1].told.has_project);
-    }
-
-    #[test]
-    fn the_coordinators_own_computer_without_agents_takes_no_turn_and_says_why() {
-        use super::super::registry::{Record, tests::record as worker};
-        use vendetta_base::enrollment::{Enrollment, directory};
-        let state = tempfile::tempdir().unwrap();
-        let instance = vendetta_instance::Instance::new("auto-closed");
-        instance.set_var("XDG_STATE_HOME", state.path());
-        instance.run(|| {
-            let build = vendetta_protocol::BuildInfo::default();
-            let path = state.path().join("workers.json");
-            let registry =
-                std::sync::Arc::new(Registry::open(path, build, Box::new(|_| {})).unwrap());
-            let router = Router::new(registry.clone());
-            let auto = Auto::open(state.path().join("auto.json"), false).unwrap();
-            let id = "0000000000000001";
-            registry
-                .enroll(
-                    Record {
-                        token_sha256: super::super::digest("token"),
-                        ..worker(id, "hub")
-                    },
-                    "token",
-                )
-                .unwrap();
-            let kept = Enrollment {
-                worker_id: id.into(),
-                token: "token".into(),
-            };
-            let path = directory().join("enrollment.json");
-            vendetta_protocol_rt::write_private(&path, &serde_json::to_vec(&kept).unwrap())
-                .unwrap();
-            let mut asked = PickPlace {
-                harness: "claude".into(),
-                project_id: None,
-                refused: Vec::new(),
-            };
-            let error = |asked: &PickPlace| {
-                let picked = auto.pick(&registry, &router, None, asked);
-                format!("{:#}", picked.unwrap_err())
-            };
-            assert_eq!(
-                error(&asked),
-                format!("harness_denied: No computer can start claude now. On hub: {NO_AGENTS}.")
-            );
-            assert!(NO_AGENTS.contains("[coordinator] agents = true"));
-            assert_eq!(auto.turn.lock().unwrap().last, "", "it took no turn");
-            asked.refused.push("hub".into());
-            assert!(!error(&asked).contains("On hub"), "it said why itself");
-            asked.refused.clear();
-            registry.let_agents_here(true);
-            assert!(error(&asked).contains("On hub: it is not linked"));
-        });
     }
 
     #[test]

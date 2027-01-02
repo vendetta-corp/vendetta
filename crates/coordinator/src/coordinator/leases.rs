@@ -17,7 +17,7 @@ use std::{
     },
     time::Duration,
 };
-use vendetta_protocol::rpc::coordinator::{LEASE_HANDOVER, LEASE_STALE, Lease, lease_expiry};
+use vendetta_protocol::rpc::coordinator::{LEASE_STALE, Lease, lease_expiry};
 use vendetta_protocol_rt::write_private;
 
 /// How long a grant lasts unless renewed.
@@ -52,32 +52,6 @@ pub struct Fleet {
     pub gone_since_ms: HashMap<String, i64>,
     /// The worker a job goes to first: the Master's.
     pub preferred: Option<String>,
-    /// The worker on the coordinator's own computer, if any.
-    pub local_worker: Option<String>,
-    /// Lease jobs whose plugin table is enabled in `coordinator.toml`:
-    /// they belong on `local_worker` whenever it is linked and wants them.
-    pub local_jobs: HashSet<String>,
-}
-
-impl Fleet {
-    /// The worker `job` belongs to first: `local_worker` when `job` is
-    /// configured in `coordinator.toml`, else `preferred` (the Master's).
-    fn preferred_for(&self, job: &str) -> Option<&str> {
-        if self.local_jobs.contains(job)
-            && let Some(local) = &self.local_worker
-        {
-            return Some(local.as_str());
-        }
-        self.preferred.as_deref()
-    }
-
-    /// The coordinator's local worker when `job` is configured in `coordinator.toml`.
-    fn local_home(&self, job: &str) -> Option<&str> {
-        self.local_jobs
-            .contains(job)
-            .then_some(self.local_worker.as_deref())
-            .flatten()
-    }
 }
 
 #[derive(Default)]
@@ -209,11 +183,9 @@ impl Leases {
                 .cloned()
                 .unwrap_or_else(|| none(self.started_ms + self.ttl_ms)));
         }
-        // The job's preferred worker (the coordinator's local worker for a
-        // coordinator.toml job, else the Master's) goes first while it is
-        // linked and runs the plugin, and for a third of a TTL after it links,
-        // so it can ask first.
-        if let Some(preferred) = fleet.preferred_for(job)
+        // The Master's worker goes first while it is linked and runs the
+        // plugin, and for a third of a TTL after it links, so it can ask first.
+        if let Some(preferred) = fleet.preferred.as_deref()
             && preferred != worker
             && fleet.linked.contains(preferred)
             && (state
@@ -282,32 +254,10 @@ impl Leases {
     }
 
     /// The holder renews its grant: it lasts a TTL from now. A grant that
-    /// lapsed but went to no one else renews too. When `job` belongs on the
-    /// coordinator's local worker and that worker is linked and wants it, the
-    /// renewal is refused `lease_handover` without extending `expires_ms` or
-    /// dropping the grant yet: the holder stops its plugin first and releases
-    /// once it has exited (or the old grant expires), so two never run at once.
-    pub fn renew(
-        &self,
-        worker: &str,
-        job: &str,
-        epoch: u64,
-        fleet: &Fleet,
-        now: i64,
-    ) -> Result<Lease> {
+    /// lapsed but went to no one else renews too.
+    pub fn renew(&self, worker: &str, job: &str, epoch: u64, now: i64) -> Result<Lease> {
         let mut state = self.state.lock().unwrap();
         Self::fenced(&state, job, worker, epoch)?;
-        if let Some(local) = fleet.local_home(job)
-            && local != worker
-            && fleet.linked.contains(local)
-            && state
-                .wanted
-                .get(job)
-                .and_then(|wanted| wanted.get(local))
-                .is_some_and(|asked| now - asked < self.ttl_ms)
-        {
-            bail!("{LEASE_HANDOVER}: {job} belongs on the coordinator's worker");
-        }
         state
             .wanted
             .entry(job.to_owned())
@@ -380,12 +330,9 @@ pub fn serve(
     }
     let fleet = || {
         let master = coordinator.master.resolve(&coordinator.registry);
-        let mut fleet = coordinator
+        coordinator
             .registry
-            .fleet(master.as_ref().map(|master| master.id.as_str()));
-        fleet.local_worker = super::local_worker(&coordinator.registry);
-        fleet.local_jobs = coordinator.settings.worker_lease_jobs();
-        fleet
+            .fleet(master.as_ref().map(|master| master.id.as_str()))
     };
     Ok(match method {
         "lease_acquire" => {
@@ -398,7 +345,7 @@ pub fn serve(
         }
         "lease_renew" => {
             let LeaseRenew { job, epoch } = serde_json::from_value(params)?;
-            serde_json::to_value(leases.renew(id, &job, epoch, &fleet(), now)?)?
+            serde_json::to_value(leases.renew(id, &job, epoch, now)?)?
         }
         "lease_release" => {
             let LeaseRelease { job, epoch } = serde_json::from_value(params)?;
@@ -428,8 +375,6 @@ mod tests {
             linked_since_ms: HashMap::new(),
             gone_since_ms: HashMap::new(),
             preferred: preferred.map(str::to_owned),
-            local_worker: None,
-            local_jobs: HashSet::new(),
         }
     }
 
@@ -451,12 +396,10 @@ mod tests {
         assert_eq!(leases.acquire(B, "forges", &both, now).unwrap().holder, A);
         assert!(leases.acquire(A, "schedules", &both, now).is_err());
         // Renewed, it stays; a renewal of another epoch or holder is stale.
-        let renewed = leases.renew(A, "forges", 1, &both, now + 30_000).unwrap();
+        let renewed = leases.renew(A, "forges", 1, now + 30_000).unwrap();
         assert_eq!(renewed.expires_ms, now + 30_000 + TTL);
         for (worker, epoch) in [(A, 2), (B, 1)] {
-            let error = leases
-                .renew(worker, "forges", epoch, &both, now)
-                .unwrap_err();
+            let error = leases.renew(worker, "forges", epoch, now).unwrap_err();
             assert!(format!("{error:#}").starts_with(LEASE_STALE), "{error:#}");
         }
         assert!(leases.fence("forges", A, 1).is_ok());
@@ -515,9 +458,7 @@ mod tests {
             .acquire(A, "chat:telegram:1", &only_a, restart + 10)
             .unwrap();
         assert_eq!(quiet.holder, B);
-        again
-            .renew(B, "chat:telegram:1", 2, &only_a, restart + 20)
-            .unwrap();
+        again.renew(B, "chat:telegram:1", 2, restart + 20).unwrap();
         let after = again
             .acquire(A, "chat:telegram:1", &only_a, restart + TTL + 1)
             .unwrap();
@@ -566,84 +507,5 @@ mod tests {
         unlinked.gone_since_ms.insert(A.into(), now);
         let b = leases.acquire(B, "forges", &unlinked, now).unwrap();
         assert_eq!((b.holder.as_str(), b.epoch), (B, 2));
-    }
-
-    #[test]
-    fn a_coordinator_toml_job_hands_over_to_the_local_worker_only_after_release_or_expiry() {
-        let dir = tempfile::tempdir().unwrap();
-        let leases = open(dir.path(), 0);
-        let now = TTL;
-        // B (the Master's worker) acquires `forges` while local worker A is away.
-        let mut away = fleet(&[B], Some(B));
-        away.local_worker = Some(A.into());
-        away.local_jobs.insert("forges".into());
-        let b = leases.acquire(B, "forges", &away, now).unwrap();
-        assert_eq!((b.holder.as_str(), b.epoch), (B, 1));
-
-        // Local worker A links and asks for `forges`: still held by B while B's grant is live.
-        let mut both = fleet(&[A, B], Some(B));
-        both.local_worker = Some(A.into());
-        both.local_jobs.insert("forges".into());
-        let wait = leases.acquire(A, "forges", &both, now + 10_000).unwrap();
-        assert_eq!((wait.holder.as_str(), wait.epoch), (B, 1));
-
-        // At B's next renewal, it is refused `lease_handover` without extending or dropping the grant.
-        let err = leases
-            .renew(B, "forges", 1, &both, now + 20_000)
-            .unwrap_err();
-        assert!(format!("{err:#}").starts_with(LEASE_HANDOVER), "{err:#}");
-        // While B is still stopping its plugin, A STILL does not get it (never two at once!).
-        let still_b = leases.acquire(A, "forges", &both, now + 25_000).unwrap();
-        assert_eq!((still_b.holder.as_str(), still_b.epoch), (B, 1));
-
-        // Once B releases after its plugin exits, A gets epoch 2, and B cannot steal it back.
-        leases.release(B, "forges", 1).unwrap();
-        assert_eq!(
-            leases
-                .acquire(B, "forges", &both, now + 26_000)
-                .unwrap()
-                .holder,
-            ""
-        );
-        let a = leases.acquire(A, "forges", &both, now + 26_000).unwrap();
-        assert_eq!((a.holder.as_str(), a.epoch), (A, 2));
-        // A renews cleanly with no back-and-forth.
-        assert_eq!(
-            leases
-                .renew(A, "forges", 2, &both, now + 46_000)
-                .unwrap()
-                .holder,
-            A
-        );
-
-        // If a holder never releases after handover refusal, the old grant expires at its original TTL.
-        let mut gone = fleet(&[B], Some(B));
-        gone.local_worker = Some(A.into());
-        gone.local_jobs.insert("forges".into());
-        gone.gone_since_ms.insert(A.into(), now + 50_000);
-        let b2 = leases
-            .acquire(B, "forges", &gone, now + 50_000 + TTL)
-            .unwrap();
-        assert_eq!((b2.holder.as_str(), b2.epoch), (B, 3));
-        let back_at = now + 50_000 + TTL + 10_000;
-        assert_eq!(
-            leases.acquire(A, "forges", &both, back_at).unwrap().holder,
-            B
-        );
-        assert!(
-            leases
-                .renew(B, "forges", 3, &both, back_at + 10_000)
-                .is_err()
-        );
-        // Still held by B before expiry, then goes to A at epoch 4 once original grant expires.
-        assert_eq!(
-            leases
-                .acquire(A, "forges", &both, b2.expires_ms - 1)
-                .unwrap()
-                .holder,
-            B
-        );
-        let a2 = leases.acquire(A, "forges", &both, b2.expires_ms).unwrap();
-        assert_eq!((a2.holder.as_str(), a2.epoch), (A, 4));
     }
 }

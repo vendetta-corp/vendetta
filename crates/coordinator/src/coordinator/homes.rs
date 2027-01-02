@@ -23,7 +23,6 @@ use std::{
     sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
-use vendetta_base::settings::placement::NO_AGENTS;
 use vendetta_message_log::{SessionCopy, Standing, Whole};
 use vendetta_protocol::{
     conversation_identity,
@@ -668,13 +667,6 @@ fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
     if coordinator.homes.leaves(conversation).as_ref() != Some(&asked.to) {
         for id in [from, &asked.to] {
             can(coordinator, id)?;
-        }
-        if coordinator.registry.without_agents().as_ref() == Some(&asked.to) {
-            let name = coordinator.registry.name(&asked.to).unwrap_or_default();
-            bail!(
-                "{}: No chat moves to {name}: {NO_AGENTS}",
-                vendetta_protocol::rpc::projects::refusals::HARNESS_DENIED
-            );
         }
     }
     let stop = asked.stop.unwrap_or_default();

@@ -261,12 +261,6 @@ impl Invites {
     }
 }
 
-/// The join of the worker on the coordinator's own computer, which needs no code: the owner's
-/// pending one stays theirs to use.
-pub(super) fn enroll_own(registry: &Registry, join: Join) -> Result<Joined> {
-    enroll(registry, None, join, None, None)
-}
-
 fn enroll(
     registry: &Registry,
     again: Option<&str>,

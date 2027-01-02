@@ -190,10 +190,6 @@ pub struct WorkerAddress {
     /// linked, and to be updated first.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_update: bool,
-    /// No chat starts there nor moves there: the coordinator's own computer, unless its
-    /// config lets agents run there.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub no_agents: bool,
 }
 
 /// Whether the coordinator hears a worker, as its registry says.

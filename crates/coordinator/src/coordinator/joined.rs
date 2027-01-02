@@ -467,7 +467,6 @@ impl Joined {
                     name: record.name.clone(),
                     linked: linked && speaks,
                     caller: false,
-                    coordinator_host: coordinator.registry.is_coordinator_host(&record.id),
                     master: master.as_deref() == Some(record.id.as_str()),
                     enrolled_ms: record.enrolled_ms,
                     plugins,
@@ -612,7 +611,6 @@ impl Joined {
                         "id": w.id,
                         "name": w.name,
                         "linked": w.linked,
-                        "coordinator_host": w.coordinator_host,
                         "master": w.master,
                         "enrolled_ms": w.enrolled_ms,
                         "result": {"plugins": w.plugins},
@@ -1192,8 +1190,6 @@ fn projects(coordinator: &Coordinator, copies: &[Copy]) -> Value {
     let known = coordinator.projects.places(&coordinator.registry.list());
     let mut listing = json!({"projects": [], "runs": []});
     joins::projects(&mut listing, answered, unanswered.collect(), &known, &runs);
-    let closed = coordinator.registry.without_agents();
-    joins::leave_out_closed(&mut listing, closed.as_deref(), false);
     let apart = records
         .iter()
         .filter(|record| record.run.is_some() || record.made());

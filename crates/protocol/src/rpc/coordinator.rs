@@ -180,10 +180,6 @@ pub struct Worker {
     /// Set for a run's worker (`coordinator_invite_for`): its kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<vendetta_app_wire::RunKind>,
-    /// No agent starts there nor moves there: the coordinator's own computer, while
-    /// `[coordinator] agents` is off.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub no_agents: bool,
     #[serde(default)]
     pub sandboxes: Vec<WorkerSandbox>,
     #[serde(default)]
@@ -1045,7 +1041,6 @@ mod tests {
                 }],
                 leases: vec![lease()],
                 run: None,
-                no_agents: true,
             }],
         });
         round_trip(Invitation {

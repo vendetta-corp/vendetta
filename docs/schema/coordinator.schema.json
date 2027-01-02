@@ -1,17 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "`coordinator.toml`, read whole: `[coordinator]`, `[[shared]]`,\n`[[placement]]`, `[features]`, and `[plugins.*]` (the eight the\ncoordinator's process runs itself, and any other plugin for the worker on\nthe coordinator's computer). Any other top-level section is refused.",
+  "description": "`coordinator.toml`, read whole: `[coordinator]`, `[[shared]]`,\n`[[placement]]`, `[features]`, and `[plugins.*]` (the eight the\ncoordinator's process runs itself). Any other top-level section or plugin\nis refused.",
   "properties": {
     "coordinator": {
       "additionalProperties": false,
       "description": "The coordinator itself: where it listens and how workers reach it.\n\nGuide: [The coordinator's config](coordinator.md#the-coordinators-config)",
       "properties": {
-        "agents": {
-          "default": false,
-          "description": "Whether agents may start on the coordinator's own computer.",
-          "type": "boolean"
-        },
         "listen": {
           "default": "127.0.0.1:8760",
           "description": "Where workers dial, a loopback address: TLS comes from `tailscale serve` or a reverse proxy.",
@@ -179,7 +174,7 @@
       "additionalProperties": {
         "type": "object"
       },
-      "description": "Plugins on the coordinator's computer: the eight the coordinator's\nprocess serves itself (`app`, `ntfy`, `claude-proxy`, `git-proxy`,\n`tools`, `local-secrets`, `webhooks`, `places`), and every other\nplugin, which runs on the worker of the coordinator's computer.\n\nGuide: [Plugins](plugins.md)",
+      "description": "The plugins the coordinator's process serves itself: `app`, `ntfy`,\n`claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`,\n`places`. Any other plugin's settings are `[[shared]]`.\n\nGuide: [Plugins](plugins.md)",
       "type": "object"
     },
     "shared": {
