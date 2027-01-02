@@ -1664,6 +1664,34 @@ fn a_changed_harness_table_asks_its_undeclared_plugin_again() {
     assert_eq!(count("harness-omp"), 1);
 }
 
+#[test]
+fn a_change_of_placement_rules_alone_bars_and_frees_a_plugin() {
+    use vendetta_plugins::Grants as _;
+    let directory = vendetta_layers_testing::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    let plugin = "[plugins.pager]\ncommand = ['/bin/sh', '-c', 'cat >/dev/null']\n";
+    let barred = "[[placement]]\nplugins = 'pager'\non = { worker = 'elsewhere' }\n";
+    fs::write(&path, plugin).unwrap();
+    let mut current = crate::worker::config_reload::Loaded::read(&path).unwrap();
+    let mut supervisor = Supervisor::start(
+        &current.config.plugins,
+        &current.raw,
+        &directory.path().join("control.sock"),
+        Some(&path),
+        &vendetta_plugins::Supervision::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    // Rules keep plugins off a joined worker.
+    crate::worker::leases::enrolled(Some("00112233aabbccdd"));
+    for (rules, placed) in [(barred, false), ("", true)] {
+        fs::write(&path, format!("{plugin}{rules}")).unwrap();
+        reload(&path, &mut current, Some(&mut supervisor)).unwrap();
+        let grants = crate::worker::leases::Grants;
+        assert_eq!(grants.placed("pager"), placed, "{rules:?}");
+    }
+}
+
 /// A plugin declares its harness once, as it starts: when a reload drops the declaration
 /// (its program off `PATH` for a moment) and the next wants it back, it starts again.
 #[test]

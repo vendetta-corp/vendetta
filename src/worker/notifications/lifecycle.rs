@@ -253,7 +253,11 @@ pub(super) fn reload(
         vendetta_agents::agents::terminal::configure(&new.config.launch);
     }
     // A harness's `command` turns its plugin on, whatever `PATH` holds.
-    let plugins = plan.shared || plan.sections.contains("plugins");
+    // Placement rules alone bar and free plugins.
+    let plugins = plan.shared
+        || ["plugins", "placement"]
+            .iter()
+            .any(|section| plan.sections.contains(*section));
     if plugins || plan.harnesses {
         match supervisor {
             Some(supervisor) => {
