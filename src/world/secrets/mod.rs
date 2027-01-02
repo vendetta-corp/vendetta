@@ -3,6 +3,7 @@
 mod helpers;
 mod tests_agents;
 mod tests_config;
+mod tests_plugin_keys;
 mod tests_roles;
 mod vault;
 
