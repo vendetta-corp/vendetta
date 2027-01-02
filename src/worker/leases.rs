@@ -10,6 +10,7 @@
 //! internet ([`super::internet`]), if it had not run out by then.
 
 use super::internet;
+use super::plugin_state;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -205,9 +206,9 @@ pub fn epoch(job: &str) -> Option<u64> {
     })
 }
 
-/// A process of `job` starts or has ended. The job is released only once none runs.
-fn plugin_running(job: &str, running: bool) {
-    lease_running(job, running);
+/// A process of `job` starts or has ended, as `plugin_state` tells it: after an exit only once
+/// the files it saved are out. The job is released only once none runs.
+pub(super) fn plugin_running(job: &str, running: bool) {
     with(|state| {
         let count = state.running.entry(job.to_owned()).or_default();
         if running {
@@ -221,10 +222,6 @@ fn plugin_running(job: &str, running: bool) {
         }
     })
 }
-
-/// Told as a process of `job` starts and once it has exited; it returns before the job can
-/// be released, so what it saves then is there for the next computer.
-fn lease_running(_job: &str, _running: bool) {}
 
 /// What the config says of this computer: what it lacks for each job, and the plugins
 /// needing no grant which a rule keeps off it.
@@ -253,7 +250,10 @@ pub struct Grants;
 
 impl vendetta_plugins::Grants for Grants {
     fn left(&self, job: &str) -> Option<Duration> {
-        left(job)
+        let left = left(job);
+        // Asked even with no grant yet, so its files are looked after.
+        let ready = plugin_state::ready(job);
+        left.filter(|_| ready)
     }
 
     fn placed(&self, plugin: &str) -> bool {
@@ -261,23 +261,21 @@ impl vendetta_plugins::Grants for Grants {
     }
 
     fn starts(&self, job: &str) -> bool {
+        let ready = plugin_state::ready(job);
         // One step with the look, so nothing is released in between.
-        let free = with(|state| {
-            let may = state.me.is_none() || state.usable(job).is_some();
-            let free = may && !state.running(job);
-            if free {
-                state.running.insert(job.to_owned(), 1);
+        with(|state| {
+            let may = ready && (state.me.is_none() || state.usable(job).is_some());
+            // One that ended but whose files are not out yet is this one now.
+            let free = may && (!state.running(job) || plugin_state::owed(job));
+            if free && !plugin_state::started(job) {
+                *state.running.entry(job.to_owned()).or_default() += 1;
             }
             free
-        });
-        if free {
-            lease_running(job, true);
-        }
-        free
+        })
     }
 
     fn ended(&self, job: &str) {
-        plugin_running(job, false)
+        plugin_state::ended(job)
     }
 
     fn to_end(&self, job: &str) -> Duration {

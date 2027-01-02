@@ -48,6 +48,7 @@ mod own_alone;
 mod own_worker;
 mod partial_history;
 mod person_notes;
+mod plugin_state;
 mod plugins_anywhere;
 mod project_files;
 mod proxies;

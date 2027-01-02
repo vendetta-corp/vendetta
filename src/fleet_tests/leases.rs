@@ -170,7 +170,7 @@ fn a_coordinator_back_within_the_grant_changes_nothing_and_later_starts_it_once(
 }
 
 /// An "internet" of this computer's own for the workers to find, gone once dropped.
-struct Internet {
+pub(super) struct Internet {
     address: std::net::SocketAddr,
     gone: Arc<AtomicBool>,
     serves: Option<thread::JoinHandle<()>>,
@@ -178,7 +178,7 @@ struct Internet {
 
 impl Internet {
     /// Named to every worker started after.
-    fn up() -> Self {
+    pub(super) fn up() -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let gone = Arc::new(AtomicBool::new(false));

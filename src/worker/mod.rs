@@ -22,6 +22,8 @@ pub(crate) mod moves;
 pub(crate) mod notifications;
 pub(crate) mod one_call;
 pub(crate) mod origin;
+pub(crate) mod plugin_keys;
+pub(crate) mod plugin_state;
 pub(crate) mod proxies;
 pub(crate) mod relay;
 pub(crate) mod shared_confirmed;

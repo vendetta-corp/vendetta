@@ -16,8 +16,10 @@ pub struct SharedSettings {
     held: Mutex<Held>,
     /// The worker no agent may start on, by name.
     closed: Mutex<Option<String>>,
-    /// [`runs_itself`], and whether a worker's plugin is on in `coordinator.toml`.
-    plugins: Mutex<(HashSet<String>, bool)>,
+    /// [`runs_itself`] as the process started them: its plugins do not change until it restarts.
+    own: HashSet<String>,
+    /// Whether a worker's plugin is on in `coordinator.toml`.
+    has_worker: Mutex<bool>,
     public_url: Mutex<Option<String>>,
 }
 
@@ -54,7 +56,8 @@ impl SharedSettings {
                 placement,
             }),
             closed: Mutex::default(),
-            plugins: Mutex::new((own, has_worker)),
+            own,
+            has_worker: Mutex::new(has_worker),
             public_url: Mutex::default(),
         }
     }
@@ -74,8 +77,7 @@ impl SharedSettings {
         }
         match super::Config::load_tolerant(&self.config) {
             Ok(config) => {
-                *self.plugins.lock().unwrap() =
-                    (runs_itself(&config), config.has_enabled_worker_plugins());
+                *self.has_worker.lock().unwrap() = config.has_enabled_worker_plugins();
                 registry.let_agents_here(config.coordinator.agents);
                 *self.public_url.lock().unwrap() = config.coordinator.public_url;
                 self.take(config.shared, config.placement);
@@ -85,7 +87,7 @@ impl SharedSettings {
     }
 
     pub(super) fn runs_itself(&self) -> HashSet<String> {
-        self.plugins.lock().unwrap().0.clone()
+        self.own.clone()
     }
 
     /// Whether `coordinator.toml` asks for a worker on this computer: a plugin that is on runs
@@ -101,7 +103,7 @@ impl SharedSettings {
 
     /// Whether `coordinator.toml` has any enabled plugin table for the coordinator's computer's worker.
     pub fn has_enabled_worker_plugins(&self) -> bool {
-        self.plugins.lock().unwrap().1
+        *self.has_worker.lock().unwrap()
     }
 
     /// `entries` and `placement` as they are now: a new version when they
@@ -195,6 +197,12 @@ mod tests {
         assert!(settings.version() > second);
         assert!(settings.held().entries.is_empty());
         assert_eq!(settings.held().placement.len(), 1);
+        // Turned on after the start, the process does not run it: a worker may.
+        std::fs::write(&path, "[plugins.webhooks]\n").unwrap();
+        settings.refresh(&registry);
+        assert!(settings.runs_itself().is_empty());
+        let again = SharedSettings::new(path, Vec::new(), Vec::new());
+        assert!(again.runs_itself().contains("webhooks"));
     }
 
     #[test]

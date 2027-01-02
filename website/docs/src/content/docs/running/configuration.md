@@ -224,9 +224,9 @@ What `args` and `env` do to approvals: [Launch arguments](/using/agents/#launch-
 
 ### Placement
 
-`[[placement]]` rules say which harness, with which logins, may start on which place. Without
-rules every start is allowed. Rules are read in order, and the last one matching a start
-decides.
+`[[placement]]` rules say which harness, with which logins, may start on which place, and which
+computers run a plugin. Without rules every start is allowed. Rules are read in order, and the last
+one matching decides.
 
 ```toml
 [[placement]]
@@ -246,10 +246,27 @@ on = { tag = "shared" }
 
 | Key | Does |
 |---|---|
-| `deny`, `allow` | The harnesses it applies to; exactly one of them |
-| `on` | The places, every key given matching: `worker` (a worker's name: its host and its sandboxes), `os` (`linux` or `macos`; a sandbox is `linux`), `tag` (one of `[worker] tags` or a sandbox's tags), `kind` (`host` or `sandbox`) |
+| `deny`, `allow` | The harnesses it applies to |
+| `plugins` | The plugins it places: a name, a list, or `"*"` for all that run once. Each rule has exactly one of `deny`, `allow`, and `plugins` |
+| `on` | A table, or a list of them of which one matches; absent, every place. A table matches when every key given does: `worker` (a worker's name: its host and its sandboxes), `os` (`linux` or `macos`; a sandbox is `linux`), `tag` (one of `[worker] tags` or a sandbox's tags), `kind` (`host` or `sandbox`) |
 | `login` | `{PROVIDER = SOURCE}`: matches a start taking that source for each provider listed, whether it starts on that login or its harness routes it there. A harness that uses none of them never matches |
 | `reason` | What a refusal says; else one naming the rule's config |
+
+For plugins, the last rule naming one decides which computers run it; `login` doesn't go with it:
+
+```toml
+[[placement]]
+plugins = "*"                   # the plugins that run once
+on = [{ worker = "studio" }, { os = "linux" }]   # preferred first
+
+[[placement]]
+plugins = ["usage", "telegram"]
+on = { tag = "server" }
+```
+
+A plugin that [runs once](/running/plugins/#plugins-that-run-once) still runs on one computer, the first in
+the list that can. Any other runs on every computer the rule matches, and `"*"` leaves it out. A
+computer without a coordinator ignores these rules.
 
 A denied harness can't be picked on that place in the apps or the chooser, and a create
 naming it is refused `harness_denied`. A denied login is grayed out on the Login row. A
@@ -265,7 +282,7 @@ Master's harness to run the Master. Running agents keep running when a rule chan
 A worker joined to a [coordinator](/running/coordinator/#placement-rules) applies the coordinator's
 rules and ignores its own; `vendetta config check` and the log warn when it has some. No rule opens the
 coordinator's own computer: [`[coordinator] agents`](/running/coordinator/#agents-on-the-coordinators-computer) does.
-`vendetta config check` reports a rule with both or neither of `deny`/`allow`, or an unknown
+`vendetta config check` reports a rule without exactly one of `deny`, `allow`, and `plugins`, or an unknown
 harness, provider, source, `on` key, or OS.
 
 ## The coordinator: coordinator.toml

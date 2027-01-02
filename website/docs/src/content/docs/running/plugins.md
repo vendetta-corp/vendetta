@@ -622,32 +622,26 @@ runs nowhere: desk: its key can't be read; studio: a placement rule keeps it off
 With the coordinator unreachable it says so and shows what this computer holds. `--json`
 has the mode as `mode` and the lines as `where`.
 
-### Leases
+### Plugins that run once
 
-On a worker that joined a [coordinator](/running/coordinator/), a plugin that must run once for
-all your workers runs only on the worker that holds its lease. Vendetta's `telegram`
-and `discord` (job `chat:NAME:OWNER_ID`), `telegram-group`, `forges`, and `personal-hub`
-have one. Your own plugin takes `lease` in its table:
+On a worker that joined a [coordinator](/running/coordinator/#jobs-that-run-once), a plugin that runs once
+for all your computers runs only on the one the coordinator granted it. Vendetta's `telegram`,
+`discord`, `telegram-group`, `forges`, and `personal-hub` are among them. Your own plugin takes
+`runs = "once"` in its table:
 
 ```toml
 [plugins.pager]
 command = ["pager"]
-lease = "chat"        # chat (needs owner_id), telegram-group, personal-hub, or forges
-owner_id = "me"
+runs = "once"
+owner_id = "me"       # optional: each owner's runs side by side
 ```
 
-Elsewhere the plugin reads `standby` and is not started; it starts when its worker gets
-the lease and stops when it loses it. The coordinator runs a leased plugin configured in
-`coordinator.toml` on its own computer: a holder on another worker stops its plugin at its next renewal and releases
-the lease once the plugin has exited, so two never run at once. `chat`, `telegram-group`,
-and `forges` keep running while the coordinator is unreachable; `personal-hub` stops
-within a minute. Without a `[coordinator]` table, `lease` is ignored and the plugin runs
-as any other.
+Elsewhere the plugin reads `standby` and is not started. [Placement rules](/running/configuration/#placement)
+choose the computer. Without a `[coordinator]` table it runs as any other.
 
-Before a write the lease guards, such as telling an outside service what ran, a
-leased plugin asks its worker `lease_fence {}`: it is refused `lease_stale` once its
-worker no longer holds the job ([protocol](/building/protocol/#leases)). The schedules it keeps
-run on the worker that holds its lease.
+Before a write that must not happen twice, such as telling an outside service what ran, the plugin
+asks its worker `lease_fence {}`: it is refused `lease_stale` once its computer no longer holds the
+job ([protocol](/building/protocol/#leases)). The schedules it keeps run on the computer that holds it.
 
 The worker applies a saved config by itself: it starts a plugin turned on, stops one
 turned off, and restarts one whose table changed
@@ -662,7 +656,7 @@ vendetta notify status
 | `starting` | It has not reported yet. |
 | `running` | It reported that it is ready. |
 | `unavailable` | It exited and is waiting to restart, could not start, or reported this itself. |
-| `standby` | Another worker holds its [lease](#leases), or it runs on demand and nothing has asked for it. |
+| `standby` | Another computer [runs it](#plugins-that-run-once), a placement rule keeps it off this one, or it runs on demand and nothing has asked for it. |
 
 `harness-codex`, `harness-omp`, `harness-opencode`, and `harness-agy` run on demand: one
 starts when the worker first calls its harness (a launch, a transcript, a session list) or

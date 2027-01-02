@@ -400,6 +400,30 @@ On each worker a synced credential is `synced://synced/NAME`, read like any pass
 manager's item: agents and sandboxes take it with `vendetta secret exec`, under the same
 grants and approvals, never as a file.
 
+### A plugin's key on every computer
+
+A plugin that [runs once](#jobs-that-run-once) can move to another computer only if that one
+can read its keys. Sync the key, and name it in the plugin's table, best in
+[shared settings](#shared-settings):
+
+```sh
+vendetta secret sync add telegram < token-file
+```
+
+```toml
+[plugins.telegram]
+token = { secret = "synced://synced/telegram" }
+```
+
+Confirm it with `vendetta secret confirm` where it asks. A computer joined later needs
+`vendetta secret sync approve telegram NAME`, run on one that holds the key. After you sync a
+new value, a running plugin takes it when it next reads the key, at the latest when it
+restarts.
+
+`env` and `command` keys, and `local://` and `pass://` references, work only on a computer that
+has the variable, program, or item. `vendetta plugin list` says which key a computer can't
+read.
+
 ## Projects
 
 A [project](projects.md) is one record for every worker: the coordinator keeps the
@@ -522,21 +546,46 @@ own Master again.
 
 ## Jobs that run once
 
-Telegram, Telegram group, Discord, forges, and the Personal Hub run on one worker at a time, the one
-holding the job's lease ([Plugins](plugins.md#leases)). A leased plugin whose table is in
-`coordinator.toml` runs on the coordinator's own computer: another worker holding the job lets go at
-its next renewal (stopping its plugin first before releasing, so two never run at once), and takes it
-back only while the coordinator's computer does not run it. A chat plugin's own state stays on the old computer when moved. Otherwise the Master's worker (`master_worker`, else the first enrolled) gets each
-job first; on the others the plugin reads `standby`. `vendetta coordinator workers --json` and
-`coordinator_status` show who holds what. A worker a [host](hosts.md) runs never holds one.
+A plugin that [runs once](plugins.md#plugins-that-run-once), such as Telegram, Discord, forges, or
+the Personal Hub, runs on one computer at a time: the one the coordinator granted its job.
+Every computer that may run one needs its [keys](#a-plugins-key-on-every-computer).
+`vendetta coordinator workers --json` and `coordinator_status` show who holds what; on the others
+the plugin reads `standby`.
 
-- A worker that stops answering keeps its jobs for a minute; then another worker that
-  runs the plugin takes them.
+Which computer gets it:
+
+- Only one that is linked, has the plugin turned on, and can run it: its program is there, the
+  settings it needs are set, and it did not fail to start three times in a row. A worker a
+  [host](hosts.md) runs never gets one.
+- Only one the [placement rules](configuration.md#placement) allow. With a `plugins` rule, the
+  order of its `on` list is the preference.
+- Without a rule, or between equals: the computer that has it keeps it; else the Master's, else the
+  first enrolled.
+
+The job moves back to a computer earlier in the list once that one has been ready for 3 minutes
+without a break. A rule that no longer allows the holder stops the plugin there. The old computer
+always stops the plugin before the new one starts it.
+
+- A computer that stops answering keeps its jobs for a minute; then another takes them.
 - While the coordinator is down, they keep running where they are as long as that computer has
   internet ([When the coordinator is down](#when-the-coordinator-is-down)).
-- A restarted coordinator gives its holders a minute to renew before it moves any job.
+- A restarted coordinator waits a minute before it gives a job to a new computer.
+- While `coordinator.toml` turns `webhooks` on, the coordinator runs it and no worker does.
 
-The coordinator keeps the grants in `leases.json` in its state.
+What a plugin needs to go on where it stood moves with its job:
+
+| Plugin | Goes along |
+|---|---|
+| Telegram, Discord | Its chats, topics, and where each poll and reply stood |
+| Telegram group | Where its poll stood and the turns under way |
+| Personal Hub | Its reminders and what became of them |
+
+Downloaded media, forge caches, and other plugins' files stay where they are. The copy
+is kept while the plugin runs, so after a sudden loss of power the last second or so may
+be missing.
+
+The coordinator keeps the grants in `leases.json` and the plugins' files in
+`plugin-state/` in its state.
 
 ## Shared settings
 
@@ -696,7 +745,9 @@ looks for the internet at once and then every 10 seconds:
 - A computer that starts while it can't reach the coordinator starts none of them.
 
 If the computer has internet and only its way to the coordinator is broken, another may take
-over its plugins. Two then run the same one for a short time, until the link is back.
+over its plugins. Two then run the same one for a short time, until the link is back. The one
+that takes over goes on from [what the coordinator last got](#jobs-that-run-once): nothing saved
+meanwhile reaches it.
 
 To look for the internet it opens a connection to port 443 of the public resolvers 1.1.1.1
 (Cloudflare), 8.8.8.8 (Google) and 9.9.9.9 (Quad9), at their IPv4 and IPv6 addresses, and

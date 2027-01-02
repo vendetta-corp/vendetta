@@ -15,6 +15,7 @@ vendetta-instance = { path = "../instance" }
 anyhow.workspace = true
 base64.workspace = true
 clap.workspace = true
+flate2.workspace = true
 libc.workspace = true
 ring.workspace = true
 serde.workspace = true

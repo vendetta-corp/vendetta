@@ -267,7 +267,8 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
             ..HOST_ONLY
         },
     ),
-    ("github", ONCE),
+    // It serves github.com git to its own computer's sandboxes, so it runs on each.
+    ("github", EVERY),
     // The `pass` secrets provider (docs/dev/plans/secrets.md).
     (
         "proton-pass",
@@ -328,8 +329,10 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
     ),
     (
         "ntfy",
+        // A worker's is silent while linked and sends its own alerts while the coordinator
+        // is away, so it must run on each.
         Manifest {
-            runs: Runs::Once,
+            runs: Runs::Every,
             delivers_alerts: true,
             ..NONE
         },

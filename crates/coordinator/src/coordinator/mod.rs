@@ -26,6 +26,7 @@ pub mod homes;
 pub mod master;
 pub mod own_worker;
 pub mod plugin_secrets;
+pub mod plugin_state;
 pub mod plugins;
 pub mod policy;
 pub mod projects;
