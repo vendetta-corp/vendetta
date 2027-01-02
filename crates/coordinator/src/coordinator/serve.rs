@@ -343,7 +343,7 @@ pub fn serve() -> Result<()> {
             Box::new(move |event| subscribers.publish(event))
         },
     )?);
-    let coordinator_plugins = config.plugins.clone();
+    let coordinator_plugins = config.tables();
     let coordinator = Arc::new(Coordinator {
         router: super::route::Router::new(registry.clone()),
         registry,
@@ -397,8 +397,8 @@ pub fn serve() -> Result<()> {
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
         proxies: super::proxies::offered(&coordinator_plugins),
         proxy_targets: Default::default(),
-        app_url: super::app_url(&coordinator_plugins),
-        web_address: super::web_address(&coordinator_plugins),
+        app_url: super::app_url(config.app.as_ref()),
+        web_address: super::web_address(config.app.as_ref()),
         settings: super::settings::SharedSettings::new(
             super::config_path(),
             config.shared.clone(),
@@ -495,25 +495,36 @@ pub fn serve() -> Result<()> {
             .spawn(move || check_addresses(&registry))?;
     }
     super::plugins::copy_devices(coordinator.clone())?;
-    // Its plugins that need no worker (password managers, proxies) start now;
-    // those relayed to one start once the first links.
+    // Its password managers and `tools` need no worker and start now.
     super::plugins::plugins(&config)?;
-    match super::plugins::start(
+    start_plugins(
+        &coordinator,
         &config,
         &socket_path,
-        &coordinator.supervision,
         super::plugins::Group::Standalone,
-    ) {
-        Ok(supervisor) => coordinator
-            .plugins_supervisor
-            .lock()
-            .unwrap()
-            .push(supervisor),
-        Err(error) => {
-            eprintln!("Coordinator: its plugins did not start: {error:#}");
-            std::process::exit(1);
-        }
+    );
+    // Nor does the app, which waits only for devices a linked worker may bring.
+    {
+        let (coordinator, config, socket_path) =
+            (coordinator.clone(), config.clone(), socket_path.clone());
+        vendetta_instance::Builder::new()
+            .name("coordinator app".into())
+            .spawn(move || {
+                let within = if super::plugins::devices_may_come(&coordinator) {
+                    vendetta_protocol::deadline("ADOPT_DEVICES", Duration::from_secs(10))
+                } else {
+                    Duration::ZERO
+                };
+                super::plugins::wait_adopted(within);
+                start_plugins(
+                    &coordinator,
+                    &config,
+                    &socket_path,
+                    super::plugins::Group::App,
+                );
+            })?;
     }
+    // The others are relayed to a worker, and start once the first links.
     {
         let (coordinator, config, socket_path) =
             (coordinator.clone(), config.clone(), socket_path.clone());
@@ -523,33 +534,12 @@ pub fn serve() -> Result<()> {
                 while coordinator.router.all().is_empty() && stopping().is_none() {
                     thread::sleep(Duration::from_millis(100));
                 }
-                if stopping().is_some() {
-                    return;
-                }
-                // The app starts with the Master's worker's devices, if it tells them soon;
-                // without an app the plugins start at once.
-                super::plugins::wait_adopted(if config.plugins.contains_key("app") {
-                    vendetta_protocol::deadline("ADOPT_DEVICES", Duration::from_secs(10))
-                } else {
-                    Duration::ZERO
-                });
-                // Held while they start: a coordinator that stops meanwhile waits, then ends them.
-                let mut supervisors = coordinator.plugins_supervisor.lock().unwrap();
-                if stopping().is_some() {
-                    return;
-                }
-                match super::plugins::start(
+                start_plugins(
+                    &coordinator,
                     &config,
                     &socket_path,
-                    &coordinator.supervision,
                     super::plugins::Group::Linked,
-                ) {
-                    Ok(supervisor) => supervisors.push(supervisor),
-                    Err(error) => {
-                        eprintln!("Coordinator: its plugins did not start: {error:#}");
-                        std::process::exit(1);
-                    }
-                }
+                );
             })?;
     }
     eprintln!(
@@ -630,6 +620,27 @@ pub(super) struct Checked {
 
 /// Checks each linked worker's app address, a new one at once, so apps are
 /// offered none where nothing serves.
+/// Starts `group` of the coordinator's plugins; ends the process if it can't.
+fn start_plugins(
+    coordinator: &Coordinator,
+    config: &super::Config,
+    control: &std::path::Path,
+    group: super::plugins::Group,
+) {
+    // Held while they start: a coordinator that stops meanwhile waits, then ends them.
+    let mut supervisors = coordinator.plugins_supervisor.lock().unwrap();
+    if stopping().is_some() {
+        return;
+    }
+    match super::plugins::start(config, control, &coordinator.supervision, group) {
+        Ok(supervisor) => supervisors.push(supervisor),
+        Err(error) => {
+            eprintln!("Coordinator: its plugins did not start: {error:#}");
+            std::process::exit(1);
+        }
+    }
+}
+
 fn check_addresses(registry: &Registry) {
     let heartbeat =
         vendetta_protocol_rt::Heartbeat::new("Coordinator addresses", Duration::from_secs(120));

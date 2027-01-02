@@ -37,7 +37,7 @@ fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off()
     );
     std::fs::write(&bridge, BRIDGE).unwrap();
     let coordinator = Coordinator::start(&format!(
-        "[plugins.app]\ncommand = [\"python3\", {:?}, {:?}]\n",
+        "[app]\ncommand = [\"python3\", {:?}, {:?}]\n",
         bridge.to_str().unwrap(),
         socket.to_str().unwrap()
     ));

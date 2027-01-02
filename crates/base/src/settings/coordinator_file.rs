@@ -1,6 +1,6 @@
-//! `coordinator.toml`: a coordinator's own config, `[coordinator]`, the
-//! plugins its process runs, and what it gives every joined worker: `[[shared]]`
-//! settings and `[[placement]]` rules.
+//! `coordinator.toml`: a coordinator's own config, `[coordinator]`, its
+//! `[app]`, the plugins its process runs, and what it gives every joined
+//! worker: `[[shared]]` settings and `[[placement]]` rules.
 
 use crate::settings::coordinator::endpoint;
 use anyhow::{Context, Result, bail, ensure};
@@ -49,8 +49,8 @@ impl Default for Settings {
     }
 }
 
-/// `coordinator.toml`, read whole: `[coordinator]`, `[[shared]]`,
-/// `[[placement]]`, `[features]`, and `[plugins.*]` (the eight the
+/// `coordinator.toml`, read whole: `[coordinator]`, `[app]`, `[[shared]]`,
+/// `[[placement]]`, `[features]`, and `[plugins.*]` (the seven the
 /// coordinator's process runs itself). Any other top-level section or plugin
 /// is refused.
 #[derive(Clone, Debug, Default, PartialEq, schemars::JsonSchema)]
@@ -60,7 +60,13 @@ pub struct Config {
     ///
     /// Guide: [The coordinator's config](coordinator.md#the-coordinators-config)
     pub coordinator: Settings,
-    /// The plugins the coordinator's process serves itself: `app`, `ntfy`,
+    /// The coordinator's app, which serves the iPhone and web apps: the keys
+    /// of a worker's `[plugins.app]`.
+    ///
+    /// Guide: [The coordinator's apps](coordinator.md#the-coordinators-apps)
+    #[schemars(schema_with = "app_table")]
+    pub app: Option<toml::Table>,
+    /// The plugins the coordinator's process serves itself: `ntfy`,
     /// `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`,
     /// `places`. Any other plugin's settings are `[[shared]]`.
     ///
@@ -82,6 +88,11 @@ pub struct Config {
     pub features: crate::settings::features::Settings,
 }
 
+/// `[app]`, a plugin's table.
+fn app_table(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "object"})
+}
+
 /// `[plugins.NAME]`, any valid plugin table.
 fn plugin_tables(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
@@ -91,6 +102,15 @@ fn plugin_tables(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 }
 
 impl Config {
+    /// What the coordinator runs, as `[plugins]` tables: `[plugins]` and the app.
+    pub fn tables(&self) -> toml::Table {
+        let mut tables = self.plugins.clone();
+        if let Some(app) = &self.app {
+            tables.insert(vendetta_plugins::APP.into(), app.clone().into());
+        }
+        tables
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         match std::fs::read_to_string(path) {
             Ok(raw) => Self::parse(&raw).with_context(|| format!("Read {}", path.display())),
@@ -104,6 +124,11 @@ impl Config {
         let coordinator: Settings = match table.remove("coordinator") {
             Some(value) => value.try_into().context("[coordinator]")?,
             None => Settings::default(),
+        };
+        let app = match table.remove("app") {
+            Some(toml::Value::Table(app)) => Some(app),
+            Some(_) => bail!("app must be a table"),
+            None => None,
         };
         let plugins = match table.remove("plugins") {
             Some(toml::Value::Table(plugins)) => plugins,
@@ -136,18 +161,33 @@ impl Config {
         };
         if let Some(other) = table.keys().next() {
             bail!(
-                "A coordinator's config takes [coordinator], [[shared]], [[placement]], [features], and [plugins] only, not {other}"
+                "A coordinator's config takes [coordinator], [app], [[shared]], [[placement]], [features], and [plugins] only, not {other}"
             );
+        }
+        ensure!(
+            !plugins.contains_key(vendetta_plugins::APP),
+            "[plugins.app]: the coordinator's app is [app], with the same keys"
+        );
+        if let Some(table) = &app {
+            let alone =
+                toml::Table::from_iter([(vendetta_plugins::APP.into(), table.clone().into())]);
+            let parsed: vendetta_plugins::Plugins =
+                toml::Value::Table(alone).try_into().context("[app]")?;
+            vendetta_plugins::validate(&parsed, false).context("[app]")?;
         }
         if let Some(name) = plugins.keys().find(|name| !is_coordinator_plugin(name)) {
             bail!(
-                "[plugins.{name}]: the coordinator runs {} only; a computer's plugin is set in [[shared]], as settings.plugins.{name}",
+                "[plugins.{name}]: the coordinator runs {} only; a computer's plugin is set in its config.toml, or for all of them in [[shared]] as settings.plugins.{name} (commands, paths and some keys are never shared)",
                 PLUGINS.join(", ")
             );
         }
-        let parsed: vendetta_plugins::Plugins = toml::Value::Table(plugins.clone())
-            .try_into()
-            .context("[plugins]")?;
+        let mut all = plugins.clone();
+        all.extend(
+            app.iter()
+                .map(|app| (vendetta_plugins::APP.into(), app.clone().into())),
+        );
+        let parsed: vendetta_plugins::Plugins =
+            toml::Value::Table(all).try_into().context("[plugins]")?;
         vendetta_plugins::validate(&parsed, false)?;
         // The owner's own program: Vendetta ships none to run without a command.
         if let Some(toml::Value::Table(places)) = plugins.get(PLACES) {
@@ -170,6 +210,7 @@ impl Config {
         }
         Ok(Self {
             coordinator,
+            app,
             plugins,
             placement,
             shared,

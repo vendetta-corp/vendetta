@@ -395,7 +395,7 @@ pub fn pick_ui_plugin_at(workers: &[WorkerOffers], plugin: &str, target_id: &str
 }
 
 /// Picks which computer runs UI plugin `plugin` among `workers`.
-/// `once` plugins use caller → coordinator host → Master → join order;
+/// `once` plugins use caller → Master → join order;
 pub fn pick_ui_plugin(workers: &[WorkerOffers], plugin: &str) -> UiPick {
     let ordered = ordered(workers);
     for worker in ordered.iter().copied().filter(|w| w.linked) {

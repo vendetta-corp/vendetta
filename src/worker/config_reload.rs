@@ -311,15 +311,15 @@ fn check_shared(path: &Path) -> Result<()> {
     let coordinator = vendetta_base::settings::coordinator_file::config_path();
     if coordinator.exists() {
         let loaded = vendetta_base::settings::coordinator_file::Config::load(&coordinator)?;
-        let table = toml::Table::from_iter([(
-            "plugins".to_owned(),
-            toml::Value::Table(loaded.plugins.clone()),
-        )]);
+        let table =
+            toml::Table::from_iter([("plugins".to_owned(), toml::Value::Table(loaded.tables()))]);
         let mut broken = Vec::new();
         let mut off_warnings = Vec::new();
         for (name, problem) in crate::worker::config_check::plugins(&table) {
+            // The app's table is `[app]` there.
+            let problem = problem.replace("plugins.app", "app");
             let enabled = loaded
-                .plugins
+                .tables()
                 .get(&name)
                 .and_then(toml::Value::as_table)
                 .and_then(|t| t.get("enabled"))
