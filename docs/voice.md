@@ -60,7 +60,7 @@ whichever worker started first, and off when you stop giving it, with no restart
 The app's Listen and voice mode read replies with the speech plugin's voice; without
 one, the phone reads them with its own. With several computers on one coordinator,
 speech calls route to whichever linked computer runs the speech plugin (preferring the
-caller's own computer, the coordinator's computer, the Master's, then join order), and
+caller's own computer, the Master's, then join order), and
 split transcription and narration across two computers merge automatically. When the
 computer running Voice is off, the apps say so by name (`Voice runs on NAME, which is off`)
 instead of quietly falling back to device speech. Replies are read in pieces of up to 4,500

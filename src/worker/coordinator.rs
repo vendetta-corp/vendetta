@@ -1381,30 +1381,6 @@ pub fn join(
     Ok(())
 }
 
-/// Joins this computer's worker to the coordinator that runs on it and listens at `url`, whose
-/// `enroll` answers in its own process. One it knew before is the same worker again.
-pub fn join_own(
-    config: Option<PathBuf>,
-    url: &str,
-    enroll: &dyn Fn(Join) -> Result<Joined>,
-) -> Result<()> {
-    let path = config_file(config)?;
-    let raw = config_or_default(&path)?;
-    let config =
-        vendetta_base::config::table(&raw).with_context(|| format!("Parse {}", path.display()))?;
-    // Its own address stays, where it has one.
-    let updated = if config.contains_key("coordinator") {
-        raw
-    } else {
-        with_table(&raw, url)
-    };
-    let tags = vendetta_base::config::Config::parse(&updated, &path)?
-        .worker
-        .tags;
-    let joined = enroll(asks(String::new(), host_name(), tags)?)?;
-    keep_joined(&path, &updated, joined).map(drop)
-}
-
 /// How long `join` keeps asking a coordinator that does not answer.
 const JOIN_BUDGET: Duration = Duration::from_secs(45);
 

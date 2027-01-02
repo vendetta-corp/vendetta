@@ -3,21 +3,12 @@
 //! version whenever they change, which `session.rs` sends each link
 //! (`shared_settings`): of the entries, those that select its worker.
 
-use super::registry::Registry;
-use std::{collections::HashSet, path::PathBuf, sync::Mutex};
-use vendetta_base::settings::{
-    placement::{Rule, no_agents_on},
-    shared::Entry,
-};
+use std::{path::PathBuf, sync::Mutex};
+use vendetta_base::settings::{placement::Rule, shared::Entry};
 
 pub struct SharedSettings {
     config: PathBuf,
-    /// Its rules end with [`no_agents_on`] for `closed`.
     held: Mutex<Held>,
-    /// The worker no agent may start on, by name.
-    closed: Mutex<Option<String>>,
-    worker_leases: Mutex<(HashSet<String>, bool)>,
-    public_url: Mutex<Option<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -27,31 +18,8 @@ pub struct Held {
     pub placement: Vec<Rule>,
 }
 
-/// The lease jobs of enabled worker plugins configured in `coordinator.toml`
-/// (every plugin outside `COORDINATOR_PLUGINS` that declares a `lease`).
-pub fn worker_lease_jobs(config: &super::Config) -> HashSet<String> {
-    let Ok(plugins): Result<vendetta_plugins::Plugins, _> =
-        toml::Value::Table(config.worker_plugins()).try_into()
-    else {
-        return HashSet::new();
-    };
-    plugins
-        .iter()
-        .filter(|(_, plugin)| plugin.enabled)
-        .filter_map(|(name, plugin)| plugin.lease_job(name))
-        .collect()
-}
-
 impl SharedSettings {
     pub fn new(config: PathBuf, entries: Vec<Entry>, placement: Vec<Rule>) -> Self {
-        let (jobs, has_worker) = super::Config::load_tolerant(&config)
-            .map(|loaded| {
-                (
-                    worker_lease_jobs(&loaded),
-                    loaded.has_enabled_worker_plugins(),
-                )
-            })
-            .unwrap_or_default();
         Self {
             config,
             held: Mutex::new(Held {
@@ -59,65 +27,26 @@ impl SharedSettings {
                 entries,
                 placement,
             }),
-            closed: Mutex::default(),
-            worker_leases: Mutex::new((jobs, has_worker)),
-            public_url: Mutex::default(),
         }
     }
 
     /// Rereads them; a config that does not read changes nothing, nor one
     /// that reads empty, as one rewritten in place can mid-write.
-    pub fn refresh(&self, registry: &Registry) {
-        self.reread(registry);
-        self.close(registry);
-    }
-
-    fn reread(&self, registry: &Registry) {
+    pub fn refresh(&self) {
         let written =
             std::fs::read_to_string(&self.config).is_ok_and(|text| !text.trim().is_empty());
         if !written {
             return;
         }
-        match super::Config::load_tolerant(&self.config) {
-            Ok(config) => {
-                *self.worker_leases.lock().unwrap() = (
-                    worker_lease_jobs(&config),
-                    config.has_enabled_worker_plugins(),
-                );
-                registry.let_agents_here(config.coordinator.agents);
-                *self.public_url.lock().unwrap() = config.coordinator.public_url;
-                self.take(config.shared, config.placement);
-            }
+        match super::Config::load(&self.config) {
+            Ok(config) => self.take(config.shared, config.placement),
             Err(error) => eprintln!("Coordinator: coordinator.toml: {error:#}"),
         }
     }
 
-    /// The lease jobs configured for the coordinator's computer's worker in `coordinator.toml`.
-    pub fn worker_lease_jobs(&self) -> HashSet<String> {
-        self.worker_leases.lock().unwrap().0.clone()
-    }
-
-    /// Whether `coordinator.toml` asks for a worker on this computer: a plugin that is on runs
-    /// there, or agents may.
-    pub fn needs_worker(&self, registry: &Registry) -> bool {
-        registry.agents_here() || self.has_enabled_worker_plugins()
-    }
-
-    /// `[coordinator] public_url`, as last read.
-    pub fn public_url(&self) -> Option<String> {
-        self.public_url.lock().unwrap().clone()
-    }
-
-    /// Whether `coordinator.toml` has any enabled plugin table for the coordinator's computer's worker.
-    pub fn has_enabled_worker_plugins(&self) -> bool {
-        self.worker_leases.lock().unwrap().1
-    }
-
     /// `entries` and `placement` as they are now: a new version when they
     /// changed.
-    pub fn take(&self, entries: Vec<Entry>, mut placement: Vec<Rule>) {
-        let closed = self.closed.lock().unwrap();
-        placement.extend(closed.as_deref().map(no_agents_on));
+    pub fn take(&self, entries: Vec<Entry>, placement: Vec<Rule>) {
         let mut held = self.held.lock().unwrap();
         if held.entries != entries || held.placement != placement {
             *held = Held {
@@ -126,24 +55,6 @@ impl SharedSettings {
                 placement,
             };
         }
-    }
-
-    /// Ends the rules with one that keeps agents off the worker `registry` names, so no
-    /// rule of the owner's opens it. Before each link is told them: a worker that just
-    /// joined hears it with its first.
-    pub fn close(&self, registry: &Registry) {
-        let named = registry.without_agents().and_then(|id| registry.name(&id));
-        let mut closed = self.closed.lock().unwrap();
-        if *closed == named {
-            return;
-        }
-        let mut held = self.held.lock().unwrap();
-        if closed.is_some() {
-            held.placement.pop();
-        }
-        held.placement.extend(named.as_deref().map(no_agents_on));
-        held.version = (super::now_ms() as u64).max(held.version + 1);
-        *closed = named;
     }
 
     pub fn version(&self) -> u64 {
@@ -180,117 +91,24 @@ mod tests {
         let path = temp.path().join("coordinator.toml");
         std::fs::write(&path, "[[shared]]\nsettings.icons = 'nerd'\n").unwrap();
         let settings = SharedSettings::new(path.clone(), Vec::new(), Vec::new());
-        let registry = Registry::open(
-            temp.path().join("workers.json"),
-            vendetta_protocol::BuildInfo::default(),
-            Box::new(|_| ()),
-        )
-        .unwrap();
         let first = settings.version();
-        settings.refresh(&registry);
+        settings.refresh();
         let second = settings.version();
         assert!(second > first);
         assert_eq!(settings.held().entries.len(), 1);
-        settings.refresh(&registry);
+        settings.refresh();
         assert_eq!(settings.version(), second);
         // Mid-write or invalid: kept.
         std::fs::write(&path, "").unwrap();
-        settings.refresh(&registry);
+        settings.refresh();
         std::fs::write(&path, "[[shared]]\nsettings.worker.tags = ['x']\n").unwrap();
-        settings.refresh(&registry);
+        settings.refresh();
         assert_eq!(settings.version(), second);
         std::fs::write(&path, "[[placement]]\ndeny = '*'\n").unwrap();
-        settings.refresh(&registry);
+        settings.refresh();
         assert!(settings.version() > second);
         assert!(settings.held().entries.is_empty());
         assert_eq!(settings.held().placement.len(), 1);
-    }
-
-    #[test]
-    fn no_agent_starts_on_the_coordinators_own_worker_until_the_config_says_so() {
-        use vendetta_base::placement::{Choices, Origin, Place, Rules, verdict};
-        use vendetta_base::settings::placement::{Kind, Os};
-        use vendetta_protocol::rpc::coordinator::Join;
-        let temp = tempfile::tempdir().unwrap();
-        let instance = vendetta_instance::Instance::new("closed-worker");
-        instance.set_var("XDG_STATE_HOME", temp.path());
-        instance.run(|| {
-            let path = temp.path().join("coordinator.toml");
-            let rules = "[[placement]]\ndeny = 'omp'\n[[placement]]\nallow = '*'\non = { worker = 'hub' }\n";
-            std::fs::write(&path, rules).unwrap();
-            let settings = SharedSettings::new(path.clone(), Vec::new(), Vec::new());
-            let registry = Registry::open(
-                temp.path().join("workers.json"),
-                vendetta_protocol::BuildInfo::default(),
-                Box::new(|_| ()),
-            )
-            .unwrap();
-            let denied = |worker: &str, kind| {
-                let place = Place {
-                    name: worker.into(),
-                    worker: worker.into(),
-                    os: Os::Linux,
-                    tags: Vec::new(),
-                    kind,
-                };
-                let held = settings.held_for(worker, "linux", &[]);
-                let rules = Rules {
-                    rules: &held.placement,
-                    origin: Origin::Coordinator,
-                };
-                verdict(rules, &place, "claude", &Choices::default()).denied
-            };
-            settings.refresh(&registry);
-            let mut version = settings.version();
-            let mut moved = || {
-                settings.refresh(&registry);
-                let before = std::mem::replace(&mut version, settings.version());
-                settings.refresh(&registry);
-                assert_eq!(settings.version(), version, "nothing changed");
-                version > before
-            };
-            assert!(!moved());
-            assert_eq!(denied("hub", Kind::Host), None);
-
-            let key = |byte: u8| {
-                use base64::Engine;
-                base64::engine::general_purpose::STANDARD.encode([byte; 32])
-            };
-            let join = |name: &str, byte| {
-                let asked = Join {
-                    name: name.into(),
-                    identity_pub: key(byte),
-                    seal_pub: key(byte + 1),
-                    ..Join::default()
-                };
-                super::super::enroll::enroll_own(&registry, asked).unwrap()
-            };
-            join("desk", 1);
-            assert!(!moved(), "a worker elsewhere");
-            let hub = join("hub", 3);
-            let kept = vendetta_base::enrollment::Enrollment {
-                worker_id: hub.worker_id.clone(),
-                token: hub.token,
-            };
-            let enrollment = vendetta_base::enrollment::directory().join("enrollment.json");
-            vendetta_protocol_rt::write_private(&enrollment, &serde_json::to_vec(&kept).unwrap())
-                .unwrap();
-            assert!(moved());
-            for kind in [Kind::Host, Kind::Sandbox] {
-                let reason = denied("hub", kind).expect("the owner's allow does not open it");
-                assert!(reason.contains("[coordinator] agents = true"), "{reason}");
-            }
-            assert_eq!(denied("desk", Kind::Host), None);
-
-            std::fs::write(&path, format!("[coordinator]\nagents = true\n{rules}")).unwrap();
-            assert!(moved());
-            assert_eq!(denied("hub", Kind::Host), None);
-            assert_eq!(settings.held().placement.len(), 2);
-            std::fs::write(&path, rules).unwrap();
-            assert!(moved() && denied("hub", Kind::Host).is_some());
-            registry.remove(&hub.worker_id, true).unwrap();
-            assert!(moved() && denied("hub", Kind::Host).is_none());
-        });
     }
 
     #[test]

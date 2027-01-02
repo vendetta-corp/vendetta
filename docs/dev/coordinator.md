@@ -72,7 +72,9 @@ Wire types:
 - Auto (`auto.rs`): only a refusal in `launch::asks_the_next` passes a launch on: one that may have
   run ends it. A client that checks first or waits for a clone goes on with the `place` answered,
   never with `auto` again.
-- Every enrolled worker is a place of every project, except the coordinator's own while `[coordinator] agents` is off (`joins::leave_out_closed`); an unreachable one is refused `worker_unreachable`. `list_workers` keeps naming it (`no_agents`), and `fleet_places` keeps it: chats already there stay found.
+- Every enrolled worker is a place of every project; an unreachable one is refused `worker_unreachable`.
+- The coordinator starts and joins no worker. One on its computer is enrolled with a code and treated
+  as any other.
 
 ## The link's loop
 
@@ -86,18 +88,12 @@ reading for the peer's write deadline is dropped and every call in flight turns 
 
 - `enrolled` closes every gate before any plugin starts on a joined worker.
 - Leases are in memory: a worker restarted while the coordinator is down holds nothing.
-- A leased plugin configured in `coordinator.toml` belongs on the coordinator's own computer's
-  worker (`coordinator::local_worker`): when that worker is linked and wants it, a present holder's
-  renewal is refused `lease_handover`, the grant left as it is; the holder calls `lease_release`
-  only after its plugin's process has exited, so two never run at once.
 
 ## Where things live
 
 - `coordinator.toml` takes `[coordinator]`, `[[shared]]`, `[[placement]]`, and `[plugins.NAME]` for
-  any plugin: eight (`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`,
-  `webhooks`, `places`) run in the coordinator's process; the rest are read by the worker on the
-  coordinator's own computer, which `coordinator::local_worker` alone names (`config.toml` >
-  `coordinator.toml` `[plugins.*]` > `shared.toml` > defaults).
+  the eight the coordinator's process runs (`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`,
+  `local-secrets`, `webhooks`, `places`). It gives no worker plugins: those are `[[shared]]`.
 - The coordinator asks no worker for a list it joins (`joined.rs`). A new list is a line in `LISTS`,
   with the events that may change it.
 - Harnesses are the worker's own but for who asks `harnesses {fleet: true}` (the chat router): those

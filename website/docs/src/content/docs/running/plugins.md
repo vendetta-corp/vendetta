@@ -1,7 +1,7 @@
 ---
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
-lastUpdated: 2026-12-30
+lastUpdated: 2027-01-02
 lead: false
 ---
 
@@ -218,8 +218,6 @@ agent of yours. What it takes, and how: [Skills and MCP servers](/using/skills-a
 
 On Linux, make your user Tailscale's operator once:
 `sudo tailscale set --operator=$USER`. On a Mac an administrator's account needs nothing.
-On a coordinator's computer, put the table in `coordinator.toml`: [the coordinator runs it](/running/coordinator/#the-coordinators-config).
-
 The plugin serves your app endpoint (the port of whichever plugin serves
 [`endpoint`](/building/protocol/#methods-the-worker-asks-for): the app plugin's
 `[plugins.app] listen`) and each
@@ -456,8 +454,8 @@ only for a plugin Vendetta does not ship; Vendetta sets its own plugins':
 [plugins.alert-log]
 command = ["/home/you/bin/alert-log"]
 runs = "once"             # where it runs in a fleet: "once" (one computer for everyone;
-                          # coordinator's host, Master, then join order), "every" (every computer,
-                          # shown as one; Master, coordinator's host, then join order), or "local"
+                          # Master, then join order), "every" (every computer,
+                          # shown as one, in that order), or "local"
                           # (default; only where used)
 host_only = true          # works on this host's terminals or desktop, or serves you alone:
                           # a person's Vendetta (docs/people.md) refuses to run it
@@ -623,9 +621,7 @@ owner_id = "me"
 ```
 
 Elsewhere the plugin reads `standby` and is not started; it starts when its worker gets
-the lease and stops when it loses it. The coordinator runs a leased plugin configured in
-`coordinator.toml` on its own computer: a holder on another worker stops its plugin at its next renewal and releases
-the lease once the plugin has exited, so two never run at once. `chat`, `telegram-group`,
+the lease and stops when it loses it. `chat`, `telegram-group`,
 and `forges` keep running while the coordinator is unreachable; `personal-hub` stops
 within a minute. Without a `[coordinator]` table, `lease` is ignored and the plugin runs
 as any other.
