@@ -842,16 +842,14 @@ any other plugin's table (the app is `[app]`): a computer's plugin is set in tha
 <!-- /generated -->
 
 A token in these tables can be a password manager reference,
-`token = { secret = "pass://Vendetta/ntfy" }`. The coordinator runs the providers
-`coordinator.toml` turns on (`[plugins.local-secrets]`, `local://VAULT/ITEM`, which start with it
-and need no worker) and reads their references itself, so a restart with no worker linked
-still reads them. While `local-secrets` starts, a `local://` read waits for it, then fails; the Master's
-worker never answers one. Any other scheme (`pass://`) is read by the Master's worker, else the next linked
-one. You confirm every reference on that worker, whoever reads it: `vendetta secret confirm` there lists
+`token = { secret = "pass://Vendetta/push" }`. The coordinator reads a `local://VAULT/ITEM` one from
+its own store, with no plugin and no worker up, so a restart with no worker linked still reads it;
+the Master's worker never answers one. Any other scheme (`pass://`) is read by the Master's worker,
+else the next linked one. You confirm every reference on that worker, whoever reads it: `vendetta secret confirm` there lists
 it as `coordinator-NAME · PATH` and confirms it, and an agent there that runs
 `vendetta secret confirm` shows it on a card in its chat. The
 coordinator remembers that a reference was confirmed (hashes only, in
-`secrets-confirmed.json`) until its plugin stops naming it. Agents never reach a
+`secrets-confirmed.json`) until its table stops naming it. Agents never reach a
 coordinator's `local://`.
 
 <!-- generated: config-keys coordinator.toml [coordinator] -->

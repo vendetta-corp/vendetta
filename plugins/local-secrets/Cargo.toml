@@ -5,6 +5,9 @@ edition = "2024"
 description = "Vendetta's own sealed secrets: items in private encrypted files per vault, as local://VAULT/ITEM"
 license = "AGPL-3.0-only"
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "vendetta-local-secrets"
 path = "src/main.rs"

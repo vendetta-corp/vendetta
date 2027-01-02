@@ -37,7 +37,7 @@ pub struct Creds(pub Option<PathBuf>);
 pub(crate) const SCOPE: [&str; 2] = ["--user", "--no-ask-password"];
 
 /// The arguments of sealing to this host and its TPM, for `name` into `path`.
-pub(crate) fn seal_args(name: &str, path: &str) -> Vec<String> {
+pub fn seal_args(name: &str, path: &str) -> Vec<String> {
     let mut args: Vec<String> = SCOPE.iter().map(|arg| (*arg).to_owned()).collect();
     args.extend([
         "encrypt".into(),
@@ -50,7 +50,7 @@ pub(crate) fn seal_args(name: &str, path: &str) -> Vec<String> {
 }
 
 /// The arguments of opening `path` sealed for `name`.
-pub(crate) fn open_args(name: &str, path: &str) -> Vec<String> {
+pub fn open_args(name: &str, path: &str) -> Vec<String> {
     let mut args: Vec<String> = SCOPE.iter().map(|arg| (*arg).to_owned()).collect();
     args.extend([
         "decrypt".into(),
@@ -221,6 +221,11 @@ pub fn open(dir: &Path, creds: &Creds) -> Result<Key, Fault> {
         Err(_) => return Err(fault::STORE),
     }
     Ok(key)
+}
+
+/// Whether the store at `dir` has its key.
+pub fn exists(dir: &Path) -> bool {
+    dir.join(SEALED).exists() || dir.join(PLAIN).exists()
 }
 
 /// Which file holds the key, for the status line: `systemd-creds` or a file.

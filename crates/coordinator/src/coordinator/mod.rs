@@ -8,6 +8,7 @@
 
 mod agents;
 pub(crate) mod app;
+mod app_secrets;
 pub mod approvals;
 pub mod auto;
 pub mod client;
@@ -24,7 +25,6 @@ pub mod message_logs;
 use vendetta_base::link;
 pub mod homes;
 pub mod master;
-pub mod plugin_secrets;
 pub mod plugin_state;
 pub mod plugins;
 pub mod policy;
@@ -41,6 +41,7 @@ pub mod setup;
 pub mod shared;
 pub mod status;
 pub mod tools;
+pub mod tools_secrets;
 pub mod waiting_deletions;
 pub mod who_runs;
 

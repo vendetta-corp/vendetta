@@ -80,40 +80,19 @@ pub fn plugins(config: &super::Config) -> Result<vendetta_plugins::Plugins> {
     Ok(plugins)
 }
 
-/// The group plugin `name` starts with.
-fn group_of(name: &str) -> Group {
-    if name == vendetta_plugins::APP {
-        Group::App
-    } else if super::plugin_secrets::is_provider(name) || name == "tools" {
-        Group::Standalone
-    } else {
-        Group::Linked
-    }
-}
-
-/// Which of the coordinator's plugins start together.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Group {
-    /// Those that start with the coordinator: its password managers, which it
-    /// answers itself, and `tools`.
-    Standalone,
-    /// The app, which needs no worker: at the start, after [`wait_adopted`].
-    App,
-    /// The others, the proxies included: once a worker links.
-    Linked,
-}
-
-/// Starts one group of the coordinator's plugins on its control socket.
+/// Starts the coordinator's app on its control socket with `app`, else the
+/// rest: its password manager and `tools`, which start with the coordinator.
+/// The app waits first for [`wait_adopted`].
 pub fn start(
     config: &super::Config,
     control: &std::path::Path,
     supervision: &vendetta_plugins::Supervision,
-    group: Group,
+    app: bool,
 ) -> Result<vendetta_plugins::Supervisor> {
     let mut plugins = plugins(config)?;
     let off: vendetta_plugins::Plugin = toml::from_str("enabled = false")?;
     for name in plugins.keys().cloned().collect::<Vec<_>>() {
-        if group_of(&name) != group {
+        if (name == vendetta_plugins::APP) != app {
             plugins.insert(name, off.clone());
         }
     }
@@ -324,18 +303,14 @@ pub(super) fn answered(
     method: &str,
     params: &Value,
 ) -> Option<Result<Value>> {
-    if let Err(refused) = super::approvals::allow(coordinator, plugin, method) {
+    if let Err(refused) = super::approvals::allow(coordinator, method) {
         return Some(Err(refused));
     }
     match method {
         // A reference a provider of the coordinator's serves is read here.
         vendetta_protocol::secrets::SECRET_CONFIG => {
-            super::plugin_secrets::config(coordinator, plugin, params)
+            super::app_secrets::config(coordinator, plugin, params)
         }
-        // Its own items are the coordinator's, as a proxy's are.
-        method if vendetta_secrets::plugin_api::serves(method) => Some(
-            super::plugin_secrets::serve(coordinator, plugin, method, params.clone()),
-        ),
         "worker_set_icon" if !speaks_for_devices(plugin) => Some(Err(anyhow::anyhow!(
             "admin_only: only the admin's devices set a worker's icon, not the {plugin} plugin"
         ))),
@@ -374,7 +349,7 @@ fn relay_hello(coordinator: &Coordinator, plugin: &str, secrets: bool) -> Value 
     let mut hello = json!({
         "plugin": format!("relay:{plugin}"),
         "protocol": vendetta_protocol::PROTOCOL,
-        "references": super::plugin_secrets::all_references(coordinator),
+        "references": super::app_secrets::all_references(coordinator),
     });
     if secrets {
         hello["secrets"] = json!(true);
@@ -437,7 +412,7 @@ const ANNOUNCE_WAIT: Duration = Duration::from_secs(5);
 /// linked, or another took its place: it is told them.
 pub fn announce_all(coordinator: &Coordinator) {
     // Every announcement carries all the references: one tells them.
-    let references = super::plugin_secrets::all_references(coordinator);
+    let references = super::app_secrets::all_references(coordinator);
     if let Some(reference) = references.first() {
         let plugin = reference
             .plugin
@@ -471,7 +446,7 @@ fn tell_worker(link: &Arc<super::link::Link>, hello: Value) -> Option<()> {
 /// relayed (a proxy, or another): asked of the worker its relayed plugins go
 /// to, which reads only what `coordinator.toml`'s `[plugins.PLUGIN]` names.
 pub fn secret_config(coordinator: &Coordinator, plugin: &str, params: Value) -> Result<Value> {
-    if let Some(answer) = super::plugin_secrets::config(coordinator, plugin, &params) {
+    if let Some(answer) = super::app_secrets::config(coordinator, plugin, &params) {
         return answer;
     }
     let wait = params

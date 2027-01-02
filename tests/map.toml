@@ -2023,7 +2023,7 @@ note = "Nightly: the in-process `world::secrets` covers visibility, scopes, deci
 [[test]]
 run = "python3 tests/coordinator_local_secrets.py"
 tier = "nightly"
-paths = ["plugins/local-secrets/**", "crates/coordinator/src/coordinator/plugin_secrets.rs", "crates/coordinator/src/coordinator/plugins.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/clients.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/secrets/src/plugin_api.rs", "crates/secrets/src/plugin_api/**", "crates/secrets/src/client.rs", "tests/coordinator_local_secrets.py", "tests/fixtures/plugin_secrets_stub.py"]
+paths = ["plugins/local-secrets/**", "crates/coordinator/src/coordinator/tools_secrets.rs", "crates/coordinator/src/coordinator/app_secrets.rs", "crates/coordinator/src/coordinator/plugins.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/clients.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/secrets/src/plugin_api.rs", "crates/secrets/src/plugin_api/**", "crates/secrets/src/client.rs", "tests/coordinator_local_secrets.py", "tests/fixtures/plugin_secrets_stub.py"]
 before = ["itest"]
 note = "The coordinator's local-secrets provider with no worker linked: a plugin's own item saved, updated and read, sealed at rest, read again after a restart."
 

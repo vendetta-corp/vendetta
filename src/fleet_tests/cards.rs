@@ -368,6 +368,64 @@ fn the_coordinators_app_shows_cards_again_once_the_owner_confirms() {
     assert!(pending(&b).is_null());
 }
 
+/// The coordinator's app reads its `local://` key from the coordinator's own
+/// store, with no `local-secrets` running, once the owner confirmed it; and
+/// still with no worker linked.
+#[test]
+fn the_coordinators_app_reads_its_local_key_with_no_plugin_and_no_worker() {
+    use super::{
+        app_delete::connect,
+        served::{bridge, of_coordinator},
+    };
+    use vendetta_local_secrets::{key::Creds, provider::Provider};
+    use vendetta_protocol::{Caller, CallerKind};
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let a = Worker::start("a", "");
+    let (toml, socket) = bridge(scratch.path(), "app", None);
+    let key = "local://MCP/push/token";
+    let toml = format!(
+        "{}token = {{ secret = \"{key}\" }}\n[plugins.local-secrets]\nenabled = false\n",
+        of_coordinator(&toml)
+    );
+    let world = crate::world::coordinator::Coordinator::start_on("keys", &toml, &[], |state| {
+        let store = state.join("plugins/vendetta/local-secrets");
+        let owner = Caller {
+            kind: CallerKind::Worker,
+            plugin: None,
+            on_behalf: None,
+        };
+        let item = json!({"vault": "MCP", "title": "push", "fields": {"token": "k-1"},
+                "reason": "test"});
+        Provider::new(store, Creds(None))
+            .handle("save", item, &owner, &Default::default())
+            .unwrap();
+    });
+    let coordinator = Coordinator::of(world);
+    a.join(&coordinator, "a");
+    let app = connect(&socket);
+    let read = || app.call("secret_config", json!({"reference": key}));
+    let waits = wait(
+        || "A asks the owner".into(),
+        || {
+            let pending = a.owner("secret_policy", json!({}))["config_pending"].clone();
+            (!pending.is_null()).then_some(pending)
+        },
+    );
+    read().unwrap_err();
+    a.owner("secret_policy_confirm", json!({"hash": waits["hash"]}));
+    assert_eq!(read().unwrap()["value"], "k-1");
+    coordinator.cut();
+    wait(
+        || "the coordinator has no worker".into(),
+        || {
+            let workers = coordinator.world.workers().unwrap();
+            let state = vendetta_protocol::rpc::coordinator::WorkerState::Unreachable;
+            (workers.iter().all(|worker| worker.state == state)).then_some(())
+        },
+    );
+    assert_eq!(read().unwrap()["value"], "k-1");
+}
+
 /// Workers that wait for the very same are one card, and one yes goes to each,
 /// which confirms what it holds itself; one that holds other values has its own.
 #[test]

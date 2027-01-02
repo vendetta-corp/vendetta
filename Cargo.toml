@@ -128,6 +128,8 @@ rustix.workspace = true
 vendetta-provision = { path = "crates/provision", features = ["test-hooks"] }
 vendetta-people = { path = "crates/people", features = ["test-hooks"] }
 vendetta-coordinator = { path = "crates/coordinator", features = ["test-hooks"] }
+# Seeds a coordinator's `local://` store.
+vendetta-local-secrets = { path = "plugins/local-secrets" }
 # World's time scale (`docs/dev/instances.md`).
 vendetta-instance = { path = "crates/instance", features = ["test-hooks"] }
 vendetta-protocol-rt = { path = "crates/protocol-rt", features = ["test-hooks"] }
