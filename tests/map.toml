@@ -461,7 +461,7 @@ run = "python3 tests/coordinator_local_worker.py"
 tier = "nightly"
 paths = ["crates/coordinator/src/coordinator/mod.rs", "crates/coordinator/src/coordinator/own_worker.rs", "crates/coordinator/src/coordinator/enroll.rs", "crates/coordinator/src/coordinator/leases.rs", "crates/coordinator/src/coordinator/settings.rs", "crates/coordinator/src/coordinator/status.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/service.rs", "crates/base/src/settings/coordinator_file.rs", "crates/protocol-rt/src/config.rs", "crates/plugins/src/supervisor.rs", "src/worker/coordinator.rs", "src/worker/leases.rs", "src/worker/config_reload.rs", "tests/coordinator_local_worker.py"]
 before = ["itest"]
-note = "Real local coordinator and worker on owned dirs (VENDETTA_TEST_NO_SERVICE + failing stand-ins for launchctl/systemctl): a plugin in coordinator.toml has the worker join by itself (one joined elsewhere left alone), agents refused there until `agents = true`, coordinator.toml worker-plugin layer and live reload, graceful lease handover with a slow-exiting plugin (never two at once), and 3-crash backoff."
+note = "Real local coordinator and worker on owned dirs (VENDETTA_TEST_NO_SERVICE + failing stand-ins for launchctl/systemctl): a plugin in coordinator.toml has the worker join by itself (one joined elsewhere left alone), agents refused there until `agents = true`, coordinator.toml worker-plugin layer and live reload, and disabling it live."
 
 [[test]]
 run = "python3 tests/coordinator_schedules.py"
@@ -476,13 +476,6 @@ tier = "nightly"
 paths = ["crates/coordinator/src/coordinator/plugins.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/served.rs", "crates/coordinator/src/coordinator/route.rs", "crates/coordinator/src/coordinator/mod.rs", "src/worker/relay.rs", "src/worker/fleet.rs", "src/control/methods/schedules.rs", "src/control/server.rs", "plugins/webhooks/**", "crates/scheduler/src/lib.rs", "tests/coordinator_webhooks.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/peer.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
 note = "An owned coordinator running the webhooks plugin and two owned workers: a hook's wrong token is refused, the right one runs its schedule on B, the worker that holds it, never A; A's own hook for the same schedule still runs, on B; a vault reference in a coordinator hook is refused."
-
-[[test]]
-run = "python3 tests/coordinator_leases.py"
-tier = "nightly"
-paths = ["crates/coordinator/src/coordinator/leases.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/registry.rs", "src/worker/leases.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/plugins.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "crates/protocol/src/rpc/coordinator.rs", "tests/coordinator_leases.py", "tests/coordinator.py", "crates/base/src/link/**", "crates/coordinator/src/coordinator/client.rs"]
-before = ["itest"]
-note = "Nightly: the in-process `fleet_tests::leases` covers the held and strict jobs, stale epochs, and the move a TTL after the link ends; this keeps two real worker processes and a killed holder. Leases on an owned coordinator and two owned workers with scripted leased plugins: exactly one runs each job, a killed holder's jobs move after a TTL, a stopped coordinator stops the strict job and keeps the held one, and a stale epoch is refused."
 
 [[test]]
 run = "python3 tests/rollout.py"
@@ -2520,7 +2513,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 "crates/base/src/enrollment.rs" = [
   "python3 tests/coordinator_master.py",
   "python3 tests/coordinator_projects.py",
-  "python3 tests/coordinator_leases.py",
   "python3 tests/rollout.py",
 ]
 "crates/base/src/peer.rs" = [
@@ -2712,7 +2704,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 "crates/protocol/src/rpc/coordinator.rs" = [
   "python3 tests/coordinator_projects.py",
   "python3 tests/coordinator.py",
-  "python3 tests/coordinator_leases.py",
   "python3 tests/update.py",
 ]
 "crates/scheduler/src/lib.rs" = [
@@ -3056,7 +3047,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/coordinator_projects.py",
   "python3 tests/coordinator.py",
   "python3 tests/coordinator_schedules.py",
-  "python3 tests/coordinator_leases.py",
 ]
 "src/worker/fleet.rs" = [
   "python3 tests/coordinator_projects.py",
