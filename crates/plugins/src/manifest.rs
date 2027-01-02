@@ -266,7 +266,8 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
             ..HOST_ONLY
         },
     ),
-    ("github", ONCE),
+    // It serves github.com git to its own computer's sandboxes, so it runs on each.
+    ("github", EVERY),
     // The `pass` secrets provider (docs/dev/plans/secrets.md).
     (
         "proton-pass",
