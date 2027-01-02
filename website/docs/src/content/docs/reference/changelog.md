@@ -9,6 +9,10 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- Browser notifications also show while a Vendetta tab is open in a browser that refuses push, as Brave does until its push setting is on. Settings has one Notifications switch in place of two, and says whether they also come with no tab open.
+- If you had only Desktop notifications on in the web app, you now get pushes too.
+- A chat you opened in the web app before it was connected, or read while offline, counts as read everywhere once it connects, and its notifications go.
+- A file of a message that was cancelled, or that went to another computer with its chat, no longer stays behind when the worker stops at that moment.
 - The New agent form always shows the model and effort an agent will start with, also on Auto, instead of "Chosen by Claude".
 - A turn that ends because Claude's login was refused is no longer reported as finished.
 - A chat deleted just as its agent was starting no longer comes back in the list.
