@@ -309,8 +309,9 @@ fn send(
             files.insert(name.clone(), Some(Content::pack(raw)?));
         }
     }
+    // Only what is gone here: one left out above stays as it was sent.
     for name in sent.files.keys() {
-        if !outgoing.contains_key(name) {
+        if !stamps.contains_key(name) {
             hashes.remove(name);
             files.insert(name.clone(), None);
         }
@@ -380,7 +381,11 @@ fn replace(job: &str, me: &str, record: &Kept) -> Result<()> {
         vendetta_protocol_rt::write_private(&directory.join(name), raw)?;
     }
     for name in local.keys().filter(|name| !name.ends_with(CURSORS)) {
-        if !record.files.contains_key(name) {
+        // One that cannot be read was never sent: it stays.
+        let read = std::fs::read(directory.join(name));
+        if !record.files.contains_key(name)
+            && read.is_ok_and(|raw| moving::leaving(me, &raw).is_ok())
+        {
             std::fs::remove_file(directory.join(name))?;
         }
     }
