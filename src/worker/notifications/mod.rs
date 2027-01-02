@@ -192,6 +192,7 @@ pub(crate) fn run(
         ready: false,
         plugins: BTreeMap::new(),
         reasons: BTreeMap::new(),
+        keys: BTreeMap::new(),
     };
     paths.save_status(&state)?;
     let supervision = crate::plugins::supervision()
@@ -389,6 +390,7 @@ pub(crate) fn run(
                 }
             };
             let result = reload(&watched, &mut current, supervisor.as_mut());
+            crate::worker::plugin_keys::changed();
             match &result {
                 Ok(outcome) => {
                     if asked.is_some() || !outcome.sections.is_empty() {
@@ -638,7 +640,13 @@ pub(crate) fn run(
             .as_ref()
             .map(|supervisor| (supervisor.states(), supervisor.reasons()))
             .unwrap_or_default();
-        if !state.ready || state.plugins != plugins || state.reasons != reasons {
+        let keys = crate::worker::plugin_keys::said();
+        if !state.ready
+            || state.plugins != plugins
+            || state.reasons != reasons
+            || state.keys != keys
+        {
+            state.keys = keys;
             state.plugins = plugins;
             state.reasons = reasons;
             state.ready = true;
