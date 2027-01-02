@@ -513,7 +513,7 @@ fn a_computer_without_a_setting_it_needs_is_passed_over() {
     assert!(!needs.is_empty(), "{NAME} needs no setting");
     for (parts, node) in needs {
         let value = if node.is_table() {
-            "{ env = \"PAGER_KEY\" }"
+            "{ command = [\"/bin/sh\"] }"
         } else {
             "\"1\""
         };
