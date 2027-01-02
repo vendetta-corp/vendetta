@@ -9,6 +9,15 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- Plugins that run once for all your computers, such as Telegram, webhooks or voice, are placed by rules, and another computer takes over when one goes away.
+- When another computer takes over Telegram, Discord, the Telegram group or the Personal Hub, their chats and topics go on there.
+- `vendetta plugin list` says which key a plugin can't read on this computer, and how to give it.
+- The shared skills and MCP servers, and every other plugin but the apps' connection, run on one of your computers, no longer on the coordinator. `coordinator.toml` takes no `[plugins]` tables any more.
+- The apps reach your chats through the coordinator also when no computer is linked. Its app is set in `[app]` of `coordinator.toml` (was `[plugins.app]`).
+- Your Claude and git logins can be lent to all your computers by any one of them (`[plugins.shared-logins]`, `[plugins.git-proxy]`), no longer only by the coordinator's.
+- `ntfy` runs on each computer and sends its own alerts, also while the coordinator is away. `webhooks` and a placement program of your own run on one of your computers.
+- A worker on the coordinator's computer is now like any other: it joins with a code, runs agents unless a placement rule says otherwise, and takes its plugins from `[[shared]]` or its own config.
+- A plugin of your own with `runs = "once"` can list files in `state` that go along when another computer takes it over.
 - Browser notifications also show while a Vendetta tab is open in a browser that refuses push, as Brave does until its push setting is on. Settings has one Notifications switch in place of two, and says whether they also come with no tab open.
 - If you had only Desktop notifications on in the web app, you now get pushes too.
 - A chat you opened in the web app before it was connected, or read while offline, counts as read everywhere once it connects, and its notifications go.
