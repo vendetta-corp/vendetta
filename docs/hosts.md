@@ -68,7 +68,7 @@ worker's.
 | Mute, order, and pin the host's own agents | Change another worker's agents', or the pinned projects |
 | Work in checkouts there, and be launched there for any project | Rename or trust a project, change where it runs, or run the agents a project file declares |
 | Run the schedules you place on the host | See, make, change, or run another schedule |
-| Use the skills and MCP servers installed there | Use or change the coordinator's [shared ones](skills-and-tools.md) |
+| Use the skills and MCP servers installed there | Use or change your [shared ones](skills-and-tools.md) |
 
 Another worker's manager can start agents on a made host for its team. It hears from them in
 team updates as from any member: the update names the host, and quotes all the host sent.
