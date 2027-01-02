@@ -53,7 +53,7 @@ impl Default for Settings {
 }
 
 /// `coordinator.toml`, read whole: `[coordinator]`, `[[shared]]`,
-/// `[[placement]]`, `[features]`, and `[plugins.*]` (the eight the
+/// `[[placement]]`, `[features]`, and `[plugins.*]` (the six the
 /// coordinator's process runs itself, and any other plugin for the worker on
 /// the coordinator's computer). Any other top-level section is refused.
 #[derive(Clone, Debug, Default, PartialEq, schemars::JsonSchema)]
@@ -63,9 +63,8 @@ pub struct Config {
     ///
     /// Guide: [The coordinator's config](coordinator.md#the-coordinators-config)
     pub coordinator: Settings,
-    /// Plugins on the coordinator's computer: the eight the coordinator's
-    /// process serves itself (`app`, `ntfy`, `claude-proxy`, `git-proxy`,
-    /// `tools`, `local-secrets`, `webhooks`, `places`), and every other
+    /// Plugins on the coordinator's computer: the six the coordinator's
+    /// process serves itself (`app`, `ntfy`, `tools`, `local-secrets`, `webhooks`, `places`), and every other
     /// plugin, which runs on the worker of the coordinator's computer.
     ///
     /// Guide: [Plugins](plugins.md)
@@ -136,7 +135,7 @@ impl Config {
     }
 
     /// Loads `coordinator.toml` for the coordinator process: coordinator-owned
-    /// sections and the eight coordinator plugins stay strict, while any
+    /// sections and the coordinator's own plugins stay strict, while any
     /// worker-only `[plugins.NAME]` table that does not validate is logged and
     /// skipped so a mistake in a worker plugin table never stops the coordinator.
     pub fn load_tolerant(path: &Path) -> Result<Self> {
@@ -210,7 +209,7 @@ impl Config {
                 .context("[plugins]")?;
             vendetta_plugins::validate(&parsed_plugins, false)?;
         } else {
-            // The eight coordinator-owned plugins stay strict; worker-only
+            // The coordinator-owned plugins stay strict; worker-only
             // tables that do not validate are logged and skipped.
             let coord_only: toml::Table = plugins
                 .iter()

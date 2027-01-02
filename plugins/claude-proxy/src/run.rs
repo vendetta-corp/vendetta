@@ -1170,6 +1170,7 @@ mod tests {
     #[test]
     fn settings_schema_is_current() {
         vendetta_protocol::plugin_settings::check_settings_schema::<Settings>("claude-proxy");
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>("shared-logins");
     }
 
     #[test]

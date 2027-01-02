@@ -3292,22 +3292,24 @@ each chat with that `fleet_key` up to the marker and what landed there within 2 
 a chat that has something unread there. A read missed on one link goes again with the next
 change or link, whole.
 
-### The coordinator's proxies
+### The shared proxies
 
-`coordinator.toml`'s `[plugins.claude-proxy]` and `[plugins.git-proxy]` run on the
-coordinator once a first worker links. Their targets, reports, own names, and service
-calls are each linked worker's: the coordinator asks it on a channel it opens with
-`proxy_call {method, params}`, which only the coordinator's link may call and which the
-worker answers as its own proxy plugin's (`proxy_targets`, `git_targets`, `proxy_report`,
-`git_report`, `people`). Shared skills and tools are each worker's own tools plugin's. A worker's targets are wrapped as its own: `id` `worker:ID` for
-its host's (`id` `host` on the worker, `kind` `worker`) and `worker:ID/INNER` for the rest,
-`instance` `worker:ID` or `worker:ID/NAME`, `dir` the coordinator's `p/KEY`; a report's
-targets go back to their worker unwrapped. `claude_sync` is
-`{synced: false}`. `claude_push {access, expires_ms}`, the Claude proxy's only, pushes the
-holder's refreshed token back, sealed, under the `refresh` lease it holds.
+A computer serves `shared-logins` and `git-proxy` for the fleet while it holds the plugin's
+grant. It asks the coordinator on its link, `fleet_proxy {method, epoch, params, hosts}`,
+answered only to the holder at that epoch: `proxy_targets` and `git_targets` give every
+linked worker's targets, and `proxy_report` and `git_report` are told to each worker as its
+own. The coordinator asks each worker for them on a channel it opens with
+`proxy_call {method, params}`, which only the coordinator's link may call (`proxy_targets`,
+`git_targets`, `proxy_report`, `git_report`). A worker's targets are wrapped: `id`
+`worker:ID` for its host's (`id` `host` on the worker, `kind` `worker`) and `worker:ID/INNER`
+for the rest, `instance` `worker:ID` or `worker:ID/NAME`. The holder puts each in a folder
+`p/KEY` under its state, and tells the coordinator what they hold with
+`{"holder_folders": {plugin, epoch, folders}}`.
 
-The `welcome` carries `proxies: {claude, git, tools?}`, whether the Claude proxy runs, `tools` whether its own tools plugin runs a gateway, and the git
-proxy's hosts. A joined worker keeps it, holds its own proxy plugins in standby, and
+The `welcome` carries `proxies: {claude, git, tools?, away?}`: whether a computer lends the Claude
+login, `tools` whether the coordinator's tools plugin runs a gateway, the git hosts served, and
+`away` the plugins whose computer is not linked. A change during a link is sent as
+`{"proxies": {...}}`. A joined worker keeps it, holds its own proxy plugins in standby, and
 mirrors each of its targets' folders, which the coordinator sends once it knows the
 worker's targets and whenever one changes as `{"proxy_folders": {"folders": [{target, sockets, files?}]}}`:
 `sockets` the folder's (`claude.sock`, `git.sock`), `files`, only when they changed, each

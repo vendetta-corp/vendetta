@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "`coordinator.toml`, read whole: `[coordinator]`, `[[shared]]`,\n`[[placement]]`, `[features]`, and `[plugins.*]` (the eight the\ncoordinator's process runs itself, and any other plugin for the worker on\nthe coordinator's computer). Any other top-level section is refused.",
+  "description": "`coordinator.toml`, read whole: `[coordinator]`, `[[shared]]`,\n`[[placement]]`, `[features]`, and `[plugins.*]` (the six the\ncoordinator's process runs itself, and any other plugin for the worker on\nthe coordinator's computer). Any other top-level section is refused.",
   "properties": {
     "coordinator": {
       "additionalProperties": false,
@@ -179,7 +179,7 @@
       "additionalProperties": {
         "type": "object"
       },
-      "description": "Plugins on the coordinator's computer: the eight the coordinator's\nprocess serves itself (`app`, `ntfy`, `claude-proxy`, `git-proxy`,\n`tools`, `local-secrets`, `webhooks`, `places`), and every other\nplugin, which runs on the worker of the coordinator's computer.\n\nGuide: [Plugins](plugins.md)",
+      "description": "Plugins on the coordinator's computer: the six the coordinator's\nprocess serves itself (`app`, `ntfy`, `tools`, `local-secrets`, `webhooks`, `places`), and every other\nplugin, which runs on the worker of the coordinator's computer.\n\nGuide: [Plugins](plugins.md)",
       "type": "object"
     },
     "shared": {
