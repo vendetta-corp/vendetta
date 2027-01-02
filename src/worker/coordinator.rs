@@ -10,7 +10,7 @@ use vendetta_base::enrollment::{Enrollment, MASTER_FILE, directory, enrollment, 
 use vendetta_base::link::wire::{Line, Own, passed_on};
 use vendetta_base::settings::coordinator::endpoint;
 use vendetta_coordinator::coordinator::client::{
-    answer, config_file, dial, exchange_within, one_exchange, settings, target, tcp, tick,
+    self, answer, config_file, dial, exchange_within, one_exchange, settings, tcp, tick,
 };
 use vendetta_coordinator::coordinator::{now_ms, serve};
 
@@ -454,6 +454,17 @@ pub fn suspend_for_handover() -> Vec<vendetta_link::pipes::SuspendedPipe> {
         .collect()
 }
 
+/// One call to the coordinator on a channel of its own.
+pub fn call(
+    method: &str,
+    params: serde_json::Value,
+    timeout: Duration,
+) -> Result<serde_json::Value> {
+    let link = CURRENT_LINK.lock().unwrap().clone();
+    let link = link.context("coordinator_unreachable: no link to the coordinator")?;
+    link.lease()?.call(method, params, timeout)
+}
+
 /// `coordinator_status`.
 pub fn status() -> CoordinatorStatusReply {
     let mut status = STATUS.lock().unwrap().clone().unwrap_or_default();
@@ -524,12 +535,32 @@ pub fn start(config: Option<PathBuf>, publish: Publish, hooks: crate::worker::fl
         return;
     };
     // Before any plugin starts: a joined worker runs leased plugins only under their lease.
-    super::leases::enrolled(target(&path).as_ref().map(|(_, e)| e.worker_id.as_str()));
+    let id = match wanted(&path, enrollment(), None) {
+        Ok(wanted) => wanted.map(|(_, enrolled)| enrolled.worker_id),
+        Err(id) => Some(id),
+    };
+    super::leases::enrolled(id.as_deref());
     let thread = vendetta_instance::Builder::new()
         .name("coordinator".into())
         .spawn(move || supervise(&path, &publish, hooks))
         .expect("coordinator thread");
     *LINK_THREAD.lock().unwrap() = Some(thread);
+}
+
+/// The coordinator to link to, `None` when joined to none. While the config does not read,
+/// `last` stands; with none yet, an enrolled worker is joined but links nowhere: `Err` of its id.
+fn wanted(
+    path: &Path,
+    enrolled: Option<Enrollment>,
+    last: Option<&(String, Enrollment)>,
+) -> std::result::Result<Option<(String, Enrollment)>, String> {
+    let Some(enrolled) = enrolled else {
+        return Ok(None);
+    };
+    match client::read(path) {
+        Ok(settings) => Ok(settings.map(|settings| (settings.url, enrolled))),
+        Err(_) => last.cloned().map(Some).ok_or(enrolled.worker_id),
+    }
 }
 
 fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks) {
@@ -553,8 +584,9 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
         crate::tools::pipe::sync();
         vendetta_agents::agents::group_keeper::follow_keeper();
         let has_pipes = prune_suspended();
-        let Some((url, enrolled)) = target(path) else {
-            super::leases::enrolled(None);
+        let wanted_now = wanted(path, enrollment(), last.as_ref());
+        let Ok(Some((url, enrolled))) = wanted_now else {
+            super::leases::enrolled(wanted_now.err().as_deref());
             set(publish, LinkState::Off, None, None);
             clear_suspended();
             last = None;
@@ -632,6 +664,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             },
         );
         super::leases::unlinked();
+        super::plugin_state::unlinked();
         if let Some(protocol) = again {
             hello_protocol = protocol;
             fast_retry = true;
@@ -655,7 +688,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             continue;
         }
         backoff.failed();
-        if target(path).is_some() {
+        if !matches!(wanted(path, enrollment(), last.as_ref()), Ok(None)) {
             set(
                 publish,
                 LinkState::Unreachable,
@@ -767,6 +800,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
     let (link, lines) =
         vendetta_base::link::Link::new(vendetta_link::Side::Dialer, accept, on_event);
     link.agreed(negotiated);
+    super::leases::linked(negotiated);
     let telling = super::fleet_agents::Telling::start(&link, hooks, negotiated)?;
     *CURRENT_LINK.lock().unwrap() = Some(link.clone());
     // What happened while unlinked is the fleet's to reread, not to pass on.
@@ -786,6 +820,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
     // Deletions made while unlinked, or that it did not answer.
     crate::worker::fleet::retell_deleted();
     vendetta_agents::agents::message_log::linked();
+    super::plugin_state::linked();
     vendetta_agents::agents::homes::linked(negotiated >= HOMES_PROTOCOL);
     vendetta_projects::projects::registry::want_sync();
     *WANT_APP.lock().unwrap() = None;
@@ -822,11 +857,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
         &lines,
         |own| {
             match own {
-                Own::Leases { grants } => {
-                    if super::leases::told(&grants) {
-                        publish(&Event::Coordinator);
-                    }
-                }
+                Own::Leases { grants } => super::leases::told(&grants),
                 Own::Credentials { versions } => super::credentials::told(versions),
                 Own::Update { revision } => detached(
                     path,
@@ -911,13 +942,13 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
             if link.answered() {
                 super::proxies::wake_awaiting();
             }
-            // Lease calls, each on a channel of its own; the answer is the
+            // The grants' calls, each on a channel of its own; the answer is the
             // leases module's to take.
-            let (calls, changed) = super::leases::calls();
+            let (call, changed) = super::leases::calls();
             if changed {
                 publish(&Event::Coordinator);
             }
-            for call in calls {
+            if let Some(call) = call {
                 lease_call(&link, call);
             }
             projects_sync(&link);
@@ -945,9 +976,6 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                 .is_some();
             if notes_due {
                 (hooks.deliver)(&Event::Notes);
-            }
-            if LEASE_ANSWERED.swap(false, std::sync::atomic::Ordering::AcqRel) {
-                publish(&Event::Coordinator);
             }
             // This worker's own changes, once each per pass.
             let mut events: Vec<Event> = Vec::new();
@@ -1019,7 +1047,8 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                 super::proxies::sync();
                 crate::tools::pipe::sync();
                 tidy_runs();
-                if target(path).is_none_or(|(now, again)| now != url || again != *enrolled) {
+                let current = (url.to_owned(), enrolled.clone());
+                if wanted(path, enrollment(), Some(&current)) != Ok(Some(current.clone())) {
                     return Ok(false);
                 }
             }
@@ -1031,7 +1060,10 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
     vendetta_agents::agents::shared::unlinked();
     crate::worker::fleet::changed(hooks);
     if HANDOVER_STOP.load(Ordering::Acquire)
-        || target(path).is_some_and(|(now, again)| now == url && again == *enrolled)
+        || matches!(
+            wanted(path, enrollment(), Some(&(url.to_owned(), enrolled.clone()))),
+            Ok(Some((now, again))) if now == url && again == *enrolled
+        )
     {
         store_suspended(suspended);
     }
@@ -1193,11 +1225,6 @@ fn sync_claims() {
         });
 }
 
-vendetta_instance::instance_local! {
-    /// A lease call's answer changed what this worker holds since the last pass.
-    static LEASE_ANSWERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-}
-
 /// One lease call on a channel of its own, its answer the leases module's;
 /// on a thread, since the answer comes through the pass that asked.
 fn lease_call(link: &Arc<vendetta_base::link::Link>, call: vendetta_protocol::Frame) {
@@ -1210,14 +1237,12 @@ fn lease_call(link: &Arc<vendetta_base::link::Link>, call: vendetta_protocol::Fr
         .spawn(move || {
             let (result, error) = match link
                 .lease()
-                .and_then(|mut lease| lease.call(&method, params, Duration::from_secs(15)))
+                .and_then(|mut lease| lease.call(&method, params, super::leases::call_within()))
             {
                 Ok(result) => (Some(result), None),
                 Err(error) => (None, Some(format!("{error:#}"))),
             };
-            if super::leases::answered(id, result, error) {
-                LEASE_ANSWERED.store(true, std::sync::atomic::Ordering::Release);
-            }
+            super::leases::answered(id, result, error);
         });
 }
 
@@ -1748,6 +1773,27 @@ mod tests {
             directory.join("enrollment.json").exists(),
             "leave removes it itself, last"
         );
+    }
+
+    #[test]
+    fn a_config_that_does_not_read_leaves_the_worker_joined() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let enrolled = Enrollment {
+            worker_id: "w".into(),
+            token: "t".into(),
+        };
+        let last = ("http://127.0.0.1:1".to_owned(), enrolled.clone());
+        for unread in ["", "[coordinator", "[coordinator]\nurl = 1\n"] {
+            std::fs::write(&path, unread).unwrap();
+            let wanted = |last| wanted(&path, Some(enrolled.clone()), last);
+            assert_eq!(wanted(Some(&last)), Ok(Some(last.clone())), "{unread:?}");
+            assert_eq!(wanted(None), Err("w".into()), "{unread:?}");
+        }
+        std::fs::write(&path, "[worker]\n").unwrap();
+        assert_eq!(wanted(&path, Some(enrolled), Some(&last)), Ok(None));
+        std::fs::write(&path, "[coordinator").unwrap();
+        assert_eq!(wanted(&path, None, Some(&last)), Ok(None));
     }
 
     #[test]

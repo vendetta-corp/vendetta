@@ -11,6 +11,7 @@ pub mod history;
 mod keys;
 mod master;
 mod messages;
+pub mod moving;
 pub mod overview;
 mod page_check;
 mod pages;

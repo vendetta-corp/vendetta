@@ -47,6 +47,7 @@ mod loading;
 mod main_chat;
 mod master_start;
 mod missed;
+mod moving;
 mod muted_chats;
 mod new_session;
 mod not_yet;

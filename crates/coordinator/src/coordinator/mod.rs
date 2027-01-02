@@ -25,6 +25,7 @@ use vendetta_base::link;
 pub mod homes;
 pub mod master;
 pub mod plugin_secrets;
+pub mod plugin_state;
 pub mod plugins;
 pub mod policy;
 pub mod projects;
@@ -42,6 +43,7 @@ pub mod shared;
 pub mod status;
 pub mod tools;
 pub mod waiting_deletions;
+pub mod who_runs;
 
 use anyhow::{Context, Result};
 use std::{net::SocketAddr, path::PathBuf};

@@ -149,6 +149,7 @@ pub const PLUGIN_CORE_KEYS: &[&str] = &[
     "enabled",
     "source",
     "commit",
+    "runs",
     "host_only",
     "delivers_alerts",
     "exposes",
@@ -161,7 +162,6 @@ pub const PLUGIN_CORE_KEYS: &[&str] = &[
     "live_keys",
     "harness",
     "commands",
-    "lease",
 ];
 
 /// Why the name `name`, a part of a plugin's key, is never shared (one of
@@ -1284,7 +1284,7 @@ mod tests {
         for key in [
             "command",
             "enabled",
-            "lease",
+            "runs",
             "socket",
             "frontend.command",
             "recording.device",

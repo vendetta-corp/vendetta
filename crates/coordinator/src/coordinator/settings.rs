@@ -3,12 +3,14 @@
 //! version whenever they change, which `session.rs` sends each link
 //! (`shared_settings`): of the entries, those that select its worker.
 
-use std::{path::PathBuf, sync::Mutex};
+use std::{collections::HashSet, path::PathBuf, sync::Mutex};
 use vendetta_base::settings::{placement::Rule, shared::Entry};
 
 pub struct SharedSettings {
     config: PathBuf,
     held: Mutex<Held>,
+    /// [`runs_itself`] as the process started them: its plugins do not change until it restarts.
+    own: HashSet<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -18,8 +20,24 @@ pub struct Held {
     pub placement: Vec<Rule>,
 }
 
+/// The plugins that run once which the coordinator's own process runs, by
+/// `coordinator.toml`: no worker is granted them.
+fn runs_itself(config: &super::Config) -> HashSet<String> {
+    let plugins: Result<vendetta_plugins::Plugins, _> =
+        toml::Value::Table(config.plugins.clone()).try_into();
+    (plugins.unwrap_or_default().iter())
+        .filter(|(name, plugin)| {
+            plugin.enabled && plugin.manifest(name).runs == vendetta_plugins::Runs::Once
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
 impl SharedSettings {
     pub fn new(config: PathBuf, entries: Vec<Entry>, placement: Vec<Rule>) -> Self {
+        let own = super::Config::load(&config)
+            .map(|loaded| runs_itself(&loaded))
+            .unwrap_or_default();
         Self {
             config,
             held: Mutex::new(Held {
@@ -27,6 +45,7 @@ impl SharedSettings {
                 entries,
                 placement,
             }),
+            own,
         }
     }
 
@@ -42,6 +61,10 @@ impl SharedSettings {
             Ok(config) => self.take(config.shared, config.placement),
             Err(error) => eprintln!("Coordinator: coordinator.toml: {error:#}"),
         }
+    }
+
+    pub(super) fn runs_itself(&self) -> HashSet<String> {
+        self.own.clone()
     }
 
     /// `entries` and `placement` as they are now: a new version when they
@@ -109,6 +132,12 @@ mod tests {
         assert!(settings.version() > second);
         assert!(settings.held().entries.is_empty());
         assert_eq!(settings.held().placement.len(), 1);
+        // Turned on after the start, the process does not run it: a worker may.
+        std::fs::write(&path, "[plugins.webhooks]\n").unwrap();
+        settings.refresh();
+        assert!(settings.runs_itself().is_empty());
+        let again = SharedSettings::new(path, Vec::new(), Vec::new());
+        assert!(again.runs_itself().contains("webhooks"));
     }
 
     #[test]

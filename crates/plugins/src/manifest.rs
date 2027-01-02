@@ -21,7 +21,8 @@ pub const SPEECH: &str = "speech";
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Runs {
-    /// One computer runs it for the whole fleet; calls and pages go there.
+    /// One computer runs it for the whole fleet, the one its coordinator granted the
+    /// plugin's job ([`crate::Plugin::job`]); calls and pages go there.
     Once,
     /// Every computer runs it, and the apps show them as one.
     Every,
@@ -106,9 +107,6 @@ pub struct Manifest {
     /// The `vendetta` commands a plugin Vendetta ships registers; any other's
     /// come from its table.
     pub commands: &'static [crate::commands::Shipped],
-    /// The job it runs once for all of a coordinator's workers ([`LEASES`]):
-    /// it runs only while its worker holds that job's lease.
-    pub lease: Option<&'static str>,
     /// It runs only while something asks for it ([`demand`]), and stops
     /// once nothing has for a while: Vendetta's own, for plugins it ships.
     pub on_demand: bool,
@@ -116,11 +114,6 @@ pub struct Manifest {
     /// connections after its supervisor moves on.
     pub drain_on_stop: bool,
 }
-
-/// The kinds of `lease` a plugin may run under. `chat` is the job
-/// `chat:PLUGIN:OWNER_ID`, named by the chat's owner in its table (never its
-/// token); the others are the job of their name.
-pub const LEASES: [&str; 4] = ["chat", "personal-hub", "forges", "telegram-group"];
 
 const NONE: Manifest = Manifest {
     runs: Runs::Local,
@@ -142,7 +135,6 @@ const NONE: Manifest = Manifest {
     standalone: false,
     joined_only: false,
     commands: &[],
-    lease: None,
     on_demand: false,
     drain_on_stop: false,
 };
@@ -207,18 +199,10 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
                 "Inspect or retire Telegram's uncertain operations (recovery)",
                 &[],
             )],
-            lease: Some("chat"),
             ..NONE
         },
     ),
-    (
-        "telegram-group",
-        Manifest {
-            runs: Runs::Once,
-            lease: Some("telegram-group"),
-            ..HOST_ONLY
-        },
-    ),
+    ("telegram-group", HOST_ONCE),
     (
         "discord",
         Manifest {
@@ -229,7 +213,6 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
                 "Inspect or retire Discord's uncertain operations (recovery)",
                 &[],
             )],
-            lease: Some("chat"),
             ..NONE
         },
     ),
@@ -283,7 +266,8 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
             ..HOST_ONLY
         },
     ),
-    ("github", ONCE),
+    // It serves github.com git to its own computer's sandboxes, so it runs on each.
+    ("github", EVERY),
     // The `pass` secrets provider (docs/dev/plans/secrets.md).
     (
         "proton-pass",
@@ -315,14 +299,7 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
     ("resources", HOST_EVERY),
     // Usage: provider quotas, shared-login splits, and top-consumer agents.
     ("usage", EVERY),
-    (
-        "forges",
-        Manifest {
-            runs: Runs::Once,
-            lease: Some("forges"),
-            ..NONE
-        },
-    ),
+    ("forges", ONCE),
     (
         "diff",
         Manifest {
@@ -351,8 +328,10 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
     ),
     (
         "ntfy",
+        // A worker's is silent while linked and sends its own alerts while the coordinator
+        // is away, so it must run on each.
         Manifest {
-            runs: Runs::Once,
+            runs: Runs::Every,
             delivers_alerts: true,
             ..NONE
         },
@@ -382,7 +361,6 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
         Manifest {
             runs: Runs::Once,
             label: Some("Personal Hub"),
-            lease: Some("personal-hub"),
             ..HOST_ONLY
         },
     ),

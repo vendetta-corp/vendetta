@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves these 190 slow tests to nightly, which runs every test.
+# leaves these 194 slow tests to nightly, which runs every test.
 # A test is marked slow by its line here, in the change that makes it slow (docs/dev/gate.md).
 [profile.gate]
 default-filter = """not (
@@ -77,7 +77,11 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::joined::a_slow_worker_is_read_again_later_and_one_that_joins_is_read_too)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::joined::an_alert_is_cancelled_by_either_number)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::joined::the_joined_lists_are_what_one_worker_answers_for_the_fleet)) |
-  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::leases::a_leased_plugin_runs_on_its_holder_alone_and_a_strict_one_stops_with_the_coordinator)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::leases::a_coordinator_back_within_the_grant_changes_nothing_and_later_starts_it_once)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::leases::a_holder_cut_off_stops_before_another_starts_and_stays_out)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::leases::a_holder_that_dies_is_taken_over_from)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::leases::two_that_start_together_run_it_once)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::leases::with_no_rules_every_plugin_that_runs_once_is_granted)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::links::a_link_passes_while_a_worker_that_may_hold_it_does_not_answer)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::links::a_link_written_on_another_worker_names_its_agent_here)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::lists_of_others::a_worker_reads_the_harnesses_of_every_computer_for_its_messaging)) |
