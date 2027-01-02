@@ -41,7 +41,6 @@ pub mod setup;
 pub mod shared;
 pub mod status;
 pub mod tools;
-pub mod tools_secrets;
 pub mod waiting_deletions;
 pub mod who_runs;
 

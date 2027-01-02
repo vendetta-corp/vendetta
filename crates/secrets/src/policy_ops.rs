@@ -717,10 +717,6 @@ impl Secrets {
             Err(_) => return Readable::Unknown,
         }
         let scheme = reference.scheme();
-        // The coordinator's `local://` is the owner's: no plugin reads it.
-        if self.providers.forwarded(scheme) {
-            return Readable::NoProvider;
-        }
         if self.trusted(scheme, &Asker::default()).is_err() {
             let claims = self.claims(&current);
             let mut claims = claims

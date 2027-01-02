@@ -1,6 +1,5 @@
-//! The coordinator's plugins (docs/dev/coordinator-apps.md, "Calls"):
-//! `[app]` and the `[plugins.NAME]` of `coordinator.toml`, supervised as a
-//! worker supervises its own, with their state under the coordinator's
+//! The coordinator's app (docs/dev/coordinator-apps.md, "Calls"): `[app]`
+//! of `coordinator.toml`, supervised as a worker supervises its plugins, with its state under the coordinator's
 //! (`plugins/vendetta`), apart from any worker's on the same box.
 //!
 //! The coordinator answers the app's control connections itself (`app.rs`).
@@ -64,45 +63,33 @@ pub fn env() -> Vec<(String, String)> {
     ]
 }
 
-/// What the coordinator runs: `[app]` and its `[plugins]` tables, checked as a
-/// worker's are.
+/// What the coordinator runs: `[app]`, checked as a worker's plugins are, and
+/// every plugin a worker runs with no table, turned off.
 pub fn plugins(config: &super::Config) -> Result<vendetta_plugins::Plugins> {
     let mut plugins: vendetta_plugins::Plugins = toml::Value::Table(config.tables())
         .try_into()
-        .context("[plugins]")?;
+        .context("[app]")?;
     vendetta_plugins::validate(&plugins, false)?;
-    vendetta_plugins::with_defaults(&mut plugins);
-    // A coordinator runs no harness, though a worker runs Vendetta's with no table.
     let off: vendetta_plugins::Plugin = toml::from_str("enabled = false")?;
-    for harness in vendetta_plugins::harness_plugin_names(&plugins) {
-        plugins.insert(harness, off.clone());
+    for name in vendetta_plugins::untabled() {
+        plugins.insert(name.to_owned(), off.clone());
     }
     Ok(plugins)
 }
 
-/// Starts the coordinator's app on its control socket with `app`, else the
-/// rest: its password manager and `tools`, which start with the coordinator.
-/// The app waits first for [`wait_adopted`].
+/// Starts the coordinator's app on its control socket, after [`wait_adopted`].
 pub fn start(
     config: &super::Config,
     control: &std::path::Path,
     supervision: &vendetta_plugins::Supervision,
-    app: bool,
 ) -> Result<vendetta_plugins::Supervisor> {
-    let mut plugins = plugins(config)?;
-    let off: vendetta_plugins::Plugin = toml::from_str("enabled = false")?;
-    for name in plugins.keys().cloned().collect::<Vec<_>>() {
-        if (name == vendetta_plugins::APP) != app {
-            plugins.insert(name, off.clone());
-        }
-    }
     let raw: toml::Table = [("plugins".to_owned(), toml::Value::Table(config.tables()))]
         .into_iter()
         .collect();
-    // Their state directory, which a plugin writes into without making it.
+    // Its state directory, which it writes into without making it.
     std::fs::create_dir_all(state_home().join("vendetta"))?;
     vendetta_plugins::Supervisor::start_with(
-        &plugins,
+        &plugins(config)?,
         &raw,
         control,
         Some(&super::config_path()),
@@ -307,7 +294,7 @@ pub(super) fn answered(
         return Some(Err(refused));
     }
     match method {
-        // A reference a provider of the coordinator's serves is read here.
+        // A `{ secret }` of `[app]`, read here or by the Master's worker.
         vendetta_protocol::secrets::SECRET_CONFIG => {
             super::app_secrets::config(coordinator, plugin, params)
         }
@@ -357,13 +344,23 @@ fn relay_hello(coordinator: &Coordinator, plugin: &str, secrets: bool) -> Value 
     hello
 }
 
-/// Tells the worker the coordinator's plugins relay to the references they
-/// name now, as a relayed plugin's hello would, so `vendetta secret confirm`
-/// lists a plugin's new declaration without waiting for one. The worker is
-/// told on a thread of its own; a declaration waits for it a few seconds
-/// (`wait`), so a `secret confirm` that follows it finds the reference. A
-/// worker told nothing hears at its next hello.
-pub fn announce(coordinator: &Coordinator, plugin: &str, wait: bool) {
+/// The number of the last announcement made.
+static ANNOUNCED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The last announcement told: each carries all the references, and the worker
+/// replaces its list by the last it hears.
+fn told_last() -> Arc<std::sync::Mutex<u64>> {
+    static TOLD: std::sync::OnceLock<Arc<std::sync::Mutex<u64>>> = std::sync::OnceLock::new();
+    TOLD.get_or_init(Default::default).clone()
+}
+
+/// The worker that was picked to hear the app's references has just linked, or
+/// another took its place: it is told them, as the app's relayed hello would,
+/// so `vendetta secret confirm` lists them without waiting for one.
+pub fn announce_all(coordinator: &Coordinator) {
+    if super::app_secrets::all_references(coordinator).is_empty() {
+        return;
+    }
     let Some((_, link)) = pick(coordinator) else {
         return;
     };
@@ -374,52 +371,21 @@ pub fn announce(coordinator: &Coordinator, plugin: &str, wait: bool) {
         static ORDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _order = ORDER.lock().unwrap();
         let number = ANNOUNCED.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-        (number, relay_hello(coordinator, plugin, true))
+        (
+            number,
+            relay_hello(coordinator, vendetta_plugins::APP, true),
+        )
     };
     let told_last = told_last();
-    let (done, told) = std::sync::mpsc::channel::<()>();
-    let spawned = vendetta_instance::Builder::new()
+    let _ = vendetta_instance::Builder::new()
         .name("coordinator announce".into())
         .spawn(move || {
-            {
-                let mut last = told_last.lock().unwrap();
-                if number > *last {
-                    *last = number;
-                    let _ = tell_worker(&link, hello);
-                }
+            let mut last = told_last.lock().unwrap();
+            if number > *last {
+                *last = number;
+                let _ = tell_worker(&link, hello);
             }
-            let _ = done.send(());
         });
-    if wait && spawned.is_ok() {
-        let _ = told.recv_timeout(ANNOUNCE_WAIT);
-    }
-}
-
-/// The number of the last announcement made.
-static ANNOUNCED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// The last announcement told, one for every plugin: each carries all the
-/// references, and the worker replaces its list by the last it hears.
-fn told_last() -> Arc<std::sync::Mutex<u64>> {
-    static TOLD: std::sync::OnceLock<Arc<std::sync::Mutex<u64>>> = std::sync::OnceLock::new();
-    TOLD.get_or_init(Default::default).clone()
-}
-
-/// How long a declaration waits for the worker to hear it.
-const ANNOUNCE_WAIT: Duration = Duration::from_secs(5);
-
-/// The worker that was picked to hear the plugins' references has just
-/// linked, or another took its place: it is told them.
-pub fn announce_all(coordinator: &Coordinator) {
-    // Every announcement carries all the references: one tells them.
-    let references = super::app_secrets::all_references(coordinator);
-    if let Some(reference) = references.first() {
-        let plugin = reference
-            .plugin
-            .trim_start_matches("coordinator-")
-            .to_owned();
-        announce(coordinator, &plugin, false);
-    }
 }
 
 fn tell_worker(link: &Arc<super::link::Link>, hello: Value) -> Option<()> {
@@ -440,27 +406,6 @@ fn tell_worker(link: &Arc<super::link::Link>, hello: Value) -> Option<()> {
     }
     let _ = channel.shutdown(std::net::Shutdown::Both);
     Some(())
-}
-
-/// `secret_config` from the coordinator's plugin `plugin` that is not
-/// relayed (a proxy, or another): asked of the worker its relayed plugins go
-/// to, which reads only what `coordinator.toml`'s `[plugins.PLUGIN]` names.
-pub fn secret_config(coordinator: &Coordinator, plugin: &str, params: Value) -> Result<Value> {
-    if let Some(answer) = super::app_secrets::config(coordinator, plugin, &params) {
-        return answer;
-    }
-    let wait = params
-        .get("wait_ms")
-        .and_then(Value::as_u64)
-        .unwrap_or(vendetta_protocol::secrets::DEFAULT_WAIT_MS)
-        .min(vendetta_protocol::secrets::MAX_WAIT_MS);
-    worker_call(
-        coordinator,
-        plugin,
-        vendetta_protocol::secrets::SECRET_CONFIG,
-        params,
-        Duration::from_millis(wait) + Duration::from_secs(15),
-    )
 }
 
 /// One secret call (`secret_config`, `secret_confirmed`) of plugin `plugin`'s

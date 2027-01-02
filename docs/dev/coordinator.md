@@ -97,8 +97,8 @@ reading for the peer's write deadline is dropped and every call in flight turns 
 
 ## Where things live
 
-- `coordinator.toml` takes `[coordinator]`, `[app]`, `[[shared]]`, `[[placement]]`, and `[plugins.NAME]`
-  for the two the coordinator's process runs (`tools`, `local-secrets`). It gives no worker plugins: those are `[[shared]]`.
+- `coordinator.toml` takes `[coordinator]`, `[app]`, `[features]`, `[[shared]]` and `[[placement]]`.
+  The coordinator runs its app alone; a worker's plugins are `[[shared]]`.
 - The coordinator asks no worker for a list it joins (`joined.rs`). A new list is a line in `LISTS`,
   with the events that may change it.
 - Harnesses are the worker's own but for who asks `harnesses {fleet: true}` (the chat router): those

@@ -1,7 +1,7 @@
 ---
 title: "Skills and MCP servers"
 description: "You install a skill or an MCP server with Vendetta once, and every agent of yours has it: Claude, omp, Codex, OpenCode and Antigravity, on every host joined to your coordinator, whether Vendetta…"
-lastUpdated: 2026-12-27
+lastUpdated: 2027-01-02
 lead: false
 ---
 
@@ -25,11 +25,33 @@ folder, never a repository checkout a link points to. A server with a secret in 
 never copied: it says to save the secret and add the server with `vendetta mcp add`. Both
 commands, listing included, need you at a terminal: an agent can't run them for you.
 
-The [coordinator](/running/coordinator/) holds the library. On a single host with no coordinator, the
-worker holds it. The `tools` plugin runs with no table, on a coordinator and on a worker;
-`local-secrets` runs with no table on a coordinator and on a worker with none, and on a worker that
-joined one only with its own table; `enabled = false` in a plugin's table turns it off. The coordinator runs
-`local-secrets` only as shipped: a changed command or `systemd_creds` is not trusted there.
+The library is on one computer: the `library` plugin keeps it there and runs the gateway that calls
+your MCP servers, and the [coordinator](/running/coordinator/) picks which of your computers
+([placement rules](/running/coordinator/#jobs-that-run-once)). With no coordinator it is this computer. Every
+computer runs `tools`, which gives the library to the agents there. `tools`, `library` and
+`local-secrets` run with no table; `enabled = false` in a plugin's table turns one off.
+
+The computer holding the library keeps it: one whose copy is older or another library never takes it,
+and while the holder is away no other takes over, so each computer keeps what it last fetched.
+
+## Move the library
+
+1. Name the new computer in `coordinator.toml`:
+
+   ```toml
+   [[placement]]
+   plugins = "library"
+   on = { worker = "studio" }
+   ```
+
+2. Stop the workers of both computers.
+3. Copy `library.json` and `store/` from `~/.local/state/vendetta/tools/` on the old computer to the
+   same folder on the new one, replacing what is there. `catalog/` and `names/`, where present, keep
+   the tool names your agents know.
+4. Start both workers.
+5. Sign in to each MCP server again (`vendetta mcp login NAME`), save each key a server's header names
+   with `vendetta secret save --vault local://VAULT` on the new computer, and confirm them with
+   `vendetta secret confirm`.
 
 ## Who gets what
 
@@ -142,12 +164,12 @@ vendetta mcp remove NAME
   A failed server is tried again every half minute while an agent's session is open. The URL shows `…` for
   the query's values and for long path segments shaped like a key. A short key in the path, or one in the host
   name, is shown: give a key as a header's secret reference where the server takes one.
-- The coordinator is the one gateway. Every agent sees one MCP server, `vendetta`, listing the
+- The library's computer is the one gateway. Every agent sees one MCP server, `vendetta`, listing the
   tools of your servers under their own names (a clash is prefixed `SERVER__TOOL`) and
-  calling each on its server. A worker relays its agents' sessions to the gateway, so a
-  server's URL, headers and token stay on the coordinator.
+  calling each on its server. Every computer relays its agents' sessions to the gateway, so a
+  server's URL, headers and token stay on the library's computer.
 - `mcp login` opens the server's own sign-in page in your browser and keeps the token in the
-  vault named by `[plugins.tools] tokens` (default `local://MCP`, which the coordinator keeps;
+  vault named by `[plugins.library] tokens` (default `local://MCP`, on the library's computer;
   only `local://` can hold it for now). It is renewed when due. If the server
   refuses that, or there is nothing to renew it with, `mcp list` says `vendetta mcp login NAME` is needed; if the
   vault or the sign-in server doesn't answer, or the sign-in server has trouble of its own (a 5xx, too many

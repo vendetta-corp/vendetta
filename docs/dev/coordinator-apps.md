@@ -59,7 +59,7 @@ Rules:
 - Starting the fleet's Master is the rest's worker's `master_start` to allow.
 - Every key and prompt the app has names its worker (`computers`), the rest's worker's too:
   compare them whole.
-- Secrets: the rest's hello carries the `{ secret }` references of the app and `tools`,
+- Secrets: the rest's hello carries the `{ secret }` references of the app,
   names only, never values; tables handed on to its computer's worker are read by that
   worker alone. It reads them as its own, for `coordinator-NAME` alone; `local://` only the
   coordinator reads, from its store.

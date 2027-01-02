@@ -125,7 +125,6 @@ impl Runtime {
                         router.configure_heartbeat(heartbeat.clone());
                         router.configure_progress(progress);
                         router.configure_secret_approvals(secret_approvals);
-                        router.configure_service(crate::service::name(name));
                         router.configure_sessions(master.sessions.clone());
                         router.configure_idle_timeout(idle_timeout);
                         router.configure_voice(voice);

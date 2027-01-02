@@ -178,9 +178,6 @@ pub struct Manifest {
     /// It keeps the fleet's library: its job goes only to a computer whose
     /// library is the current one, and stays with its holder while that is away.
     pub library: bool,
-    /// With `default_on`: not on a worker that joined a coordinator, which keeps its
-    /// own table's word (the coordinator runs it once for all).
-    pub standalone: bool,
     /// With `default_on`: only on a worker that joined a coordinator.
     pub joined_only: bool,
     /// The `vendetta` commands a plugin Vendetta ships registers; any other's
@@ -215,7 +212,6 @@ const NONE: Manifest = Manifest {
     harness: false,
     default_on: false,
     library: false,
-    standalone: false,
     joined_only: false,
     commands: &[],
     on_demand: false,
@@ -411,7 +407,6 @@ pub(crate) const SHIPPED: [(&str, Manifest); 40] = [
         "local-secrets",
         Manifest {
             default_on: true,
-            standalone: true,
             ..NONE
         },
     ),

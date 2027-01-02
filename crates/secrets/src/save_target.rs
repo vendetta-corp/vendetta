@@ -226,7 +226,6 @@ impl Secrets {
                 let creates = creates_vault(
                     scheme,
                     agent,
-                    self.providers.forwarded(scheme),
                     self.providers
                         .admin_serves(scheme, asker.project.as_deref()),
                 );

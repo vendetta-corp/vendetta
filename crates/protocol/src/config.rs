@@ -81,15 +81,6 @@ pub const SHARED_FILE: &str = "shared.toml";
 /// (`~/.config/vendetta/coordinator.toml`).
 pub const COORDINATOR_FILE: &str = "coordinator.toml";
 
-/// The plugins a coordinator's own process serves, the only `[plugins.NAME]`
-/// tables of `coordinator.toml`.
-pub const COORDINATOR_PLUGINS: &[&str] = &["tools", "local-secrets"];
-
-/// Whether `name` is one of the plugins the coordinator's own process serves.
-pub fn is_coordinator_plugin(name: &str) -> bool {
-    COORDINATOR_PLUGINS.contains(&name)
-}
-
 /// The keys only the shared layer sets while the worker is joined: the
 /// worker's own are ignored then.
 pub const ENFORCED: &[&str] = &["placement"];

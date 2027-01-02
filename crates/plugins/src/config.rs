@@ -122,7 +122,6 @@ impl Plugin {
             harness: self.harness,
             default_on: false,
             library: false,
-            standalone: false,
             joined_only: false,
             commands: &[],
             on_demand: false,
@@ -398,17 +397,10 @@ pub(crate) fn configured_as<'a>(
     })
 }
 
-/// Whether a shipped plugin runs with no table: a plugin that runs once for
-/// the fleet (`standalone`) does not on a worker that joined a coordinator,
-/// and one for such a worker (`joined_only`) only there.
+/// Whether a shipped plugin runs with no table: one for a worker that joined a
+/// coordinator (`joined_only`) only there.
 fn runs_untabled(name: &str, joined: bool) -> bool {
-    shipped_manifest(name).is_none_or(|manifest| {
-        if joined {
-            !manifest.standalone
-        } else {
-            !manifest.joined_only
-        }
-    })
+    joined || shipped_manifest(name).is_none_or(|manifest| !manifest.joined_only)
 }
 
 /// The plugins Vendetta ships that run without a table: the harnesses, `tools`,
@@ -453,7 +445,8 @@ pub fn with_harnesses<'a>(plugins: &mut Plugins, ids: impl Iterator<Item = &'a s
     }
 }
 
-/// A coordinator's `plugins` with a table for each shipped plugin that runs without one.
+/// `plugins` with a table for each shipped plugin that runs without one, but a joined
+/// worker's alone.
 pub fn with_defaults(plugins: &mut Plugins) {
     for (name, plugin) in SHIPPED_HARNESSES.iter() {
         if shipped_manifest(name).is_some_and(|m| m.default_on && !m.joined_only) {
@@ -462,6 +455,11 @@ pub fn with_defaults(plugins: &mut Plugins) {
                 .or_insert_with(|| plugin.clone());
         }
     }
+}
+
+/// Every plugin Vendetta ships that may run with no table.
+pub fn untabled() -> impl Iterator<Item = &'static str> {
+    SHIPPED_HARNESSES.iter().map(|(name, _)| name.as_str())
 }
 
 /// A plugin with no table.

@@ -108,10 +108,7 @@ impl State {
 
 /// Every reference `coordinator.toml` names, for the worker that confirms them.
 pub(super) fn all_references(coordinator: &Coordinator) -> Vec<ConfigReference> {
-    let mut all = coordinator.references.clone();
-    // What `tools` declared (`tools_secrets.rs`).
-    all.extend(coordinator.tools_secrets.references(&coordinator.commands));
-    all
+    coordinator.references.clone()
 }
 
 /// What was confirmed for references no longer named as they were is
@@ -131,7 +128,7 @@ fn key(coordinator: &Coordinator, plugin: &str, reference: &SecretRef) -> String
     )
 }
 
-pub(super) fn config_names(coordinator: &Coordinator, plugin: &str, reference: &SecretRef) -> bool {
+fn config_names(coordinator: &Coordinator, plugin: &str, reference: &SecretRef) -> bool {
     let name = format!("{}{plugin}", vendetta_secrets::COORDINATOR_PLUGIN);
     coordinator
         .references
@@ -139,25 +136,9 @@ pub(super) fn config_names(coordinator: &Coordinator, plugin: &str, reference: &
         .any(|found| found.plugin == name && found.reference == *reference)
 }
 
-/// A reference `plugin` declared or its table names: a `local://` one read
-/// here once the owner confirmed it, else by the Master's worker.
-pub(super) fn read(
-    coordinator: &Coordinator,
-    plugin: &str,
-    reference: &SecretRef,
-    wait: Duration,
-) -> Result<SecretValue> {
-    // `local://` is the coordinator's own: the Master's worker's is another vault.
-    if reference.scheme() != LOCAL {
-        let answer = plugins::secret_config(
-            coordinator,
-            plugin,
-            json!({"reference": reference, "wait_ms": wait.as_millis() as u64}),
-        )?;
-        return serde_json::from_value::<wire::ConfigSecretAnswer>(answer)
-            .map(|answer| answer.value)
-            .map_err(|_| coded(ErrorCode::Failed, "the worker answered wrongly"));
-    }
+/// A `local://` reference of `plugin`'s table, read here once the owner
+/// confirmed it.
+fn read(coordinator: &Coordinator, plugin: &str, reference: &SecretRef) -> Result<SecretValue> {
     confirmed(coordinator, plugin, reference)?;
     let store = plugins::state_home().join("vendetta/local-secrets");
     vendetta_local_secrets::read(&store, reference).map_err(|fault| coded(fault.code, fault.words))
@@ -221,60 +202,53 @@ pub(super) fn config(
                 &format!("coordinator.toml names no such secret for {plugin}"),
             ));
         }
-        let wait = args
-            .wait_ms
-            .map_or(Duration::from_secs(30), Duration::from_millis);
-        read(coordinator, plugin, &args.reference, wait).map(|value| json!({"value": value}))
+        read(coordinator, plugin, &args.reference).map(|value| json!({"value": value}))
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{super::tools_secrets, *};
-    use vendetta_protocol::secrets::PluginReference;
+    use super::*;
+
+    /// `[app]` naming `reference` at `key`, as `commands` runs it.
+    fn named(
+        key: &str,
+        reference: &SecretRef,
+        commands: &BTreeMap<String, Vec<String>>,
+    ) -> Vec<ConfigReference> {
+        vec![ConfigReference {
+            plugin: "coordinator-app".into(),
+            path: vec![key.into()],
+            reference: reference.clone(),
+            command: commands.get("coordinator-app").cloned().unwrap_or_default(),
+            new: false,
+        }]
+    }
+
+    fn runs(program: &str) -> BTreeMap<String, Vec<String>> {
+        [("coordinator-app".to_owned(), vec![program.to_owned()])].into()
+    }
 
     /// A confirmation is kept only while the references stand as confirmed:
-    /// another owner, command or a dropped reference forgets it, at start too.
+    /// another key, command or a dropped reference forgets it, at start too.
     #[test]
     fn a_confirmation_is_forgotten_once_its_reference_is_named_otherwise() {
         let dir = tempfile::tempdir().unwrap();
         let state = State::open(dir.path()).unwrap();
-        let declared = tools_secrets::State::open(dir.path()).unwrap();
-        let reference = SecretRef::parse("local://MCP/brave").unwrap();
-        let declare = |owner: &str| {
-            declared.declared.lock().unwrap().insert(
-                "tools".into(),
-                vec![PluginReference {
-                    reference: reference.clone(),
-                    owner: owner.into(),
-                }],
-            );
-        };
-        let commands: BTreeMap<String, Vec<String>> = [(
-            "coordinator-tools".to_owned(),
-            vec!["/opt/tools".to_owned()],
-        )]
-        .into();
-        declare("mcp:brave");
-        let all = declared.references(&commands);
-        let first = hash(&all, &commands, "tools", &reference);
+        let reference = SecretRef::parse("local://MCP/push").unwrap();
+        let commands = runs("/opt/app");
+        let all = named("push_key", &reference, &commands);
+        let first = hash(&all, &commands, "app", &reference);
         state.confirmed.lock().unwrap().insert(first.clone());
         state.prune(&all, &commands).unwrap();
         assert!(state.confirmed.lock().unwrap().contains(&first));
 
-        let other: BTreeMap<String, Vec<String>> = [(
-            "coordinator-tools".to_owned(),
-            vec!["/tmp/tools".to_owned()],
-        )]
-        .into();
-        assert_ne!(
-            first,
-            hash(&declared.references(&other), &other, "tools", &reference)
-        );
+        let other = runs("/tmp/app");
+        let all = named("push_key", &reference, &other);
+        assert_ne!(first, hash(&all, &other, "app", &reference));
 
-        declare("mcp:other");
-        let all = declared.references(&commands);
-        assert_ne!(first, hash(&all, &commands, "tools", &reference));
+        let all = named("other_key", &reference, &commands);
+        assert_ne!(first, hash(&all, &commands, "app", &reference));
         state.prune(&all, &commands).unwrap();
         assert!(state.confirmed.lock().unwrap().is_empty());
 
@@ -286,9 +260,7 @@ mod tests {
         )
         .unwrap();
         let again = State::open(dir.path()).unwrap();
-        again
-            .prune(&declared.references(&commands), &commands)
-            .unwrap();
+        again.prune(&all, &commands).unwrap();
         assert!(again.confirmed.lock().unwrap().is_empty());
         assert!(
             !String::from_utf8(std::fs::read(&again.confirmed_file).unwrap())
@@ -303,45 +275,20 @@ mod tests {
     fn a_confirmation_outlives_a_restart_as_a_hash() {
         let dir = tempfile::tempdir().unwrap();
         let state = State::open(dir.path()).unwrap();
-        let declared = tools_secrets::State::open(dir.path()).unwrap();
-        let reference = SecretRef::parse("local://MCP/brave").unwrap();
-        let list = vec![PluginReference {
-            reference: reference.clone(),
-            owner: "mcp:brave".into(),
-        }];
-        assert!(declared.set_declared("tools", list.clone()).unwrap());
-        assert!(!declared.set_declared("tools", list).unwrap());
-        let commands: BTreeMap<String, Vec<String>> = [(
-            "coordinator-tools".to_owned(),
-            vec!["/opt/tools".to_owned()],
-        )]
-        .into();
-        let known = hash(
-            &declared.references(&commands),
-            &commands,
-            "tools",
-            &reference,
-        );
+        let reference = SecretRef::parse("local://MCP/push").unwrap();
+        let commands = runs("/opt/app");
+        let all = named("push_key", &reference, &commands);
+        let known = hash(&all, &commands, "app", &reference);
         state
             .remember(&mut state.confirmed.lock().unwrap(), known.clone())
             .unwrap();
-        drop((state, declared));
-        let declared = tools_secrets::State::open(dir.path()).unwrap();
+        drop(state);
 
         let again = State::open(dir.path()).unwrap();
-        again
-            .prune(&declared.references(&commands), &commands)
-            .unwrap();
-        // The key a lookup makes from what the restarted state declares.
-        let key = hash(
-            &declared.references(&commands),
-            &commands,
-            "tools",
-            &reference,
-        );
-        assert!(again.confirmed.lock().unwrap().contains(&key));
+        again.prune(&all, &commands).unwrap();
+        assert!(again.confirmed.lock().unwrap().contains(&known));
         let file = std::fs::read_to_string(&again.confirmed_file).unwrap();
-        assert!(!file.contains("MCP") && !file.contains("brave"), "{file}");
+        assert!(!file.contains("MCP") && !file.contains("push"), "{file}");
         let kept: Vec<String> = serde_json::from_str(&file).unwrap();
         assert_eq!(kept, vec![known]);
         assert!(
