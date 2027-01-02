@@ -317,9 +317,9 @@ if os.environ.get("CODEX_ACCESS_TOKEN"):
 stay()
 '''
 
-# agy: its harness's own background reads (`agy usage`, `agy models`) get nothing.
+# agy: its harness's own background reads (usage, models, version, what a start gets) are no launch.
 FAKE_AGY = FAKE_HEAD + '''
-if sys.argv[1:2] in (["usage"], ["models"]):
+if sys.argv[1:2] in (["usage"], ["models"], ["--version"], ["login"]) or "/model" in sys.argv:
     sys.exit(1)
 names = ("CLOUD_CODE_URL", "USER_INFO_OVERRIDE_URL", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE")
 slot = pathlib.Path.home() / ".gemini/antigravity-cli/antigravity-oauth-token"
