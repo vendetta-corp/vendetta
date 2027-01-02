@@ -276,10 +276,8 @@ fn check(rules: &[Rule], plugins: Option<&[String]>) -> Result<()> {
     Ok(())
 }
 
-/// A rule for plugins: each one a rule can place, or one not known here, which another
-/// computer may have.
+/// A rule for plugins: each by its name, known here or not, as another computer may have it.
 fn plugins_named(at: &str, rule: &Rule, named: &Harnesses) -> Result<()> {
-    use vendetta_plugins::{Runs, shipped_manifest};
     ensure!(
         !named.ids().is_empty(),
         "{at} names no plugin: give a name, a list of names, or \"*\""
@@ -292,11 +290,6 @@ fn plugins_named(at: &str, rule: &Rule, named: &Harnesses) -> Result<()> {
         ensure!(
             name == "*" || vendetta_plugins::valid_name(name),
             "{at} names {name:?}, which is no plugin's name"
-        );
-        ensure!(
-            shipped_manifest(name).is_none_or(|manifest| manifest.runs != Runs::Local),
-            "{at} names {name}, which runs on each computer that turns it on; a rule places \
-             plugins that run once or on every computer"
         );
     }
     Ok(())
@@ -436,10 +429,6 @@ mod tests {
             ),
             ("[[placement]]\nplugins = []", "names no plugin"),
             ("[[placement]]\nplugins = \"Ntfy\"", "no plugin's name"),
-            (
-                "[[placement]]\nplugins = \"app\"",
-                "runs on each computer that turns it on",
-            ),
             (
                 "[[placement]]\nplugins = \"ntfy\"\nlogin = { claude = \"own\" }",
                 "has login",

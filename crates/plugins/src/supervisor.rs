@@ -551,11 +551,17 @@ fn supervise(run: &Run) {
                 return POLL;
             }
             match left() {
-                Some(Duration::MAX) | None => idle,
+                Some(Duration::MAX) => idle,
+                None if grants.is_none() => idle,
+                None => idle.min(GRANT_CHECK),
                 Some(left) => idle.min(GRANT_CHECK).min(left),
             }
         };
-        let granted = || left().is_some() && supervision.runs_here(&launch.name);
+        let granted = || {
+            left().is_some()
+                && supervision.runs_here(&launch.name)
+                && supervision.placed(&launch.name)
+        };
         let wanted = || !launch.manifest.on_demand || demand::wanted(&launch.name);
         let runs = || granted() && wanted();
         // Another worker holds its job, another process runs it for this

@@ -107,6 +107,8 @@ pub trait Grants: Send + Sync {
     /// How long `job` may still run here without another word; none: not at all now.
     /// [`Duration::MAX`] with no coordinator.
     fn left(&self, job: &str) -> Option<Duration>;
+    /// Whether the placement rules let plugin `plugin`, which needs no grant, run here.
+    fn placed(&self, plugin: &str) -> bool;
     /// A process of `job` is about to start: false, and it must not, when it may not run
     /// here or one of it has not ended yet. Said again only after [`Grants::ended`].
     fn starts(&self, job: &str) -> bool;
@@ -144,6 +146,13 @@ impl Supervision {
     pub fn with_grants(mut self, grants: Arc<dyn Grants>) -> Self {
         self.grants = Some(grants);
         self
+    }
+
+    /// Whether the placement rules let plugin `name` run here.
+    pub(crate) fn placed(&self, name: &str) -> bool {
+        self.grants
+            .as_ref()
+            .is_none_or(|grants| grants.placed(name))
     }
 
     /// The grants a plugin with `job` runs under, if any.

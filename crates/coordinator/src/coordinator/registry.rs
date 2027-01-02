@@ -2,7 +2,10 @@
 //! with each worker's public keys and its token's digest only, and which of
 //! them are linked now.
 
-use super::{digest, now_ms};
+use super::{
+    digest, now_ms,
+    who_runs::{Computer, Linked},
+};
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -14,14 +17,18 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use vendetta_base::{
+    placement::Place,
+    settings::placement::{Kind, Os},
+};
 use vendetta_protocol::{
     BuildInfo, Event,
     rpc::coordinator::{
-        LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, MasterStart, RolloutLeftOut, WORKERS_PROTOCOL,
-        Worker, WorkerState, valid_worker_id,
+        LEASES_PROTOCOL, LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, MasterStart, RolloutLeftOut,
+        WORKERS_PROTOCOL, Worker, WorkerState, valid_worker_id,
     },
 };
-use vendetta_protocol_rt::write_private;
+use vendetta_protocol_rt::{boot_now, write_private};
 
 /// The most workers one coordinator enrolls.
 pub(crate) const MAX_WORKERS: usize = 64;
@@ -167,13 +174,14 @@ pub struct Registry {
     /// The link protocol each worker last linked with, since this coordinator started.
     spoken: Mutex<HashMap<String, u32>>,
     /// When each worker's last link ended, since this coordinator started.
-    gone: Mutex<HashMap<String, i64>>,
-    /// When each linked worker's link began.
-    linked_at: Mutex<HashMap<String, i64>>,
+    gone: Mutex<HashMap<String, (i64, Duration)>>,
+    /// When each linked worker's link began, by [`boot_now`].
+    linked_at: Mutex<HashMap<String, Duration>>,
     /// What checking each linked worker's app address found, since this
     /// coordinator started.
     addresses: Mutex<HashMap<String, Address>>,
     opened_ms: i64,
+    opened: Duration,
     /// The workers linked as the last coordinator stopped that did not link since, and
     /// until when they are awaited.
     awaited: Mutex<(HashSet<String>, Instant)>,
@@ -217,6 +225,7 @@ impl Registry {
             linked_at: Mutex::default(),
             addresses: Mutex::default(),
             opened_ms: now_ms(),
+            opened: boot_now(),
             awaited: Mutex::new((awaited, until)),
             build,
             agents_here: AtomicBool::new(false),
@@ -429,9 +438,6 @@ impl Registry {
         self.awaited().contains(id) || self.linked(id)
     }
 
-    /// The workers as leases see them: which are linked, since when the
-    /// others are gone, and the Master's worker: `master`, its id, as
-    /// `master.rs` resolves it.
     /// Whether an active (enrolled) worker has `id` and `token_sha256`.
     pub fn has_active_token(&self, id: &str, token_sha256: &str) -> bool {
         self.records
@@ -441,34 +447,33 @@ impl Registry {
             .any(|record| record.id == id && record.token_sha256 == token_sha256)
     }
 
-    /// What the registry says of the workers when a lease is asked for.
-    pub fn fleet(&self, master: Option<&str>) -> super::leases::Fleet {
+    /// Every worker as a grant is decided: `master` is the id of the Master's, as `master.rs`
+    /// alone resolves it.
+    pub(super) fn computers(&self, master: Option<&str>) -> Vec<Computer> {
         let live = self.live.lock().unwrap().clone();
+        let spoken = self.spoken.lock().unwrap().clone();
         let gone = self.gone.lock().unwrap().clone();
         let linked_at = self.linked_at.lock().unwrap().clone();
-        let records = self.records.lock().unwrap();
-        // The Master's worker, as `master.rs` alone decides it.
-        let preferred = master
-            .and_then(|master| records.iter().find(|record| record.id == master))
-            .map(|record| record.id.clone());
-        super::leases::Fleet {
-            gone_since_ms: records
-                .iter()
-                .filter(|record| !live.contains_key(&record.id))
-                .map(|record| {
-                    let since = gone.get(&record.id).copied().unwrap_or(self.opened_ms);
-                    (record.id.clone(), since)
-                })
-                .collect(),
-            linked_since_ms: linked_at
-                .into_iter()
-                .filter(|(id, _)| live.contains_key(id))
-                .collect(),
-            linked: live.into_keys().collect(),
-            preferred,
-            local_worker: None,
-            local_jobs: HashSet::new(),
-        }
+        (self.records.lock().unwrap().iter())
+            .map(|record| Computer {
+                id: record.id.clone(),
+                place: Place {
+                    name: record.name.clone(),
+                    worker: record.name.clone(),
+                    os: Os::parse(&record.os).unwrap_or(Os::Linux),
+                    tags: record.tags.clone(),
+                    kind: Kind::Host,
+                },
+                made: record.made(),
+                old: (spoken.get(&record.id)).is_some_and(|spoken| *spoken < LEASES_PROTOCOL),
+                master: master == Some(record.id.as_str()),
+                enrolled_ms: record.enrolled_ms,
+                link: match linked_at.get(&record.id) {
+                    Some(since) if live.contains_key(&record.id) => Linked::Since(*since),
+                    _ => Linked::Gone(gone.get(&record.id).map_or(self.opened, |gone| gone.1)),
+                },
+            })
+            .collect()
     }
 
     /// Records a worker; `token` is kept as its digest only. A worker whose
@@ -681,7 +686,7 @@ impl Registry {
         self.linked_at
             .lock()
             .unwrap()
-            .insert(hello.worker_id.clone(), now_ms());
+            .insert(hello.worker_id.clone(), boot_now());
         self.changed();
         Ok(session)
     }
@@ -714,7 +719,8 @@ impl Registry {
             }
             live.remove(id);
         }
-        self.gone.lock().unwrap().insert(id.to_owned(), now_ms());
+        let gone = (now_ms(), boot_now());
+        self.gone.lock().unwrap().insert(id.to_owned(), gone);
         let mut records = self.records.lock().unwrap();
         if let Some(record) = records.iter_mut().find(|record| record.id == id) {
             record.last_seen_ms = now_ms();
@@ -823,7 +829,7 @@ impl Registry {
                 // One that never linked, since it enrolled.
                 let since = gone
                     .get(&record.id)
-                    .copied()
+                    .map(|gone| gone.0)
                     .unwrap_or(self.opened_ms.max(record.enrolled_ms));
                 vendetta_protocol::rpc::hosts::ProvisionedWorker {
                     id: record.id.clone(),

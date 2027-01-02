@@ -7,7 +7,8 @@ use vendetta_base::{
     placement::{Place, plugin_on},
     settings::placement::Rule,
 };
-use vendetta_protocol::rpc::coordinator::job_plugin;
+use vendetta_plugins::{Runs, shipped_manifest};
+use vendetta_protocol::rpc::coordinator::{Lacks, job_plugin};
 
 /// A worker as the decision sees it. Every time here is [`vendetta_protocol_rt::boot_now`]'s.
 #[derive(Clone, Debug)]
@@ -40,7 +41,7 @@ pub struct Asked {
     /// Since when it has asked without a break and could run it.
     pub since: Duration,
     /// Why it can't run it.
-    pub lacks: Option<String>,
+    pub lacks: Option<Lacks>,
 }
 
 /// Who has the job, and when the coordinator last heard so.
@@ -49,6 +50,8 @@ pub struct Holds<'a> {
     pub id: &'a str,
     pub heard: Duration,
 }
+
+pub const COORDINATOR_RUNS: &str = "the coordinator runs it";
 
 pub struct Question<'a> {
     pub job: &'a str,
@@ -89,7 +92,11 @@ impl Question<'_> {
             return Err("it is a host another computer made".into());
         }
         match job_plugin(self.job) {
-            Some(plugin) => plugin_on(self.rules, plugin, true, &computer.place),
+            Some(plugin) => {
+                let once =
+                    shipped_manifest(plugin).is_none_or(|shipped| shipped.runs == Runs::Once);
+                plugin_on(self.rules, plugin, once, &computer.place)
+            }
             None => Ok(0),
         }
     }
@@ -108,7 +115,7 @@ impl Question<'_> {
             return Some("it needs the update".into());
         }
         match self.asked(computer) {
-            Some(asked) => asked.lacks.clone(),
+            Some(asked) => asked.lacks.as_ref().map(|lacks| lacks.says().to_owned()),
             None => Some("it is not turned on there".into()),
         }
     }
@@ -284,7 +291,7 @@ mod tests {
                 Asked {
                     at: secs(NOW - ago),
                     since: secs(since),
-                    lacks: lacks.map(str::to_owned),
+                    lacks: lacks.map(|says| Lacks::NotSetUp(says.to_owned())),
                 },
             );
         }
@@ -316,7 +323,7 @@ mod tests {
 
         fn decide(&self, asks: &str) -> Decision {
             Question {
-                job: "plugin:forges",
+                job: "forges",
                 rules: &self.rules,
                 fleet: &self.fleet,
                 asked: &self.asked,
@@ -475,7 +482,7 @@ mod tests {
         assert!(decided.hand_over);
         assert_eq!(decided.next, None);
         let mut case = Case::new().held("b", 5);
-        case.none_may = Some("the coordinator runs it");
+        case.none_may = Some(COORDINATOR_RUNS);
         assert!(case.decide("b").hand_over);
         assert_eq!(case.why("a").as_deref(), Some("the coordinator runs it"));
         case.holds = None;

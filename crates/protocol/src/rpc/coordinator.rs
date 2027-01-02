@@ -636,28 +636,39 @@ pub struct MasterLogins {
 
 // Leases.
 
-/// The job of plugin `name`, which runs once for the whole fleet: one for each `account` (its
-/// table's `owner_id`), so two owners' chats run side by side.
-pub fn plugin_job(name: &str, account: Option<&str>) -> String {
-    match account {
-        Some(account) => format!("plugin:{name}:{account}"),
-        None => format!("plugin:{name}"),
+/// The job of plugin `name`, which runs once for the whole fleet: its own id, or
+/// `chat:NAME:OWNER` for one whose table names an `owner_id`, so two owners' chats run side by
+/// side.
+pub fn plugin_job(name: &str, owner: Option<&str>) -> String {
+    match owner {
+        Some(owner) => format!("chat:{name}:{owner}"),
+        None => name.to_owned(),
     }
 }
 
 /// The plugin whose job `job` is, if it is a plugin's.
 pub fn job_plugin(job: &str) -> Option<&str> {
-    job.strip_prefix("plugin:")?.split(':').next()
+    match job.split(':').collect::<Vec<_>>().as_slice() {
+        [name] | ["chat", name, _] => Some(name),
+        _ => None,
+    }
 }
 
-/// Whether `job` is one a single worker runs for the whole fleet: `plugin:NAME`,
-/// `plugin:NAME:ACCOUNT`, or `refresh:CREDENTIAL`.
+/// Whether `job` is one a single computer runs for the whole fleet: a plugin's id,
+/// `chat:NAME:OWNER`, or `refresh:CREDENTIAL`.
 pub fn valid_job(job: &str) -> bool {
-    let part = |value: &&str| {
+    let part = |value: &str| {
         !value.is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
     };
+    let plugin = |name: &str| {
+        part(name)
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
     match job.split(':').collect::<Vec<_>>().as_slice() {
-        ["plugin", rest @ ..] => (1..=2).contains(&rest.len()) && rest.iter().all(part),
+        [name] => plugin(name),
+        ["chat", name, owner] => plugin(name) && part(owner),
         ["refresh", credential] => part(credential),
         _ => false,
     }
@@ -687,9 +698,31 @@ pub struct HeldJob {
 #[serde(deny_unknown_fields)]
 pub struct WantedJob {
     pub job: String,
-    /// Why it can't run there now, in one sentence; it is granted none.
+    /// Why it can't run there now; it is granted none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lacks: Option<String>,
+    pub lacks: Option<Lacks>,
+}
+
+/// Why a computer can't run a job, with a sentence that says it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case", tag = "why", content = "says")]
+pub enum Lacks {
+    MissingProgram(String),
+    MissingKey(String),
+    NotSetUp(String),
+    /// Its operating system can't run it.
+    System(String),
+}
+
+impl Lacks {
+    pub fn says(&self) -> &str {
+        match self {
+            Self::MissingProgram(says)
+            | Self::MissingKey(says)
+            | Self::NotSetUp(says)
+            | Self::System(says) => says,
+        }
+    }
 }
 
 /// Renews every job this worker holds and asks for every other it wants, all
@@ -1039,7 +1072,7 @@ mod tests {
 
     fn lease() -> Lease {
         Lease {
-            job: "plugin:telegram:me".into(),
+            job: "chat:telegram:me".into(),
             holder: "00112233aabbccdd".into(),
             epoch: 3,
             expires_ms: 60_000,
@@ -1157,35 +1190,39 @@ mod tests {
 
     #[test]
     fn a_job_is_a_plugins_or_a_credentials() {
-        assert_eq!(plugin_job("telegram", Some("42")), "plugin:telegram:42");
-        assert_eq!(job_plugin("plugin:telegram:42"), Some("telegram"));
-        assert_eq!(job_plugin("plugin:forges"), Some("forges"));
+        assert_eq!(plugin_job("telegram", Some("42")), "chat:telegram:42");
+        assert_eq!(plugin_job("forges", None), "forges");
+        assert_eq!(job_plugin("chat:telegram:42"), Some("telegram"));
+        assert_eq!(job_plugin("forges"), Some("forges"));
         assert_eq!(job_plugin("refresh:claude"), None);
-        for job in ["plugin:forges", "plugin:telegram:42", "refresh:claude"] {
+        for job in [
+            "forges",
+            "claude-proxy",
+            "chat:telegram:42",
+            "refresh:claude",
+        ] {
             assert!(valid_job(job), "{job:?}");
         }
         for job in [
             "",
-            "plugin",
-            "plugin:",
-            "plugin::me",
-            "plugin:x:y:z",
+            "Forges",
+            "chat:telegram",
+            "chat::me",
+            "x:y:z:w",
             "refresh:",
             "refresh:a:b",
-            "forges",
-            "chat:telegram:me",
         ] {
             assert!(!valid_job(job), "{job:?}");
         }
         round_trip(lease());
         round_trip(LeasesSync {
             held: vec![HeldJob {
-                job: "plugin:forges".into(),
+                job: "forges".into(),
                 epoch: 4,
             }],
             wants: vec![WantedJob {
-                job: "plugin:ntfy".into(),
-                lacks: Some("its url is not set".into()),
+                job: "ntfy".into(),
+                lacks: Some(Lacks::NotSetUp("its url is not set".into())),
             }],
         });
     }

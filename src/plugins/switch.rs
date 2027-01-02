@@ -141,7 +141,9 @@ fn doing(name: &str, states: Option<&BTreeMap<String, String>>) -> String {
         Some("standby") if vendetta_base::proxies::offered(name) => {
             "the coordinator runs it".to_owned()
         }
-        Some("standby") if manifest.lease.is_some() => "another worker runs it now".to_owned(),
+        Some("standby") if manifest.runs == vendetta_plugins::Runs::Once => {
+            "another computer runs it now".to_owned()
+        }
         Some("standby") => "starts when needed".to_owned(),
         Some("unavailable") => "does not start".to_owned(),
         Some(state) => state.to_owned(),
