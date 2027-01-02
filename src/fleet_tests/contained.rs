@@ -214,6 +214,11 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
             "lease_fence",
             json!({"lease": {"job": "forges", "epoch": 1}}),
         ),
+        (
+            "plugin_state_get",
+            json!({"job": "telegram-group", "name": "state.json", "offset": 0}),
+        ),
+        ("plugin_state_put", json!({"job": "telegram-group"})),
         ("credential_list", json!({})),
         ("credential_recipients", json!({})),
         ("credential_get", json!({"name": "fixture"})),
