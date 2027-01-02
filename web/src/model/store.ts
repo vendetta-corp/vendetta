@@ -31,8 +31,8 @@ import { SchedulesSlice } from "./slices/schedules";
 import { SharingSlice } from "./slices/sharing";
 import { type UiHeld, UiSlice } from "./slices/ui";
 import { Speaker, VoiceMode } from "./speech";
-import { type Place, here, placeHere, pushesOn, visiting } from "./servers";
-import { BlobCache, credentials, endHere, heldSends, keptVoice, persistStorage, persistence, readHere, readLocal } from "./storage";
+import { type Place, here, placeHere, pushesFor, pushesOn, visiting } from "./servers";
+import { BlobCache, credentials, endHere, heldSends, keptVoice, persistStorage, persistence, readHere, readLocal, writeLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { VideoUploads } from "./upload";
 import { type TransportModule, VoiceCall } from "./voice/call";
@@ -114,6 +114,12 @@ export {
   uploadId,
   uploads,
 };
+
+/** `refused` by the browser's push service, `none` in the browser, none on the `server`, or it `failed`, as `said`. */
+export interface PushInPage {
+  why: "refused" | "none" | "server" | "failed";
+  said?: string;
+}
 
 export class AppStore {
   #state: chat.ChatState = chat.emptyState();
@@ -333,11 +339,12 @@ export class AppStore {
    * screen, or none) stays as it was. Never stored.
    */
   projectOverride: { focus: string; open: Record<string, boolean> } = { focus: "", open: {} };
-  notificationsEnabled: boolean = readLocal("notifications", false);
-  /** Web Push is on for this browser: pushes reach it with no tab open. */
+  /** Notifications are on for this browser: by push, or the page's own where no push comes. */
   pushEnabled: boolean = pushesOn();
-  /** Why turning Web Push on did not work, as Settings says it. */
+  /** Why no notification can show here, as Settings says it. */
   pushProblem?: string;
+  /** Notifications are on and no push brings them, so the page shows them while it is open, and why. */
+  pushInPage?: PushInPage;
   /** Agents' alerts sound as they arrive, even with notifications off; this browser's choice. */
   alertSounds: boolean = readLocal("alertSounds", true);
   readonly alerts = new AlertPlayer();
@@ -475,6 +482,12 @@ export class AppStore {
   /** @internal */ askAgainTimer?: ReturnType<typeof setTimeout>;
 
   constructor() {
+    // "Desktop notifications" was a switch of its own: whoever had it on has the one switch on.
+    if (readLocal("notifications", false)) {
+      if (!readLocal<unknown>("webPush", false)) writeLocal("webPush", pushesFor()?.key ?? true);
+      writeLocal("notifications", false);
+      this.pushEnabled = pushesOn();
+    }
     webPush.onOpen((target) => {
       window.focus();
       this.openPush(target);
@@ -500,6 +513,13 @@ export class AppStore {
     };
     window.addEventListener("storage", ({ key }) => {
       if (key === null || key === "vendetta.servers") pairingEnded();
+      // Turned on or off in another tab: this one's notices follow.
+      if (key === "vendetta.webPush") {
+        this.pushEnabled = pushesOn();
+        if (!this.pushEnabled) this.pushInPage = undefined;
+        else void this.syncPush();
+        this.changed();
+      }
     });
     // A page the browser had set aside, and shows again, was not told.
     window.addEventListener("pageshow", pairingEnded);

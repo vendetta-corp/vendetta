@@ -91,6 +91,7 @@ vi.mock("./storage", () => ({
 import { heldSends, persistence, writeHere } from "./storage";
 import { AppStore, UNCONFIRMED, appLink, parseRoute, routePath } from "./store";
 import { uiBusyKey } from "./slices/ui";
+import { standInWorker } from "../test/notices";
 
 const made: AppStore[] = [];
 // A save a finished test still had due would count in a later test's.
@@ -1866,58 +1867,77 @@ describe("a frame that fails somewhere", () => {
 
 describe("the browser's own notifications", () => {
   const features = { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 };
-  it("never for a turn's in-between responses, only for its reply", () => {
-    const shown: { title: string; body?: string }[] = [];
-    class FakeNotification {
-      static permission = "granted";
-      onclick: (() => void) | null = null;
-      constructor(title: string, options: { body?: string }) {
-        shown.push({ title, body: options.body });
-      }
-      close() {}
-    }
-    vi.stubGlobal("Notification", FakeNotification);
-    if (typeof window !== "undefined") (window as unknown as { Notification: unknown }).Notification = FakeNotification;
+  const topic = { id: "t1", title: "tq-i-toi", state: "running", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false };
+  /** A store on one chat with notifications granted, and the notices its page hands the service worker. */
+  function notifying(fields: Record<string, unknown>) {
+    const shown: Record<string, unknown>[] = [];
+    vi.stubGlobal("Notification", { permission: "granted" });
+    if (typeof window !== "undefined") (window as unknown as { Notification: unknown }).Notification = { permission: "granted" };
+    vi.stubGlobal("location", { ...location, href: "https://web.example/" });
+    standInWorker((notice) => shown.push({ ...notice }));
     const { store, receive } = connected();
-    Object.assign(store, { notificationsEnabled: true, pushEnabled: false, foreground: false });
-    const topic = { id: "t1", title: "tq-i-toi", state: "running", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false };
-    receive({ type: "snapshot", epoch: "e", seq: 1, device: "d", features, groups: [], topics: [topic], messages: [], root_read: "0", queues: [] });
-    const message = (id: string, fields: Record<string, unknown>) => ({ id, topic: "t1", from: "agent", ts: Date.now(), kind: "text", text: "", format: "markdown", ...fields });
-    receive({ type: "message", seq: 2, message: message("10", { format: "progress", responses: ["By V I'll take it you mean B…"] }) });
-    receive({ type: "message", seq: 3, message: message("11", { format: "progress", text: "Reading the logs" }) });
-    expect(shown).toEqual([]);
-    receive({ type: "message", seq: 4, message: message("12", { text: "It means B." }) });
-    expect(shown).toEqual([{ title: "tq-i-toi", body: "It means B." }]);
+    Object.assign(store, { pushEnabled: true, pushInPage: { why: "refused" }, foreground: false, ...fields });
+    receive({ type: "snapshot", epoch: "e", seq: 1, device: "d", features, groups: [], topics: [topic, { ...topic, id: "t3", title: "Quiet one", muted: true }], messages: [], root_read: "0", queues: [] });
+    let seq = 1;
+    const message = (id: string, said: Record<string, unknown>) => receive({ type: "message", seq: ++seq, message: { id, topic: "t1", from: "agent", ts: Date.now(), kind: "text", text: "", format: "markdown", ...said } });
+    // The worker is handed a notice a few promises on.
+    const handed = () => new Promise((done) => setTimeout(done));
+    return { store, message, shown, handed };
+  }
+  afterEach(() => {
     vi.unstubAllGlobals();
+    Reflect.deleteProperty(navigator, "serviceWorker");
   });
 
-  it("shows a message for another chat in the page while the tab is in front, never the browser's", () => {
-    const shown: string[] = [];
-    class FakeNotification {
-      static permission = "granted";
-      onclick: (() => void) | null = null;
-      constructor(title: string) {
-        shown.push(title);
-      }
-      close() {}
-    }
-    vi.stubGlobal("Notification", FakeNotification);
-    if (typeof window !== "undefined") (window as unknown as { Notification: unknown }).Notification = FakeNotification;
-    const { store, receive } = connected();
-    Object.assign(store, { notificationsEnabled: true, pushEnabled: true, foreground: true, route: { kind: "topic", topic: "t2" } });
-    const topic = { id: "t1", title: "tq-i-toi", state: "running", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false };
-    receive({ type: "snapshot", epoch: "e", seq: 1, device: "d", features, groups: [], topics: [topic], messages: [], root_read: "0", queues: [] });
-    receive({ type: "message", seq: 2, message: { id: "12", topic: "t1", from: "agent", ts: Date.now(), kind: "text", text: "It means B.", format: "markdown" } });
+  it("never for a turn's in-between responses, a worker's note, a Progress card, or a countdown, only for what a push would announce", async () => {
+    const { message, shown, handed } = notifying({});
+    message("10", { format: "progress", responses: ["By V I'll take it you mean B…"] });
+    message("11", { format: "progress", text: "Reading the logs" });
+    message("12", { format: "progress_card", text: "Plan" });
+    message("13", { quiet: true, text: "Reloaded" });
+    message("14", { text: "Rest", timer: { id: "1", ends_ms: Date.now() + 60_000, state: "running" } });
+    message("15", { topic: "t3", text: "Muted" });
+    await handed();
     expect(shown).toEqual([]);
+    message("16", { text: "It means B." });
+    await handed();
+    expect(shown).toMatchObject([{ title: "tq-i-toi", body: "It means B.", topic: "t1", fleet_key: null, message: "16", rings: false }]);
+  });
+
+  it("rings for a question, and for a muted chat's approval", async () => {
+    const { message, shown, handed } = notifying({});
+    message("20", { text: "Which one?", format: "question" });
+    message("21", { topic: "t3", text: "Run the deploy?", approval: { tool: "Bash" }, buttons: [[{ text: "Allow", data: "a" }]] });
+    await handed();
+    expect(shown).toMatchObject([
+      { message: "20", rings: true },
+      { message: "21", rings: true },
+    ]);
+  });
+
+  it("is shown by the page where pushes are on and bring nothing, and left to them where they come", async () => {
+    const { store, message, shown, handed } = notifying({ pushInPage: undefined });
+    message("30", { text: "Pushed." });
+    await handed();
+    expect(shown).toEqual([]);
+    store.pushInPage = { why: "refused" };
+    message("31", { text: "Not pushed." });
+    await handed();
+    expect(shown).toMatchObject([{ message: "31" }]);
+  });
+
+  it("shows a message for another chat in the page while the tab is in front, never a notification", async () => {
+    const { store, message, shown, handed } = notifying({ foreground: true, route: { kind: "topic", topic: "t2" } });
+    message("12", { text: "It means B." });
     expect(store.alertNotice).toMatchObject({ chat: "tq-i-toi", text: "It means B.", message: { topic: "t1" } });
     expect(store.alertNotice?.sound).toBeUndefined();
     // The chat list shows it already, as the server pushes nothing there.
     store.dismissAlertNotice();
     Object.assign(store, { route: { kind: "home" } });
-    receive({ type: "message", seq: 3, message: { id: "13", topic: "t1", from: "agent", ts: Date.now(), kind: "text", text: "And C.", format: "markdown" } });
+    message("13", { text: "And C." });
     expect(store.alertNotice).toBeUndefined();
+    await handed();
     expect(shown).toEqual([]);
-    vi.unstubAllGlobals();
   });
 
   it("reports foreground only while visible, focused, and active within 2 min, renews every 60 s, and stops auto-reading when idle", () => {

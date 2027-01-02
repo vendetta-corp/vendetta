@@ -579,7 +579,7 @@ export function isFinal(message: Message): boolean {
  */
 export function notifies(message: Message): boolean {
   if (message.alert) return true;
-  return !(message.format === "progress" || !!message.step || !!message.responses?.length);
+  return !(message.format === "progress" || message.format === "progress_card" || message.format === "progress_update" || !!message.step || !!message.responses?.length);
 }
 
 /** A chat row: one message, as the kit's rows give them. */

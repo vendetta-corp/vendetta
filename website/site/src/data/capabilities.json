@@ -3518,7 +3518,7 @@
       },
       "web": {
        "level": "full",
-       "how": "Desktop notifications while the tab is in the background; Web Push with no tab open"
+       "how": "Web Push with no tab open; from the open tab where the browser has no push"
       },
       "tui": {
        "level": "no",

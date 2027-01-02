@@ -2,3 +2,17 @@
 .push-problem {
   color: var(--tone-alarm-ink);
 }
+
+/* The notes under the switch, and the address to copy. */
+.push-note {
+  display: block;
+}
+.push-address {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  vertical-align: middle;
+}
+.code__copy.push-copy {
+  position: static;
+}

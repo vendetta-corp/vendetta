@@ -368,10 +368,10 @@ a program's alert expands its full text and time). There is no message box: writ
 Master is done in the Master's chat.
 
 The iPhone app gets pushes once `[plugins.app.apns]` is set up
-([The iPhone app](https://docs.vendetta.sh/running/iphone-app/)). A browser shows desktop
-notifications while its tab is in the background, and with **Push notifications** on in
-Settings, with no tab open; on an iPhone the web app must be on the Home Screen
-first. Tapping a push for a notice opens Notices at that notice. Reading a chat, or answering its question, removes its notifications. While an
+([The iPhone app](https://docs.vendetta.sh/running/iphone-app/)). A browser notifies with
+**Notifications** on in Settings: by push, with no tab open, or, where its push service refuses
+(Brave's does until **Use Google services for push messaging** is on) or it has none, while a
+Vendetta tab is open. On an iPhone the web app must be on the Home Screen first. Tapping a push for a notice opens Notices at that notice. Reading a chat, or answering its question, removes its notifications. While an
 app is open, a message for another chat shows as a banner for 5 seconds. On iPhone, tapping one,
 or a link to a chat, closes any sheet or picture over the chats; a form in it keeps what you typed for when you
 open it again. What alerts and
@@ -423,7 +423,7 @@ web app at `web_address`, or says how to run one.
   server again. A day after it first went, or once you paired with that server anew, a message on its
   way waits for **Send again** too.
 - It never moves by itself: when a server can't be reached it says so and offers the others.
-- Push notifications come from one server at a time: from your coordinator, whichever of its computers
+- Pushes come from one server at a time: from your coordinator, whichever of its computers
   the page is on. A click may open a chat on another server than yours; it says so, and only in that tab.
 - Once paired, the page reaches only the servers it is paired with, their computers, and one more while
   you pair with it.

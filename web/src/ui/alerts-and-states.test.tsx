@@ -1,9 +1,11 @@
 // The web client against the mock endpoint: mute, keep, auto-delete, cards from senders, references, alerts, and timers.
 // Where a reply shows in the chat's scroll, a card's height until Show more, a timer's size as it
 // ticks, and an alarm that rings only once: e2e/alerts-and-states.spec.ts.
+import { act } from "react";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { failedStart, marksSay } from "./common";
 import { all, chatTitle, fireAlert, go, mock, openAbout, openApp, openRow, poll, row, screen, showHistory, strip, waitFor, within, type Opened } from "../test/app";
+import { standInWorker } from "../test/notices";
 
 const composer = () => screen.getByRole("textbox", { name: "Message" });
 const rightClick = (user: Opened["user"], target: Element) => user.pointer({ keys: "[MouseRight]", target });
@@ -56,16 +58,9 @@ class FakeAudio {
     return oscillator;
   }
 }
-class FakeNotification {
-  static permission = "granted";
-  static requestPermission = async () => "granted";
-  onclick: (() => void) | null = null;
-  constructor(title: string, options?: { body?: string }) {
-    seen.notes.push({ title, body: options?.body });
-  }
-  close() {}
-}
+const FakeNotification = { permission: "granted", requestPermission: async () => "granted" };
 Object.assign(window, { AudioContext: FakeAudio, Notification: FakeNotification });
+standInWorker(({ title, body }) => void seen.notes.push({ title, body }));
 Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (seen.hidden ? "hidden" : "visible") });
 beforeEach(() => {
   toasts = recordShown(".toast");
@@ -75,6 +70,9 @@ afterEach(() => {
   seen.notes.length = 0;
   seen.hidden = false;
 });
+
+/** The one switch, on: without it nothing notifies. happy-dom has no push service, so the tab shows them. */
+const turnNotificationsOn = ({ store }: Opened) => act(() => store.enablePush());
 
 /** Records, from now, the text of each element matching `selector` as it appears: a highlight or toast that lasts a moment. */
 function recordShown(selector: string): string[] {
@@ -463,7 +461,9 @@ test("an agent's alert shows with a bell and sounds when it arrives live, never 
 });
 
 test("an alert sounds in another chat and, while the tab is hidden, notifies; Settings can quiet it", async () => {
-  const { user } = await openApp("#/topic/t4");
+  const app = await openApp("#/topic/t4");
+  const { user } = app;
+  await turnNotificationsOn(app);
   const banner = () => document.querySelector(".alert-banner");
   await fireAlert("t7", "Back to work", { sound: "chime" });
   await waitFor(() => expect(banner()).toHaveAccessibleName("Alert from Training coach: Back to work"));
@@ -485,7 +485,9 @@ test("an alert sounds in another chat and, while the tab is hidden, notifies; Se
 });
 
 test("a root-chat alert or timer names what sounded it in Notices, with no link; an agent's own alert names nothing and is titled after its chat", async () => {
-  const { user } = await openApp("#/root");
+  const app = await openApp("#/root");
+  const { user } = app;
+  await turnNotificationsOn(app);
   const notices = () => screen.getByRole("main", { name: "Notices" });
   const rowOf = (text: string) => within(notices()).getByText(text).closest(".notice-row")!;
   await waitFor(() => expect(rowOf("P1P: the print finished.").querySelector(".notice-row__meta")).toHaveTextContent(/^bambu-watch-p1p/));
@@ -559,7 +561,9 @@ test("a timer counts down live, and Cancel ends it without a sound", async () =>
 });
 
 test("a timer that rings plays its sound once, and one that rang before a snapshot stays silent", async () => {
-  const { user } = await openApp("#/topic/t4");
+  const app = await openApp("#/topic/t4");
+  const { user } = app;
+  await turnNotificationsOn(app);
   // It counts, silent, until the agent's timer rings, which the test makes it do once it is seen counting.
   const id = await startTimer("t4", "Start set 4", { seconds: 600, sound: "alarm" });
   const card = () => alertCard("Start set 4")!;

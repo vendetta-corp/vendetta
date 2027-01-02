@@ -7,10 +7,11 @@ import { MAC, boundLetters } from "../../kit/keymap";
 import type * as Wire from "../../kit/wire";
 import { type Message, notifies, sourceLabel, unreachableWorker } from "../../kit/models";
 import * as webPush from "../push";
-import { here, pushPlace, pushesFor, pushesFromHere } from "../servers";
+import { secretWords } from "../../kit/secrets";
+import { here, places, pushPlace, pushesFor, pushesFromHere } from "../servers";
 import { readLocal, writeLocal } from "../storage";
 import { closeMedia } from "../viewer";
-import type { AppStore } from "../store";
+import type { AppStore, PushInPage } from "../store";
 import { ALERT_NOTICE_MS, type AlertNotice, MESSAGE_NOTICE_MS, type Toast, nextToastId, pagesOpen } from "./types";
 
 /** What Mark as read would mark, by state: menus and buttons ask on every render. */
@@ -249,65 +250,56 @@ export class PresenceSlice {
     else nav.clearAppBadge?.().catch(() => {});
   }
 
-  async enableNotifications(this: AppStore): Promise<NotificationPermission | "unsupported"> {
-    if (!("Notification" in window)) return "unsupported";
-    const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
-    this.notificationsEnabled = permission === "granted";
-    writeLocal("notifications", this.notificationsEnabled);
-    this.changed();
-    return permission;
-  }
-
-  disableNotifications(this: AppStore) {
-    this.notificationsEnabled = false;
-    writeLocal("notifications", false);
-    this.changed();
-  }
-
+  /** A message that a push would announce: in front it shows in the page, else in a notification where no push brings it. */
   notify(this: AppStore, message: Message) {
-    if (!this.notificationsEnabled && !this.pushEnabled) return;
-    // A muted chat notifies no one; its alerts still sound, as `alert` does.
-    if (message.topic && (!this.state.topics[message.topic] || this.state.topics[message.topic].muted)) return;
-    // A turn's in-between responses notify no one, as the server's pushes do not: only its end does.
-    if (!notifies(message)) return;
-    const body = chat.preview(this.state, message);
-    const title = message.topic && this.state.topics[message.topic]?.master ? "Master" : displayName(this.state, message.topic);
+    if (!this.pushEnabled) return;
+    // A note between people notifies whom it mentions, and no one else.
+    const note = message.note;
+    if (message.from !== "agent" && !(note?.mentions.some((person) => person.me) && !note.by.me)) return;
+    const mention = note?.by.display_name;
+    const meta = message.topic ? this.state.topics[message.topic] : undefined;
+    // A muted chat notifies no one but for its agent's approvals; its alerts sound, as `alert` does.
+    if (message.topic && (!meta || (meta.muted && !message.approval))) return;
+    // A turn's in-between responses and a worker's note notify no one, as the server's pushes do not.
+    if (message.quiet || !notifies(message)) return;
+    // A timer is news when it rings, and a message already read here or elsewhere is none.
+    if (message.timer?.state === "running" || (!!meta?.read && webPush.cleared({ topic: message.topic ?? null, message: message.id }, { topic: message.topic ?? null, upto: String(meta.read) }))) return;
+    // A secret's card says only who asks and for what, as its push does.
+    const words = message.secret && secretWords(message.secret);
+    const said = words ? [words.lead, words.agent, words.verb, words.what].filter(Boolean).join(" ") : chat.preview(this.state, message);
+    const body = (mention ? `${mention}: ${said}` : said) || "New message";
+    const title = meta?.master ? "Master" : displayName(this.state, message.topic);
     // In front, it shows in the page, as the iPhone app shows a push for another chat; over the
     // root chat or a screen of chats, where the server pushes nothing, the screen shows it.
     if (this.foreground) {
-      if (this.presenceTopic()) this.noticeAlert({ id: nextToastId(), message, chat: title, text: body || "New message" });
+      if (this.presenceTopic()) this.noticeAlert({ id: nextToastId(), message, chat: title, text: body });
       return;
     }
-    // In the background the server's push shows it.
-    if (this.pushEnabled) return;
-    if (!this.notificationsEnabled || !("Notification" in window) || Notification.permission !== "granted") return;
-    const n = new Notification(title, { body: body || "New message", tag: `vendetta-${message.topic ?? "root"}` });
-    n.onclick = () => {
-      window.focus();
-      if (message.topic) this.show({ kind: "topic", topic: message.topic });
-      else this.show({ kind: "notices", focus: message.id });
-      n.close();
-    };
+    // In the background the server's push shows it, where pushes come.
+    if (!this.pushInPage) return;
+    this.postNotice(message, title, body, message.format === "question" || message.buttons.length > 0 || !!mention);
   }
 
-  /** An agent's alert as it falls due: its sound, and a notification while this tab is hidden. */
+  /** An agent's alert as it falls due: its sound, and a banner, or a notification while this tab is not in front. */
   alert(this: AppStore, message: Message, sound: AlertSound) {
     if (this.alertSounds) this.alerts.play(sound);
     if (message.topic && !this.state.topics[message.topic]) return;
     // A root-chat alert says what sounded it, "From bambu-watch-p1p"; an agent's names its chat.
     const source = message.topic ? undefined : sourceLabel(message);
     const title = source ?? (message.topic && this.state.topics[message.topic]?.master ? "Master" : displayName(this.state, message.topic));
-    // In the background the server's push shows it.
-    if (this.pushEnabled && !this.foreground) return;
-    if (document.visibilityState === "hidden" && "Notification" in window && Notification.permission === "granted") {
-      const n = new Notification(title, { body: message.text || "Alert", tag: `vendetta-alert-${message.id}`, requireInteraction: sound === "alarm" });
-      n.onclick = () => {
-        window.focus();
-        if (message.topic) this.show({ kind: "topic", topic: message.topic });
-        else this.show({ kind: "notices", focus: message.id });
-        n.close();
-      };
-    } else if (!this.isViewing(message.topic) || pagesOpen().length) this.noticeAlert({ id: nextToastId(), message, chat: title, ...(source ? { source: true } : {}), sound });
+    // A tab not in front leaves it to the server's push, or shows it where none comes.
+    if (this.pushInPage && (!this.foreground || document.visibilityState === "hidden")) this.postNotice(message, title, message.text || "Alert", true);
+    if (this.pushEnabled && !this.foreground && !this.pushInPage) return;
+    if (document.visibilityState !== "hidden" && (!this.isViewing(message.topic) || pagesOpen().length)) this.noticeAlert({ id: nextToastId(), message, chat: title, ...(source ? { source: true } : {}), sound });
+  }
+
+  /** A notification of this page's own, shown by the service worker as a push is. */
+  postNotice(this: AppStore, message: Message, title: string, body: string, rings: boolean) {
+    if (!this.pushEnabled || !("Notification" in window) || Notification.permission !== "granted" || !("serviceWorker" in navigator)) return;
+    const topic = message.topic ? this.state.topics[message.topic] : undefined;
+    webPush
+      .show({ title, body, topic: message.topic ?? null, fleet_key: topic?.fleetKey ?? null, message: message.id, alert: message.alert ?? null, rings, server: here })
+      .catch((error) => console.warn("Vendetta: a notification could not be shown", error));
   }
 
   noticeAlert(this: AppStore, notice: AlertNotice) {
@@ -334,7 +326,7 @@ export class PresenceSlice {
     else this.show({ kind: "notices", focus: notice.message.id });
   }
 
-  /** Turns Web Push on: the browser's permission, a subscription with the server's key, and the server told. */
+  /** Turns notifications on: the browser's permission, and pushes where the browser and the server give them. */
   async enablePush(this: AppStore): Promise<void> {
     this.pushProblem = webPush.unsupported();
     if (this.pushProblem) return this.changed();
@@ -345,6 +337,7 @@ export class PresenceSlice {
     }
     this.pushEnabled = true;
     writeLocal("webPush", pushesFor()?.key ?? true);
+    this.changed();
     await this.syncPush();
   }
 
@@ -352,6 +345,7 @@ export class PresenceSlice {
     const from = pushesFromHere() ? undefined : pushPlace();
     this.pushEnabled = false;
     this.pushProblem = undefined;
+    this.pushInPage = undefined;
     writeLocal("webPush", false);
     writeLocal("pushTold", null);
     if (!from) this.sendFrame({ type: "web_push_unsubscribe" });
@@ -363,27 +357,45 @@ export class PresenceSlice {
 
   /** Names this browser's subscription to the server that pushes, whichever server the page is on. */
   async syncPush(this: AppStore): Promise<void> {
+    if (this.pushEnabled) {
+      if (this.refusePermission()) return;
+      // Nothing to tell any server: the page's own notices are all there is.
+      if (!webPush.takesPushes()) return this.takePush({ why: "none" });
+    }
     if (!pushesFromHere()) return this.syncPushElsewhere();
     if (!this.pushEnabled) return;
     const key = this.state.webPushKey;
     if (!key) {
       // Said only once the server has: an older snapshot may lack it.
-      if (this.link.kind === "online") this.pushProblem = "The server has Web Push turned off.";
-      return this.changed();
-    }
-    if (webPush.unsupported() || Notification.permission !== "granted") {
-      this.pushProblem = webPush.unsupported() ?? (Notification.permission === "denied" ? "Blocked in the browser's site settings." : undefined);
-      return this.changed();
+      if (this.link.kind === "online") this.takePush({ why: "server" });
+      return;
     }
     try {
       const subscription = await webPush.subscribe(key);
       if (!this.pushEnabled || key !== this.state.webPushKey) return;
       if (this.sendFrame({ type: "web_push_subscribe", key, subscription })) writeLocal("pushTold", { server: here, endpoint: subscription.endpoint, at: Date.now() } satisfies PushTold);
-      this.pushProblem = undefined;
-    } catch {
-      this.pushProblem = "The browser's push service could not be reached. It is tried again on the next connection.";
+      this.takePush(undefined);
+    } catch (error) {
+      if (error instanceof webPush.Refused) this.takePush({ why: "refused" });
+      // Offline says nothing of the push service, and one already known to bring none stays so.
+      else if (navigator.onLine !== false && !this.pushInPage) this.takePush({ why: "failed", said: "The browser's push service could not be reached" });
     }
+  }
+
+  /** Whether pushes come to this browser, or the page shows what they would, and why. */
+  takePush(this: AppStore, inPage: PushInPage | undefined) {
+    this.pushInPage = inPage;
+    this.pushProblem = undefined;
     this.changed();
+  }
+
+  /** Says why nothing can show here, if that is so. */
+  refusePermission(this: AppStore): boolean {
+    const why = webPush.unsupported();
+    if (!why && Notification.permission === "granted") return false;
+    this.pushProblem = why ?? (Notification.permission === "denied" ? "Blocked in the browser's site settings." : undefined);
+    this.changed();
+    return true;
   }
 
   /**
@@ -393,32 +405,30 @@ export class PresenceSlice {
   async syncPushElsewhere(this: AppStore): Promise<void> {
     const from = pushPlace();
     if (!from) return;
-    const say = (problem?: string) => {
-      if (this.pushEnabled) this.pushProblem = problem;
-      this.changed();
-    };
-    if (webPush.unsupported() || Notification.permission !== "granted") {
-      return say(webPush.unsupported() ?? (Notification.permission === "denied" ? "Blocked in the browser's site settings." : undefined));
-    }
+    if (!webPush.takesPushes()) return;
+    // Turned off meanwhile, this says nothing.
+    const take = (inPage: PushInPage | undefined) => this.pushEnabled && this.takePush(inPage);
+    if (webPush.unsupported() || Notification.permission !== "granted") return;
     const told = readLocal<PushTold | null>("pushTold", null);
     const known = told?.server === from.key && told.endpoint === (await webPush.endpoint().catch(() => undefined));
-    if (known && Date.now() - told.at < PUSH_TOLD_MS) return;
+    if (known && Date.now() - told.at < PUSH_TOLD_MS) return void take(undefined);
     try {
-      const { endpoint, why } = await webPush.tell(from.url, from.pairing.token, true);
+      const { endpoint, why, keyless } = await webPush.tell(from.url, from.pairing.token, true);
       if (pushPlace()?.key !== from.key) return;
       if (endpoint) writeLocal("pushTold", { server: from.key, endpoint, at: Date.now() } satisfies PushTold);
-      say(why && `${from.name}: ${why}`);
-    } catch {
+      take(keyless ? { why: "server" } : why ? { why: "failed", said: `${from.name}: ${why.replace(/\.$/, "")}` } : undefined);
+    } catch (error) {
       // What it was told before still holds.
-      say(known ? undefined : `${from.name} could not be reached to turn them on. It is tried again on the next connection.`);
+      if (known) take(undefined);
+      else take(error instanceof webPush.Refused ? { why: "refused" } : { why: "failed", said: `${from.name} could not be reached` });
     }
   }
 
   /** Whether this page, in front, shows a push for `target` itself, so the browser need not. */
   showsPush(this: AppStore, target: webPush.PushTarget): boolean {
     if (!this.isOnline || this.leaving) return false;
-    if (pushesFromHere()) return true;
-    const from = pushPlace();
+    if (target.server ? target.server === here : pushesFromHere()) return true;
+    const from = target.server ? places().find((place) => place.key === target.server) : pushPlace();
     if (!from || !this.sameFleet(from) || !target.fleetKey) return false;
     const found = chat.pushOpen(this.state, target.topic, target.fleetKey);
     const topic = found !== "wait" && found.topic ? this.state.topics[found.topic] : undefined;
@@ -429,14 +439,6 @@ export class PresenceSlice {
     this.alertSounds = value;
     writeLocal("alertSounds", value);
     this.changed();
-  }
-
-  /** Asks the browser to allow notifications, which alerts use while this tab is hidden. */
-  async allowNotifications(this: AppStore): Promise<NotificationPermission | "unsupported"> {
-    if (!("Notification" in window)) return "unsupported";
-    const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
-    this.changed();
-    return permission;
   }
 
   showToast(this: AppStore, text: string, error = false) {

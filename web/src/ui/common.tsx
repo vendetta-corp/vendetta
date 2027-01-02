@@ -1,5 +1,5 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
-export { Button, Empty, Logo, Segmented, SkeletonRows, Spinner, Stepper, Switch, cx, isMac, mod } from "./common/controls";
+export { Button, CopyButton, Empty, Logo, Segmented, SkeletonRows, Spinner, Stepper, Switch, cx, isMac, mod } from "./common/controls";
 export { type Confirmation, ConfirmDialog, Dialog, Menu, type MenuItem, separator, useMenu } from "./common/dialogs";
 export { CodeLine, FilePath } from "./common/files";
 export { useBlobUrl } from "./common/media";

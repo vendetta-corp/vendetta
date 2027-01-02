@@ -174,9 +174,14 @@ A keyboard extension such as Vimium takes the keys first. Exclude the web client
 
 Live Activities need the same APNs setup. The app's Settings → Notifications says which it is: "Vendetta on your computer can't show Live Activities: it needs APNs set up.", or **Allow in iOS Settings** when iOS has them off.
 
-### No push in a browser
+### No notification in a browser
 
-Turn on Push notifications in the web client's Settings, in that browser. Desktop notifications, a separate switch, show only while its tab is open in the background. `[plugins.app.web_push] enabled = false` turns pushes off for every browser.
+Turn on **Notifications** in the web client's Settings, in that browser. The line under the switch says whether they come with no tab open or only while a Vendetta tab is open.
+
+- Brave refuses push until **Use Google services for push messaging** is on at `brave://settings/privacy` and Brave is restarted (it offers a Relaunch button). The browser's console shows `AbortError: Registration failed - push service error`. Shields makes no difference.
+- `[plugins.app.web_push] enabled = false` turns pushes off for every browser, which then notifies only while a tab is open.
+- On a Mac, macOS must allow the browser's notifications too: System Settings → Notifications → the browser. When macOS denies them, the page can't tell.
+- A Focus can hold them back.
 
 ### No ntfy alert
 

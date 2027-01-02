@@ -1,6 +1,6 @@
 // Basic shared controls: class joining, buttons, spinners, logos, toggles, and placeholders.
-import { Loader2 } from "lucide-react";
-import { type ReactNode } from "react";
+import { Check, Copy, Loader2 } from "lucide-react";
+import { type ReactNode, useState } from "react";
 
 export function cx(...names: (string | false | null | undefined)[]): string {
   return names.filter(Boolean).join(" ");
@@ -145,3 +145,23 @@ export function Switch({ checked, onChange, label, disabled }: { checked: boolea
 
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 export const mod = isMac ? "⌘" : "Ctrl";
+
+/** Copies `text`, ticking for a moment. */
+export function CopyButton({ text, label, className }: { text: string; label: string; className?: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className={cx("code__copy", className)}
+      aria-label={label}
+      title={copied ? "Copied" : label}
+      onClick={() => {
+        navigator.clipboard?.writeText(text);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      }}
+    >
+      {copied ? <Check size={14} /> : <Copy size={14} />}
+    </button>
+  );
+}

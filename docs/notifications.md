@@ -33,7 +33,7 @@ you do.
 
 Where alerts go:
 
-- **The apps**: a push to the iPhone app and to browsers with Push notifications on
+- **The apps**: a push to the iPhone app and to browsers with Notifications on
   ([apps](apps.md#notifications)), and a banner in an open app for another chat.
 - **Telegram and Discord**: the agent's topic or channel ([messaging](messaging.md)).
 - **The desktop**: the [HUD](hud.md#desktop-hud)'s notifications card, or
@@ -65,7 +65,7 @@ ranks them after the unmuted.
 
 A manager's reply to a team update ([Managers](master.md#managers)) is quiet by default: it
 shows in its chat, and alerts you only when the manager flags it (`vendetta agent notify`); a
-flagged reply also rings, on the iPhone and in browsers with Push notifications on. **Manager updates** in
+flagged reply also rings, on the iPhone and in browsers with Notifications on. **Manager updates** in
 Settings (or `vendetta agent team-updates on`) makes every manager's reply alert like any
 reply. A manager's own **Notify on team updates** or **Quiet team updates** in its chat
 menu (or `vendetta agent team-updates AGENT on|off`) overrides the global setting, and

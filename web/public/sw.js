@@ -1,5 +1,6 @@
 // The web client's service worker: it shows the server's Web Push notices,
-// as the iPhone app shows its pushes, and a click opens the chat. It also keeps a
+// as the iPhone app shows its pushes, and those a page shows itself where no push
+// comes; a click opens the chat. It also keeps a
 // copy of the app, which opens while the server of the page is off.
 
 // The build writes these three (vite.config.ts), so each build is a new worker:
@@ -101,8 +102,9 @@ async function asset(request, name) {
 }
 
 /** The page's route for a clicked push: its chat (the root chat's topic is null) and the chat's fleet key, which the page opens it by. */
-function route(topic, fleetKey) {
-  return `#/push/${topic ? encodeURIComponent(topic) : "root"}${fleetKey ? `/${encodeURIComponent(fleetKey)}` : ""}`;
+function route(topic, fleetKey, message, server) {
+  const named = new URLSearchParams({ ...(!topic && message ? { m: message } : {}), ...(server ? { s: server } : {}) }).toString();
+  return `#/push/${topic ? encodeURIComponent(topic) : "root"}${fleetKey ? `/${encodeURIComponent(fleetKey)}` : ""}${named ? `?${named}` : ""}`;
 }
 
 /** A tab in front: like the iPhone app open, it shows the notice in the page, or nothing in that chat. */
@@ -117,18 +119,18 @@ const ASK = 400;
  * Whether the page in `client` shows the push itself: it may be on another server than the push came
  * from. One that does not answer shows nothing.
  */
-function shows(client, topic, fleetKey) {
+function shows(client, target) {
   return new Promise((resolve) => {
     const { port1, port2 } = new MessageChannel();
     port1.onmessage = (event) => resolve(event.data === true);
     setTimeout(resolve, ASK, false);
-    client.postMessage({ type: "vendetta-shows", topic, fleetKey }, [port2]);
+    client.postMessage({ type: "vendetta-shows", ...target }, [port2]);
   });
 }
 
 /** The clients whose page shows the push itself. */
-async function showing(clients, topic, fleetKey) {
-  const answers = await Promise.all(clients.map((client) => shows(client, topic, fleetKey)));
+async function showing(clients, target) {
+  const answers = await Promise.all(clients.map((client) => shows(client, target)));
   return clients.filter((_, index) => answers[index]);
 }
 
@@ -139,6 +141,53 @@ function badge(count) {
   else self.navigator.clearAppBadge?.().catch(() => {});
 }
 
+/** What a notice is about: a push's, or a page's, which names its server too. */
+function targetOf(notice) {
+  return {
+    topic: typeof notice.topic === "string" ? notice.topic : null,
+    fleetKey: typeof notice.fleet_key === "string" ? notice.fleet_key : null,
+    ...(typeof notice.server === "string" ? { server: notice.server } : {}),
+  };
+}
+
+/** The messages shown, kept so each shows once: several tabs and a push may bring it, and this worker stops when idle. */
+const SHOWN = "shown";
+const REMEMBERED = 200;
+
+/** Shows a notice, unless a tab in front shows it itself or its message was shown. */
+async function present(notice) {
+  const target = targetOf(notice);
+  const { topic, fleetKey, server } = target;
+  const message = typeof notice.message === "string" ? notice.message : null;
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  badge(notice.badge);
+  const shown = await caches.open(SHOWN);
+  const key = message && new URL(`${SHOWN}/${encodeURIComponent(`${fleetKey ?? topic ?? "root"} ${message}`)}`, ROOT).href;
+  if (key && (await shown.match(key))) return;
+  if ((await showing(windows.filter(inFront), target)).length) return;
+  await self.registration.showNotification(notice.title || "Vendetta", {
+    body: notice.body || "New message",
+    // A chat's newer message replaces its older one.
+    tag: notice.alert ? `vendetta-alert-${message ?? Date.now()}` : `vendetta-${topic ?? "root"}`,
+    renotify: !notice.alert,
+    // Only what needs the owner rings, as on the iPhone; a server that does not say rings.
+    silent: notice.rings === false,
+    requireInteraction: notice.alert === "alarm",
+    data: { topic, fleetKey, message, ...(server ? { server } : {}) },
+  });
+  if (!key) return;
+  await shown.put(key, new Response(""));
+  const kept = await shown.keys();
+  await Promise.all(kept.slice(0, -REMEMBERED).map((old) => shown.delete(old)));
+}
+
+/** One notice at a time, so a second copy of a message finds the first one shown. */
+let turn = Promise.resolve();
+function inTurn(notice) {
+  turn = turn.catch(() => {}).then(() => present(notice));
+  return turn;
+}
+
 self.addEventListener("push", (event) => {
   let notice;
   try {
@@ -146,25 +195,11 @@ self.addEventListener("push", (event) => {
   } catch {
     notice = {};
   }
-  const topic = typeof notice.topic === "string" ? notice.topic : null;
-  const fleetKey = typeof notice.fleet_key === "string" ? notice.fleet_key : null;
-  event.waitUntil(
-    (async () => {
-      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      badge(notice.badge);
-      if ((await showing(windows.filter(inFront), topic, fleetKey)).length) return;
-      await self.registration.showNotification(notice.title || "Vendetta", {
-        body: notice.body || "New message",
-        // A chat's newer message replaces its older one, as the page's own notifications do.
-        tag: notice.alert ? `vendetta-alert-${Date.now()}` : `vendetta-${topic ?? "root"}`,
-        renotify: !notice.alert,
-        // Only what needs the owner rings, as on the iPhone; a server that does not say rings.
-        silent: notice.rings === false,
-        requireInteraction: notice.alert === "alarm",
-        data: { topic, fleetKey, message: typeof notice.message === "string" ? notice.message : null },
-      });
-    })(),
-  );
+  event.waitUntil(inTurn(notice));
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "vendetta-notice") event.waitUntil(inTurn(event.data.notice));
 });
 
 self.addEventListener("notificationclick", (event) => {
@@ -172,21 +207,22 @@ self.addEventListener("notificationclick", (event) => {
   const topic = event.notification.data?.topic ?? null;
   const fleetKey = event.notification.data?.fleetKey ?? null;
   const message = event.notification.data?.message ?? null;
+  const server = event.notification.data?.server;
+  const target = { topic, fleetKey, ...(server ? { server } : {}) };
   event.waitUntil(
     (async () => {
       const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       // A tab on the server it came from, before one that would leave its own for it.
-      const own = await showing(all, topic, fleetKey);
+      const own = await showing(all, target);
       const windows = own.length ? own : all;
       const client = windows.find((candidate) => candidate.focused) ?? windows[0];
       if (client) {
-        client.postMessage({ type: "vendetta-open", topic, fleetKey, message });
+        client.postMessage({ type: "vendetta-open", ...target, message });
         // The browser may refuse focus; the chat opens either way.
         await client.focus().catch(() => {});
         return;
       }
-      const target = route(topic, fleetKey) + (!topic && message ? `?m=${encodeURIComponent(message)}` : "");
-      await self.clients.openWindow(new URL(target, self.registration.scope).href);
+      await self.clients.openWindow(new URL(route(topic, fleetKey, message, server), self.registration.scope).href);
     })(),
   );
 });
