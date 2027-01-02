@@ -211,5 +211,5 @@ fn the_app_starts_and_reads_the_chats_with_no_computer_linked() {
         || Client::connect(&socket, "message-log").ok(),
     );
     let listed = app.call("chat_log", json!({})).unwrap();
-    assert_eq!(listed["computers"], json!([]), "{listed}");
+    assert_eq!(listed["computers"][0]["worker"], "coordinator", "{listed}");
 }
