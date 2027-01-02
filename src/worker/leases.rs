@@ -1,6 +1,6 @@
 //! The grants this worker has from its coordinator (docs/coordinator.md, "Jobs that run once").
-//! A plugin that runs once for the fleet runs only while its job is granted here; code in the
-//! worker asks the same way with [`gate`]. The link (`src/worker/coordinator.rs`) says in one
+//! A plugin that runs once for the fleet runs only while its job is granted here, and a synced
+//! credential is refreshed under one ([`gate`]). The link (`src/worker/coordinator.rs`) says in one
 //! call every TTL/6 what is held and wanted, and releases a job once no process of it runs.
 //! With no coordinator every gate is open.
 //!
@@ -56,8 +56,6 @@ struct State {
     can: bool,
     /// Jobs asked about, and when last.
     wanted: BTreeMap<String, Instant>,
-    /// What code in the worker says it lacks for a job.
-    said: BTreeMap<String, Lacks>,
     /// What the config says this computer lacks for a job.
     found: BTreeMap<String, Lacks>,
     /// Jobs whose plugin does not start here, until when.
@@ -86,7 +84,7 @@ impl State {
         if self.failed.contains_key(job) {
             return Some(Lacks::NotSetUp("it did not start".into()));
         }
-        self.found.get(job).or_else(|| self.said.get(job)).cloned()
+        self.found.get(job).cloned()
     }
 
     /// `job`'s grant, while it may start or go on here.
@@ -157,18 +155,6 @@ pub fn gate(job: &str) -> bool {
     left(job).is_some()
 }
 
-/// Says why this computer can't run `job`, or that it can: for code that asks [`gate`].
-#[allow(dead_code)]
-pub fn lacks(job: &str, lacks: Option<Lacks>) {
-    with(|state| {
-        let before = match &lacks {
-            Some(lacks) => state.said.insert(job.to_owned(), lacks.clone()),
-            None => state.said.remove(job),
-        };
-        state.soon |= before != lacks;
-    })
-}
-
 /// The epoch `job` is held at here now.
 pub fn epoch(job: &str) -> Option<u64> {
     with(|state| {
@@ -177,9 +163,8 @@ pub fn epoch(job: &str) -> Option<u64> {
     })
 }
 
-/// A process of `job`, or what code in the worker serves under it, starts or has ended.
-/// The job is released only once none runs.
-pub fn plugin_running(job: &str, running: bool) {
+/// A process of `job` starts or has ended. The job is released only once none runs.
+fn plugin_running(job: &str, running: bool) {
     lease_running(job, running);
     with(|state| {
         let count = state.running.entry(job.to_owned()).or_default();

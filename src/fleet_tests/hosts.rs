@@ -77,10 +77,17 @@ fn a_workers_host_is_its_own_and_contained() {
     link_a
         .call("worker_set_icon", json!({"id": a.id, "icon": "cloud"}))
         .unwrap();
-    let lease = link_lab
-        .call("lease_acquire", json!({"job": "forges"}))
+    let synced = link_lab
+        .call(
+            "leases_sync",
+            json!({"held": [], "wants": [{"job": "forges"}]}),
+        )
         .unwrap();
-    assert_ne!(lease["holder"], lab.id.as_str(), "{lease}");
+    assert_ne!(
+        synced["jobs"][0]["lease"]["holder"],
+        lab.id.as_str(),
+        "{synced}"
+    );
     let value = format!("fixture-credential-{}-Hq3Lm8", std::process::id());
     b.owner(
         "credential_sync",

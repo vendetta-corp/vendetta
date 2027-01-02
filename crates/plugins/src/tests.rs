@@ -469,10 +469,10 @@ fn a_plugin_that_runs_once_has_a_job_of_its_own_or_its_accounts() {
     )
     .unwrap();
     let job = |name: &str| config[name].job(name);
-    assert_eq!(job("telegram").as_deref(), Some("plugin:telegram:42"));
-    assert_eq!(job("discord").as_deref(), Some("plugin:discord:7"));
-    assert_eq!(job("ntfy").as_deref(), Some("plugin:ntfy"));
-    assert_eq!(job("pager").as_deref(), Some("plugin:pager:me"));
+    assert_eq!(job("telegram").as_deref(), Some("chat:telegram:42"));
+    assert_eq!(job("discord").as_deref(), Some("chat:discord:7"));
+    assert_eq!(job("ntfy").as_deref(), Some("ntfy"));
+    assert_eq!(job("pager").as_deref(), Some("chat:pager:me"));
     for other in ["app", "usage", "hub"] {
         assert_eq!(job(other), None, "{other}");
     }
@@ -661,8 +661,11 @@ struct Decided {
 }
 
 impl Grants for Decided {
+    fn placed(&self, _: &str) -> bool {
+        true
+    }
     fn left(&self, job: &str) -> Option<Duration> {
-        assert_eq!(job, "plugin:fake");
+        assert_eq!(job, "fake");
         *self.left.lock().unwrap()
     }
     fn starts(&self, job: &str) -> bool {
