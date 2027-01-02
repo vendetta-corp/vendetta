@@ -21,10 +21,15 @@ pub(super) fn bridged_until(
     ends: Option<&std::path::Path>,
 ) -> (Coordinator, PathBuf) {
     let (toml, socket) = bridge(dir, plugin, ends);
-    (Coordinator::start(&toml), socket)
+    (Coordinator::start(&of_coordinator(&toml)), socket)
 }
 
-/// The table of a coordinator's `plugin` that is [`bridged`], and its socket.
+/// `toml` as a coordinator's file has it: its app is `[app]`.
+pub(super) fn of_coordinator(toml: &str) -> String {
+    toml.replace("[plugins.app]", "[app]")
+}
+
+/// The table of a worker's `plugin` that is [`bridged`], and its socket.
 pub(super) fn bridge(
     dir: &std::path::Path,
     plugin: &str,

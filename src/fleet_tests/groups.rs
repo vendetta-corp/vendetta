@@ -4,7 +4,7 @@
 
 use super::{
     contained::{key, made},
-    served::bridge,
+    served::{bridge, of_coordinator},
     *,
 };
 use crate::world::{people, sandbox::Host};
@@ -48,7 +48,7 @@ impl Keeper {
     fn start(plugins: &str) -> Self {
         let scratch = vendetta_layers_testing::tempdir().unwrap();
         let (app, socket) = bridge(scratch.path(), "app", None);
-        let toml = format!("{app}{plugins}");
+        let toml = format!("{}{plugins}", of_coordinator(&app));
         Self {
             coordinator: Coordinator::start(&toml),
             toml,

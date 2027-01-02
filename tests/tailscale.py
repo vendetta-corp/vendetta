@@ -296,7 +296,7 @@ def scenario(fixture, control, admin_port):
     coordinator_config.parent.mkdir(parents=True, exist_ok=True)
     coordinator_app = free_port()
     coordinator_config.write_text(f'[coordinator]\nlisten = "127.0.0.1:{coordinator_port}"\n'
-                                  f'[plugins.app]\nlisten = "127.0.0.1:{coordinator_app}"\n')
+                                  f'[app]\nlisten = "127.0.0.1:{coordinator_app}"\n')
     fixture.commands()
     sync()
     served = wait('the coordinator served', lambda: (t := target(control, 'coordinator'))

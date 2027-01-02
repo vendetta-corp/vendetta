@@ -200,7 +200,7 @@ boxes() {
 known="app apps claude-proxy dashboard desktop-alerts dictation dictation-hyprland diff discord forges git-proxy github \
 guest harness-agy harness-claude harness-codex harness-omp harness-opencode hud hud-kitty local-secrets \
 master-autostart ntfy personal-hub pictures proton-pass provision-docker provision-github provision-microvm \
-provision-podman provision-ssh provision-vm resources scopes shortcuts speech tailscale telegram telegram-group \
+provision-podman provision-ssh provision-vm resources scopes shared-logins shortcuts speech tailscale telegram telegram-group \
 terminal-kitty terminal-tmux tools tui usage voice-brain voice-elevenlabs web webhooks"
 
 look() {  # asks no worker: one that hangs answers nothing, and its faults are what is looked for
@@ -260,7 +260,7 @@ take() {
     done
     [[ ! -s repair ]] || ./repair --try || { echo "the repair for going back does not run here"; exit 1; }
     programs/vendetta --version
-    [[ -z "$worker" ]] || programs/vendetta config check
+    [[ -z "$worker" && -z "$coordinator" ]] || programs/vendetta config check
     # Before anything changes, as the install would read it.
     [[ -z "$worker" || ( -n "$coordinator" && ! -e "$config/install.toml" ) ]] || (. kit/install.sh; record_value "$config/install.toml" plugins >/dev/null) || exit 1
     echo "$run" >taken  # the state is the install's to write: until then the deploy before it can go back

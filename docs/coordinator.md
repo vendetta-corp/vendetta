@@ -99,24 +99,26 @@ added. The running worker links within a few seconds; no restart is needed.
 
 ## Pair the apps with it
 
-Turn on the coordinator's own app in `coordinator.toml`, as on a worker:
+Turn on the coordinator's own app with `[app]` in `coordinator.toml`, which takes the keys of a worker's
+`[plugins.app]`:
 
 ```toml
 # ~/.config/vendetta/coordinator.toml
-[plugins.app]
+[app]
 listen = "127.0.0.1:8743"
 public_url = "wss://coordinator.example.ts.net:8743/v1"
 ```
 
-Copy the push settings of the worker's app too (`[plugins.app.apns]`, `[plugins.app.web_push]`):
+Copy the push settings of the worker's app too (`[app.apns]`, `[app.web_push]`):
 while a worker is linked, the coordinator's app pushes for it.
 
-It starts once a first worker links. Devices already paired with a worker carry over:
+It starts with the coordinator, also with no worker linked: it then shows the chats the coordinator keeps. Devices
+already paired with a worker carry over:
 the coordinator takes each linked worker's, with their push tokens, and pushes to them;
 they need no new pairing and keep connecting to their worker. A [host](hosts.md) one of your
-workers made is left out: pair a device with the coordinator to get pushes for its agents. On a first start the
-coordinator's app also takes the Master's worker's web push key, so browsers subscribed
-there still get pushes from it. A browser subscribed on another worker, with that
+workers made is left out: pair a device with the coordinator to get pushes for its agents. On its first start, with workers already enrolled, the
+coordinator's app waits a moment for the Master's worker and takes its web push key, so browsers subscribed
+there still get pushes from it; so does one turned on after the workers joined. A browser subscribed on another worker, with that
 worker's own key, gets its pushes from that worker, which alone can sign them. Pair a
 new device with the coordinator:
 
@@ -827,16 +829,17 @@ Workers then join with the `https://` URL.
 `coordinator.toml` takes these, and refuses any other top-level section
 ([Webhooks](webhooks.md#on-a-coordinator) on a coordinator). The coordinator runs the
 plugins of its own named here: add `[plugins.NAME]` and it starts, without a restart. It refuses
-any other plugin's table: a computer's plugin is set in that computer's `config.toml` or in
+any other plugin's table (the app is `[app]`): a computer's plugin is set in that computer's `config.toml` or in
 [`[[shared]]`](#shared-settings).
 
 <!-- generated: config-tables coordinator.toml -->
 | Key or table | What it sets | Guide |
 | --- | --- | --- |
+| `[app]` | The coordinator's app, which serves the iPhone and web apps: the keys of a worker's `[plugins.app]`. | [The coordinator's apps](coordinator.md#pair-the-apps-with-it) |
 | `[coordinator]` | The coordinator itself: where it listens and how workers reach it. | [The coordinator's config](coordinator.md#the-coordinators-config) |
 | `[features]` | Parts that can be turned off. | [Group chats](groups.md#turn-groups-off) |
 | `[[placement]]` | The placement rules every joined worker takes instead of its own. | [Placement rules](coordinator.md#placement-rules) |
-| `[plugins.NAME]` | The plugins the coordinator's process serves itself: `app`, `ntfy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. | [Plugins](plugins.md) |
+| `[plugins.NAME]` | The plugins the coordinator's process serves itself: `ntfy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. | [Plugins](plugins.md) |
 | `[[shared]]` | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. | [Shared settings](coordinator.md#shared-settings) |
 <!-- /generated -->
 

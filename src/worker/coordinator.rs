@@ -1216,7 +1216,7 @@ fn app_url(path: &Path) -> Option<String> {
     let table = vendetta_base::settings::shared::Layers::read(path)
         .ok()?
         .effective();
-    vendetta_coordinator::coordinator::app_url(table.get("plugins")?.as_table()?)
+    vendetta_coordinator::coordinator::app_url(table.get("plugins")?.get("app")?.as_table())
 }
 
 /// Files this worker's projects with the coordinator's when a sync was

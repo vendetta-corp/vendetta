@@ -23,7 +23,8 @@ pub struct Loaded<T> {
 }
 
 /// Reads `[plugins.NAME]` and `[master]` from the config file Vendetta uses,
-/// or `explicit`; a missing default file reads as empty. A coordinator's shared
+/// or `explicit`, which for a coordinator's plugin is `coordinator.toml` and
+/// its `[NAME]`; a missing default file reads as empty. A coordinator's shared
 /// value of the plugin's that does not parse, or that `validate` refuses, is
 /// left out and logged ([`vendetta_protocol_rt::config::read_plugin`]).
 pub fn load<T: DeserializeOwned>(
@@ -31,13 +32,14 @@ pub fn load<T: DeserializeOwned>(
     plugin: &str,
     validate: impl Fn(&T, &Master) -> Result<()>,
 ) -> Result<Loaded<T>> {
+    let coordinator = vendetta_protocol_rt::on_coordinator();
     let (path, explicit) = vendetta_protocol_rt::config_path(explicit);
     if !explicit && !path.exists() {
         return parse("", plugin);
     }
     let raw = std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
     vendetta_protocol_rt::config::read_plugin(&path, &raw, plugin, |text| {
-        let loaded = read::<T>(text, plugin).map_err(|(table, error)| {
+        let loaded = read::<T>(text, plugin, coordinator).map_err(|(table, error)| {
             vendetta_protocol_rt::config::misread(&error, &table, &path, &raw, text)
         })?;
         if let Some(settings) = &loaded.settings {
@@ -52,16 +54,18 @@ pub fn load<T: DeserializeOwned>(
 /// only the core reads but `secret_approvals`
 /// ([`vendetta_protocol::config::hidden_from_plugin`]).
 pub fn parse<T: DeserializeOwned>(raw: &str, plugin: &str) -> Result<Loaded<T>> {
-    read(raw, plugin).map_err(|(table, error)| match table.as_str() {
+    read(raw, plugin, false).map_err(|(table, error)| match table.as_str() {
         "" => vendetta_protocol_rt::config::unread(&error, raw),
         _ => anyhow::Error::from(error).context(format!("[{table}]")),
     })
 }
 
 /// [`parse`], its error with the dotted table it is in: none when `raw` is no TOML.
+/// A `coordinator`'s plugin has its table at the top, as `[NAME]`.
 fn read<T: DeserializeOwned>(
     raw: &str,
     plugin: &str,
+    coordinator: bool,
 ) -> Result<Loaded<T>, (String, toml::de::Error)> {
     let mut file: toml::Table = toml::from_str(raw).map_err(|error| (String::new(), error))?;
     let master = match file.remove("master") {
@@ -70,20 +74,21 @@ fn read<T: DeserializeOwned>(
             .map_err(|error| ("master".to_owned(), error))?,
         None => Master::default(),
     };
-    let settings = match file
-        .get_mut("plugins")
-        .and_then(toml::Value::as_table_mut)
-        .and_then(|plugins| plugins.remove(plugin))
-    {
+    let (name, own) = if coordinator {
+        (plugin.to_owned(), file.remove(plugin))
+    } else {
+        let plugins = file.get_mut("plugins").and_then(toml::Value::as_table_mut);
+        (
+            format!("plugins.{plugin}"),
+            plugins.and_then(|plugins| plugins.remove(plugin)),
+        )
+    };
+    let settings = match own {
         Some(mut table) => {
             if let Some(table) = table.as_table_mut() {
                 vendetta_protocol::config::strip_core_keys(table, true);
             }
-            Some(
-                table
-                    .try_into()
-                    .map_err(|error| (format!("plugins.{plugin}"), error))?,
-            )
+            Some(table.try_into().map_err(|error| (name, error))?)
         }
         None => None,
     };
@@ -289,4 +294,26 @@ fn retire(directory: &Path, checkpoint: &str, revision: &str, operation: &str) -
     let inspection = recovery::retire(directory, checkpoint, revision, operation)?;
     println!("{}", serde_json::to_string(&inspection)?);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_coordinators_plugin_has_its_table_at_the_top() {
+        let raw = "[demo]\nsize = 1\n[plugins.demo]\nsize = 2\n";
+        let size = |coordinator| {
+            let loaded = read::<toml::Table>(raw, "demo", coordinator).unwrap();
+            loaded.settings.unwrap()
+        };
+        assert_eq!(
+            size(true),
+            toml::Table::from_iter([("size".into(), 1.into())])
+        );
+        assert_eq!(
+            size(false),
+            toml::Table::from_iter([("size".into(), 2.into())])
+        );
+    }
 }

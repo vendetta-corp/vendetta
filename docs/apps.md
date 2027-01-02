@@ -397,7 +397,7 @@ app and every worker's:
 
 ```toml
 # coordinator.toml
-[plugins.app]
+[app]
 web_address = "https://vendetta.example.ts.net"
 
 [[shared]]

@@ -44,7 +44,7 @@ pub fn web_setup() -> Result<()> {
          \x20 `vendetta app pair` prints.\n\
          \x20 To reach it from your other devices over TLS: on this host's worker, set\n\
          \x20 [plugins.tailscale] web = \"vendetta-web\", or use your own proxy to 127.0.0.1:8742.\n\
-         \x20 Name its address in [plugins.app] web_address, so your hosts accept it."
+         \x20 Name its address in [app] web_address, so your hosts accept it."
     );
     Ok(())
 }

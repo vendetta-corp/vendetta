@@ -29,6 +29,8 @@ fn plugin_bridge(dir: &std::path::Path, plugin: &str) -> (String, PathBuf) {
 /// Starts a coordinator with a bridged `app` plugin and returns `(coordinator, app_socket)`.
 fn coordinator_with_app(scratch: &std::path::Path, extra: &str) -> (Coordinator, PathBuf) {
     let (app_toml, socket) = plugin_bridge(scratch, "app");
+    // The coordinator's app is `[app]`.
+    let app_toml = app_toml.replace("[plugins.app]", "[app]");
     let coordinator = Coordinator::start(&format!("{extra}\n{app_toml}"));
     (coordinator, socket)
 }

@@ -428,7 +428,7 @@ fn web_target() -> Option<Target> {
 }
 
 /// This host's coordinator, at its `listen` port, and its app
-/// (`coordinator-app`, at its `[plugins.app] listen`, default 8743) when it
+/// (`coordinator-app`, at its `[app] listen`, default 8743) when it
 /// runs one, while the plugin that exposes has a `coordinator` key (its
 /// Service name) and `coordinator.toml` exists; and its webhooks' `/hooks`,
 /// published with Funnel, when it runs them and that plugin's `public`
@@ -456,7 +456,7 @@ fn coordinator_targets() -> Vec<Target> {
         path: None,
         public: false,
     }];
-    if let Some(port) = coordinator_app_port(&coordinator.plugins) {
+    if let Some(port) = coordinator_app_port(coordinator.app.as_ref()) {
         targets.push(Target {
             id: "coordinator-app".into(),
             instance: None,
@@ -495,9 +495,9 @@ fn coordinator_hooks_port(plugins: &toml::Table) -> Option<u16> {
     }
 }
 
-/// The port of the coordinator's app: its enabled `[plugins.app]`'s `listen`.
-fn coordinator_app_port(plugins: &toml::Table) -> Option<u16> {
-    let app = plugins.get("app")?.as_table()?;
+/// The port of the coordinator's app: its enabled `[app]`'s `listen`.
+fn coordinator_app_port(app: Option<&toml::Table>) -> Option<u16> {
+    let app = app?;
     if app.get("enabled").and_then(toml::Value::as_bool) == Some(false) {
         return None;
     }
@@ -999,17 +999,14 @@ mod tests {
 
     #[test]
     fn the_coordinators_app_is_served_while_enabled() {
-        let plugins = |raw: &str| -> toml::Table { toml::from_str(raw).unwrap() };
-        assert_eq!(coordinator_app_port(&plugins("")), None);
-        assert_eq!(coordinator_app_port(&plugins("[app]\n")), Some(8743));
+        let app = |raw: &str| -> toml::Table { toml::from_str(raw).unwrap() };
+        assert_eq!(coordinator_app_port(None), None);
+        assert_eq!(coordinator_app_port(Some(&app(""))), Some(8743));
         assert_eq!(
-            coordinator_app_port(&plugins("[app]\nlisten = \"127.0.0.1:9100\"\n")),
+            coordinator_app_port(Some(&app("listen = \"127.0.0.1:9100\""))),
             Some(9100)
         );
-        assert_eq!(
-            coordinator_app_port(&plugins("[app]\nenabled = false\n")),
-            None
-        );
+        assert_eq!(coordinator_app_port(Some(&app("enabled = false"))), None);
     }
 
     #[test]

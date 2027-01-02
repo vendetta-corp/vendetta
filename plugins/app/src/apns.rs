@@ -16,7 +16,7 @@ use std::{
     io::Write,
     process::{Command, Stdio},
     sync::{
-        Arc, OnceLock,
+        Arc, Condvar, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
     },
@@ -179,11 +179,58 @@ impl Notice {
 pub(crate) type SharedSigner = Arc<std::sync::Mutex<Signer>>;
 
 /// How the provider key loads: each try's bound, and the waits after a
-/// failure, doubling up to `max`.
+/// failure, doubling up to `max`. With no computer linked to read it through
+/// the waits stay at `first`, and a push waits up to `push` for the key.
+#[derive(Clone, Copy)]
 pub(crate) struct KeyRetry {
     pub bound: Duration,
     pub first: Duration,
     pub max: Duration,
+    pub push: Duration,
+}
+
+/// What the coordinator answers while no computer is linked to read a secret.
+const UNREACHABLE: &str = "coordinator_unreachable";
+
+/// The key, once loaded, and what its loader and a waiting push tell each other.
+#[derive(Default)]
+struct Keys {
+    key: OnceLock<EcdsaKeyPair>,
+    loading: std::sync::Mutex<Loading>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Loading {
+    /// The last try failed for want of a linked computer.
+    unreachable: bool,
+    /// A push asks for a try now.
+    asked: bool,
+}
+
+impl Keys {
+    /// Where the last try found no computer to read through: asks for one now,
+    /// and waits up to `within` for the key. Any other failure waits for nothing.
+    fn wanted(&self, within: Duration, stop: &AtomicBool) {
+        let mut loading = self.loading.lock().unwrap();
+        if self.key.get().is_some() || !loading.unreachable {
+            return;
+        }
+        loading.asked = true;
+        self.changed.notify_all();
+        let until = Instant::now() + within;
+        while self.key.get().is_none() && loading.unreachable && !stop.load(Ordering::Acquire) {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            loading = self
+                .changed
+                .wait_timeout(loading, left.min(QUIET))
+                .unwrap()
+                .0;
+        }
+    }
 }
 
 /// A password manager under load can take half a minute to answer.
@@ -191,71 +238,92 @@ const KEY_RETRY: KeyRetry = KeyRetry {
     bound: Duration::from_secs(60),
     first: Duration::from_secs(5),
     max: Duration::from_secs(5 * 60),
+    push: Duration::from_secs(10),
 };
 
 /// The signer both push threads share, its key loading in the background
-/// from now until it loads or `stop`: a push never waits for it.
+/// from now until it loads or `stop`.
 pub(crate) fn signer(settings: &ApnsSettings, stop: Arc<AtomicBool>) -> Result<SharedSigner> {
     validate(settings)?;
-    signer_with(settings.key.clone(), stop, KEY_RETRY)
+    let source = settings.key.clone();
+    let load = move |stop: &AtomicBool, until: Instant| source.load_with_limits(stop, until, 4096);
+    signer_with(load, stop, KEY_RETRY)
 }
 
 fn signer_with(
-    source: TokenSource,
+    load: impl Fn(&AtomicBool, Instant) -> Result<String> + Send + 'static,
     stop: Arc<AtomicBool>,
     retry: KeyRetry,
 ) -> Result<SharedSigner> {
-    let key = Arc::new(OnceLock::new());
-    let loaded = key.clone();
+    let keys = Arc::new(Keys::default());
+    let loading = keys.clone();
     thread::Builder::new()
         .name("apns-key".into())
-        .spawn(move || load_key(&source, &stop, &retry, &loaded))?;
+        .spawn(move || load_key(&load, &stop, &retry, &loading))?;
     Ok(Arc::new(std::sync::Mutex::new(Signer {
-        key,
+        keys,
+        wait: retry.push,
         cached: None,
     })))
 }
 
 /// Loads the key once, each try within `retry.bound`, waiting longer after
-/// each failure; kept for the plugin's life once loaded.
+/// each failure; kept for the plugin's life once loaded. One for want of a
+/// linked computer does not lengthen the wait.
 fn load_key(
-    source: &TokenSource,
+    load: &impl Fn(&AtomicBool, Instant) -> Result<String>,
     stop: &AtomicBool,
     retry: &KeyRetry,
-    key: &OnceLock<EcdsaKeyPair>,
+    keys: &Keys,
 ) {
-    let mut failures = 0u32;
+    let (mut said, mut failures) = (false, 0u32);
     while !stop.load(Ordering::Acquire) {
-        let loaded = source
-            .load_with_limits(stop, Instant::now() + retry.bound, 4096)
-            .and_then(|pem| parse_key(&pem));
-        match loaded {
+        let loaded = load(stop, Instant::now() + retry.bound).and_then(|pem| parse_key(&pem));
+        let mut loading = keys.loading.lock().unwrap();
+        let error = match loaded {
             Ok(pair) => {
-                let _ = key.set(pair);
-                if failures > 0 {
+                let _ = keys.key.set(pair);
+                loading.unreachable = false;
+                keys.changed.notify_all();
+                if said {
                     eprintln!("App push: the APNs provider key loaded");
                 }
                 return;
             }
-            Err(error) => {
-                failures += 1;
-                let wait = retry
-                    .first
-                    .saturating_mul(1 << (failures - 1).min(16))
-                    .min(retry.max);
-                if failures == 1 {
-                    eprintln!(
-                        "App push unavailable: the APNs provider key could not be loaded \
-                         ({error:#}); trying again in {} s, waiting longer after each failure",
-                        wait.as_secs()
-                    );
-                }
-                let until = Instant::now() + wait;
-                while !stop.load(Ordering::Acquire) && Instant::now() < until {
-                    thread::sleep(until.saturating_duration_since(Instant::now()));
-                }
-            }
+            Err(error) => format!("{error:#}"),
+        };
+        loading.unreachable = error.contains(UNREACHABLE);
+        let wait = if loading.unreachable {
+            retry.first
+        } else {
+            failures += 1;
+            retry
+                .first
+                .saturating_mul(1 << (failures - 1).min(16))
+                .min(retry.max)
+        };
+        keys.changed.notify_all();
+        if !said {
+            said = true;
+            eprintln!(
+                "App push unavailable: the APNs provider key could not be loaded \
+                 ({error}); trying again in {} s",
+                wait.as_secs()
+            );
         }
+        let until = Instant::now() + wait;
+        while !stop.load(Ordering::Acquire) && !loading.asked {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            loading = keys
+                .changed
+                .wait_timeout(loading, left.min(QUIET))
+                .unwrap()
+                .0;
+        }
+        loading.asked = false;
     }
 }
 
@@ -274,7 +342,8 @@ pub(crate) fn start(
 }
 
 pub(crate) struct Signer {
-    key: Arc<OnceLock<EcdsaKeyPair>>,
+    keys: Arc<Keys>,
+    wait: Duration,
     cached: Option<(Instant, String)>,
 }
 
@@ -317,6 +386,12 @@ fn worker(
             continue;
         }
         // Until the key loads (its loader says why not), notices are not sent.
+        // One that waits for a computer to link is asked for now.
+        let (keys, wait) = {
+            let signer = signer.lock().unwrap();
+            (signer.keys.clone(), signer.wait)
+        };
+        keys.wanted(wait, &stop);
         let Ok(jwt) = signer.lock().unwrap().token(&settings) else {
             if !notice.is_clear() {
                 eprintln!("App push skipped for topic {chat}: APNs key not loaded");
@@ -382,7 +457,7 @@ impl Signer {
         {
             return Ok(token.clone());
         }
-        let Some(key) = self.key.get() else {
+        let Some(key) = self.keys.key.get() else {
             bail!("The APNs provider key is not loaded yet");
         };
         let token = jwt(key, &settings.team_id, &settings.key_id)?;
@@ -687,13 +762,15 @@ mod tests {
             stand_in: Some(format!("http://{}", listener.local_addr().unwrap())),
         };
         let stop = Arc::new(AtomicBool::new(false));
+        let source = settings.key.clone();
         let signer = signer_with(
-            settings.key.clone(),
+            move |stop: &AtomicBool, until| source.load_with_limits(stop, until, 4096),
             stop.clone(),
             KeyRetry {
                 bound: Duration::from_secs(10),
                 first: Duration::from_millis(50),
                 max: Duration::from_millis(200),
+                push: Duration::from_secs(1),
             },
         )
         .unwrap();
@@ -776,6 +853,120 @@ mod tests {
         assert_eq!(tokens.expect("the pushes never came"), [shared, other]);
     }
 
+    /// The app starts with no computer linked, so a key only a computer can
+    /// read fails to load; the push right after one links goes out.
+    #[test]
+    fn a_push_after_a_computer_links_loads_the_key_and_goes_out() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            sync::atomic::AtomicUsize,
+        };
+        let (pem, _) = key();
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("notifications");
+        std::fs::create_dir(&state).unwrap();
+        std::fs::set_permissions(&state, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        let token = "ef".repeat(32);
+        let devices = crate::app_devices::Devices {
+            devices: vec![crate::app_devices::Device {
+                id: "phone".into(),
+                name: "phone".into(),
+                token_sha256: "0".repeat(64),
+                created_ms: 1,
+                last_seen_ms: 1,
+                push: Some(crate::app_devices::PushToken {
+                    token: token.clone(),
+                    sandbox: false,
+                    bundle: None,
+                }),
+                web_push: None,
+                live: None,
+            }],
+            ..Default::default()
+        };
+        let file = state.join("app-devices.json");
+        std::fs::write(&file, serde_json::to_vec(&devices).unwrap()).unwrap();
+        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let settings = ApnsSettings {
+            team_id: "TEAM123456".into(),
+            key_id: "KEY1234567".into(),
+            topics: vec!["dev.example.app".into()],
+            key: TokenSource::Env {
+                env: "UNUSED".into(),
+            },
+            preview: true,
+            stand_in: Some(format!("http://{}", listener.local_addr().unwrap())),
+        };
+        let linked = Arc::new(AtomicBool::new(false));
+        let tries = Arc::new(AtomicUsize::new(0));
+        let (link, tried) = (linked.clone(), tries.clone());
+        let load = move |_: &AtomicBool, _| {
+            tried.fetch_add(1, Ordering::SeqCst);
+            if link.load(Ordering::SeqCst) {
+                Ok(pem.clone())
+            } else {
+                bail!("coordinator_unreachable: no worker is linked; try again")
+            }
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        // No try comes by itself within the test: only a push asks for one.
+        let long = Duration::from_secs(3600);
+        let retry = KeyRetry {
+            bound: Duration::from_secs(10),
+            first: long,
+            max: long,
+            push: Duration::from_millis(200),
+        };
+        let signer = signer_with(load, stop.clone(), retry).unwrap();
+        let keys = signer.lock().unwrap().keys.clone();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !keys.loading.lock().unwrap().unreachable {
+            assert!(Instant::now() < deadline, "the first try never failed");
+            thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..3 {
+            keys.wanted(retry.push, &stop);
+        }
+        assert!(tries.load(Ordering::SeqCst) >= 3, "each push asks anew");
+        linked.store(true, Ordering::SeqCst);
+        let sender = start(
+            settings,
+            crate::app_devices::Store::new(state),
+            signer,
+            stop.clone(),
+        )
+        .unwrap();
+        sender
+            .send(Notice::clearing(
+                vec![Cleared {
+                    topic: None,
+                    message: None,
+                    upto: None,
+                }],
+                0,
+                None,
+            ))
+            .unwrap();
+        let (told, heard) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let mut stream = listener.accept().unwrap().0;
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                .unwrap();
+            let _ = told.send(line);
+        });
+        let line = heard.recv_timeout(Duration::from_secs(10));
+        stop.store(true, Ordering::Release);
+        assert!(line.expect("the push never went").contains(&token));
+    }
+
     #[test]
     fn a_stale_pairing_is_named_once_per_device() {
         let mut told = std::collections::HashSet::new();
@@ -828,8 +1019,10 @@ mod tests {
             bound: Duration::from_secs(10),
             first: Duration::from_millis(100),
             max: Duration::from_secs(1),
+            push: Duration::from_secs(1),
         };
-        let signer = signer_with(source, stop.clone(), retry).unwrap();
+        let load = move |stop: &AtomicBool, until| source.load_with_limits(stop, until, 4096);
+        let signer = signer_with(load, stop.clone(), retry).unwrap();
         // A push asking meanwhile is told at once, never held up.
         let asked = Instant::now();
         assert!(signer.lock().unwrap().token(&settings).is_err());

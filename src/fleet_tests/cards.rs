@@ -314,10 +314,14 @@ fn a_workers_changed_secrets_are_confirmed_from_another_worker() {
 /// until the owner confirmed on a worker that it does again.
 #[test]
 fn the_coordinators_app_shows_cards_again_once_the_owner_confirms() {
-    use super::{app_delete::connect, served::bridge};
+    use super::{
+        app_delete::connect,
+        served::{bridge, of_coordinator},
+    };
     let scratch = vendetta_layers_testing::tempdir().unwrap();
     let a = Worker::start("a", "");
     let (toml, socket) = bridge(scratch.path(), "app", None);
+    let toml = of_coordinator(&toml);
     let off = Coordinator::start(&format!("{toml}secret_approvals = false\n"));
     a.join(&off, "a");
     let shows = |app: &vendetta_protocol_rt::Client| app.call("secret_requests", json!({}));
@@ -334,11 +338,16 @@ fn the_coordinators_app_shows_cards_again_once_the_owner_confirms() {
         std::fs::create_dir(&folder).unwrap();
         bridge(&folder, "app", None)
     };
-    let world = crate::world::coordinator::Coordinator::start_on("again", &toml, &[], |to| {
-        std::fs::create_dir_all(to).unwrap();
-        let file = "secret-approvals-off.json";
-        std::fs::copy(state.join(file), to.join(file)).unwrap();
-    });
+    let world = crate::world::coordinator::Coordinator::start_on(
+        "again",
+        &of_coordinator(&toml),
+        &[],
+        |to| {
+            std::fs::create_dir_all(to).unwrap();
+            let file = "secret-approvals-off.json";
+            std::fs::copy(state.join(file), to.join(file)).unwrap();
+        },
+    );
     let on = Coordinator::of(world);
     let b = Worker::start("b", "");
     b.join(&on, "b");

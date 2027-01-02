@@ -131,15 +131,16 @@ def main():
         coordinator_env = environment('coordinator')
         port = waiting.free_port()
         app_port = waiting.free_port()
-        (temp / 'coordinator/config/vendetta/coordinator.toml').write_text(
-            f'[coordinator]\nlisten = "127.0.0.1:{port}"\n'
-            f'[plugins.app]\nlisten = "127.0.0.1:{app_port}"\n'
-            f'public_url = "wss://coordinator.example.invalid:{app_port}/v1"\n')
+        coordinator_config = temp / 'coordinator/config/vendetta/coordinator.toml'
+        coordinator_config.write_text(f'[coordinator]\nlisten = "127.0.0.1:{port}"\n')
         coordinator_log = open(temp / 'coordinator.log', 'ab')
-        coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=owned_worker.guarded(coordinator_env),
+
+        def run_coordinator():
+            process = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=owned_worker.guarded(coordinator_env),
                                        stdout=coordinator_log, stderr=coordinator_log)
-        stack.callback(lambda: (coordinator.poll() is None and coordinator.terminate(),
-                                coordinator.wait(timeout=60)))
+            stack.callback(lambda: (process.poll() is None and process.terminate(), process.wait(timeout=60)))
+            return process
+        coordinator = run_coordinator()
         control = Coordinator(coordinator_env, 'capps-test')
 
         # An omp stand-in on each worker, for starts there.
@@ -205,6 +206,20 @@ def main():
         for name in ('a', 'b'):
             waiting.wait(lambda: workers[name]['control'].call('coordinator_status')['state'] == 'linked',
                          lambda: f'{name} did not link: {log(name)}', 60)
+
+        # The app is turned on once the workers are linked: it starts with A's devices and key.
+        notifications = temp / 'coordinator/s/vendetta-coordinator/plugins/vendetta/notifications'
+        waiting.wait(lambda: (notifications / 'web-push.json').exists(),
+                     lambda: f'the coordinator took no web push key: {log("coordinator")}', 60)
+        coordinator.terminate()
+        coordinator.wait(timeout=60)
+        with open(coordinator_config, 'a') as file:
+            file.write(f'[app]\nlisten = "127.0.0.1:{app_port}"\n'
+                       f'public_url = "wss://coordinator.example.invalid:{app_port}/v1"\n')
+        coordinator = run_coordinator()
+        for name in ('a', 'b'):
+            waiting.wait(lambda: workers[name]['control'].call('coordinator_status')['state'] == 'linked',
+                         lambda: f'{name} did not link again: {log(name)}', 60)
 
         # A fixture agent on each worker, in a project of its own.
         launcher = temp / 'agent.py'
@@ -483,8 +498,7 @@ def main():
         assert moved, sorted(state.iterdir())
         for path in moved:
             path.rename(temp / f'aside-{path.name}')
-        coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=owned_worker.guarded(coordinator_env),
-                                       stdout=coordinator_log, stderr=coordinator_log)
+        coordinator = run_coordinator()
         reset = waiting.wait(lambda: bound_snapshot(('a-project', 'Named from the phone')), lambda: f'The reset coordinator never bound its chats: '
                              f'{[(t["id"], t.get("title"), t.get("fleet_key")) for t in (snapshot_now() or {}).get("topics", [])]} '
                              f'{(state / "app-topics.json").read_text()[:3000]} {log("coordinator")[-1500:]}', 90)

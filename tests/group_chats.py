@@ -462,7 +462,7 @@ class Fleet:
 
     def switch(self, on):
         (self.root / 'config/vendetta/coordinator.toml').write_text(
-            f'[coordinator]\nlisten = "127.0.0.1:{self.port}"\n[plugins.app]\nlisten = "127.0.0.1:{self.app}"\n'
+            f'[coordinator]\nlisten = "127.0.0.1:{self.port}"\n[app]\nlisten = "127.0.0.1:{self.app}"\n'
             f'public_url = "wss://c.example.invalid:{self.app}/v1"\n' + ('' if on else '[features]\ngroups = false\n'))
 
     def start(self):

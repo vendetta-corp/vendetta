@@ -135,7 +135,7 @@ fn a_worker_asks_again_for_a_list_of_workers_it_could_not_take() {
 fn a_worker_asks_again_for_the_coordinators_app_address() {
     timers(&[("COORDINATOR_POLL", "200"), ("WORKERS_AGAIN", "1000")]);
     let coordinator = Coordinator::start(
-        "[plugins.app]\ncommand = [\"cat\"]\npublic_url = \"wss://fleet-app.example/v1\"\n",
+        "[app]\ncommand = [\"cat\"]\npublic_url = \"wss://fleet-app.example/v1\"\n",
     );
     let a = Worker::start("a", "");
     // A folder where A keeps the address: its first answer is lost.

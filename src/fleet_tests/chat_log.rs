@@ -37,7 +37,7 @@ fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off()
     );
     std::fs::write(&bridge, BRIDGE).unwrap();
     let coordinator = Coordinator::start(&format!(
-        "[plugins.app]\ncommand = [\"python3\", {:?}, {:?}]\n",
+        "[app]\ncommand = [\"python3\", {:?}, {:?}]\n",
         bridge.to_str().unwrap(),
         socket.to_str().unwrap()
     ));
@@ -200,4 +200,16 @@ fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off()
     });
     let chats: LogChats = ask(&app, "chat_log_chats", json!({"worker": id}));
     assert_eq!(chats.chats, []);
+}
+
+#[test]
+fn the_app_starts_and_reads_the_chats_with_no_computer_linked() {
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (_coordinator, socket) = super::served::bridged(scratch.path(), "app");
+    let app = wait(
+        || "the coordinator serves its app".into(),
+        || Client::connect(&socket, "message-log").ok(),
+    );
+    let listed = app.call("chat_log", json!({})).unwrap();
+    assert_eq!(listed["computers"][0]["worker"], "coordinator", "{listed}");
 }
