@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2027-01-01
+lastUpdated: 2027-01-02
 lead: false
 ---
 
@@ -533,7 +533,7 @@ Telegram, Telegram group, Discord, forges, and the Personal Hub run on one worke
 holding the job's lease ([Plugins](/running/plugins/#leases)). A leased plugin whose table is in
 `coordinator.toml` runs on the coordinator's own computer: another worker holding the job lets go at
 its next renewal (stopping its plugin first before releasing, so two never run at once), and takes it
-back only while the coordinator's computer does not run it. A chat plugin's own state stays on the old computer when moved. Otherwise the Master's worker (`master_worker`, else the first enrolled) gets each
+back only while the coordinator's computer does not run it. Otherwise the Master's worker (`master_worker`, else the first enrolled) gets each
 job first; on the others the plugin reads `standby`. `vendetta coordinator workers --json` and
 `coordinator_status` show who holds what. A worker a [host](/running/hosts/) runs never holds one.
 
@@ -543,7 +543,20 @@ job first; on the others the plugin reads `standby`. `vendetta coordinator worke
   were; the Personal Hub stops within a minute and resumes once the coordinator is back.
 - A restarted coordinator gives its holders a minute to renew before it moves any job.
 
-The coordinator keeps the grants in `leases.json` in its state.
+What a plugin needs to go on where it stood moves with its job:
+
+| Plugin | Goes along |
+|---|---|
+| Telegram, Discord | Its chats, topics, and where each poll and reply stood |
+| Telegram group | Where its poll stood and the turns under way |
+| Personal Hub | Its reminders and what became of them |
+
+Downloaded media, forge caches, and other plugins' files stay where they are. The copy
+is kept while the plugin runs, so after a sudden loss of power the last second or so may
+be missing.
+
+The coordinator keeps the grants in `leases.json` and the plugins' files in
+`plugin-state/` in its state.
 
 ## Shared settings
 
