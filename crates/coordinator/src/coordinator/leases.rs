@@ -54,8 +54,8 @@ struct File {
     /// The fleet's library, as a holder of its job last said it.
     #[serde(default)]
     library: Option<LibraryClaim>,
-    /// The computer the owner named, whose library is the fleet's: until it says one with
-    /// entries, there is no other record and no other computer gets the job.
+    /// The computer the owner named: until the owner names another, no other gets the
+    /// library's job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     named: Option<String>,
 }
@@ -94,13 +94,14 @@ impl State {
         ttl: Duration,
     ) -> bool {
         self.claims.insert(worker.to_owned(), (claim.revision, now));
-        if let Some(named) = &self.named {
-            return named == worker;
+        if self.named.as_ref().is_some_and(|named| named != worker) {
+            return false;
         }
         match &self.library {
             Some(library) => claim.id == library.id && claim.revision >= library.revision,
             None => {
-                claim.revision > 0
+                self.named.is_some()
+                    || claim.revision > 0
                     || !(self.claims.values())
                         .any(|(revision, at)| *revision > 0 && now.saturating_sub(*at) < ttl)
             }
@@ -118,7 +119,6 @@ impl State {
                 .is_none_or(|library| library.id == claim.id && library.revision < claim.revision);
         if newer {
             self.library = Some(claim);
-            self.named = None;
         }
         newer
     }
@@ -251,9 +251,11 @@ impl Leases {
                 let name = (facts.fleet.iter())
                     .find(|computer| computer.id == worker)
                     .map_or(worker, |computer| &computer.place.name);
-                let why = format!(
-                    "its library is not the fleet's (`vendetta coordinator library {name}` makes it so)"
-                );
+                let mut why = "its library is not the fleet's".to_owned();
+                // Naming a computer whose library is empty would empty the fleet's skills.
+                if claim.revision > 0 && !claim.id.is_empty() {
+                    why += &format!(" (`vendetta coordinator library {name}` makes it so)");
+                }
                 *lacks = Some(Lacks::NotSetUp(why));
             }
             // Whether it holds the grant it says it does.
@@ -673,15 +675,23 @@ mod tests {
         leases.library_to(B).unwrap();
         let leases = Leases::open(path, now).unwrap();
         let mut state = leases.state.lock().unwrap();
-        for kept in [claim("", 0), claim("one", 2), claim("two", 1)] {
+        for kept in [claim("", 0), claim("one", 38), claim("two", 1)] {
             assert!(state.may_keep(B, &kept, now, ttl), "{kept:?}");
             assert!(!state.may_keep(A, &claim("one", 9), now, ttl));
         }
         assert!(!state.library_is(claim("", 0)), "an empty one is no record");
         assert!(!state.may_keep(A, &claim("one", 9), now, ttl));
-        assert!(state.library_is(claim("two", 1)));
-        assert!(state.may_keep(B, &claim("two", 1), now, ttl));
-        assert!(!state.may_keep(B, &claim("two", 0), now, ttl));
-        assert!(!state.may_keep(A, &claim("one", 9), now, ttl));
+        assert!(state.library_is(claim("one", 38)));
+        // Another computer stays out with the same library at a higher revision, and the
+        // named one with an older or another one, after a restart of the coordinator too.
+        leases.changed(&state).unwrap();
+        drop(state);
+        let leases = Leases::open(leases.path.clone(), now).unwrap();
+        let mut state = leases.state.lock().unwrap();
+        assert!(!state.may_keep(A, &claim("one", 40), now, ttl));
+        assert!(state.may_keep(B, &claim("one", 38), now, ttl));
+        for older in [claim("one", 37), claim("two", 38), claim("", 0)] {
+            assert!(!state.may_keep(B, &older, now, ttl), "{older:?}");
+        }
     }
 }

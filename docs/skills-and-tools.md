@@ -42,8 +42,9 @@ and while the holder is away no other takes over, so each computer keeps what it
 3. Copy `library.json` and `store/` from `~/.local/state/vendetta/tools/` on the old computer to the
    same folder on the new one, replacing what is there. `catalog/` and `names/`, where present, keep
    the tool names your agents know.
-4. Start both workers.
-5. Sign in to each MCP server again (`vendetta mcp login NAME`), save each key a server's header names
+4. Name it on the coordinator: `vendetta coordinator library studio`.
+5. Start both workers.
+6. Sign in to each MCP server again (`vendetta mcp login NAME`), save each key a server's header names
    with `vendetta secret save --vault local://VAULT` on the new computer, and confirm them with
    `vendetta secret confirm`.
 
@@ -56,7 +57,8 @@ backup, no computer's library is current and none runs it. Name one on the coord
 vendetta coordinator library studio
 ```
 
-From then that computer's library is the fleet's, whatever it holds, also none. It starts there once
+From then that computer's library is the fleet's, whatever it holds, also none, and no other computer
+runs the library until you name another. It starts there once
 the old computer's grant has run out, within a minute, and a placement rule that names `library` must
 allow it.
 

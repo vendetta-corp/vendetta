@@ -2867,7 +2867,7 @@ and its own methods below, and refuses the rest.
 | `coordinator_provisioned {}` | a worker, on its link | `{workers: [{id, name, linked, unlinked_ms}]}`: the workers it made; `unlinked_ms` how long one has not been linked. |
 | `coordinator_remove_provisioned {id}` | a worker, on its link | As `coordinator_remove`, for a worker it made only. `{}`. |
 | `coordinator_remove {id}` | the owner, on the coordinator | Unenrolls it: its token is refused, its leases dropped, later credential syncs leave it out. The [deletions that wait](#deletions-that-wait) for it count as confirmed. `{}`. |
-| `coordinator_library {id}` | the owner, on the coordinator | That computer's library is the fleet's from now, whatever its id and revision, also none ([skills and MCP servers](skills-and-tools.md#a-lost-or-restored-library)). Saved before it answers; another's grant of `library` is not renewed, and runs out. Refused for a worker not enrolled or made by another. `{}`. |
+| `coordinator_library {id}` | the owner, on the coordinator | That computer's library is the fleet's from now, whatever its id and revision, also none, and no other computer is granted `library` until another is named ([skills and MCP servers](skills-and-tools.md#a-lost-or-restored-library)). Saved before it answers; another's grant of `library` is not renewed, and runs out. Refused for a worker not enrolled or made by another. `{}`. |
 | `list_releases {}` | the owner, on the coordinator | `{releases: [manifest]}`, the newest two per triple. |
 | `rollout_start {revision}` | the owner, on the coordinator | Starts a [rollout](#rollouts): the rollout. |
 | `rollout_status {}` | any, on the coordinator | `{rollout?}`, the current or last. |
