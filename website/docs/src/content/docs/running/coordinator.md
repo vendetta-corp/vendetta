@@ -567,7 +567,7 @@ the plugin reads `standby`.
 Which computer gets it:
 
 - Only one that is linked, has the plugin turned on, and can run it: its program is there, the
-  settings it needs are set, and it did not fail to start three times in a row. A worker a
+  settings it needs are set, it can read its keys, and it did not fail to start three times in a row. A worker a
   [host](/running/hosts/) runs never gets one.
 - Only one the [placement rules](/running/configuration/#placement) allow. With a `plugins` rule, the
   order of its `on` list is the preference.

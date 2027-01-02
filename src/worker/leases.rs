@@ -113,7 +113,10 @@ impl State {
             let says = "its program is not installed".into();
             return Some(Lacks::MissingProgram(says));
         }
-        self.found.get(job).cloned()
+        self.found.get(job).cloned().or_else(|| {
+            let missing = super::plugin_keys::missing(job_plugin(job)?)?;
+            Some(Lacks::MissingKey(missing.brief()))
+        })
     }
 
     /// `job`'s grant, while it may start or go on here.
@@ -330,6 +333,11 @@ impl vendetta_plugins::Grants for Grants {
             true
         })
     }
+}
+
+/// This worker's id while it has a coordinator; none and it is alone.
+pub fn me() -> Option<String> {
+    with(|state| state.me.clone())
 }
 
 /// This worker's coordinator enrollment: `None` with no coordinator.

@@ -20,14 +20,11 @@ pub fn settings(path: &Path) -> Option<Settings> {
     read(path).ok().flatten()
 }
 
-/// [`settings`], where `Ok(None)` is a config that reads without the table, or none at all.
-/// An error says nothing of the table: the file is there but does not parse, or reads empty,
-/// as one rewritten in place can mid-write.
+/// [`settings`], where `Ok(None)` is a config that reads without the table. An error says
+/// nothing of the table: the file is missing for a moment, does not parse, or reads empty, as one
+/// rewritten in place can mid-write.
 pub fn read(path: &Path) -> Result<Option<Settings>> {
-    let raw = match std::fs::read_to_string(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        raw => raw?,
-    };
+    let raw = std::fs::read_to_string(path)?;
     ensure!(!raw.trim().is_empty(), "{} is empty", path.display());
     let mut table: toml::Table = toml::from_str(&raw)?;
     let settings = table.remove("coordinator").map(toml::Value::try_into);

@@ -3425,8 +3425,8 @@ The state files a run-once plugin goes on with elsewhere are kept under the same
 | `plugin_state_get {job, epoch}` | `{record: {epoch, files: {name: {gz}}} \| null}`. |
 
 `gz` is a file's gzip in base64; a file holds at most 8 MiB unpacked and a job 16 MiB.
-Only `chat:telegram:*`, `chat:discord:*`, `telegram-group`, and `personal-hub` keep
-files, and only under their own names. Keys in them name their computers. A job held
+A shipped plugin's job keeps the files of its manifest (the chats, `telegram-group`, and
+`personal-hub`); any other plugin's job takes up to 16 plain file names. Keys in a file name their computers. A job held
 when its coordinator began keeping state answers `state_awaited` to other workers
 until its holder then has put it, which that worker may do without the lease.
 

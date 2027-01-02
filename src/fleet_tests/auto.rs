@@ -570,7 +570,11 @@ fn auto_is_refused_where_a_sandbox_has_the_name() {
 /// computer with the fewest agents, whosever turn it is.
 #[test]
 fn the_owners_program_picks_the_computer() {
-    timers(&[("COORDINATOR_POLL", "200"), ("AGENT_SCAN", "250")]);
+    timers(&[
+        ("COORDINATOR_POLL", "200"),
+        ("AGENT_SCAN", "250"),
+        ("LEASE_TTL", "1000"),
+    ]);
     let docs = include_str!("../../docs/plugins.md");
     let (_, section) = docs.split_once("### Pick the computer yourself").unwrap();
     let (_, code) = section.split_once("```python\n").unwrap();

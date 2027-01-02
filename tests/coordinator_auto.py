@@ -64,7 +64,7 @@ def main():
                    'PI_CODING_AGENT_DIR': str(temp / name / 'omp'),
                    'VENDETTA_TEST_COORDINATOR_POLL_MS': '200', 'VENDETTA_TEST_AGENT_SCAN_MS': '250',
                    'VENDETTA_TEST_PROJECT_READ_MS': '500', 'VENDETTA_TEST_HARNESSES_MS': '500',
-                   'VENDETTA_TEST_FLEET_REASK_MS': '1000'}
+                   'VENDETTA_TEST_FLEET_REASK_MS': '1000', 'VENDETTA_TEST_LEASE_TTL_MS': '1000'}
             (temp / name / 'c/vendetta').mkdir(parents=True)
             return env
 

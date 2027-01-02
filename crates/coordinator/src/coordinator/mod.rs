@@ -262,23 +262,17 @@ mod tests {
         assert_eq!(config.coordinator.listen.port(), 9000);
         assert_eq!(config.coordinator.master_worker.as_deref(), Some("arch"));
         assert_eq!(Config::parse("").unwrap(), Config::default());
-        // The owner's own program picks for Auto: Vendetta ships none.
-        for good in ["command = [\"/x\"]", "enabled = false"] {
-            let config = Config::parse(&format!("[plugins.places]\n{good}\n")).unwrap();
-            assert!(plugins::plugins(&config).is_ok(), "{good}");
-        }
         for bad in [
             "[master]\nenabled = true\n",
             "[coordinator]\nlisten = \"0.0.0.0:8760\"\n",
             "[coordinator]\nupdates = \"never\"\n",
             "[coordinator]\nother = 1\n",
-            "[plugins.places]\n",
+            "[plugins.places]\ncommand = ['/x']\nruns = 'once'\n",
             "[plugins.webhooks]\n",
             "[plugins.ntfy]\n",
             "[plugins.app]\npublic_url = \"wss://fleet.example/v1\"\n",
             "app = true\n",
             "[app]\nenabled = \"yes\"\n",
-            "[plugins.places]\nenabled = true\n",
             "[plugins.telegram]\nenabled = true\n",
             "[coordinator]\nagents = true\n",
             "[coordinator]\npublic_url = \"ftp://x\"\n",

@@ -1892,6 +1892,21 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_config_leaves_an_enrolled_worker_joined() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let enrolled = Enrollment {
+            worker_id: "00112233aabbccdd".into(),
+            token: "none".into(),
+        };
+        let last = ("http://127.0.0.1:1".to_owned(), enrolled.clone());
+        let missing = |last| wanted(&path, Some(enrolled.clone()), last);
+        assert_eq!(missing(None), Err(enrolled.worker_id.clone()));
+        assert_eq!(missing(Some(&last)), Ok(Some(last.clone())));
+        assert_eq!(wanted(&path, None, None), Ok(None));
+    }
+
+    #[test]
     fn settings_read_the_url_alone() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
