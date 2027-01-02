@@ -460,6 +460,22 @@ fn a_plugin_is_trusted_by_pid_and_start_time_and_receives_its_environment() {
 }
 
 #[test]
+fn state_is_plain_names_of_a_plugin_that_runs_once() {
+    load("[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['seen.json']\n").unwrap();
+    for table in [
+        "[plugins.pager]\ncommand = ['pager']\nstate = ['seen.json']\n",
+        "[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['../seen.json']\n",
+        "[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['.seen']\n",
+        "[plugins.telegram]\nstate = ['seen.json']\n",
+        "[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['a']\nowner_id = '../me'\n",
+        "[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['a']\nowner_id = '.me'\n",
+        "[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['a']\nowner_id = 'a'\n",
+    ] {
+        assert!(load(table).is_err(), "{table}");
+    }
+}
+
+#[test]
 fn a_plugin_that_runs_once_has_a_job_of_its_own_or_its_accounts() {
     let config = load(
         "[plugins.telegram]\nowner_id = 42\n[plugins.discord]\nowner_id = '7'\n\

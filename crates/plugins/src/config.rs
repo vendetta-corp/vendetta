@@ -1,6 +1,8 @@
 //! `[plugins.<name>]` table parsing, validation, discovery, and command/role resolution.
 
-use crate::manifest::{Manifest, Runs, SHIPPED, shipped_manifest};
+use crate::manifest::{
+    Keeps, MAX_STATE_FILES, Manifest, Runs, SHIPPED, plain_name, shipped_manifest,
+};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
@@ -70,6 +72,10 @@ pub struct Plugin {
     /// Manifest: it serves a harness.
     #[serde(default)]
     harness: bool,
+    /// Manifest: with `runs = "once"`, the files it keeps in `VENDETTA_PLUGIN_STATE`
+    /// that go along when it moves to another computer.
+    #[serde(default)]
+    state: Vec<String>,
     /// Manifest: the `vendetta` commands it registers.
     #[serde(default)]
     commands: Vec<crate::commands::Declared>,
@@ -120,7 +126,22 @@ impl Plugin {
             commands: &[],
             on_demand: false,
             drain_on_stop: false,
+            state: Keeps::default(),
         })
+    }
+
+    /// The account its table names as `owner_id`.
+    pub fn owner(&self) -> Option<String> {
+        match self.settings.get("owner_id")? {
+            toml::Value::String(id) => Some(id.clone()),
+            toml::Value::Integer(id) => Some(id.to_string()),
+            _ => None,
+        }
+    }
+
+    /// The files its table says go along with its job.
+    pub fn state(&self) -> &[String] {
+        &self.state
     }
 
     /// The job plugin `name` runs under when it runs once for the whole fleet: its own, or its
@@ -129,12 +150,7 @@ impl Plugin {
         if self.manifest(name).runs != Runs::Once {
             return None;
         }
-        let account = match self.settings.get("owner_id") {
-            Some(toml::Value::String(id)) => Some(id.clone()),
-            Some(toml::Value::Integer(id)) => Some(id.to_string()),
-            _ => None,
-        };
-        Some(plugin_job(name, account.as_deref()))
+        Some(plugin_job(name, self.owner().as_deref()))
     }
 
     /// The argv for this plugin: configured, else `vendetta-<name>` beside the
@@ -464,6 +480,7 @@ pub(crate) fn implicit() -> Plugin {
         draws_pictures: false,
         serves_apps: false,
         live_keys: false,
+        state: Vec::new(),
         harness: false,
         commands: Vec::new(),
         settings: toml::Table::new(),
@@ -611,6 +628,28 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
             ensure!(
                 valid_job(&job),
                 "plugins.{name}.owner_id: 1 to 128 characters, no colon"
+            );
+        }
+        if !plugin.state.is_empty() {
+            ensure!(
+                !shipped,
+                "plugins.{name}.state: Vendetta declares what its own plugins keep"
+            );
+            ensure!(
+                plugin.runs == Runs::Once,
+                "plugins.{name}.state: only a plugin with runs = \"once\" takes files along"
+            );
+            ensure!(
+                plugin.state.len() <= MAX_STATE_FILES
+                    && plugin.state.iter().all(|file| plain_name(file)),
+                "plugins.{name}.state: at most {MAX_STATE_FILES} file names, without paths or a leading dot"
+            );
+            // It names the owner's own folder.
+            ensure!(
+                plugin
+                    .owner()
+                    .is_none_or(|owner| plain_name(&owner) && !plugin.state.contains(&owner)),
+                "plugins.{name}.owner_id: with state, a folder's name that is none of its files"
             );
         }
         if plugin.manifest(name).commands_only {

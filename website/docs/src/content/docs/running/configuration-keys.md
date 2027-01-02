@@ -110,6 +110,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says how a
 | `[plugins.NAME] serves_apps` | boolean | `false` | confirm | Manifest: it serves the apps (a role). |
 | `[plugins.NAME] shares_tools` | boolean | `false` | confirm | Manifest: it shares skills and MCP tools (a role). |
 | `[plugins.NAME] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
+| `[plugins.NAME] state` | list of string | `[]` | confirm | Manifest: with `runs = "once"`, the files it keeps in `VENDETTA_PLUGIN_STATE` that go along when it moves to another computer. |
 | `[[plugins.NAME.commands]]` | list of table |  | confirm | Manifest: the `vendetta` commands it registers. |
 | `[[plugins.NAME.commands]] args` | list of string | `[]` | confirm | Fixed arguments after the plugin's own argv. |
 | `[[plugins.NAME.commands]] description` | string |  | confirm | Its one-line description in `vendetta --help`. |
