@@ -59,12 +59,12 @@ Rules:
 - Starting the fleet's Master is the rest's worker's `master_start` to allow.
 - Every key and prompt the app has names its worker (`computers`), the rest's worker's too:
   compare them whole.
-- Secrets: the rest's hello carries the `{ secret }` references of the coordinator's app and of
-  what its `tools` declared, names only, never values; tables handed on to its computer's worker are read by that
-  worker alone. The rest's worker reads them as its own, for `coordinator-NAME` alone, but for
-  `local://`, which the coordinator reads itself (`app_secrets.rs`), never a worker's vault.
-- An app whose `secret_approvals = false` is taken away shows cards again only once the owner
-  confirmed it on the rest's worker (`approvals.rs`); that worker being away, or a file
+- Secrets: the rest's hello carries the `{ secret }` references of the app and `tools`,
+  names only, never values; tables handed on to its computer's worker are read by that
+  worker alone. It reads them as its own, for `coordinator-NAME` alone; `local://` only the
+  coordinator reads, from its store.
+- An app whose `secret_approvals = false` goes shows cards only once the owner confirmed it
+  on the rest's worker (`approvals.rs`); that worker being away, or a file
   that can't be read, leaves it off.
 - No app shows or changes `config.toml` or the shared layer: `[[shared]]` is edited in
   `coordinator.toml`, and a fleet install is confirmed from a terminal (`plugin-install.md`).
