@@ -610,7 +610,6 @@ mod tests {
         let all = vendetta_protocol::rpc::coordinator::Proxies {
             claude: true,
             git: vec!["git.example.dev".into()],
-            tools: false,
             away: Vec::new(),
         };
         assert_eq!(proxies::of(&all, &registry, &vm), all);

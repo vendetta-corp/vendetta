@@ -16,6 +16,7 @@ use vendetta_base::link::{
     wire::{Line, Own},
 };
 use vendetta_base::proxies::GIT_PLUGIN;
+use vendetta_coordinator::coordinator::leases::LIBRARY;
 use vendetta_coordinator::coordinator::proxies::{
     HELD, Told, fleet_folder, is_git, plugin_of, valid_socket,
 };
@@ -149,6 +150,15 @@ pub fn ended(plugin: &str) {
 /// `socket` of the wrapped target `target`: none unless it holds that
 /// proxy's grant.
 pub fn socket(target: &str, socket: &str) -> Option<PathBuf> {
+    if target == LIBRARY {
+        // The library's own: another worker's asker, as the coordinator names it.
+        let served = matches!(socket, "provide" | "library");
+        return (served && crate::worker::leases::epoch(LIBRARY).is_some()).then(|| {
+            vendetta_protocol_rt::state_directory()
+                .join("tools")
+                .join(format!("{socket}.sock"))
+        });
+    }
     (valid_socket(socket) && target.starts_with("worker:"))
         .then(|| crate::worker::leases::epoch(plugin_of(socket)))
         .flatten()?;

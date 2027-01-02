@@ -17,7 +17,7 @@ use std::{
     },
     time::Duration,
 };
-use vendetta_protocol::rpc::coordinator::{LEASE_STALE, Lease, lease_expiry};
+use vendetta_protocol::rpc::coordinator::{LEASE_STALE, Lease, LibraryClaim, lease_expiry};
 use vendetta_protocol_rt::write_private;
 
 /// How long a grant lasts unless renewed.
@@ -38,7 +38,12 @@ struct File {
     /// The last epoch each job was granted at, held or not.
     #[serde(default)]
     epochs: BTreeMap<String, u64>,
+    #[serde(default)]
+    library: Option<LibraryClaim>,
 }
+
+/// The job of the computer that keeps the fleet's library.
+pub const LIBRARY: &str = "library";
 
 /// What the registry says of the workers when a lease is asked for.
 #[derive(Clone, Debug, Default)]
@@ -60,6 +65,10 @@ struct State {
     epochs: BTreeMap<String, u64>,
     /// Who asked for each job, and when last: a worker that runs its plugin.
     wanted: BTreeMap<String, HashMap<String, i64>>,
+    /// The library the fleet has, as its holders last said.
+    library: Option<LibraryClaim>,
+    /// The library each worker asking for it said it has, and when.
+    claims: HashMap<String, (LibraryClaim, i64)>,
 }
 
 pub struct Leases {
@@ -77,6 +86,7 @@ impl Leases {
         let file = vendetta_protocol_rt::load_json::<File>(&path, super::MAX_STATE)?;
         let mut state = State {
             epochs: file.epochs,
+            library: file.library,
             ..State::default()
         };
         for grant in file.grants {
@@ -97,6 +107,7 @@ impl Leases {
         let file = File {
             grants: state.grants.values().cloned().collect(),
             epochs: state.epochs.clone(),
+            library: state.library.clone(),
         };
         write_private(&self.path, &serde_json::to_vec_pretty(&file)?)
     }
@@ -135,6 +146,42 @@ impl Leases {
 
     /// `worker` asks for `job`'s lease: the grant, its own or the holder's.
     /// A grant with an empty `holder` means no worker holds it yet.
+    /// Whether `worker`, saying it has `claim`, may have the library's grant:
+    /// only the fleet's library, not behind what a holder last said of it, so
+    /// it is never lost or replaced by an older one. While the fleet has none,
+    /// any worker, but one without a library waits for one that has its own.
+    pub fn library_may(&self, worker: &str, claim: &LibraryClaim, now: i64) -> bool {
+        let mut state = self.state.lock().unwrap();
+        state.claims.insert(worker.to_owned(), (claim.clone(), now));
+        match &state.library {
+            Some(library) => claim.id == library.id && claim.revision >= library.revision,
+            None => {
+                claim.revision > 0
+                    || !state
+                        .claims
+                        .values()
+                        .any(|(other, at)| other.revision > 0 && now - at < self.ttl_ms)
+            }
+        }
+    }
+
+    /// The holder's library is the fleet's from now.
+    pub fn library_is(&self, claim: &LibraryClaim) -> Result<()> {
+        if claim.id.is_empty() || claim.revision == 0 {
+            return Ok(());
+        }
+        let mut state = self.state.lock().unwrap();
+        let newer = state
+            .library
+            .as_ref()
+            .is_none_or(|library| library.id == claim.id && library.revision < claim.revision);
+        if newer {
+            state.library = Some(claim.clone());
+            self.save(&state)?;
+        }
+        Ok(())
+    }
+
     /// Who holds `job` now, granting nothing: what a worker that may hold
     /// none (a made host's) is answered, so it stays on standby.
     pub fn holder(&self, job: &str) -> Result<Lease> {
@@ -336,19 +383,44 @@ pub fn serve(
     };
     Ok(match method {
         "lease_acquire" => {
-            let LeaseAcquire { job } = serde_json::from_value(params)?;
-            let serves_logins = super::proxies::HELD.contains(&job.as_str())
-                && !coordinator.registry.is_owner_worker(id);
-            if coordinator.registry.provisioned(id) || serves_logins {
-                // A made host's worker holds no lease, and only the owner's
-                // own serve the logins: it reads standby.
+            let LeaseAcquire { job, library } = serde_json::from_value(params)?;
+            let library = (job == LIBRARY).then(|| library.unwrap_or_default());
+            let serves = super::proxies::HELD.contains(&job.as_str()) || library.is_some();
+            let refused = coordinator.registry.provisioned(id)
+                || serves && !coordinator.registry.is_owner_worker(id)
+                || library
+                    .as_ref()
+                    .is_some_and(|claim| !leases.library_may(id, claim, now));
+            if refused {
+                // A made host's worker holds no lease, only the owner's own
+                // serve for the others, and only the fleet's library is
+                // served: it reads standby.
                 return Ok(serde_json::to_value(leases.holder(&job)?)?);
             }
-            serde_json::to_value(leases.acquire(id, &job, &fleet(), now)?)?
+            let grant = leases.acquire(id, &job, &fleet(), now)?;
+            if let Some(claim) = library.filter(|_| grant.holder == id) {
+                leases.library_is(&claim)?;
+            }
+            serde_json::to_value(grant)?
         }
         "lease_renew" => {
-            let LeaseRenew { job, epoch } = serde_json::from_value(params)?;
-            serde_json::to_value(leases.renew(id, &job, epoch, now)?)?
+            let LeaseRenew {
+                job,
+                epoch,
+                library,
+            } = serde_json::from_value(params)?;
+            let library = (job == LIBRARY).then(|| library.unwrap_or_default());
+            if let Some(claim) = &library {
+                ensure!(
+                    leases.library_may(id, claim, now),
+                    "{LEASE_STALE}: this computer's library is not the fleet's"
+                );
+            }
+            let grant = leases.renew(id, &job, epoch, now)?;
+            if let Some(claim) = library {
+                leases.library_is(&claim)?;
+            }
+            serde_json::to_value(grant)?
         }
         "lease_release" => {
             let LeaseRelease { job, epoch } = serde_json::from_value(params)?;

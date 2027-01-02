@@ -83,16 +83,15 @@ pub fn plugins(config: &super::Config) -> Result<vendetta_plugins::Plugins> {
 }
 
 /// Whether plugin `name` starts with the coordinator: its password managers,
-/// which it answers itself, and `tools`. Every other plugin, the proxies
-/// included, starts at the first worker link.
+/// which it answers itself. Every other plugin starts at the first worker link.
 fn standalone(name: &str) -> bool {
-    super::plugin_secrets::is_provider(name) || name == "tools"
+    super::plugin_secrets::is_provider(name)
 }
 
 /// Which of the coordinator's plugins start together.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Group {
-    /// Those that start with the coordinator: its password managers and `tools`.
+    /// Those that start with the coordinator: its password managers.
     Standalone,
     /// The others: once a worker links.
     Linked,

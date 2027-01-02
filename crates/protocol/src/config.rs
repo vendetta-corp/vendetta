@@ -86,7 +86,6 @@ pub const COORDINATOR_FILE: &str = "coordinator.toml";
 pub const COORDINATOR_PLUGINS: &[&str] = &[
     "app",
     "ntfy",
-    "tools",
     "local-secrets",
     "webhooks",
     crate::rpc::coordinator::PLACES,

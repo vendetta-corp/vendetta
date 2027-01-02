@@ -478,7 +478,7 @@ impl Tokens {
     /// is the token a server just turned down, which is not returned again.
     pub fn token(&self, name: &str, url: &str, refused: Option<&str>) -> Result<String, SignIn> {
         let unread = |error: VaultError| {
-            eprintln!("vendetta-tools: {name}'s sign-in could not be read: {error}");
+            eprintln!("vendetta-library: {name}'s sign-in could not be read: {error}");
             SignIn::Failed
         };
         let access = self.read(name, ACCESS).map_err(|error| match error {
@@ -530,7 +530,7 @@ impl Tokens {
                 Ok(token)
             }
             Err(error) => {
-                eprintln!("vendetta-tools: {name}'s sign-in could not be renewed: {error:#}");
+                eprintln!("vendetta-library: {name}'s sign-in could not be renewed: {error:#}");
                 let why = if error.is::<TurnedDown>() {
                     SignIn::Refused
                 } else {

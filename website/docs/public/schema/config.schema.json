@@ -2883,6 +2883,52 @@
           "x-needs": [],
           "x-shared": "some"
         },
+        "library": {
+          "additionalProperties": false,
+          "description": "The library those skills and servers are kept in and the gateway that calls the servers, on one computer of the fleet.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ],
+              "x-shared": "confirm"
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
+            },
+            "tokens": {
+              "default": "local://MCP",
+              "description": "Where the sign-ins `vendetta mcp login` makes are kept: a vault of a\nprovider that runs on the library's computer and can update an item.\nOnly `local://` does this release.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "confirm"
+            }
+          },
+          "type": "object",
+          "x-docs": null,
+          "x-needs": [],
+          "x-shared": "some"
+        },
         "local-secrets": {
           "additionalProperties": false,
           "description": "Items sealed in files on this host, as `local://VAULT/ITEM`.",
@@ -4722,7 +4768,7 @@
         },
         "tools": {
           "additionalProperties": false,
-          "description": "The skills and MCP servers `vendetta skill` and `vendetta mcp` keep for every agent of yours, and the sign-ins to those servers.",
+          "description": "The skills and MCP servers `vendetta skill` and `vendetta mcp` keep, given to the agents, sandboxes and people on this computer.",
           "properties": {
             "command": {
               "default": null,
@@ -4750,15 +4796,6 @@
                 "null"
               ],
               "x-shared": "yes"
-            },
-            "tokens": {
-              "default": "local://MCP",
-              "description": "Where the sign-ins `vendetta mcp login` makes are kept: a vault of a\nprovider that runs on the gateway's host and can update an item.\nOnly `local://` does this release.",
-              "type": [
-                "string",
-                "null"
-              ],
-              "x-shared": "confirm"
             }
           },
           "type": "object",

@@ -98,6 +98,7 @@ bin vendetta-claude-proxy
 bin vendetta-shared-logins vendetta-claude-proxy
 bin vendetta-git-proxy vendetta-git-proxy-plugin
 bin vendetta-tools
+bin vendetta-library
 
 group tailscale off Your app endpoints on your tailnet
 bin vendetta-tailscale

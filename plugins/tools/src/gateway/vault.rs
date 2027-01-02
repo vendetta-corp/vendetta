@@ -67,7 +67,7 @@ pub struct Hosted(vendetta_secrets::client::Client);
 
 impl Hosted {
     pub fn from_env() -> anyhow::Result<Self> {
-        Ok(Self(vendetta_secrets::client::Client::from_env("tools")?))
+        Ok(Self(vendetta_secrets::client::Client::from_env("library")?))
     }
 }
 

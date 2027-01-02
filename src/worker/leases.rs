@@ -16,10 +16,10 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use vendetta_coordinator::coordinator::leases::{renew_every, ttl};
+use vendetta_coordinator::coordinator::leases::{LIBRARY, renew_every, ttl};
 use vendetta_protocol::{
     Frame,
-    rpc::coordinator::{Expiry, LEASE_HANDOVER, LEASE_STALE, Lease, lease_expiry},
+    rpc::coordinator::{Expiry, LEASE_HANDOVER, LEASE_STALE, Lease, LibraryClaim, lease_expiry},
 };
 
 /// A job its plugin stopped asking about this long is let go.
@@ -230,7 +230,7 @@ pub fn calls() -> (Vec<Frame>, bool) {
             }
             if let Some(held) = state.held.get(&job) {
                 if now.duration_since(held.renewed) >= renew_every() {
-                    let params = json!({"job": job, "epoch": held.lease.epoch});
+                    let params = claimed(json!({"job": job, "epoch": held.lease.epoch}), &job);
                     calls.push(state.call(job, Op::Renew, "lease_renew", params, now));
                 }
             } else if state
@@ -239,12 +239,28 @@ pub fn calls() -> (Vec<Frame>, bool) {
                 .is_none_or(|asked| now.duration_since(*asked) >= retry())
             {
                 state.asked.insert(job.clone(), now);
-                let params = json!({ "job": job });
+                let params = claimed(json!({ "job": job }), &job);
                 calls.push(state.call(job, Op::Acquire, "lease_acquire", params, now));
             }
         }
         (calls, changed)
     })
+}
+
+/// `params`, and for the `library` which one this computer has (`{}` before
+/// it has one): the coordinator grants it to the current one alone.
+fn claimed(mut params: Value, job: &str) -> Value {
+    if job == LIBRARY {
+        let kept = vendetta_protocol_rt::state_directory().join("tools/library.json");
+        // One that cannot be read claims nothing it could lose another by.
+        if let Ok(library) = vendetta_library::entries::Library::load(&kept) {
+            params["library"] = json!(LibraryClaim {
+                id: library.id,
+                revision: library.revision,
+            });
+        }
+    }
+    params
 }
 
 impl State {

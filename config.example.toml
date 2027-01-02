@@ -516,9 +516,10 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # [plugins.shared-logins]
 
 # Your library of skills and MCP servers, given to every agent of yours
-# (docs/skills-and-tools.md). It runs with no table, on a coordinator (which keeps the
-# library) and on a worker; `enabled = false` turns it off. These are the defaults.
-# [plugins.tools]
+# (docs/skills-and-tools.md). `tools` gives them on each computer; `library` keeps
+# them and calls the servers, on one computer of yours. Both run with no table;
+# `enabled = false` turns one off. These are the defaults.
+# [plugins.library]
 # tokens = "local://MCP" # Where `vendetta mcp login` keeps sign-ins; a vault that can update an item (local:// only).
 
 # Your git login for a git host, for sandboxes and people's, never copied: one
@@ -799,7 +800,8 @@ ephemeral_after = "30m" # 1m to 6d
 # people's sandboxes use them; [plugins.git-proxy] here waits unused until it leaves or
 # serves the others itself; [plugins.claude-proxy] runs, with or without a table, for targets
 # that take this worker's own login ([claude] login, People) and as the reserve;
-# [plugins.tools] keeps running (docs/coordinator.md, Claude and git from the coordinator).
+# [plugins.tools] keeps running, and reaches the library on whichever computer holds it
+# (docs/coordinator.md, Claude and git for every computer).
 # [coordinator]
 # url = "https://coordinator.example.ts.net"
 # While joined, the coordinator's [[shared]] settings apply under this file, kept in

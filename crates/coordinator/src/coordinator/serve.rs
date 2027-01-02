@@ -177,8 +177,6 @@ pub struct Coordinator {
     pub(super) links_end: std::sync::atomic::AtomicBool,
     /// Where its ntfy delivers the workers' alerts (`served.rs`).
     pub delivering: super::served::Delivering,
-    /// Whether it runs the tools plugin, which offers the fleet its gateway.
-    pub tools: bool,
     /// What the computers that serve the proxies keep in their folders.
     pub relay: super::proxies::Relay,
     /// Each worker's targets of them, as it last answered (`proxies.rs`).
@@ -404,7 +402,6 @@ pub fn serve() -> Result<()> {
         app_waits: Default::default(),
         app_marks: Default::default(),
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
-        tools: super::proxies::tools_offered(&coordinator_plugins),
         relay: super::proxies::Relay::open(state.join("proxy-folders.json"))?,
         proxy_targets: Default::default(),
         app_url: super::app_url(&coordinator_plugins),
@@ -798,8 +795,7 @@ fn accept_control(listener: UnixListener, coordinator: Arc<Coordinator>, clients
             .clone()
             .filter(|plugin| super::plugin_secrets::serves(plugin));
         let served = (plugin.clone()).filter(|plugin| super::served::serves(plugin));
-        let proxy = plugin.filter(|plugin| super::proxies::is_proxy(plugin));
-        if let Err(error) = clients.add(stream, pid, proxy, provider, served, &coordinator) {
+        if let Err(error) = clients.add(stream, pid, provider, served, &coordinator) {
             eprintln!("Coordinator: a client: {error:#}");
         }
     }

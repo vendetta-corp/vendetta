@@ -1,12 +1,12 @@
-//! A worker's side of the library: the coordinator's manifest as it last
-//! said it, and each skill it lists in the verified store, fetched by hash.
-//! With no coordinator the worker's own plugin is the library and reads it
-//! directly. The last manifest stays while the coordinator is away.
-use super::Service;
+//! The tools plugin's side of the library, which runs on one computer of the
+//! fleet (or this one, with no coordinator): its manifest as it last said it,
+//! and each skill it lists in the verified store, fetched by hash. The last
+//! manifest stays while the library is away.
+use super::ServerState;
 use anyhow::{Context, Result};
 use serde_json::json;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::{BufReader, Write},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
@@ -18,25 +18,22 @@ use std::{
 };
 use vendetta_library::{entries::Manifest, store::Store, wire};
 
-enum Sink {
-    Local(Arc<Service>),
-    Remote(PathBuf),
-}
-
 /// What the worker holds of the library now.
 #[derive(Clone, Debug, Default)]
 pub struct Held {
     pub manifest: Option<Manifest>,
-    /// The coordinator answered last time it was asked.
+    /// The library answered last time it was asked.
     pub connected: bool,
     /// Hashes of the manifest's skills that are in the store.
     pub present: BTreeSet<String>,
+    /// Each server's trouble and tools, as the library's gateway last said.
+    pub servers: BTreeMap<String, ServerState>,
 }
 
 pub struct Consumer {
     pub store: Arc<Store>,
-    /// Where a live skill's changes go: this plugin's own library, or the coordinator's.
-    sink: Sink,
+    /// The worker's socket the library is reached through.
+    socket: PathBuf,
     held: Arc<Mutex<Held>>,
     stop: Arc<AtomicBool>,
 }
@@ -69,40 +66,8 @@ impl Consumer {
         self.stop.store(true, Ordering::Release);
     }
 
-    /// The library this plugin keeps itself, read directly.
-    pub fn local(service: Arc<Service>) -> Self {
-        let store = service.store.clone();
-        let sink = service.clone();
-        let held = Arc::new(Mutex::new(Held::default()));
-        let stop = Arc::new(AtomicBool::new(false));
-        let (thread_held, thread_stop) = (held.clone(), stop.clone());
-        std::thread::spawn(move || {
-            let mut seen = u64::MAX;
-            while !thread_stop.load(Ordering::Acquire) {
-                let tick = service.tick();
-                if tick != seen || seen == u64::MAX {
-                    seen = tick;
-                    let manifest = service.manifest();
-                    let present = manifest.skills.iter().map(|s| s.hash.clone()).collect();
-                    *thread_held.lock().unwrap() = Held {
-                        manifest: Some(manifest),
-                        connected: true,
-                        present,
-                    };
-                }
-                service.wait_change(seen, Duration::from_millis(500));
-            }
-        });
-        Self {
-            store,
-            sink: Sink::Local(sink),
-            held,
-            stop,
-        }
-    }
-
-    /// The coordinator's library, through `socket`, kept in `store`.
-    pub fn remote(socket: PathBuf, store: Arc<Store>, kept: PathBuf) -> Self {
+    /// The library, through `socket`, kept in `store`.
+    pub fn new(socket: PathBuf, store: Arc<Store>, kept: PathBuf) -> Self {
         // The last manifest heard stays across a restart.
         let last: Option<Manifest> = std::fs::read(&kept)
             .ok()
@@ -117,11 +82,12 @@ impl Consumer {
             manifest: last,
             connected: false,
             present,
+            servers: BTreeMap::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (thread_held, thread_stop) = (held.clone(), stop.clone());
         let thread_store = store.clone();
-        let sink = Sink::Remote(socket.clone());
+        let sink = socket.clone();
         // A skill that failed to arrive is asked for again.
         let (retry_held, retry_stop, retry_store, retry_socket) =
             (held.clone(), stop.clone(), store.clone(), socket.clone());
@@ -144,7 +110,7 @@ impl Consumer {
         });
         Self {
             store,
-            sink,
+            socket: sink,
             held,
             stop,
         }
@@ -152,13 +118,8 @@ impl Consumer {
 
     /// Sends a live skill's files to the library that holds it.
     pub fn put_live(&self, name: &str, files: &[vendetta_library::File]) -> Result<()> {
-        match &self.sink {
-            Sink::Local(service) => service.put_live("local", name, files),
-            Sink::Remote(socket) => {
-                let stream = connect(socket)?;
-                wire::call(stream, &json!({"op": "put_live", "name": name}), files).map(drop)
-            }
-        }
+        let stream = connect(&self.socket)?;
+        wire::call(stream, &json!({"op": "put_live", "name": name}), files).map(drop)
     }
 }
 
@@ -187,6 +148,12 @@ fn follow(
     while !stop.load(Ordering::Acquire) {
         let (line, _) = wire::read_frame(&mut reader)?;
         wire::failed(&line)?;
+        if let Some(servers) = line.get("servers") {
+            let servers = serde_json::from_value(servers.clone())?;
+            let mut held = held.lock().unwrap();
+            (held.servers, held.connected) = (servers, true);
+            continue;
+        }
         let Some(manifest) = line.get("manifest") else {
             held.lock().unwrap().connected = true;
             continue;
@@ -197,11 +164,10 @@ fn follow(
         let keep: BTreeSet<String> = manifest.skills.iter().map(|s| s.hash.clone()).collect();
         store.keep_only(&keep);
         vendetta_protocol_rt::write_private(kept, &serde_json::to_vec(&manifest)?)?;
-        *held.lock().unwrap() = Held {
-            manifest: Some(manifest),
-            connected: true,
-            present,
-        };
+        let mut held = held.lock().unwrap();
+        held.manifest = Some(manifest);
+        held.connected = true;
+        held.present = present;
     }
     Ok(())
 }

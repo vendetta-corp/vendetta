@@ -317,9 +317,6 @@ pub struct Proxies {
     pub claude: bool,
     #[serde(default)]
     pub git: Vec<String>,
-    /// Its own tools plugin runs a gateway for this worker's agents.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub tools: bool,
     /// The plugins offered whose computer is not linked now.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub away: Vec<String>,
@@ -648,8 +645,18 @@ pub enum Expiry {
     Held,
 }
 
+/// Which library of skills and MCP servers a computer has: `library.json`'s
+/// `id` and `revision`, empty and 0 with none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LibraryClaim {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub revision: u64,
+}
+
 /// A job one worker runs for the whole fleet: `chat:PLATFORM:ACCOUNT`,
-/// `personal-hub`, `forges`, `telegram-group`, `shared-logins`, `git-proxy`, or
+/// `personal-hub`, `forges`, `telegram-group`, `shared-logins`, `git-proxy`, `library`, or
 /// `refresh:CREDENTIAL`. `None` for any other.
 pub fn lease_expiry(job: &str) -> Option<Expiry> {
     let part = |value: &str| {
@@ -662,7 +669,7 @@ pub fn lease_expiry(job: &str) -> Option<Expiry> {
         ["personal-hub"] => Some(Expiry::Strict),
         ["forges"] => Some(Expiry::Held),
         ["telegram-group"] => Some(Expiry::Held),
-        ["shared-logins" | "git-proxy"] => Some(Expiry::Held),
+        ["shared-logins" | "git-proxy" | "library"] => Some(Expiry::Held),
         ["chat", platform, account] if part(platform) && part(account) => Some(Expiry::Held),
         ["refresh", credential] if part(credential) => Some(Expiry::Strict),
         _ => None,
@@ -686,6 +693,9 @@ pub struct Lease {
 #[serde(deny_unknown_fields)]
 pub struct LeaseAcquire {
     pub job: String,
+    /// For the `library` job: the library this computer has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<LibraryClaim>,
 }
 
 request!(LeaseAcquire = "lease_acquire" => Lease);
@@ -696,6 +706,9 @@ request!(LeaseAcquire = "lease_acquire" => Lease);
 pub struct LeaseRenew {
     pub job: String,
     pub epoch: u64,
+    /// As [`LeaseAcquire::library`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<LibraryClaim>,
 }
 
 request!(LeaseRenew = "lease_renew" => Lease);
@@ -1070,7 +1083,6 @@ mod tests {
             proxies: Some(Proxies {
                 claude: true,
                 git: vec!["git.example.dev".into()],
-                tools: true,
                 away: Vec::new(),
             }),
             app_url: Some("wss://coordinator-app/v1".into()),
@@ -1158,6 +1170,7 @@ mod tests {
         round_trip(LeaseRenew {
             job: "forges".into(),
             epoch: 4,
+            library: None,
         });
     }
 

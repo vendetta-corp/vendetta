@@ -740,7 +740,7 @@ pub enum McpCommand {
         name: String,
     },
     /// Sign in to a server that asks for it: your browser opens its page, and
-    /// the token is kept in the `[plugins.tools] tokens` vault.
+    /// the token is kept in the `[plugins.library] tokens` vault.
     Login {
         /// The server's name.
         name: String,
@@ -1254,7 +1254,7 @@ mod mcp_reference_tests {
         let references: Vec<ConfigReference> = entries
             .into_iter()
             .map(|(server, reference, new)| ConfigReference {
-                plugin: "tools".to_owned(),
+                plugin: "library".to_owned(),
                 path: vec!["references".to_owned(), format!("mcp:{server}")],
                 reference: SecretRef::parse(reference).unwrap(),
                 command: Vec::new(),

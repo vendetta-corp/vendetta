@@ -124,7 +124,7 @@ impl Session {
     /// log why (the addresses and names it tried stay off the agent's side).
     fn unreachable(&self, id: &Value, failure: &anyhow::Error) {
         eprintln!(
-            "vendetta-tools: {} could not be reached: {failure:#}",
+            "vendetta-library: {} could not be reached: {failure:#}",
             self.name
         );
         self.send(&error(

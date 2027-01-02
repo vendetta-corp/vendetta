@@ -120,7 +120,7 @@ fn plugin_tables_are_opaque_except_command_and_enabled() {
         enabled_plugins(&config)
             .map(|(name, _)| name.as_str())
             .collect::<Vec<_>>(),
-        ["app", "terminal-tmux", "tools", "local-secrets"]
+        ["app", "terminal-tmux", "tools", "library", "local-secrets"]
     );
     assert_eq!(
         config["terminal-tmux"]
@@ -148,6 +148,7 @@ fn shipped_harnesses_run_without_a_table_until_one_turns_them_off() {
         enabled(&config, true),
         [
             "tools",
+            "library",
             "local-secrets",
             "harness-codex",
             "harness-omp",
@@ -164,6 +165,7 @@ fn shipped_harnesses_run_without_a_table_until_one_turns_them_off() {
         enabled(&config, true),
         [
             "tools",
+            "library",
             "local-secrets",
             "harness-codex",
             "harness-omp",
@@ -268,11 +270,17 @@ fn a_harness_with_no_table_runs_only_with_its_program_on_path() {
     };
     assert_eq!(
         named(&config),
-        ["harness-agy", "tools", "local-secrets", "harness-claude"]
+        [
+            "harness-agy",
+            "tools",
+            "library",
+            "local-secrets",
+            "harness-claude"
+        ]
     );
     assert_eq!(
         named(&load("").unwrap()),
-        ["tools", "local-secrets", "harness-claude"]
+        ["tools", "library", "local-secrets", "harness-claude"]
     );
 }
 
@@ -690,7 +698,13 @@ fn a_leased_plugin_runs_only_while_its_worker_holds_the_lease() {
         supervisor.states()["fake"] == "standby"
     });
     assert_eq!(count(), 0);
-    assert!(asked.lock().unwrap().iter().all(|job| job == "forges"));
+    assert!(
+        asked
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|job| job == "forges" || job == "library")
+    );
     held.store(true, Ordering::Release);
     wait_for("it did not start with the lease", || count() == 1);
     held.store(false, Ordering::Release);
@@ -801,7 +815,8 @@ fn a_reload_starts_stops_and_restarts_only_the_plugins_it_changed() {
         )
     };
     // The plugins that run with no table stay out of it.
-    let off = "[plugins.tools]\nenabled = false\n[plugins.local-secrets]\nenabled = false\n";
+    let off = "[plugins.tools]\nenabled = false\n[plugins.library]\nenabled = false\n\
+               [plugins.local-secrets]\nenabled = false\n";
     let parsed = |text: &str| {
         let text = format!("{off}{text}");
         (load(&text).unwrap(), text.parse::<toml::Table>().unwrap())

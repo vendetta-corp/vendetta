@@ -1,4 +1,4 @@
-//! The coordinator's control socket's clients, the owner's and its proxy
+//! The coordinator's control socket's clients, the owner's and its
 //! plugins': each parked between its requests ([`vendetta_base::park`]),
 //! answered on the call pool one request at a time, in order; its events
 //! go out on the one events writer ([`vendetta_base::conduit`]), which no
@@ -8,7 +8,6 @@ use super::serve::Coordinator;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
     io::BufReader,
     os::unix::net::UnixStream,
     sync::{
@@ -77,14 +76,12 @@ pub(super) struct Clients {
 }
 
 impl Clients {
-    /// Parks `stream`, a client whose peer is `pid`: one of the proxy
-    /// plugins `proxy` names, the `provider`, the plugin `served`, else the
-    /// owner's or an agent's.
+    /// Parks `stream`, a client whose peer is `pid`: the `provider`, the plugin
+    /// `served`, else the owner's or an agent's.
     pub(super) fn add(
         &self,
         stream: UnixStream,
         pid: u32,
-        proxy: Option<String>,
         provider: Option<String>,
         served: Option<String>,
         coordinator: &Arc<Coordinator>,
@@ -101,20 +98,16 @@ impl Clients {
             conduit,
             coordinator: coordinator.clone(),
             subscribers: self.subscribers.clone(),
-            kind: match (proxy, provider, served) {
-                (_, _, Some(plugin)) => Kind::Served {
+            kind: match (provider, served) {
+                (_, Some(plugin)) => Kind::Served {
                     plugin,
                     delivers: false,
                 },
-                (Some(plugin), _, _) => Kind::Proxy {
-                    plugin,
-                    watch: None,
-                },
-                (None, Some(plugin), _) => Kind::Provider {
+                (Some(plugin), _) => Kind::Provider {
                     plugin,
                     connection: NEXT_PROVIDER.fetch_add(1, Ordering::AcqRel),
                 },
-                (None, None, None) => Kind::Owner {
+                (None, None) => Kind::Owner {
                     gate: Gate::new(pid),
                     pid,
                 },
@@ -158,19 +151,6 @@ enum Kind {
         /// Its ntfy delivers over this one, not another that reads its token.
         delivers: bool,
     },
-    /// The coordinator's Claude or git proxy, answered here.
-    Proxy {
-        plugin: String,
-        /// Once it subscribed: a change in the enrolled workers or in a
-        /// worker's targets is told as `proxy_targets`, so a new target is
-        /// served within a moment.
-        watch: Option<Watch>,
-    },
-}
-
-struct Watch {
-    told: (BTreeSet<String>, u64),
-    next: Instant,
 }
 
 impl park::Connection for Client {
@@ -180,18 +160,6 @@ impl park::Connection for Client {
     }
 
     fn serve(&mut self) -> bool {
-        if let Kind::Proxy {
-            watch: Some(watch), ..
-        } = &mut self.kind
-            && Instant::now() >= watch.next
-        {
-            watch.next = Instant::now() + super::proxies::WATCH;
-            let now = super::proxies::watched(&self.coordinator);
-            if now != watch.told {
-                watch.told = now;
-                self.conduit.queue(&Event::ProxyTargets);
-            }
-        }
         loop {
             // Due, or answered all it sent: parked again.
             if self.reader.buffer().is_empty() && !park::readable_now(self.fd()) {
@@ -245,16 +213,6 @@ impl park::Connection for Client {
                     }
                     answer
                 }
-                Kind::Proxy { plugin, watch } => {
-                    let result = super::proxies::answer(&self.coordinator, plugin, &method, params);
-                    if method == "subscribe" && watch.is_none() {
-                        *watch = Some(Watch {
-                            told: super::proxies::watched(&self.coordinator),
-                            next: Instant::now() + super::proxies::WATCH,
-                        });
-                    }
-                    result
-                }
             };
             if respond(&self.conduit, &mut self.buf, id, result).is_err() {
                 return false;
@@ -263,15 +221,6 @@ impl park::Connection for Client {
     }
 
     fn idle(&mut self) {}
-
-    fn due(&self) -> Option<Instant> {
-        match &self.kind {
-            Kind::Proxy {
-                watch: Some(watch), ..
-            } => Some(watch.next),
-            _ => None,
-        }
-    }
 
     fn end(self) {
         if let Kind::Provider { connection, .. } = &self.kind {

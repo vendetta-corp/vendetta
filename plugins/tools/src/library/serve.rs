@@ -1,8 +1,8 @@
 //! The library's two sockets in the plugin's folder.
 //!
-//! `provide.sock` is the coordinator's: the workers' plugins reach it
-//! through the coordinator, which writes `{"from": WORKER}` first. It serves
-//! the manifest (a line on every change), a skill's files by hash, a live
+//! `provide.sock` is the computers' tools plugins': they reach it through the
+//! coordinator, which writes `{"from": WORKER}` first. It serves the manifest
+//! and the servers' states (a line on every change), a skill's files by hash, a live
 //! skill's new files from the worker that holds the folder, and the gateway's
 //! relays (`gateway::relay`). Anything else is refused. Only this plugin and
 //! its supervisor connect to it: no other process of the account does.
@@ -11,7 +11,7 @@
 //! plugin connects (the worker, or the coordinator joining a worker's pipe
 //! to it), after the owner's decision there. It lists, reads, keeps and
 //! removes entries.
-use super::{PutSkill, Service};
+use super::{PutSkill, ServerState, Service};
 use crate::listen::{Handler, Limits, Listener, Slots, Spot, listen, quiet_error, stop_listener};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -21,7 +21,7 @@ use std::{
     os::unix::net::UnixStream,
     path::Path,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_library::wire::{read_frame, write_frame};
 use vendetta_protocol::rpc::library::McpState;
@@ -37,6 +37,8 @@ const LIMITS: Limits = Limits {
 const FIRST: Duration = Duration::from_secs(10);
 /// A manifest stream says it is alive this often.
 const KEEPALIVE: Duration = Duration::from_secs(20);
+/// How often a manifest stream looks at the gateway's servers.
+const LOOK: Duration = Duration::from_secs(2);
 
 pub const PROVIDE: &str = "provide.sock";
 pub const LIBRARY: &str = "library.sock";
@@ -183,7 +185,7 @@ fn provided(
     }
     if request["manifest"] == true {
         stream.set_read_timeout(None)?;
-        return manifests(service, &mut stream);
+        return manifests(service, gateway, &mut stream);
     }
     let outcome = (|| -> Result<(Value, Vec<vendetta_library::File>)> {
         if let Some(hash) = request["skill"].as_str() {
@@ -207,11 +209,48 @@ fn provided(
     }
 }
 
-/// A line per change of the manifest, a keepalive between.
-fn manifests(service: &Arc<Service>, stream: &mut UnixStream) -> Result<()> {
+/// Each server's trouble, in the words the owner reads, and its tools.
+fn server_states(gateway: &crate::gateway::Gateway) -> BTreeMap<String, ServerState> {
+    use crate::gateway::http::Outcome;
+    let listed = gateway.listed();
+    gateway
+        .server_names()
+        .into_iter()
+        .map(|name| {
+            let reason = gateway.trouble(&name).map(|why| match why {
+                Outcome::SignIn => format!("Needs sign-in: `vendetta mcp login {name}`"),
+                Outcome::Refused => format!(
+                    "Refused its token: `vendetta mcp login {name}`, or check the secret its header names or the key in its URL"
+                ),
+                Outcome::Confirm => {
+                    "Its secrets wait for you: `vendetta secret confirm`".to_owned()
+                }
+                _ => "Couldn't be reached; the library plugin's log says why".to_owned(),
+            });
+            let tools = listed.get(&name).map(|tools| {
+                tools
+                    .iter()
+                    .take(crate::gateway::upstream::MAX_TOOLS)
+                    .map(|(tool, _)| tool.clone())
+                    .collect()
+            });
+            (name, ServerState { reason, tools })
+        })
+        .collect()
+}
+
+/// A line per change of the manifest or of the servers' states, a keepalive
+/// between.
+fn manifests(
+    service: &Arc<Service>,
+    gateway: &crate::gateway::Gateway,
+    stream: &mut UnixStream,
+) -> Result<()> {
     // A reader that stopped reading ends this connection, nothing else.
     stream.set_write_timeout(Some(KEEPALIVE * 2))?;
     let mut seen = u64::MAX;
+    let mut told = BTreeMap::new();
+    let mut said = Instant::now();
     loop {
         let tick = service.tick();
         if tick != seen {
@@ -220,10 +259,21 @@ fn manifests(service: &Arc<Service>, stream: &mut UnixStream) -> Result<()> {
             let mut line = json!({"manifest": manifest}).to_string();
             line.push('\n');
             stream.write_all(line.as_bytes())?;
-        } else {
-            stream.write_all(b"{\"keepalive\":true}\n")?;
+            said = Instant::now();
         }
-        service.wait_change(seen, KEEPALIVE);
+        let states = server_states(gateway);
+        if states != told {
+            let mut line = json!({"servers": states}).to_string();
+            line.push('\n');
+            stream.write_all(line.as_bytes())?;
+            told = states;
+            said = Instant::now();
+        }
+        if said.elapsed() >= KEEPALIVE {
+            stream.write_all(b"{\"keepalive\":true}\n")?;
+            said = Instant::now();
+        }
+        service.wait_change(seen, LOOK);
     }
 }
 
@@ -276,7 +326,7 @@ fn owned(
                 let entry = vendetta_library::mcp::from_add(&add)?;
                 let added = service.add_mcp(entry)?;
                 if let Err(error) = gateway.vault.declare(&super::references(&service.view())) {
-                    eprintln!("vendetta-tools: declaring the servers' references: {error}");
+                    eprintln!("vendetta-library: declaring the servers' references: {error}");
                 }
                 Ok((json!({"entry": added}), Vec::new()))
             }
@@ -299,7 +349,7 @@ fn owned(
                 service.remove_mcp(name)?;
                 gateway.forget(name);
                 if let Err(error) = gateway.vault.declare(&super::references(&service.view())) {
-                    eprintln!("vendetta-tools: declaring the servers' references: {error}");
+                    eprintln!("vendetta-library: declaring the servers' references: {error}");
                 }
                 Ok((json!({"ok": true}), Vec::new()))
             }

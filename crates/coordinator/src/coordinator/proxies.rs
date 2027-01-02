@@ -17,7 +17,7 @@
 //! link (`Own::Connect`) and is joined to a pipe opened to the holder
 //! ([`connect`]).
 //!
-//! `tools` still runs under the coordinator, and is answered here ([`answer`]).
+//! The `library`'s pipes are `super::tools`'.
 
 use super::serve::Coordinator;
 use anyhow::{Context, Result, bail, ensure};
@@ -39,20 +39,13 @@ use std::{
     time::Duration,
 };
 use vendetta_base::link::wire::{File, Folder};
-use vendetta_protocol::{
-    Welcome,
-    rpc::coordinator::{Lease, Proxies},
-};
+use vendetta_protocol::rpc::coordinator::{Lease, Proxies};
 
 pub const CLAUDE: &str = "shared-logins";
 pub const GIT: &str = "git-proxy";
-pub const TOOLS: &str = "tools";
 /// The plugins one worker serves for the fleet, each named by its grant's job.
 pub const HELD: [&str; 2] = [CLAUDE, GIT];
 use vendetta_base::proxies::HOST;
-
-/// How often a proxy plugin hears that the workers or their targets changed.
-pub(super) const WATCH: Duration = Duration::from_millis(500);
 /// How long a worker has to answer one of its proxies' questions.
 const CALL: Duration = Duration::from_secs(10);
 /// A gitconfig's size, at most.
@@ -61,19 +54,6 @@ const MAX_FOLDER_BYTES: u64 = 16 * 1024 * 1024;
 const LINE_BYTES: u64 = 24 * 1024 * 1024;
 /// The most folders one holder keeps.
 const MAX_FOLDERS: usize = 4096;
-
-/// Whether `coordinator.toml` runs the tools plugin: by default it does.
-pub fn tools_offered(plugins: &toml::Table) -> bool {
-    plugins
-        .get(TOOLS)
-        .is_none_or(|table| table.get("enabled").and_then(toml::Value::as_bool) != Some(false))
-}
-
-/// Whether `plugin` is the tools plugin of the coordinator's, which has no
-/// targets of its own and offers its gateway to the fleet (`super::tools`).
-pub(crate) fn is_proxy(plugin: &str) -> bool {
-    plugin == TOOLS
-}
 
 /// A socket of a target's folder: the Claude proxy's or the git proxy's.
 /// What is shared besides is each worker's own tools plugin's.
@@ -283,7 +263,6 @@ pub(super) fn offered(coordinator: &Coordinator, id: &str) -> Proxies {
     let proxies = Proxies {
         claude,
         git,
-        tools: coordinator.tools,
         away: Vec::new(),
     };
     let mut proxies = of(&proxies, &coordinator.registry, id);
@@ -778,49 +757,6 @@ pub fn linked(coordinator: &Coordinator, id: &str) {
     }
 }
 
-/// The admin's people as the Master's worker has them, else the first
-/// linked worker of the owner's own: the plugin names the admin by them.
-fn people(coordinator: &Coordinator) -> Value {
-    let master = coordinator.master.resolve(&coordinator.registry);
-    let mut linked = coordinator.router.all();
-    linked.retain(|(id, _, _)| coordinator.registry.is_owner_worker(id));
-    linked.sort_by_key(|(id, _, _)| master.as_ref().is_none_or(|master| &master.id != id));
-    linked
-        .first()
-        .and_then(|(_, _, link)| ask(link, "people", json!({})).ok())
-        .unwrap_or_else(|| json!({"people": []}))
-}
-
-/// The coordinator's tools plugin's calls.
-pub(super) fn answer(
-    coordinator: &Coordinator,
-    plugin: &str,
-    method: &str,
-    params: Value,
-) -> Result<Value> {
-    Ok(match method {
-        "hello" => serde_json::to_value(Welcome {
-            protocol: vendetta_protocol::PROTOCOL,
-            tmux_socket: Default::default(),
-            build: coordinator.registry.build().clone(),
-        })?,
-        "people" => people(coordinator),
-        // Items of its own in a provider, and the references it reads.
-        method if vendetta_secrets::plugin_api::serves(method) => {
-            super::plugin_secrets::serve(coordinator, plugin, method, params)?
-        }
-        vendetta_protocol::secrets::SECRET_CONFIG => {
-            super::plugins::secret_config(coordinator, plugin, params)?
-        }
-        // The coordinator's gateway serves the fleet only: no targets here.
-        "tools_targets" => json!({"targets": []}),
-        "tools_report" | "share_items_report" => json!({}),
-        // Its own pages: each worker shows its part of the reports.
-        "subscribe" | "report_health" | "ui_set_page" | "ui_set_contributions" => json!({}),
-        _ => bail!("{method} is not served to a coordinator's {plugin}"),
-    })
-}
-
 /// What the proxies watch: the enrolled workers, and their targets' version.
 pub(super) fn watched(coordinator: &Coordinator) -> (BTreeSet<String>, u64) {
     let enrolled = coordinator
@@ -990,13 +926,6 @@ pub(super) fn of(proxies: &Proxies, registry: &super::registry::Registry, id: &s
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tools_runs_unless_it_is_turned_off() {
-        assert!(tools_offered(&toml::Table::new()));
-        let off: toml::Table = toml::from_str("[tools]\nenabled = false\n").unwrap();
-        assert!(!tools_offered(&off));
-    }
 
     #[test]
     fn a_holders_word_keeps_only_its_own_entries_and_files_across_restarts() {

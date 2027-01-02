@@ -183,7 +183,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-pub(crate) const SHIPPED: [(&str, Manifest); 39] = [
+pub(crate) const SHIPPED: [(&str, Manifest); 40] = [
     (
         APP,
         Manifest {
@@ -271,6 +271,16 @@ pub(crate) const SHIPPED: [(&str, Manifest); 39] = [
         Manifest {
             shares_tools: true,
             default_on: true,
+            ..HOST_ONLY
+        },
+    ),
+    (
+        "library",
+        Manifest {
+            // The skills, MCP servers and their gateway, on one computer.
+            runs: Runs::Once,
+            default_on: true,
+            lease: Some("library"),
             ..HOST_ONLY
         },
     ),
