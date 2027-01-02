@@ -2788,7 +2788,12 @@ pub fn delivered(hooks: &Hooks, event: Event) {
         Event::ChatLog { worker } => worker == vendetta_protocol::rpc::chat_log::COORDINATOR,
         _ => false,
     };
-    if passed_on(&event) || of_groups && vendetta_agents::agents::group_keeper::kept().is_some() {
+    // The coordinator's word to the computer that serves the fleet's logins or git: the
+    // targets changed, and its proxy asks for them now.
+    if passed_on(&event)
+        || event == Event::ProxyTargets
+        || of_groups && vendetta_agents::agents::group_keeper::kept().is_some()
+    {
         (hooks.deliver)(&event);
     }
 }

@@ -220,3 +220,36 @@ fn a_worker_too_old_to_know_of_a_holder_away_is_not_told() {
     );
     assert_eq!(old.git, ["git.example.dev"]);
 }
+
+/// A real worker answers the coordinator's question about its targets for the
+/// computer that lends the logins.
+#[test]
+fn the_logins_holder_is_told_of_a_workers_targets() {
+    timers(&[("COORDINATOR_POLL", "200"), ("LEASE_TTL", "1000")]);
+    let coordinator = Coordinator::start("");
+    let holder = Worker::start(
+        "holder",
+        "[plugins.shared-logins]\ncommand = [\"/bin/sh\", \"-c\", \"exec cat >/dev/null\"]\n",
+    );
+    holder.join(&coordinator, "holder");
+    let epoch = || {
+        holder
+            .0
+            .run(|| crate::worker::leases::epoch("shared-logins"))
+    };
+    wait(|| "no logins grant".into(), epoch);
+    let worker = Worker::start("w", "[claude]\nlogin = \"coordinator\"\n");
+    let target = format!("worker:{}", worker.join(&coordinator, "w"));
+    wait(
+        || format!("{target} is no target of the holder's"),
+        || {
+            let targets = holder
+                .0
+                .run(|| crate::worker::proxies::holder::targets("shared-logins"));
+            targets
+                .iter()
+                .any(|one| one["id"] == target.as_str())
+                .then_some(())
+        },
+    );
+}

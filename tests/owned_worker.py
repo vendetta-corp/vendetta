@@ -134,6 +134,12 @@ TMUX_KEYS = ('[plugins.terminal-tmux.keys]\nchooser = "alt+s"\nhistory = "alt+d"
 NO_RESERVE = '\n[plugins.claude-proxy]\nenabled = false\n'
 
 
+def logs(*paths):
+    """The ends of `paths`, for a failure to say what those processes did."""
+    return ''.join(f'\n--- {path}\n' + (Path(path).read_text(errors='replace')[-4000:] if Path(path).exists()
+                                          else 'no such file') for path in paths)
+
+
 def tmux_table(socket):
     """The config lines that have the worker serve the tmux server at `socket`."""
     return f'[plugins.terminal-tmux]\nsocket = {json.dumps(str(socket))}\n'

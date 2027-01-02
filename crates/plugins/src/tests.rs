@@ -356,6 +356,10 @@ fn roles_are_granted_by_the_manifest_to_one_plugin_each() {
         load("[plugins.tailscale]\n[plugins.claude-proxy]\n[plugins.git-proxy]\n").unwrap();
     assert!(config["tailscale"].manifest("tailscale").exposes);
     assert!(config["claude-proxy"].manifest("claude-proxy").proxies);
+    // The fleet's logins are lent beside this computer's own proxy, which a
+    // joined one always runs.
+    let both = load("[plugins.shared-logins]\n[plugins.claude-proxy]\n").unwrap();
+    assert!(!both["shared-logins"].manifest("shared-logins").proxies);
     // Each proxy holds its own role alone.
     let git = config["git-proxy"].manifest("git-proxy");
     assert!(git.proxies_git && !git.proxies);
