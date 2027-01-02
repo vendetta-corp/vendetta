@@ -546,20 +546,30 @@ own Master again.
 
 ## Jobs that run once
 
-Telegram, Telegram group, Discord, forges, GitHub, and the Personal Hub run on one worker at a time, the one
-holding the job's lease ([Plugins](plugins.md#leases)). A leased plugin whose table is in
-`coordinator.toml` runs on the coordinator's own computer: another worker holding the job lets go at
-its next renewal (stopping its plugin first before releasing, so two never run at once), and takes it
-back only while the coordinator's computer does not run it. Otherwise the Master's worker (`master_worker`, else the first enrolled) gets each
-job first; on the others the plugin reads `standby`.
-Every computer that may run one needs its [keys](#a-plugins-key-on-every-computer). `vendetta coordinator workers --json` and
-`coordinator_status` show who holds what. A worker a [host](hosts.md) runs never holds one.
+A plugin that [runs once](plugins.md#plugins-that-run-once), such as Telegram, Discord, forges, GitHub,
+or the Personal Hub, runs on one computer at a time: the one the coordinator granted its job.
+Every computer that may run one needs its [keys](#a-plugins-key-on-every-computer).
+`vendetta coordinator workers --json` and `coordinator_status` show who holds what; on the others
+the plugin reads `standby`.
 
-- A worker that stops answering keeps its jobs for a minute; then another worker that
-  runs the plugin takes them.
-- While the coordinator is down, Telegram, Telegram group, Discord, forges, and GitHub keep running
-  where they were; the Personal Hub stops within a minute and resumes once the coordinator is back.
-- A restarted coordinator gives its holders a minute to renew before it moves any job.
+Which computer gets it:
+
+- Only one that is linked, has the plugin turned on, and can run it: its program is there, the
+  settings it needs are set, and it did not fail to start three times in a row. A worker a
+  [host](hosts.md) runs never gets one.
+- Only one the [placement rules](configuration.md#placement) allow. With a `plugins` rule, the
+  order of its `on` list is the preference.
+- Without a rule, or between equals: the computer that has it keeps it; else the Master's, else the
+  first enrolled.
+
+The job moves back to a computer earlier in the list once that one has been ready for 3 minutes
+without a break. A rule that no longer allows the holder stops the plugin there. The old computer
+always stops the plugin before the new one starts it.
+
+- A computer that stops answering keeps its jobs for a minute; then another takes them.
+- While the coordinator is down, these plugins stop within a minute and start again once it is back.
+- A restarted coordinator waits a minute before it gives a job to a new computer.
+- While `coordinator.toml` turns `ntfy` or `webhooks` on, the coordinator runs it and no worker does.
 
 What a plugin needs to go on where it stood moves with its job:
 

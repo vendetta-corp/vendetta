@@ -38,13 +38,6 @@ pub(crate) struct Missing {
 
 impl Missing {
     /// For what leaves this computer: the setting and the reason, without the reference.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the worker says it where it asks for a plugin's job"
-        )
-    )]
     pub(crate) fn brief(&self) -> String {
         let why = match self.why {
             Why::NotSynced => "not synced to this computer",
@@ -278,6 +271,16 @@ pub(crate) fn unheld(job: &str) -> bool {
         && vendetta_people::credentials::mine(&name).is_none()
 }
 
+/// The login plugin `plugin` keeps, where another computer has it and this one doesn't.
+fn no_account(plugin: &str) -> Option<Missing> {
+    (secret_file(plugin).is_some() && unheld(plugin)).then(|| Missing {
+        setting: "account".to_owned(),
+        reference: format!("synced://synced/{}", credential(plugin)),
+        why: Why::NotSynced,
+        top: true,
+    })
+}
+
 /// Looks at every run-once plugin's keys now; `fresh` asks the password managers again.
 pub(crate) fn look(fresh: bool) -> BTreeMap<String, Missing> {
     let Some(plugins) = once() else {
@@ -285,14 +288,7 @@ pub(crate) fn look(fresh: bool) -> BTreeMap<String, Missing> {
     };
     let mut missing = BTreeMap::new();
     for (plugin, table) in plugins {
-        if secret_file(&plugin).is_some() && unheld(&plugin) {
-            let reference = format!("synced://synced/{}", credential(&plugin));
-            let lacks = Missing {
-                setting: "account".to_owned(),
-                reference,
-                why: Why::NotSynced,
-                top: true,
-            };
+        if let Some(lacks) = no_account(&plugin) {
             missing.insert(plugin.clone(), lacks);
         }
         let mut found = Vec::new();
@@ -355,20 +351,14 @@ pub(crate) fn changed() {
 }
 
 /// The first key of configured run-once plugin `plugin` this worker can't read, as last
-/// found: a worker that lacks one says so instead of asking for the plugin's job. Only a
+/// found: a worker that lacks one says so when it asks for the plugin's job. Only a
 /// key at the top of its table counts: a plugin goes on without one hook's or host's. It never
-/// waits, reads a value, raises a card or unlocks a password manager. `None` also until the
-/// first look is done, and where nothing says yet.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the worker asks it before it asks for a plugin's job"
-    )
-)]
+/// waits, reads a value, raises a card or unlocks a password manager. Until the first look is
+/// done only a missing login is said; `None` also where nothing says yet.
 pub(crate) fn missing(plugin: &str) -> Option<Missing> {
     start();
-    with(|kept| kept.missing.get(plugin).filter(|found| found.top).cloned())
+    no_account(plugin)
+        .or_else(|| with(|kept| kept.missing.get(plugin).filter(|found| found.top).cloned()))
 }
 
 /// Every plugin's [`missing`] key, in words.

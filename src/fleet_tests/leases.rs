@@ -1,190 +1,241 @@
-//! Leases end to end (docs/dev/coordinator.md): this process's worker runs
-//! two scripted plugins under a lease, one held (`chat`) and one strict
-//! (`personal-hub`); a stand-in worker on its own link asks for them too.
+//! Grants end to end (docs/dev/coordinator.md): two workers, each with a scripted plugin that
+//! runs once. The plugin records a failure when it starts while another copy of it lives.
 
 use super::*;
+use std::{collections::BTreeSet, path::Path};
 
-const TTL_MS: u64 = 1000;
-const CHAT: &str = "chat:chatty:me";
-const HUB: &str = "personal-hub";
+const TTL_MS: u64 = 3000;
 
-fn plugin(pids: &std::path::Path, name: &str, lease: &str, extra: &str) -> String {
-    let pids = pids.join(format!("{name}.pids"));
-    let script = format!("echo $$ >> {}; exec cat >/dev/null", pids.display());
+fn ttl() -> Duration {
+    Duration::from_millis(TTL_MS)
+}
+
+/// Ends when its input does, or only when killed.
+const POLITE: &str = "exec cat >/dev/null";
+const STUBBORN: &str = "trap '' TERM; while :; do sleep 0.05; done";
+
+/// Plugin `pager` for the worker `name`, its processes known in `shared`.
+fn pager(shared: &Path, name: &str, then: &str) -> String {
+    let dir = shared.display();
+    let script = format!(
+        "if ! (set -C; echo $$ > {dir}/lock) 2>/dev/null; then old=$(cat {dir}/lock); \
+         if kill -0 $old 2>/dev/null; then echo \"$old $$\" >> {dir}/twice; fi; \
+         echo $$ > {dir}/lock; fi; echo $$ >> {dir}/{name}.pids; {then}"
+    );
     format!(
-        "[plugins.{name}]\ncommand = [\"/bin/sh\", \"-c\", {}]\nlease = \"{lease}\"\n{extra}",
+        "[plugins.pager]\ncommand = [\"/bin/sh\", \"-c\", {}]\nruns = \"once\"\n",
         toml::Value::String(script)
     )
 }
 
-fn pid(pids: &std::path::Path, name: &str) -> Option<i32> {
-    running(&pids.join(format!("{name}.pids")))
+/// Adds `toml` to the config of a joined worker and applies it.
+fn add(worker: &Worker, toml: &str) {
+    let path = worker.0.config();
+    let before = std::fs::read_to_string(path).unwrap();
+    std::fs::write(path, format!("{before}\n{toml}")).unwrap();
+    worker.call("config_reload", json!({}));
+}
+
+fn pids(shared: &Path, name: &str) -> Vec<i32> {
+    std::fs::read_to_string(shared.join(format!("{name}.pids")))
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(|pid| pid.parse().unwrap())
+        .collect()
+}
+
+fn pid(shared: &Path, name: &str) -> Option<i32> {
+    running(&shared.join(format!("{name}.pids")))
+}
+
+fn starts(shared: &Path, name: &str) -> i32 {
+    wait_for(
+        4 * ttl(),
+        || format!("{name} did not start it"),
+        &mut || pid(shared, name),
+    )
+}
+
+fn never_twice(shared: &Path) {
+    let twice = std::fs::read_to_string(shared.join("twice")).unwrap_or_default();
+    assert_eq!(twice, "", "two lived at once");
+}
+
+fn epoch(worker: &Worker) -> Option<u64> {
+    worker.status()["leases"][0]["epoch"].as_u64()
+}
+
+struct Two {
+    coordinator: Coordinator,
+    /// `b`'s own way to the coordinator, cut without `a`'s.
+    relay: Arc<Relay>,
+    a: Worker,
+    b: Worker,
+    shared: tempfile::TempDir,
+}
+
+/// A coordinator and two joined workers, neither with the plugin yet.
+fn two(ttl_ms: u64) -> Two {
+    timers(&[
+        ("LEASE_TTL", &ttl_ms.to_string()),
+        ("COORDINATOR_POLL", "100"),
+    ]);
+    let coordinator = Coordinator::start("");
+    let relay = Relay::start(
+        (coordinator.direct.trim_start_matches("http://"))
+            .parse()
+            .unwrap(),
+    );
+    let a = Worker::start("a", "icons = \"text\"\n");
+    let b = Worker::start("b", "icons = \"text\"\n");
+    a.join(&coordinator, "a");
+    let url = format!("http://{}", relay.address);
+    b.0.enroll(&url, &coordinator.invite("b"), Some("b"), &[])
+        .unwrap();
+    b.0.linked_to(&coordinator.world, "b");
+    Two {
+        coordinator,
+        relay,
+        a,
+        b,
+        shared: vendetta_layers_testing::tempdir().unwrap(),
+    }
 }
 
 #[test]
-fn a_leased_plugin_runs_on_its_holder_alone_and_a_strict_one_stops_with_the_coordinator() {
+fn a_holder_that_dies_is_taken_over_from() {
+    let two = two(TTL_MS);
+    let shared = two.shared.path();
+    add(&two.a, &pager(shared, "a", POLITE));
+    let first = starts(shared, "a");
+    add(&two.b, &pager(shared, "b", POLITE));
+    two.a.0.kill().unwrap();
+    starts(shared, "b");
+    assert!(!alive(first));
+    never_twice(shared);
+}
+
+#[test]
+fn a_holder_cut_off_stops_before_another_starts_and_stays_out() {
+    let two = two(TTL_MS);
+    let shared = two.shared.path();
+    add(&two.b, &pager(shared, "b", STUBBORN));
+    let held = starts(shared, "b");
+    add(&two.a, &pager(shared, "a", POLITE));
+    two.relay.cut(true);
+    let moved = starts(shared, "a");
+    assert!(!alive(held), "the holder cut off still runs it");
+    never_twice(shared);
+
+    // Back, it stays out.
+    two.relay.cut(false);
+    two.b.0.linked_to(&two.coordinator.world, "b");
+    // sleep-ok: nothing moves in twice the LEASE_TTL
+    thread::sleep(2 * ttl());
+    assert_eq!(pid(shared, "a"), Some(moved));
+    assert_eq!(pids(shared, "b"), [held]);
+    never_twice(shared);
+}
+
+#[test]
+fn a_coordinator_back_within_the_grant_changes_nothing_and_later_starts_it_once() {
+    const LONG_MS: u64 = 6000;
+    let long = Duration::from_millis(LONG_MS);
+    let mut two = two(LONG_MS);
+    let shared = two.shared.path().to_owned();
+    add(&two.a, &pager(&shared, "a", POLITE));
+    let first = starts(&shared, "a");
+    add(&two.b, &pager(&shared, "b", POLITE));
+    let granted = wait(|| "a holds nothing".into(), || epoch(&two.a));
+
+    two.coordinator.restart("", &[], || {});
+    // sleep-ok: past the LEASE_TTL the restarted coordinator waits
+    thread::sleep(long * 3 / 2);
+    assert_eq!(pid(&shared, "a"), Some(first));
+    assert_eq!(epoch(&two.a), Some(granted));
+    assert_eq!(pids(&shared, "b"), [0; 0]);
+
+    two.coordinator.cut();
+    wait_for(2 * long, || "it ran on past its grant".into(), &mut || {
+        (!alive(first)).then_some(())
+    });
+    two.coordinator.restart("", &[], || {});
+    wait_for(4 * long, || "nobody started it again".into(), &mut || {
+        pid(&shared, "a").or_else(|| pid(&shared, "b"))
+    });
+    // sleep-ok: nothing more starts in a LEASE_TTL
+    thread::sleep(long);
+    assert_eq!(pids(&shared, "a").len() + pids(&shared, "b").len(), 2);
+    never_twice(&shared);
+}
+
+#[test]
+fn two_that_start_together_run_it_once() {
+    let two = two(TTL_MS);
+    let shared = two.shared.path();
+    thread::scope(|scope| {
+        for (worker, name) in [(&two.a, "a"), (&two.b, "b")] {
+            let toml = pager(shared, name, POLITE);
+            scope.spawn(move || add(worker, &toml));
+        }
+    });
+    wait(
+        || "nobody started it".into(),
+        || pid(shared, "a").or_else(|| pid(shared, "b")),
+    );
+    // sleep-ok: no second one starts in twice the LEASE_TTL
+    thread::sleep(2 * ttl());
+    assert_eq!(pids(shared, "a").len() + pids(shared, "b").len(), 1);
+    never_twice(shared);
+}
+
+#[test]
+fn with_no_rules_every_plugin_that_runs_once_is_granted() {
     timers(&[
         ("LEASE_TTL", &TTL_MS.to_string()),
         ("COORDINATOR_POLL", "100"),
     ]);
-    let ttl = Duration::from_millis(TTL_MS);
     let coordinator = Coordinator::start("");
-    let pids = vendetta_layers_testing::tempdir().unwrap();
-    let worker = Worker::start(
-        "a",
-        &format!(
-            "icons = \"text\"\n{}{}",
-            plugin(pids.path(), "chatty", "chat", "owner_id = \"me\"\n"),
-            plugin(pids.path(), "hubby", "personal-hub", "")
-        ),
-    );
-    let pid = |name: &str| pid(pids.path(), name);
-    // No [coordinator] table yet: the lease key is ignored and it runs both.
-    let alone = [
-        wait(|| "chatty did not start alone".into(), || pid("chatty")),
-        wait(|| "hubby did not start alone".into(), || pid("hubby")),
-    ];
+    let worker = Worker::start("a", "icons = \"text\"\n");
+    worker.join(&coordinator, "a");
 
-    // Another worker holds both jobs: joined, it stops what it ran alone and
-    // starts neither, so no job runs twice.
-    let other = StandIn::join(&coordinator, "x");
-    let linked = other.link(&coordinator, refuse_all());
-    let grants = [CHAT, HUB].map(|job| {
-        wait(
-            || format!("The other worker did not get {job}"),
-            || {
-                let grant = linked.call("lease_acquire", json!({"job": job})).ok()?;
-                (grant["holder"] == other.id.as_str()).then_some(grant)
-            },
-        )
-    });
-    let of = |grant: &Value| json!({"job": grant["job"], "epoch": grant["epoch"]});
-    let id = thread::scope(|scope| {
-        // It renews them as a holder does, until the end of this scope.
-        let (_holds, held) = std::sync::mpsc::channel::<()>();
-        let (grants, linked) = (&grants, &linked);
-        scope.spawn(move || {
-            while held.recv_timeout(ttl / 10) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
-                for grant in grants {
-                    linked.call("lease_renew", of(grant)).unwrap();
-                }
-            }
-        });
-        let id = worker.join(&coordinator, "a");
-        wait(
-            || "A plugin outlived the join with its job held elsewhere".into(),
-            || (!alone.iter().any(|pid| alive(*pid))).then_some(()),
-        );
-        let until = Instant::now() + ttl / 2;
-        while Instant::now() < until {
-            assert_eq!((pid("chatty"), pid("hubby")), (None, None), "Ran twice");
-            thread::sleep(Duration::from_millis(50));
+    let mut plugins = toml::Table::new();
+    let mut jobs = BTreeSet::new();
+    for name in vendetta_plugins::shipped_with_settings() {
+        let manifest = vendetta_plugins::shipped_manifest(name).unwrap();
+        if manifest.runs != vendetta_plugins::Runs::Once {
+            continue;
         }
-        id
-    });
-
-    // Let go there, both are this worker's.
-    for grant in &grants {
-        linked.call("lease_release", of(grant)).unwrap();
+        let mut table = toml::Table::new();
+        table.insert("command".into(), vec!["/bin/cat"].into());
+        // What it can't run without, set to something.
+        let effective = toml::from_str(&format!("[plugins.{name}]")).unwrap();
+        for (parts, node) in crate::worker::config_check::lacks(name, &effective) {
+            let value: toml::Value = if node.is_table() {
+                toml::Table::from_iter([("command".to_owned(), vec!["/bin/sh"].into())]).into()
+            } else {
+                "1".into()
+            };
+            table.insert(parts.last().unwrap().clone(), value);
+        }
+        let owner = table.get("owner_id").and_then(|owner| owner.as_str());
+        jobs.insert(vendetta_protocol::rpc::coordinator::plugin_job(name, owner));
+        plugins.insert(name.into(), table.into());
     }
-    let chatty = wait(|| "chatty did not start leased".into(), || pid("chatty"));
-    wait(|| "hubby did not start leased".into(), || pid("hubby"));
-    let listed = coordinator.call("list_workers", json!({}));
-    let jobs: Vec<(String, String)> = listed["workers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|worker| {
-            worker["leases"].as_array().unwrap().iter().map(|lease| {
-                (
-                    lease["job"].as_str().unwrap().to_owned(),
-                    worker["id"].as_str().unwrap().to_owned(),
-                )
-            })
-        })
-        .collect();
-    assert!(jobs.contains(&(CHAT.into(), id.clone())), "{listed}");
-    assert!(jobs.contains(&(HUB.into(), id.clone())), "{listed}");
-    let status = wait(
-        || "The worker did not say it holds both".into(),
+    let config = toml::Table::from_iter([("plugins".to_owned(), plugins.into())]);
+    add(&worker, &config.to_string());
+
+    let granted = std::cell::RefCell::new(BTreeSet::new());
+    wait(
+        || format!("granted {:?} of {jobs:?}", granted.borrow()),
         || {
-            let status = worker.status();
-            (status["leases"].as_array().map(Vec::len) == Some(2)).then_some(status)
+            let listed = coordinator.call("list_workers", json!({}));
+            let leases = listed["workers"][0]["leases"].as_array().unwrap();
+            *granted.borrow_mut() = leases
+                .iter()
+                .map(|lease| lease["job"].as_str().unwrap().to_owned())
+                .collect();
+            (*granted.borrow() == jobs).then_some(())
         },
     );
-    let held = status["leases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|lease| lease["job"] == CHAT)
-        .unwrap()
-        .clone();
-    assert_eq!(held["holder"], id.as_str(), "{status}");
-
-    // A stale epoch is refused, and so is a write guarded by one: as
-    // the other worker on its own link.
-    let epoch = held["epoch"].as_u64().unwrap();
-    for (method, params) in [
-        ("lease_renew", json!({"job": CHAT, "epoch": epoch})),
-        ("lease_renew", json!({"job": CHAT, "epoch": epoch - 1})),
-        (
-            "lease_release",
-            json!({"job": CHAT, "epoch": epoch, "lease": {"job": CHAT, "epoch": epoch}}),
-        ),
-    ] {
-        let error = linked.call(method, params).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("lease_stale"),
-            "{method}: {error:#}"
-        );
-    }
-    let answer = linked.call("lease_acquire", json!({"job": CHAT})).unwrap();
-    assert_eq!(answer["holder"], id.as_str(), "{answer}");
-    assert_eq!(
-        pid("chatty"),
-        Some(chatty),
-        "A refused write changed something"
-    );
-
-    // The coordinator unreachable: the strict job stops at its grant's
-    // expiry, the held one runs on, and the job moves to the other a TTL
-    // after the holder's link ended.
-    coordinator.cut();
-    let cut = Instant::now();
-    wait_for(
-        3 * ttl,
-        || "The strict job ran past its expiry".into(),
-        &mut || pid("hubby").is_none().then_some(()),
-    );
-    assert!(cut.elapsed() <= 2 * ttl, "{:?}", cut.elapsed());
-    let until = Instant::now() + ttl / 2;
-    while Instant::now() < until {
-        assert_eq!(pid("chatty"), Some(chatty), "The held job stopped");
-        thread::sleep(Duration::from_millis(50));
-    }
-    let status = worker.status();
-    assert!(
-        status["state"] == "unreachable" || status["state"] == "linking",
-        "{status}"
-    );
-    let leases: Vec<&str> = status["leases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|lease| lease["job"].as_str().unwrap())
-        .collect();
-    assert_eq!(leases, [CHAT], "{status}");
-    let moved = wait(
-        || "The job did not move to the other worker".into(),
-        || {
-            let answer = linked.call("lease_acquire", json!({"job": CHAT})).ok()?;
-            (answer["holder"] == other.id.as_str()).then_some(answer)
-        },
-    );
-    assert!(
-        cut.elapsed() >= ttl * 9 / 10,
-        "moved after {:?}",
-        cut.elapsed()
-    );
-    assert!(moved["epoch"].as_u64().unwrap() > epoch, "{moved}");
 }

@@ -1,5 +1,5 @@
 //! A run-once plugin goes on where it stood on another computer
-//! (docs/coordinator.md, "Leases"): its state files, which the plugin saves
+//! (docs/coordinator.md, "Jobs that run once"): its state files, which the plugin saves
 //! as it always did, are mirrored to the coordinator under its lease
 //! (`coordinator::plugin_state`) and put in place on the next holder before
 //! the plugin starts there. A worker with no coordinator does none of this.
@@ -94,31 +94,19 @@ fn held(job: &str) -> Option<(String, u64)> {
     Some((held.holder, held.epoch))
 }
 
-/// The supervisors' lease gate: a plugin that keeps state starts only once
-/// its files are those of the job's grant.
-pub fn gate(job: &str) -> bool {
-    // Not asked for, so never held with the plugin kept from starting.
-    if secret(job).is_some() && super::plugin_keys::unheld(job) {
-        return false;
-    }
-    let leased = super::leases::gate(job);
-    if folder(job).is_none() {
-        return leased;
-    }
-    let held = held(job);
-    if leased && held.is_none() {
-        // A worker alone.
+/// Whether a plugin that keeps state may start under `job`'s grant: only once its files are
+/// those of that grant. Asking has them looked after.
+pub fn ready(job: &str) -> bool {
+    if folder(job).is_none() || vendetta_base::enrollment::worker_id().is_none() {
         return true;
     }
-    if vendetta_base::enrollment::worker_id().is_none() {
-        return leased;
-    }
+    let held = held(job);
     with(|state| {
         let entry = state.jobs.entry(job.to_owned()).or_default();
         entry.asked = Some(Instant::now());
         let ready = held.is_some() && entry.ready == held;
         watch(state);
-        leased && ready
+        ready
     })
 }
 
@@ -131,25 +119,30 @@ fn watch(state: &mut State) {
     }
 }
 
-/// The supervisors' word that a leased plugin started or has exited. After
-/// an exit its files are put a last time, and until they went out the leases
-/// are not told, so the job is not given up.
-pub fn running(job: &str, started: bool) {
+/// Whether a process of `job` has exited and its last put has not gone out: the grants still
+/// count it.
+pub fn owed(job: &str) -> bool {
+    with(|state| state.jobs.get(job).is_some_and(|entry| entry.owed))
+}
+
+/// A process of `job` starts: true when the grants count an earlier one still, which is this one
+/// now.
+pub fn started(job: &str) -> bool {
     if folder(job).is_none() {
-        return super::leases::plugin_running(job, started);
+        return false;
     }
-    if started {
-        let counted = with(|state| {
-            let entry = state.jobs.entry(job.to_owned()).or_default();
-            entry.running += 1;
-            // Started again before its last put went out: the leases count
-            // the earlier one still, which is this one now.
-            std::mem::take(&mut entry.owed)
-        });
-        if !counted {
-            super::leases::plugin_running(job, true);
-        }
-        return;
+    with(|state| {
+        let entry = state.jobs.entry(job.to_owned()).or_default();
+        entry.running += 1;
+        std::mem::take(&mut entry.owed)
+    })
+}
+
+/// A process of `job` has exited. Its files are put a last time, which takes up to [`LAST`],
+/// and until they went out the grants are not told, so the job is not given up.
+pub fn ended(job: &str) {
+    if folder(job).is_none() {
+        return super::leases::plugin_running(job, false);
     }
     let last = with(|state| {
         let entry = state.jobs.entry(job.to_owned()).or_default();

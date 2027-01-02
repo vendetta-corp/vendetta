@@ -311,6 +311,7 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
         "fleet_chats_deleted",
         "fleet_list",
         "lease_acquire",
+        "leases_sync",
         "list_workers",
         "projects_sync",
         "schedules_claim",

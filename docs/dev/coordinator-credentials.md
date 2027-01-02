@@ -36,8 +36,8 @@ The owner's rules: change only when asked.
 - `src/worker/plugin_keys.rs` says which key a worker can't read, by name alone: it reads no
   value, raises no confirm card, and unlocks or wakes no password manager. What nothing says
   yet (a provider starting, asleep, locked, or not answering) is not missing.
-- Only a key at the top of a plugin's table keeps it from running; one of a hook or a host is
-  said and no more.
+- Only a key at the top of a plugin's table keeps it from running (the worker asks for the job
+  saying it lacks it); one of a hook or a host is said and no more.
 - What leaves the worker is the setting and the reason, never the reference; an environment
   variable's name is printed nowhere.
 
@@ -53,5 +53,5 @@ The owner's rules: change only when asked.
 - A record without files says the login was removed: the next holder removes its file and
   its copy of the credential, and the coordinator forgets it. A credential the owner forgot
   leaves the files where they are.
-- A worker the credential exists for and is not sealed to does not ask for the job.
+- A worker the credential exists for and is not sealed to lacks the key, and is granted no job.
 - A `plugin.` credential is no `synced://` item: agents and sandboxes are not offered it.

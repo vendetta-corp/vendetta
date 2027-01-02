@@ -16,7 +16,8 @@ pub struct SharedSettings {
     held: Mutex<Held>,
     /// The worker no agent may start on, by name.
     closed: Mutex<Option<String>>,
-    worker_leases: Mutex<(HashSet<String>, bool)>,
+    /// [`runs_itself`], and whether a worker's plugin is on in `coordinator.toml`.
+    plugins: Mutex<(HashSet<String>, bool)>,
     public_url: Mutex<Option<String>>,
 }
 
@@ -27,30 +28,23 @@ pub struct Held {
     pub placement: Vec<Rule>,
 }
 
-/// The lease jobs of enabled worker plugins configured in `coordinator.toml`
-/// (every plugin outside `COORDINATOR_PLUGINS` that declares a `lease`).
-pub fn worker_lease_jobs(config: &super::Config) -> HashSet<String> {
-    let Ok(plugins): Result<vendetta_plugins::Plugins, _> =
-        toml::Value::Table(config.worker_plugins()).try_into()
-    else {
-        return HashSet::new();
-    };
-    plugins
-        .iter()
-        .filter(|(_, plugin)| plugin.enabled)
-        .filter_map(|(name, plugin)| plugin.lease_job(name))
+/// The plugins that run once which the coordinator's own process runs, by
+/// `coordinator.toml`: no worker is granted them.
+fn runs_itself(config: &super::Config) -> HashSet<String> {
+    let plugins: Result<vendetta_plugins::Plugins, _> =
+        toml::Value::Table(config.coordinator_plugins()).try_into();
+    (plugins.unwrap_or_default().iter())
+        .filter(|(name, plugin)| {
+            plugin.enabled && plugin.manifest(name).runs == vendetta_plugins::Runs::Once
+        })
+        .map(|(name, _)| name.clone())
         .collect()
 }
 
 impl SharedSettings {
     pub fn new(config: PathBuf, entries: Vec<Entry>, placement: Vec<Rule>) -> Self {
-        let (jobs, has_worker) = super::Config::load_tolerant(&config)
-            .map(|loaded| {
-                (
-                    worker_lease_jobs(&loaded),
-                    loaded.has_enabled_worker_plugins(),
-                )
-            })
+        let (own, has_worker) = super::Config::load_tolerant(&config)
+            .map(|loaded| (runs_itself(&loaded), loaded.has_enabled_worker_plugins()))
             .unwrap_or_default();
         Self {
             config,
@@ -60,7 +54,7 @@ impl SharedSettings {
                 placement,
             }),
             closed: Mutex::default(),
-            worker_leases: Mutex::new((jobs, has_worker)),
+            plugins: Mutex::new((own, has_worker)),
             public_url: Mutex::default(),
         }
     }
@@ -80,10 +74,8 @@ impl SharedSettings {
         }
         match super::Config::load_tolerant(&self.config) {
             Ok(config) => {
-                *self.worker_leases.lock().unwrap() = (
-                    worker_lease_jobs(&config),
-                    config.has_enabled_worker_plugins(),
-                );
+                *self.plugins.lock().unwrap() =
+                    (runs_itself(&config), config.has_enabled_worker_plugins());
                 registry.let_agents_here(config.coordinator.agents);
                 *self.public_url.lock().unwrap() = config.coordinator.public_url;
                 self.take(config.shared, config.placement);
@@ -92,9 +84,8 @@ impl SharedSettings {
         }
     }
 
-    /// The lease jobs configured for the coordinator's computer's worker in `coordinator.toml`.
-    pub fn worker_lease_jobs(&self) -> HashSet<String> {
-        self.worker_leases.lock().unwrap().0.clone()
+    pub(super) fn runs_itself(&self) -> HashSet<String> {
+        self.plugins.lock().unwrap().0.clone()
     }
 
     /// Whether `coordinator.toml` asks for a worker on this computer: a plugin that is on runs
@@ -110,7 +101,7 @@ impl SharedSettings {
 
     /// Whether `coordinator.toml` has any enabled plugin table for the coordinator's computer's worker.
     pub fn has_enabled_worker_plugins(&self) -> bool {
-        self.worker_leases.lock().unwrap().1
+        self.plugins.lock().unwrap().1
     }
 
     /// `entries` and `placement` as they are now: a new version when they

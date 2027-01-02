@@ -581,7 +581,7 @@
       "description": "Which harness, with which logins, may start on which place\n(`[[placement]]`); a joined worker takes its coordinator's instead.\n\nGuide: [Placement](configuration.md#placement)",
       "items": {
         "additionalProperties": false,
-        "description": "One `[[placement]]` rule: exactly one of `deny` and `allow`.",
+        "description": "One `[[placement]]` rule: exactly one of `deny`, `allow`, and `plugins`.",
         "properties": {
           "allow": {
             "anyOf": [
@@ -597,7 +597,7 @@
                     "type": "array"
                   }
                 ],
-                "description": "Harness ids, as written: one or a list; `\"*\"` is every harness."
+                "description": "Harness ids or plugin names, as written: one or a list; `\"*\"` is every one."
               },
               {
                 "type": "null"
@@ -619,7 +619,7 @@
                     "type": "array"
                   }
                 ],
-                "description": "Harness ids, as written: one or a list; `\"*\"` is every harness."
+                "description": "Harness ids or plugin names, as written: one or a list; `\"*\"` is every one."
               },
               {
                 "type": "null"
@@ -640,55 +640,135 @@
             "type": "object"
           },
           "on": {
-            "additionalProperties": false,
-            "description": "The places it applies to, every key given matching; absent: every place.",
-            "properties": {
-              "kind": {
-                "description": "A host or a sandbox.",
-                "enum": [
-                  "host",
-                  "sandbox",
-                  null
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "description": "One place a rule applies to, or several alike.",
+                    "properties": {
+                      "kind": {
+                        "description": "A host or a sandbox.",
+                        "enum": [
+                          "host",
+                          "sandbox",
+                          null
+                        ],
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "os": {
+                        "description": "The place's own OS (a sandbox is `linux`).",
+                        "enum": [
+                          "linux",
+                          "macos",
+                          null
+                        ],
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "tag": {
+                        "description": "One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`).",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "worker": {
+                        "description": "A worker's name: its host and its sandboxes.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "type": "object"
+                  },
+                  {
+                    "items": {
+                      "additionalProperties": false,
+                      "description": "One place a rule applies to, or several alike.",
+                      "properties": {
+                        "kind": {
+                          "description": "A host or a sandbox.",
+                          "enum": [
+                            "host",
+                            "sandbox",
+                            null
+                          ],
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "os": {
+                          "description": "The place's own OS (a sandbox is `linux`).",
+                          "enum": [
+                            "linux",
+                            "macos",
+                            null
+                          ],
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "tag": {
+                          "description": "One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`).",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "worker": {
+                          "description": "A worker's name: its host and its sandboxes.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
                 ],
-                "type": [
-                  "string",
-                  "null"
-                ]
+                "description": "Which places a rule applies to: one table, or a list, matched by any."
               },
-              "os": {
-                "description": "The place's own OS (a sandbox is `linux`).",
-                "enum": [
-                  "linux",
-                  "macos",
-                  null
-                ],
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "tag": {
-                "description": "One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`).",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "worker": {
-                "description": "A worker's name: its host and its sandboxes.",
-                "type": [
-                  "string",
-                  "null"
-                ]
+              {
+                "type": "null"
               }
-            },
-            "type": [
-              "object",
-              "null"
-            ]
+            ],
+            "description": "The places it applies to, every key given matching, or a list of such tables, one\nof which matches; absent: every place. For `plugins`, earlier in the list is preferred."
+          },
+          "plugins": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "Harness ids or plugin names, as written: one or a list; `\"*\"` is every one."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The plugins it places: a name, a list of names, or `\"*\"` for all that run once.\nThey run only on the computers `on` names; one that runs once goes to the first\nof them that can run it."
           },
           "reason": {
-            "description": "What a refused start says.",
+            "description": "What a refused start says, and why a plugin does not run where the rule keeps it from.",
             "type": [
               "string",
               "null"
@@ -797,15 +877,6 @@
             "type": "boolean",
             "x-shared": "confirm"
           },
-          "lease": {
-            "default": null,
-            "description": "Manifest: its kind of lease, one of `chat`, `personal-hub`, `forges`, `telegram-group`;\nit runs only on the worker that holds it.",
-            "type": [
-              "string",
-              "null"
-            ],
-            "x-shared": "confirm"
-          },
           "live_keys": {
             "default": false,
             "description": "Manifest: it reads its `keys` table again itself when it changes, so a change\nto them alone does not restart it.",
@@ -826,11 +897,11 @@
           },
           "runs": {
             "default": "local",
-            "description": "Manifest, for a plugin Vendetta does not ship: where it runs in a fleet\n(`once`, `every`, or `local`).",
+            "description": "Manifest, for a plugin Vendetta does not ship: where it runs in a fleet\n(`once`, on the one computer the coordinator granted it; `every`; or `local`).",
             "oneOf": [
               {
                 "const": "once",
-                "description": "One computer runs it for the whole fleet; calls and pages go there.",
+                "description": "One computer runs it for the whole fleet, the one its coordinator granted the\nplugin's job ([`crate::Plugin::job`]); calls and pages go there.",
                 "type": "string"
               },
               {

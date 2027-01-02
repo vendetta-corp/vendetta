@@ -1,5 +1,5 @@
 //! What a run-once plugin needs to go on elsewhere (docs/coordinator.md,
-//! "Leases"): the state files its worker mirrors here, `plugin-state/`, one
+//! "Jobs that run once"): the state files its worker mirrors here, `plugin-state/`, one
 //! record a job with the epoch it was written at. A worker puts what changed
 //! (`plugin_state_put`) and the next holder reads it (`plugin_state_get`),
 //! both under the job's fence. [`folder`] and [`may_hold`] say which files
@@ -347,7 +347,19 @@ pub fn serve(
 
 #[cfg(test)]
 mod tests {
-    use super::{super::leases::Fleet, *};
+    use super::{
+        super::{
+            leases::Facts,
+            who_runs::{Computer, Linked},
+        },
+        *,
+    };
+    use std::{collections::HashSet, time::Duration};
+    use vendetta_base::{
+        placement::Place,
+        settings::placement::{Kind, Os},
+    };
+    use vendetta_protocol::rpc::coordinator::{LeasesSync, WantedJob};
 
     const A: &str = "00112233aabbccdd";
     const B: &str = "ffeeddccbbaa9988";
@@ -358,12 +370,43 @@ mod tests {
         BTreeMap::from([(name.to_owned(), Some(Content::pack(raw).unwrap()))])
     }
 
-    fn grant(leases: &Leases, worker: &str, now: i64) -> u64 {
-        let fleet = Fleet {
-            linked: [A.to_owned(), B.to_owned()].into(),
-            ..Fleet::default()
+    fn open(path: PathBuf) -> Leases {
+        Leases::open(path, Duration::ZERO).unwrap()
+    }
+
+    /// `worker` is granted the job, `at` seconds after the coordinator started.
+    fn grant(leases: &Leases, worker: &str, at: u64) -> u64 {
+        let computer = |id: &str| Computer {
+            id: id.into(),
+            place: Place {
+                name: id.into(),
+                worker: id.into(),
+                os: Os::Linux,
+                tags: Vec::new(),
+                kind: Kind::Host,
+            },
+            made: false,
+            old: false,
+            master: false,
+            enrolled_ms: 0,
+            link: Linked::Since(Duration::ZERO),
         };
-        let lease = leases.acquire(worker, JOB, &fleet, now).unwrap();
+        let own = HashSet::new();
+        let facts = Facts {
+            fleet: vec![computer(A), computer(B)],
+            rules: &[],
+            own: &own,
+        };
+        let said = LeasesSync {
+            held: Vec::new(),
+            wants: vec![WantedJob {
+                job: JOB.into(),
+                lacks: None,
+            }],
+        };
+        let at = Duration::from_secs(at);
+        let answer = leases.sync(worker, said, &facts, at, 0).unwrap();
+        let lease = &answer.jobs[0].lease;
         assert_eq!(lease.holder, worker);
         lease.epoch
     }
@@ -371,10 +414,10 @@ mod tests {
     #[test]
     fn only_the_holder_writes_and_only_the_jobs_own_files_within_limits() {
         let dir = tempfile::tempdir().unwrap();
-        let leases = Leases::open(dir.path().join("leases.json"), 0).unwrap();
+        let leases = open(dir.path().join("leases.json"));
         let store = PluginState::open(dir.path().join("plugin-state"), &[]).unwrap();
         let named = |_: &str| Some("one".to_owned());
-        let epoch = grant(&leases, A, 100_000);
+        let epoch = grant(&leases, A, 100);
         store
             .put(&leases, A, JOB, epoch, files(FILE, b"{}"))
             .unwrap();
@@ -422,12 +465,12 @@ mod tests {
     #[test]
     fn a_put_by_the_holder_ends_the_wait_for_a_removed_worker() {
         let dir = tempfile::tempdir().unwrap();
-        let leases = Leases::open(dir.path().join("leases.json"), 0).unwrap();
-        let first = grant(&leases, A, 100_000);
+        let leases = open(dir.path().join("leases.json"));
+        let first = grant(&leases, A, 100);
         let folder = dir.path().join("plugin-state");
         let store = PluginState::open(folder.clone(), &leases.all()).unwrap();
         leases.release(A, JOB, first).unwrap();
-        let second = grant(&leases, B, 300_000);
+        let second = grant(&leases, B, 300);
         // A is removed, so B puts; A joins again with its old files.
         assert!(
             store
@@ -448,13 +491,13 @@ mod tests {
     #[test]
     fn a_job_held_before_waits_for_its_holder_across_restarts() {
         let dir = tempfile::tempdir().unwrap();
-        let leases = Leases::open(dir.path().join("leases.json"), 0).unwrap();
-        let first = grant(&leases, A, 100_000);
+        let leases = open(dir.path().join("leases.json"));
+        let first = grant(&leases, A, 100);
         let folder = dir.path().join("plugin-state");
         PluginState::open(folder.clone(), &leases.all()).unwrap();
         // A lets it lapse and B takes it; a restart awaits A still.
         leases.release(A, JOB, first).unwrap();
-        let second = grant(&leases, B, 300_000);
+        let second = grant(&leases, B, 300);
         let store = PluginState::open(folder, &leases.all()).unwrap();
         let named = |_: &str| Some("one".to_owned());
         let error = store.get(&leases, B, JOB, second, named).unwrap_err();
@@ -476,7 +519,7 @@ mod tests {
     #[test]
     fn a_secret_file_travels_only_as_its_credential() {
         let dir = tempfile::tempdir().unwrap();
-        let leases = Leases::open(dir.path().join("leases.json"), 0).unwrap();
+        let leases = Leases::open(dir.path().join("leases.json"), Duration::ZERO).unwrap();
         let store = PluginState::open(dir.path().join("plugin-state"), &[]).unwrap();
         let account =
             |content: Content| BTreeMap::from([("account.json".to_owned(), Some(content))]);

@@ -1,45 +1,51 @@
-//! The leases this worker holds from its coordinator (docs/coordinator.md,
-//! "Leases"). A plugin with a `lease` asks [`gate`] each time its supervisor
-//! looks, which also says the job is wanted here; the link
-//! (`src/worker/coordinator.rs`) asks the coordinator for wanted jobs,
-//! renews held ones every third of a TTL, and lets go of jobs no plugin
-//! asks for. With no coordinator every gate is open: a worker alone runs its
-//! plugins as it did.
+//! The grants this worker has from its coordinator (docs/coordinator.md, "Jobs that run once").
+//! A plugin that runs once for the fleet runs only while its job is granted here, and a synced
+//! credential is refreshed under one ([`gate`]). The link (`src/worker/coordinator.rs`) says in one
+//! call every TTL/6 what is held and wanted, and releases a job once no process of it runs.
+//! With no coordinator every gate is open.
 //!
-//! While the coordinator cannot be reached, a held job (`chat:*`, `forges`)
-//! runs on with this worker; a strict one (`personal-hub`, `refresh:*`)
-//! stops when its grant would have expired.
+//! A grant ends for this worker a sixth of a TTL before the coordinator may give it to
+//! another, by the time the renewing call was sent and a clock that counts sleep.
 
+use super::plugin_state;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet},
     sync::Mutex,
     time::{Duration, Instant},
 };
-use vendetta_coordinator::coordinator::leases::{renew_every, ttl};
+use vendetta_coordinator::coordinator::leases::{sync_every, ttl};
 use vendetta_protocol::{
     Frame,
-    rpc::coordinator::{Expiry, LEASE_HANDOVER, LEASE_STALE, Lease, lease_expiry},
+    rpc::coordinator::{
+        HeldJob, LEASE_STALE, LEASES_PROTOCOL, Lacks, Lease, LeasesSync, LeasesSynced, WantedJob,
+        job_plugin,
+    },
 };
+use vendetta_protocol_rt::boot_now;
 
-/// A job its plugin stopped asking about this long is let go.
+/// A job nothing asked about this long is let go.
 const UNWANTED: Duration = Duration::from_secs(3);
-
-/// How often a wanted job another worker holds is asked for again.
-fn retry() -> Duration {
-    (renew_every() / 4).max(Duration::from_millis(100))
-}
 
 struct Held {
     lease: Lease,
-    /// When the grant runs out, by this worker's clock: a TTL from asking.
-    deadline: Instant,
-    renewed: Instant,
+    /// When this worker stops using it, by [`boot_now`].
+    until: Duration,
+    /// It is to run elsewhere: stopped, then released.
+    hand_over: bool,
+    /// Another has it, or nobody: kept only while a process of it still runs.
+    lost: bool,
 }
 
-enum Op {
-    Acquire,
-    Renew,
+impl Held {
+    fn current(&self, now: Duration) -> bool {
+        !self.lost && now < self.until
+    }
+}
+
+enum Call {
+    /// Sent at, by [`boot_now`].
+    Sync(Duration),
     Release,
 }
 
@@ -47,16 +53,70 @@ enum Op {
 struct State {
     /// This worker's id, while it has a coordinator.
     me: Option<String>,
+    /// The link speaks [`LEASES_PROTOCOL`].
+    can: bool,
+    /// Jobs asked about, and when last.
     wanted: BTreeMap<String, Instant>,
+    /// What the config says this computer lacks for a job.
+    found: BTreeMap<String, Lacks>,
+    /// Jobs whose plugin does not start here, until when.
+    failed: BTreeMap<String, Instant>,
     held: BTreeMap<String, Held>,
-    /// Jobs handed over to the coordinator's worker: `gate` is closed and
-    /// `lease_release` is sent only once no plugin process runs for the job.
-    handover: BTreeMap<String, u64>,
-    /// Live plugin processes currently running under each lease job.
+    /// Processes of each job that have not ended.
     running: BTreeMap<String, usize>,
-    asked: BTreeMap<String, Instant>,
-    pending: HashMap<u64, (String, Op, Instant)>,
+    /// Plugins that need no grant which a rule keeps off this computer.
+    barred: BTreeSet<String>,
+    /// The call in flight: one at a time.
+    call: Option<(u64, Call)>,
+    sent: Option<Instant>,
+    /// Something changed: the next call goes now.
+    soon: bool,
+    /// What is held changed since the link last looked.
+    changed: bool,
     next: u64,
+}
+
+impl State {
+    fn running(&self, job: &str) -> bool {
+        self.running.get(job).is_some_and(|count| *count > 0)
+    }
+
+    fn lacking(&self, job: &str) -> Option<Lacks> {
+        if self.failed.contains_key(job) {
+            return Some(Lacks::NotSetUp("it did not start".into()));
+        }
+        self.found.get(job).cloned().or_else(|| {
+            let missing = super::plugin_keys::missing(job_plugin(job)?)?;
+            Some(Lacks::MissingKey(missing.brief()))
+        })
+    }
+
+    /// `job`'s grant, while it may start or go on here.
+    fn usable(&self, job: &str) -> Option<&Held> {
+        let held = self.held.get(job)?;
+        let usable = held.current(boot_now()) && !held.hand_over && self.lacking(job).is_none();
+        usable.then_some(held)
+    }
+
+    fn lose(&mut self, job: &str) -> bool {
+        let Some(held) = self.held.get_mut(job).filter(|held| !held.lost) else {
+            return false;
+        };
+        held.lost = true;
+        held.until = held.until.min(boot_now());
+        self.changed = true;
+        true
+    }
+
+    fn frame(&mut self, call: Call, method: &str, params: Value) -> Frame {
+        self.next += 1;
+        self.call = Some((self.next, call));
+        Frame::Request {
+            id: self.next,
+            method: method.to_owned(),
+            params,
+        }
+    }
 }
 
 vendetta_instance::instance_local! {
@@ -68,376 +128,441 @@ fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
     f(state.get_or_insert_with(State::default))
 }
 
-/// Records that a plugin process running under `job`'s lease started (`true`)
-/// or has exited (`false`).
-pub fn plugin_running(job: &str, is_running: bool) {
+/// Has the supervising threads of `jobs`' plugins look again now.
+fn ring(jobs: impl IntoIterator<Item = String>) {
+    let names: BTreeSet<String> = jobs
+        .into_iter()
+        .filter_map(|job| job_plugin(&job).map(str::to_owned))
+        .collect();
+    if !names.is_empty() {
+        vendetta_plugins::ring(&names);
+    }
+}
+
+/// How long `job` may still run here without another word; none: not now. Asking says it is
+/// wanted here. [`Duration::MAX`] with no coordinator.
+fn left(job: &str) -> Option<Duration> {
+    with(|state| {
+        let asked = state.wanted.insert(job.to_owned(), Instant::now());
+        if state.me.is_none() {
+            return Some(Duration::MAX);
+        }
+        state.soon |= asked.is_none();
+        state
+            .usable(job)
+            .map(|held| held.until.saturating_sub(boot_now()))
+    })
+}
+
+/// Whether this worker may run `job` now; asking says something here wants it.
+pub fn gate(job: &str) -> bool {
+    left(job).is_some()
+}
+
+/// The epoch `job` is held at here now.
+pub fn epoch(job: &str) -> Option<u64> {
+    with(|state| {
+        let held = state.held.get(job)?;
+        held.current(boot_now()).then_some(held.lease.epoch)
+    })
+}
+
+/// A process of `job` starts or has ended, as `plugin_state` tells it: after an exit only once
+/// the files it saved are out. The job is released only once none runs.
+pub(super) fn plugin_running(job: &str, running: bool) {
     with(|state| {
         let count = state.running.entry(job.to_owned()).or_default();
-        if is_running {
+        if running {
             *count += 1;
         } else {
             *count = count.saturating_sub(1);
             if *count == 0 {
                 state.running.remove(job);
+                state.soon = true;
             }
         }
     })
 }
 
-/// Immediately stops wanting `job` (e.g. after repeated plugin startup failures),
-/// so the link releases any held lease at once and stops asking for it.
-pub fn unwant(job: &str) {
-    with(|state| {
-        state.wanted.remove(job);
-        state.asked.remove(job);
-    })
+/// What the config says of this computer: what it lacks for each job, and the plugins
+/// needing no grant which a rule keeps off it.
+pub fn judged(found: BTreeMap<String, Lacks>, barred: BTreeSet<String>) {
+    let moved = with(|state| {
+        let moved = state.found != found || state.barred != barred;
+        state.soon |= moved;
+        state.found = found;
+        state.barred = barred;
+        moved
+    });
+    if moved {
+        ring(with(|state| {
+            state.wanted.keys().cloned().collect::<Vec<_>>()
+        }));
+    }
 }
 
-/// Whether this worker may run `job` now; asking says a plugin here runs it.
-pub fn gate(job: &str) -> bool {
-    with(|state| {
-        let now = Instant::now();
-        state.wanted.insert(job.to_owned(), now);
-        if state.me.is_none() {
-            return true;
-        }
-        if state.handover.contains_key(job) {
-            return false;
-        }
-        state
-            .held
-            .get(job)
-            .is_some_and(|held| match lease_expiry(job) {
-                Some(Expiry::Held) => true,
-                _ => now < held.deadline,
+/// The rules changed: ask the coordinator now.
+pub fn soon() {
+    with(|state| state.soon = true)
+}
+
+/// The grants as the plugins' supervising threads read them.
+pub struct Grants;
+
+impl vendetta_plugins::Grants for Grants {
+    fn left(&self, job: &str) -> Option<Duration> {
+        let left = left(job);
+        // Asked even with no grant yet, so its files are looked after.
+        let ready = plugin_state::ready(job);
+        left.filter(|_| ready)
+    }
+
+    fn placed(&self, plugin: &str) -> bool {
+        with(|state| state.me.is_none() || !state.barred.contains(plugin))
+    }
+
+    fn starts(&self, job: &str) -> bool {
+        let ready = plugin_state::ready(job);
+        // One step with the look, so nothing is released in between.
+        with(|state| {
+            let may = ready && (state.me.is_none() || state.usable(job).is_some());
+            // One that ended but whose files are not out yet is this one now.
+            let free = may && (!state.running(job) || plugin_state::owed(job));
+            if free && !plugin_state::started(job) {
+                *state.running.entry(job.to_owned()).or_default() += 1;
+            }
+            free
+        })
+    }
+
+    fn ended(&self, job: &str) {
+        plugin_state::ended(job)
+    }
+
+    fn to_end(&self, job: &str) -> Duration {
+        with(|state| {
+            if state.me.is_none() {
+                return Duration::MAX;
+            }
+            state.held.get(job).map_or(Duration::ZERO, |held| {
+                (held.until + ttl() * 2 / 15).saturating_sub(boot_now())
             })
-    })
+        })
+    }
+
+    fn failed(&self, job: &str, span: Duration) -> bool {
+        with(|state| {
+            if state.me.is_none() {
+                return false;
+            }
+            if span.is_zero() {
+                state.failed.remove(job);
+            } else {
+                state.failed.insert(job.to_owned(), Instant::now() + span);
+            }
+            state.soon = true;
+            true
+        })
+    }
 }
 
 /// This worker's coordinator enrollment: `None` with no coordinator.
-/// Another id forgets every lease.
+/// Another id forgets every grant.
 pub fn enrolled(id: Option<&str>) {
     with(|state| {
         if state.me.as_deref() != id {
             state.me = id.map(str::to_owned);
             state.held.clear();
-            state.handover.clear();
-            state.pending.clear();
-            state.asked.clear();
+            state.call = None;
+            state.sent = None;
+            state.changed = true;
         }
     })
 }
 
-/// Refuses `lease_stale` unless this worker holds `job` now: with a
-/// coordinator linked, as the coordinator says at the epoch held here; with
-/// it down, while the grant has not run out by this worker's clock. A worker
-/// alone holds every job.
-pub fn fence(job: &str) -> anyhow::Result<()> {
-    let held = with(|state| {
-        state.me.as_ref()?;
-        Some(
-            state
-                .held
-                .get(job)
-                .map(|held| (held.lease.epoch, Instant::now() < held.deadline)),
-        )
-    });
-    let Some(held) = held else {
-        return Ok(());
-    };
-    let Some((epoch, current)) = held else {
-        anyhow::bail!("{LEASE_STALE}: this worker does not hold {job}");
-    };
-    match crate::worker::fleet::lease_fence(job, epoch) {
-        Some(answer) => answer,
-        None if current || lease_expiry(job) == Some(Expiry::Held) => Ok(()),
-        None => anyhow::bail!("{LEASE_STALE}: {job} ran out while the coordinator is down"),
-    }
+/// A link of `protocol` is up.
+pub fn linked(protocol: u32) {
+    with(|state| {
+        state.can = protocol >= LEASES_PROTOCOL;
+        state.soon = true;
+    })
 }
 
-/// The leases held now.
+/// The link ended: its call goes unanswered, and the grants run out.
+pub fn unlinked() {
+    with(|state| {
+        state.can = false;
+        state.call = None;
+    })
+}
+
+/// Refuses `lease_stale` unless this worker holds `job` now: with a coordinator linked, as
+/// the coordinator says at the epoch held here; with it down, while the grant has not run
+/// out here. A worker alone holds every job.
+pub fn fence(job: &str) -> anyhow::Result<()> {
+    if with(|state| state.me.is_none()) {
+        return Ok(());
+    }
+    let Some(epoch) = epoch(job) else {
+        anyhow::bail!("{LEASE_STALE}: this worker does not hold {job}");
+    };
+    crate::worker::fleet::lease_fence(job, epoch).unwrap_or(Ok(()))
+}
+
+/// The grants held now.
 pub fn held() -> Vec<Lease> {
     with(|state| {
-        let now = Instant::now();
+        let now = boot_now();
         state
             .held
-            .iter()
-            .filter(|(job, held)| lease_expiry(job) == Some(Expiry::Held) || now < held.deadline)
-            .map(|(_, held)| held.lease.clone())
+            .values()
+            .filter(|held| held.current(now))
+            .map(|held| held.lease.clone())
             .collect()
     })
 }
 
-/// The calls the link sends now: acquire what is wanted, renew what is
-/// held, release what no plugin asks about. Whether the held set changed.
-pub fn calls() -> (Vec<Frame>, bool) {
+/// The call the link sends now, and whether what is held changed.
+pub fn calls() -> (Option<Frame>, bool) {
     with(|state| {
-        let now = Instant::now();
-        let mut calls = Vec::new();
-        let mut changed = false;
-        state
-            .wanted
-            .retain(|_, asked| now.duration_since(*asked) < UNWANTED);
-        let busy = |state: &State, job: &str| state.pending.values().any(|(j, ..)| j == job);
-        let unwanted: Vec<String> = state
-            .held
-            .keys()
-            .filter(|job| !state.wanted.contains_key(*job) && !state.running.contains_key(*job))
-            .cloned()
-            .collect();
-        for job in unwanted {
-            let held = state.held.remove(&job).expect("held");
-            changed = true;
-            let params = json!({"job": job, "epoch": held.lease.epoch});
-            calls.push(state.call(job, Op::Release, "lease_release", params, now));
-        }
-        // Handed-over jobs release only once their plugin process has exited.
-        let ready_handover: Vec<(String, u64)> = state
-            .handover
-            .iter()
-            .filter(|(job, _)| {
-                state.running.get(*job).copied().unwrap_or(0) == 0 && !busy(state, job)
-            })
-            .map(|(job, epoch)| (job.clone(), *epoch))
-            .collect();
-        for (job, epoch) in ready_handover {
-            state.handover.remove(&job);
-            state.asked.remove(&job);
-            let params = json!({"job": job, "epoch": epoch});
-            calls.push(state.call(job, Op::Release, "lease_release", params, now));
-        }
-        // A held job whose plugin, or its last put, is not done is renewed too.
-        let running = state
-            .running
-            .keys()
-            .filter(|job| state.held.contains_key(*job) && !state.wanted.contains_key(*job));
-        let wanted: Vec<String> = state.wanted.keys().chain(running).cloned().collect();
-        for job in wanted {
-            if busy(state, &job) || state.handover.contains_key(&job) {
-                continue;
-            }
-            if let Some(held) = state.held.get(&job) {
-                if now.duration_since(held.renewed) >= renew_every() {
-                    let params = json!({"job": job, "epoch": held.lease.epoch});
-                    calls.push(state.call(job, Op::Renew, "lease_renew", params, now));
-                }
-            } else if state
-                .asked
-                .get(&job)
-                .is_none_or(|asked| now.duration_since(*asked) >= retry())
-            {
-                state.asked.insert(job.clone(), now);
-                let params = json!({ "job": job });
-                calls.push(state.call(job, Op::Acquire, "lease_acquire", params, now));
-            }
-        }
-        (calls, changed)
+        let frame = next_call(state);
+        (frame, std::mem::take(&mut state.changed))
     })
 }
 
-impl State {
-    fn call(&mut self, job: String, op: Op, method: &str, params: Value, now: Instant) -> Frame {
-        self.next += 1;
-        self.pending.insert(self.next, (job, op, now));
-        Frame::Request {
-            id: self.next,
-            method: method.to_owned(),
-            params,
+fn next_call(state: &mut State) -> Option<Frame> {
+    let now = Instant::now();
+    state
+        .wanted
+        .retain(|_, asked| now.duration_since(*asked) < UNWANTED);
+    let before = state.failed.len();
+    state.failed.retain(|_, until| *until > now);
+    state.soon |= state.failed.len() != before;
+    let running = &state.running;
+    state
+        .held
+        .retain(|job, held| !held.lost || running.contains_key(job));
+    if !state.can || state.me.is_none() || state.call.is_some() {
+        return None;
+    }
+    // Only once nothing of it runs is a job given up.
+    let release = state.held.iter().find(|(job, held)| {
+        !held.lost
+            && !state.running(job)
+            && (held.hand_over || !state.wanted.contains_key(*job) || state.lacking(job).is_some())
+    });
+    if let Some((job, held)) = release {
+        let (job, epoch) = (job.clone(), held.lease.epoch);
+        state.held.remove(&job);
+        state.changed = true;
+        state.soon = true;
+        let params = json!({"job": job, "epoch": epoch});
+        return Some(state.frame(Call::Release, "lease_release", params));
+    }
+    let due = state.soon
+        || state
+            .sent
+            .is_none_or(|sent| now.duration_since(sent) >= sync_every());
+    if !due {
+        return None;
+    }
+    state.soon = false;
+    let at = boot_now();
+    let mut said = LeasesSync::default();
+    for (job, held) in &state.held {
+        if held.current(at) {
+            said.held.push(HeldJob {
+                job: job.clone(),
+                epoch: held.lease.epoch,
+            });
         }
     }
+    let wanted: BTreeSet<&String> = state.wanted.keys().chain(state.failed.keys()).collect();
+    for job in wanted {
+        let holds = state.held.get(job).is_some_and(|held| held.current(at));
+        if !holds && !state.running(job) {
+            said.wants.push(WantedJob {
+                job: job.clone(),
+                lacks: state.lacking(job),
+            });
+        }
+    }
+    if said.held.is_empty() && said.wants.is_empty() {
+        return None;
+    }
+    state.sent = Some(now);
+    let params = serde_json::to_value(said).expect("serializable");
+    Some(state.frame(Call::Sync(at), "leases_sync", params))
 }
 
-/// The coordinator answered call `id`. Whether the held set changed.
-pub fn answered(id: u64, result: Option<Value>, error: Option<String>) -> bool {
-    with(|state| {
-        let Some((job, op, sent)) = state.pending.remove(&id) else {
-            return false;
+/// How long a call may take.
+pub fn call_within() -> Duration {
+    sync_every().max(Duration::from_secs(1))
+}
+
+/// The coordinator answered call `id`.
+pub fn answered(id: u64, result: Option<Value>, error: Option<String>) {
+    let moved = with(|state| {
+        if state.call.as_ref().is_none_or(|(call, _)| *call != id) {
+            return Vec::new();
+        }
+        let (_, call) = state.call.take().expect("the call");
+        if let Some(error) = error {
+            if !error.starts_with(LEASE_STALE) {
+                eprintln!("Coordinator: grants: {error}");
+            }
+            return Vec::new();
+        }
+        let Call::Sync(sent) = call else {
+            return Vec::new();
         };
-        if matches!(op, Op::Release) {
-            return false;
-        }
-        let grant = match (result, error) {
-            (_, Some(error)) => {
-                if error.starts_with(LEASE_HANDOVER) {
-                    if let Some(held) = state.held.remove(&job) {
-                        state.handover.insert(job, held.lease.epoch);
-                        return true;
-                    }
-                    return false;
+        let synced = result.and_then(|result| serde_json::from_value::<LeasesSynced>(result).ok());
+        let mut moved = Vec::new();
+        for answer in synced.unwrap_or_default().jobs {
+            let job = answer.lease.job.clone();
+            if state.me.as_deref() != Some(answer.lease.holder.as_str()) {
+                if state.lose(&job) {
+                    moved.push(job);
                 }
-                if error.starts_with(LEASE_STALE) {
-                    state.handover.remove(&job);
-                    return state.held.remove(&job).is_some();
-                }
-                eprintln!("Coordinator: lease {job}: {error}");
-                return false;
+                continue;
             }
-            (Some(result), None) => serde_json::from_value::<Lease>(result).ok(),
-            (None, None) => None,
-        };
-        match grant {
-            Some(lease) if state.me.as_deref() == Some(lease.holder.as_str()) => {
-                let before = state.held.get(&job).map(|held| held.lease.epoch);
-                let epoch = lease.epoch;
-                state.held.insert(
-                    job,
-                    Held {
-                        lease,
-                        deadline: sent + ttl(),
-                        renewed: sent,
-                    },
-                );
-                before != Some(epoch)
+            let new = state.held.get(&job).is_none_or(|held| {
+                held.lost
+                    || held.lease.epoch != answer.lease.epoch
+                    || held.hand_over != answer.hand_over
+            });
+            state.held.insert(
+                job.clone(),
+                Held {
+                    lease: answer.lease,
+                    until: sent + ttl() * 5 / 6,
+                    hand_over: answer.hand_over,
+                    lost: false,
+                },
+            );
+            if new {
+                state.changed = true;
+                state.soon |= answer.hand_over;
+                moved.push(job);
             }
-            _ => state.held.remove(&job).is_some(),
         }
-    })
+        moved
+    });
+    ring(moved);
 }
 
-/// The coordinator's `leases` line: every grant. A held job granted to
-/// another, or at another epoch, is lost; a wanted job no one holds is
-/// asked for at once. Whether the held set changed.
-pub fn told(grants: &[Lease]) -> bool {
-    with(|state| {
-        let me = state.me.clone();
-        let before = state.held.len();
-        state.held.retain(|job, held| {
-            grants.iter().any(|grant| {
-                &grant.job == job
-                    && Some(&grant.holder) == me.as_ref()
-                    && grant.epoch == held.lease.epoch
+/// The coordinator's `leases` line: every grant. One of this worker's that is not in it is
+/// lost; a wanted job nobody holds is asked for at once.
+pub fn told(grants: &[Lease]) {
+    let lost = with(|state| {
+        let lost: Vec<String> = state
+            .held
+            .iter()
+            .filter(|(job, held)| {
+                !grants.iter().any(|grant| {
+                    &grant.job == *job
+                        && Some(&grant.holder) == state.me.as_ref()
+                        && grant.epoch == held.lease.epoch
+                })
             })
-        });
-        state.handover.retain(|job, epoch| {
-            grants.iter().any(|grant| {
-                &grant.job == job && Some(&grant.holder) == me.as_ref() && grant.epoch == *epoch
-            })
-        });
-        let wanted: Vec<String> = state.wanted.keys().cloned().collect();
-        for job in wanted {
-            if !grants.iter().any(|grant| grant.job == job) {
-                state.asked.remove(&job);
-            }
+            .map(|(job, _)| job.clone())
+            .collect();
+        for job in &lost {
+            state.lose(job);
         }
-        state.held.len() != before
-    })
-}
-
-/// The link ended: its calls go unanswered. What is held stays held, and
-/// strict jobs run out at their deadline.
-pub fn unlinked() {
-    with(|state| state.pending.clear())
+        state.soon |= state
+            .wanted
+            .keys()
+            .any(|job| !grants.iter().any(|grant| &grant.job == job));
+        lost
+    });
+    ring(lost);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vendetta_plugins::Grants as _;
 
-    // One test: the state is the process's.
-    #[test]
-    fn wanted_jobs_are_asked_for_renewed_and_let_go() {
-        enrolled(None);
-        assert!(gate("personal-hub"), "a worker alone runs every plugin");
-        enrolled(Some("00112233aabbccdd"));
-        assert!(!gate("personal-hub") && !gate("forges"));
-        let (calls, _) = calls();
-        let ids: Vec<(u64, String)> = calls
-            .iter()
-            .map(|frame| match frame {
-                Frame::Request { id, method, params } => {
-                    assert_eq!(method, "lease_acquire");
-                    (*id, params["job"].as_str().unwrap().to_owned())
-                }
-                _ => panic!("{frame:?}"),
-            })
-            .collect();
-        assert_eq!(ids.len(), 2);
-        // Asked for already: nothing more until an answer or the retry.
-        assert!(super::calls().0.is_empty());
-        for (id, job) in &ids {
-            let holder = if job == "forges" {
-                "00112233aabbccdd"
-            } else {
-                "ffeeddccbbaa9988"
-            };
-            let grant = json!({"job": job, "holder": holder, "epoch": 4, "expires_ms": 0});
-            answered(*id, Some(grant), None);
+    const ME: &str = "00112233aabbccdd";
+
+    fn sync_call() -> (u64, LeasesSync) {
+        match calls().0 {
+            Some(Frame::Request { id, method, params }) if method == "leases_sync" => {
+                (id, serde_json::from_value(params).unwrap())
+            }
+            other => panic!("{other:?}"),
         }
-        assert!(gate("forges") && !gate("personal-hub"));
-        assert_eq!(held().len(), 1);
-        // Granted to another at the next push: lost.
-        let other = Lease {
-            job: "forges".into(),
-            holder: "ffeeddccbbaa9988".into(),
-            epoch: 5,
-            expires_ms: 0,
-        };
-        assert!(told(&[other]));
-        assert!(!gate("forges"));
-        // A stale answer drops the job, and a worker leaving forgets all.
-        enrolled(None);
-        assert!(gate("forges"));
+    }
+
+    fn grant(id: u64, epoch: u64, hand_over: bool) {
+        let answer = json!({"jobs": [{
+            "lease": {"job": "forges", "holder": ME, "epoch": epoch, "expires_ms": 0},
+            "hand_over": hand_over,
+        }]});
+        answered(id, Some(answer), None);
     }
 
     #[test]
-    fn handover_waits_for_the_plugin_to_exit_before_releasing() {
-        let instance = vendetta_instance::Instance::new("lease-handover-wait");
-        instance.run(|| {
-            enrolled(Some("00112233aabbccdd"));
+    fn a_job_is_released_only_once_its_process_has_ended() {
+        vendetta_instance::Instance::new("grants-release").run(|| {
+            assert!(gate("forges"), "a worker alone runs every plugin");
+            enrolled(Some(ME));
             assert!(!gate("forges"));
-            let (asked, _) = calls();
-            let id = match &asked[0] {
-                Frame::Request { id, .. } => *id,
-                other => panic!("{other:?}"),
-            };
-            answered(
-                id,
-                Some(json!({"job": "forges", "holder": "00112233aabbccdd", "epoch": 1, "expires_ms": 0})),
-                None,
-            );
-            assert!(gate("forges"));
-            // Plugin starts running under the lease.
-            plugin_running("forges", true);
-            // Force a renewal call and simulate `lease_handover` refusal.
-            let renew_id = with(|state| {
-                state
-                    .held
-                    .get_mut("forges")
-                    .unwrap()
-                    .renewed = Instant::now() - renew_every() - Duration::from_secs(1);
-                0u64
-            });
-            let _ = renew_id;
-            let (renew_calls, _) = calls();
-            assert_eq!(renew_calls.len(), 1);
-            let renew_id = match &renew_calls[0] {
-                Frame::Request { id, method, .. } => {
-                    assert_eq!(method, "lease_renew");
-                    *id
-                }
-                other => panic!("{other:?}"),
-            };
-            assert!(answered(
-                renew_id,
-                None,
-                Some(format!("{LEASE_HANDOVER}: forges belongs on the coordinator's worker"))
-            ));
-            // Gate closes at once so the supervisor begins stopping the plugin,
-            // but NO lease_release is sent while the plugin is still running!
+            assert!(calls().0.is_none(), "no link");
+            linked(LEASES_PROTOCOL);
+            let (id, said) = sync_call();
+            assert_eq!(said.wants.len(), 1);
+            assert!(calls().0.is_none(), "one call at a time");
+            grant(id, 1, false);
+            assert!(gate("forges") && Grants.starts("forges"));
+            assert!(!Grants.starts("forges"), "its process has not ended");
+            soon();
+            let (id, said) = sync_call();
+            assert_eq!(said.held.len(), 1);
+            grant(id, 1, true);
             assert!(!gate("forges"));
-            assert!(calls().0.is_empty(), "must not release while plugin still runs");
-            // Once the plugin exits, lease_release is sent for epoch 1.
-            plugin_running("forges", false);
-            let (release_calls, _) = calls();
-            assert_eq!(release_calls.len(), 1);
-            match &release_calls[0] {
-                Frame::Request { method, params, .. } => {
+            let (id, said) = sync_call();
+            assert_eq!(said.held.len(), 1, "renewed while it stops");
+            assert!(Grants.to_end("forges") > ttl() / 2);
+            grant(id, 1, true);
+            Grants.ended("forges");
+            match calls().0 {
+                Some(Frame::Request { method, params, .. }) => {
                     assert_eq!(method, "lease_release");
-                    assert_eq!(params["job"], "forges");
-                    assert_eq!(params["epoch"], 1);
+                    assert_eq!(params, json!({"job": "forges", "epoch": 1}));
                 }
                 other => panic!("{other:?}"),
             }
+        });
+    }
+
+    #[test]
+    fn a_grant_ends_here_before_the_coordinator_may_give_it_away() {
+        vendetta_instance::Instance::new("grants-margin").run(|| {
+            enrolled(Some(ME));
+            linked(LEASES_PROTOCOL);
+            assert!(!gate("forges"));
+            let (id, _) = sync_call();
+            grant(id, 1, false);
+            let usable = Grants.left("forges").unwrap();
+            assert!(usable <= ttl() * 5 / 6, "{usable:?}");
+            let dead = Grants.to_end("forges");
+            assert!(dead < ttl(), "{dead:?}");
+            // Lost, it is not given longer than it had.
+            told(&[]);
+            assert!(!gate("forges"));
+            assert!(Grants.to_end("forges") <= ttl() * 2 / 15);
+        });
+    }
+
+    #[test]
+    fn an_old_link_gets_no_call() {
+        vendetta_instance::Instance::new("grants-old").run(|| {
+            enrolled(Some(ME));
+            linked(LEASES_PROTOCOL - 1);
+            assert!(!gate("forges"));
+            assert!(calls().0.is_none());
         });
     }
 }

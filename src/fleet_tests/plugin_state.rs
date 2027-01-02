@@ -31,11 +31,7 @@ fn a_jobs_file_is_in_place_before_the_next_holder_runs_and_a_late_put_is_refused
         );
         // What the world wrote of the config stays, its plugin added and taken out.
         let plain = std::fs::read_to_string(worker.0.config()).unwrap();
-        let config = format!(
-            "{plain}\n[plugins.grouper]\ncommand = [\"/bin/sh\", \"-c\", {}]\n\
-             lease = \"{JOB}\"\n",
-            toml::Value::String(script)
-        );
+        let config = format!("{plain}{}", table(JOB, script));
         vendetta_protocol_rt::private_state_directory(file.parent().unwrap()).unwrap();
         vendetta_protocol_rt::write_private(&file, br#"{"last_update_id":1}"#).unwrap();
         (worker, file, seen, pid, config)
@@ -44,13 +40,7 @@ fn a_jobs_file_is_in_place_before_the_next_holder_runs_and_a_late_put_is_refused
 
     let old = StandIn::join(&coordinator, "x");
     let linked = old.link(&coordinator, refuse_all());
-    let grant = wait(
-        || "The stand-in did not get the job".into(),
-        || {
-            let grant = linked.call("lease_acquire", json!({"job": JOB})).ok()?;
-            (grant["holder"] == old.id.as_str()).then_some(grant)
-        },
-    );
+    let grant = granted(&linked, &old.id, JOB, "The stand-in did not get the job");
     let epoch = grant["epoch"].clone();
     let put = |value: &str| {
         let files = json!({"state.json": Content::pack(value.as_bytes()).unwrap()});
@@ -80,8 +70,8 @@ fn a_jobs_file_is_in_place_before_the_next_holder_runs_and_a_late_put_is_refused
     vendetta_protocol_rt::write_private(&a_file, br#"{"last_update_id":9}"#).unwrap();
     let joined = std::fs::read_to_string(a.0.config()).unwrap();
     let off = joined.replace(
-        "[plugins.grouper]\n",
-        "[plugins.grouper]\nenabled = false\n",
+        "[plugins.telegram-group]\n",
+        "[plugins.telegram-group]\nenabled = false\n",
     );
     std::fs::write(a.0.config(), off).unwrap();
     wait(
@@ -121,10 +111,7 @@ fn a_plugins_login_travels_sealed_and_a_disconnect_arrives() {
             pid = pid.display(),
         );
         let plain = std::fs::read_to_string(worker.0.config()).unwrap();
-        let on = format!(
-            "{plain}\n[plugins.github]\ncommand = [\"/bin/sh\", \"-c\", {}]\n",
-            toml::Value::String(script)
-        );
+        let on = format!("{plain}{}", table("github", script));
         let off = on.replace("[plugins.github]\n", "[plugins.github]\nenabled = false\n");
         (worker, file, seen, pid, on, off)
     };
@@ -220,14 +207,11 @@ fn a_late_push_of_a_plugins_login_is_refused() {
     let coordinator = Coordinator::start("");
     let old = StandIn::join(&coordinator, "x");
     let linked = old.link(&coordinator, refuse_all());
-    let grant = wait(
-        || "The stand-in did not get the job".into(),
-        || {
-            let grant = linked
-                .call("lease_acquire", json!({"job": "github"}))
-                .ok()?;
-            (grant["holder"] == old.id.as_str()).then_some(grant)
-        },
+    let grant = granted(
+        &linked,
+        &old.id,
+        "github",
+        "The stand-in did not get the job",
     );
     let epoch = grant["epoch"].clone();
     linked
@@ -273,10 +257,7 @@ fn a_login_only_another_computer_has_reaches_the_holder() {
         let pid = pids.path().join(format!("{name}.pid"));
         let script = format!("echo $$ >> {}; exec cat >/dev/null", pid.display());
         let plain = std::fs::read_to_string(worker.0.config()).unwrap();
-        let on = format!(
-            "{plain}\n[plugins.github]\ncommand = [\"/bin/sh\", \"-c\", {}]\n",
-            toml::Value::String(script)
-        );
+        let on = format!("{plain}{}", table("github", script));
         (worker, file, pid, on)
     };
     let (a, a_file, a_pid, a_on) = worker("a", None);
@@ -295,6 +276,38 @@ fn a_login_only_another_computer_has_reaches_the_holder() {
         || (std::fs::read_to_string(&a_file).ok()? == login).then_some(()),
     );
     assert!(running(&b_pid).is_none(), "B runs it too");
+}
+
+/// `job`'s table: the shipped plugin, running `script` instead, with what it can't run
+/// without set to something.
+fn table(job: &str, script: String) -> String {
+    let effective = toml::from_str(&format!("[plugins.{job}]")).unwrap();
+    let mut table = format!(
+        "\n[plugins.{job}]\ncommand = [\"/bin/sh\", \"-c\", {}]\n",
+        toml::Value::String(script)
+    );
+    for (parts, node) in crate::worker::config_check::lacks(job, &effective) {
+        let value = if node.is_table() {
+            "{ command = [\"/bin/sh\"] }"
+        } else {
+            "\"1\""
+        };
+        table.push_str(&format!("{} = {value}\n", parts.last().unwrap()));
+    }
+    table
+}
+
+/// A stand-in's grant of `job`.
+fn granted(linked: &Linked, id: &str, job: &str, why: &str) -> Value {
+    wait(
+        || why.into(),
+        || {
+            let said = json!({"held": [], "wants": [{"job": job}]});
+            let synced = linked.call("leases_sync", said).ok()?;
+            let lease = synced["jobs"][0]["lease"].clone();
+            (lease["holder"] == id).then_some(lease)
+        },
+    )
 }
 
 /// A plugin of a worker, under `JOB`'s lease, saying as it starts what its
@@ -320,10 +333,7 @@ impl Plugged {
             seen.display(),
             pid.display(),
         );
-        let table = format!(
-            "\n[plugins.grouper]\ncommand = [\"/bin/sh\", \"-c\", {}]\nlease = \"{JOB}\"\n",
-            toml::Value::String(script)
-        );
+        let table = table(JOB, script);
         vendetta_protocol_rt::private_state_directory(file.parent().unwrap()).unwrap();
         vendetta_protocol_rt::write_private(&file, value.as_bytes()).unwrap();
         Self {
@@ -345,8 +355,8 @@ impl Plugged {
         let config = self.worker.0.config();
         let on = std::fs::read_to_string(config).unwrap();
         let off = on.replace(
-            "[plugins.grouper]\n",
-            "[plugins.grouper]\nenabled = false\n",
+            "[plugins.telegram-group]\n",
+            "[plugins.telegram-group]\nenabled = false\n",
         );
         std::fs::write(config, off).unwrap();
     }
@@ -424,13 +434,7 @@ fn the_awaited_worker_hands_its_files_in_with_the_plugin_off() {
     {
         let old = StandIn::of(&a.worker, "a-before");
         let linked = old.link(&coordinator, refuse_all());
-        wait(
-            || "No grant for A".into(),
-            || {
-                let grant = linked.call("lease_acquire", json!({"job": JOB})).ok()?;
-                (grant["holder"] == old.id.as_str()).then_some(())
-            },
-        );
+        granted(&linked, &old.id, JOB, "No grant for A");
     }
     let state = coordinator
         .world
@@ -464,10 +468,7 @@ fn a_fresh_holders_disconnect_and_a_forgotten_credential_bring_back_no_older_log
     let pid = pids.path().join("a.pid");
     let script = format!("echo $$ >> {}; exec cat >/dev/null", pid.display());
     let plain = std::fs::read_to_string(a.0.config()).unwrap();
-    let on = format!(
-        "{plain}\n[plugins.github]\ncommand = [\"/bin/sh\", \"-c\", {}]\n",
-        toml::Value::String(script)
-    );
+    let on = format!("{plain}{}", table("github", script));
     std::fs::write(a.0.config(), &on).unwrap();
     wait(|| "The plugin did not start".into(), || running(&pid));
     let credential = coordinator
