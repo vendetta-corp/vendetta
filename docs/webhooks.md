@@ -139,12 +139,12 @@ Master's worker reads once you confirm it there
 A worker's own hooks keep working, and a schedule another worker runs goes there too.
 
 To publish the coordinator's hooks on the internet, name `webhooks` in the
-[Tailscale plugin's](plugins.md#public-paths) `public` on the worker beside it, with its
+[Tailscale plugin's](plugins.md#public-paths) `public` on a worker on the coordinator's computer, with its
 `coordinator` set: it publishes `/hooks` with Funnel at
 `https://NODE.TAILNET.ts.net:8443/hooks/NAME`.
 
 ```toml
-# ~/.config/vendetta/config.toml, on the coordinator's host
+# ~/.config/vendetta/config.toml, of a worker on the coordinator's computer
 [plugins.tailscale]
 coordinator = "vendetta-coordinator"
 public = ["webhooks"]

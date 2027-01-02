@@ -158,11 +158,7 @@ fn sources(value: &toml::Value, path: &mut Vec<String>, out: &mut Vec<(Vec<Strin
 fn once() -> Option<Vec<(String, toml::Value)>> {
     let path = vendetta_people::secrets::config_path();
     let raw = std::fs::read_to_string(&path).ok()?;
-    let (text, problem) =
-        vendetta_protocol_rt::config::layered_text_with_problem(&path, &raw).ok()?;
-    if problem.is_some() {
-        return None;
-    }
+    let text = vendetta_protocol_rt::config::layered_text(&path, &raw).ok()?;
     let mut config: toml::Table = toml::from_str(&text).ok()?;
     let toml::Value::Table(plugins) = config.remove("plugins")? else {
         return None;

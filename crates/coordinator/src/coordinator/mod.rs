@@ -24,7 +24,6 @@ pub mod message_logs;
 use vendetta_base::link;
 pub mod homes;
 pub mod master;
-pub mod own_worker;
 pub mod plugin_secrets;
 pub mod plugins;
 pub mod policy;
@@ -160,69 +159,6 @@ pub fn command(command: Command) -> Result<()> {
     }
 }
 
-/// The id of the worker enrolled on the coordinator's own computer, if any.
-/// Reads this computer's `enrollment.json` only when its stamp changes, and
-/// matches its id and token digest against `registry`.
-pub fn local_worker(registry: &registry::Registry) -> Option<String> {
-    type Stamp = (u64, u64, i64, i64);
-    struct Cached {
-        path: PathBuf,
-        stamp: Option<Stamp>,
-        enrollment: Option<(String, String)>,
-    }
-    vendetta_instance::instance_local! {
-        static CACHE: std::sync::Mutex<Option<Cached>> = std::sync::Mutex::new(None);
-    }
-    let path = vendetta_base::enrollment::directory().join("enrollment.json");
-    let stamp = {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            std::fs::metadata(&path)
-                .ok()
-                .map(|m| (m.ino(), m.len(), m.mtime(), m.mtime_nsec()))
-        }
-        #[cfg(not(unix))]
-        {
-            std::fs::metadata(&path).ok().and_then(|m| {
-                let t = m
-                    .modified()
-                    .ok()?
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .ok()?;
-                Some((0, m.len(), t.as_secs() as i64, t.subsec_nanos() as i64))
-            })
-        }
-    };
-    let pair = {
-        let mut cache = CACHE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(cached) = cache.as_ref()
-            && cached.path == path
-            && cached.stamp == stamp
-        {
-            cached.enrollment.clone()
-        } else {
-            let enrollment = stamp.and_then(|_| {
-                let bytes = std::fs::read(&path).ok()?;
-                let enrolled: vendetta_base::enrollment::Enrollment =
-                    serde_json::from_slice(&bytes).ok()?;
-                let token_sha256 = digest(&enrolled.token);
-                Some((enrolled.worker_id, token_sha256))
-            });
-            *cache = Some(Cached {
-                path,
-                stamp,
-                enrollment: enrollment.clone(),
-            });
-            enrollment
-        }
-    };
-    let (id, token_sha256) = pair?;
-    registry.has_active_token(&id, &token_sha256).then_some(id)
-}
-
 /// The coordinator's state: `$XDG_STATE_HOME/vendetta-coordinator`.
 pub fn state_directory() -> PathBuf {
     vendetta_protocol_rt::state_directory().with_file_name("vendetta-coordinator")
@@ -344,18 +280,6 @@ mod tests {
             let config = Config::parse(&format!("[plugins.places]\n{good}\n")).unwrap();
             assert!(plugins::plugins(&config).is_ok(), "{good}");
         }
-        // Any other plugin is accepted for the worker on the coordinator's
-        // computer, and left out of the coordinator's own plugins.
-        for worker_plugin in [
-            "[plugins.telegram]\nenabled = true\n",
-            "[plugins.tailscale]\nenabled = true\n",
-            "[plugins.speech]\n",
-        ] {
-            let config = Config::parse(worker_plugin).unwrap();
-            assert!(config.coordinator_plugins().is_empty(), "{worker_plugin}");
-            assert_eq!(config.worker_plugins().len(), 1, "{worker_plugin}");
-            assert!(plugins::plugins(&config).is_ok(), "{worker_plugin}");
-        }
         for bad in [
             "[master]\nenabled = true\n",
             "[coordinator]\nlisten = \"0.0.0.0:8760\"\n",
@@ -363,6 +287,8 @@ mod tests {
             "[coordinator]\nother = 1\n",
             "[plugins.places]\n",
             "[plugins.places]\nenabled = true\n",
+            "[plugins.telegram]\nenabled = true\n",
+            "[coordinator]\nagents = true\n",
             "[coordinator]\npublic_url = \"ftp://x\"\n",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");

@@ -117,24 +117,6 @@ impl Rule {
     }
 }
 
-/// Why no agent starts on the coordinator's computer while `[coordinator] agents` is off.
-pub const NO_AGENTS: &str = "it is the coordinator's computer, which runs no agents unless \
-                             coordinator.toml has `[coordinator] agents = true`";
-
-/// The coordinator's own rule while `[coordinator] agents` is off: no agent on its
-/// computer's worker `name`, nor in that worker's sandboxes.
-pub fn no_agents_on(name: &str) -> Rule {
-    Rule {
-        deny: Some(Harnesses::One("*".into())),
-        on: Some(On {
-            worker: Some(name.to_owned()),
-            ..On::default()
-        }),
-        reason: Some(NO_AGENTS.into()),
-        ..Rule::default()
-    }
-}
-
 static EVERY: Harnesses = Harnesses::Many(Vec::new());
 
 /// `rules` checked: each with exactly one of `deny`/`allow`, each harness `"*"` or one

@@ -16,8 +16,8 @@ sandbox (`arch`, `arch · sandbox home`), and search finds agents by it; without
 coordinator only sandboxes are named. In the apps each chat also shows its worker's
 [icon](#worker-icons).
 
-Each worker is a [place](projects.md#where-agents-run) for your projects, except the coordinator's own
-computer until you [let agents start there](#agents-on-the-coordinators-computer). To run
+Each worker is a [place](projects.md#where-agents-run) for your projects. The coordinator starts none
+of its own: to run agents and plugins on its computer, [add a worker](#add-a-worker) there. To run
 sandboxes on another host without a Vendetta of its own there, use an
 [SSH host](sandboxes.md#on-another-host) instead. A joined worker can also make
 [hosts](hosts.md) as VMs, each a worker that joins by itself.
@@ -41,19 +41,18 @@ coordinator's service there (a systemd user unit, or the launchd agent
 
   `setup` writes `~/.config/vendetta/coordinator.toml` with `listen` (`--listen`,
   default `127.0.0.1:8760`), `public_url`, and `master_worker` (`--master-worker NAME`)
-  when given, and enables and starts the coordinator's service. Where a worker already
-  runs or starts at login, it also writes `agents = true`, so they [go on starting there](#agents-on-the-coordinators-computer).
+  when given, and enables and starts the coordinator's service.
   It refuses to replace an existing `coordinator.toml` without `--force`. Without a user service
   manager it starts nothing; run `vendetta coordinator run` yourself.
 - **Expose it** over the tailnet, with the [Tailscale plugin](plugins.md#tailscale):
 
   ```toml
-  # ~/.config/vendetta/coordinator.toml
+  # ~/.config/vendetta/config.toml, of a worker on the coordinator's computer
   [plugins.tailscale]
   coordinator = "vendetta-coordinator"   # its Service name; "" serves it by port only
   ```
 
-  The plugin serves the coordinator's `listen` port at `https://NODE.TAILNET.ts.net:8760`
+  The plugin runs on that computer's worker ([add it](#add-a-worker) like any other) and serves the coordinator's `listen` port at `https://NODE.TAILNET.ts.net:8760`
   at once, and at `https://vendetta-coordinator.TAILNET.ts.net` once you approve the
   name. Its app, once [turned on](#pair-the-apps-with-it), is served the same way, at
   `vendetta-coordinator-app`. Or put your own TLS proxy in front of `listen`.
@@ -463,8 +462,7 @@ The answer's `place` names the one picked.
   `--provider` that is the role's harness, else the default of the worker you ask. One without the
   project clones it first; a project with no remote stays with the workers that have it,
   and while none is known to, each is asked. Hosts
-  that workers made, their sandboxes, and runs never take one, nor does the coordinator's own computer
-  unless [agents may start there](#agents-on-the-coordinators-computer).
+  that workers made, their sandboxes, and runs never take one.
 - **Signed in** is known of Claude Code and Codex. Another harness counts as signed in.
 - **Another rule:** a plugin of yours can pick instead
   ([Pick the computer yourself](plugins.md#pick-the-computer-yourself)).
@@ -541,8 +539,7 @@ A worker whose [placement rules](#placement-rules) deny its Master's harness on 
 with the logins that harness takes there, is skipped: the Master goes to the first enrolled
 worker that allows it. A worker a [host](hosts.md) runs is never chosen as the Master or
 asked for the coordinator's plugins (if `master_worker` names one, it is skipped in favor
-of the first allowed owner worker, or none when no other worker is enrolled). So is the coordinator's
-own computer until [agents may start there](#agents-on-the-coordinators-computer).
+of the first allowed owner worker, or none when no other worker is enrolled).
 
 To move it, set `master_worker` to another worker's name; the coordinator rereads its
 config within seconds, and the new worker starts a Master when asked. A Master still
@@ -553,10 +550,7 @@ own Master again.
 ## Jobs that run once
 
 Telegram, Telegram group, Discord, forges, and the Personal Hub run on one worker at a time, the one
-holding the job's lease ([Plugins](plugins.md#leases)). A leased plugin whose table is in
-`coordinator.toml` runs on the coordinator's own computer: another worker holding the job lets go at
-its next renewal (stopping its plugin first before releasing, so two never run at once), and takes it
-back only while the coordinator's computer does not run it. A chat plugin's own state stays on the old computer when moved. Otherwise the Master's worker (`master_worker`, else the first enrolled) gets each
+holding the job's lease ([Plugins](plugins.md#leases)). A chat plugin's own state stays on the old computer when moved. The Master's worker (`master_worker`, else the first enrolled) gets each
 job first; on the others the plugin reads `standby`.
 Every computer that may run one needs its [keys](#a-plugins-key-on-every-computer). `vendetta coordinator workers --json` and
 `coordinator_status` show who holds what. A worker a [host](hosts.md) runs never holds one.
@@ -787,11 +781,9 @@ Workers then join with the `https://` URL.
 
 `coordinator.toml` takes these, and refuses any other top-level section
 ([Webhooks](webhooks.md#on-a-coordinator) on a coordinator). The coordinator runs the
-plugins named here: add `[plugins.NAME]` and it starts, without a restart. The same table in this
-computer's `config.toml` wins over it. To add a plugin program the coordinator's computer does not
-have yet (such as `vendetta-speech`), install it once — `vendetta plugin install speech`
-where `install.toml` is kept, or `install -m 755 ~/.local/share/vendetta/deploy/programs/vendetta-speech ~/.local/bin/`
-on a deployed coordinator — and every later deploy keeps it up to date:
+plugins of its own named here: add `[plugins.NAME]` and it starts, without a restart. It refuses
+any other plugin's table: a computer's plugin is set in that computer's `config.toml` or in
+[`[[shared]]`](#shared-settings).
 
 <!-- generated: config-tables coordinator.toml -->
 | Key or table | What it sets | Guide |
@@ -799,7 +791,7 @@ on a deployed coordinator — and every later deploy keeps it up to date:
 | `[coordinator]` | The coordinator itself: where it listens and how workers reach it. | [The coordinator's config](coordinator.md#the-coordinators-config) |
 | `[features]` | Parts that can be turned off. | [Group chats](groups.md#turn-groups-off) |
 | `[[placement]]` | The placement rules every joined worker takes instead of its own. | [Placement rules](coordinator.md#placement-rules) |
-| `[plugins.NAME]` | Plugins on the coordinator's computer: the six the coordinator's process serves itself (`app`, `ntfy`, `tools`, `local-secrets`, `webhooks`, `places`), and every other plugin, which runs on the worker of the coordinator's computer. | [Plugins](plugins.md) |
+| `[plugins.NAME]` | The plugins the coordinator's process serves itself: `app`, `ntfy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. | [Plugins](plugins.md) |
 | `[[shared]]` | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. | [Shared settings](coordinator.md#shared-settings) |
 <!-- /generated -->
 
@@ -820,7 +812,6 @@ coordinator's `local://`.
 | Key | Type | Default | What it sets |
 | --- | --- | --- | --- |
 | `[coordinator]` | table |  | The coordinator itself: where it listens and how workers reach it. |
-| `[coordinator] agents` | boolean | `false` | Whether agents may start on the coordinator's own computer. |
 | `[coordinator] listen` | string | `"127.0.0.1:8760"` | Where workers dial, a loopback address: TLS comes from `tailscale serve` or a reverse proxy. |
 | `[coordinator] master_worker` | string |  | The worker that runs the Master, by name; the first enrolled when unset. |
 | `[coordinator] public_url` | string |  | The URL workers join with, as they reach it. |
@@ -851,29 +842,6 @@ What stays missing for over 30 minutes is one alert, and its worker's log names 
 
 State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
 name, public keys, and a digest of its token, never the token.
-
-### Agents on the coordinator's computer
-
-No agent starts on the coordinator's own computer unless its config says so:
-
-```toml
-# ~/.config/vendetta/coordinator.toml
-[coordinator]
-agents = true
-```
-
-It applies at once. Without it, that computer runs the coordinator's plugins alone: it is not offered as
-a host in the apps or the chooser, Auto and the Master pass it over, and a start, a resume, a schedule,
-or a chat's move there is refused `harness_denied`, whatever `[[placement]]` allows. Agents already
-running there go on, and every worker still lists them. [Resources](plugins.md#resources) and the list of computers
-show it either way. [People](people.md) you gave a Vendetta of their own there keep their agents.
-
-The plugins beyond the coordinator's own eight run on a worker of that computer, which the coordinator
-joins to itself and starts as a user service (`vendetta-notify` and `vendetta-schedule`, or their launchd
-agents) as soon as `coordinator.toml` names one or lets agents start. Without a user service manager,
-start it with `vendetta notify start`; the coordinator's log says so. A worker there joined to another
-coordinator is left alone, and the log says that too. `vendetta coordinator leave` or `remove` of this
-worker brings it back while plugins are still named.
 
 ## Placement rules
 

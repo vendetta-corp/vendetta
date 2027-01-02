@@ -232,10 +232,10 @@ impl Coordinator {
 
 /// `vendetta coordinator run`: [`serve`] as its own process, which any panic
 /// and SIGTERM, SIGINT, or SIGHUP end.
-pub fn run(join_own: super::own_worker::JoinOwn) -> Result<()> {
+pub fn run() -> Result<()> {
     vendetta_protocol_rt::exit_on_panic();
     stop_on_signals();
-    serve_with(Some(join_own))
+    serve()
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -313,16 +313,11 @@ impl HarnessWatcher {
 }
 
 /// The coordinator of the calling thread's folders, until a signal or [`stop`].
-/// Its listeners and loops outlive it; only a test runs it without [`run`], and then without
-/// a worker of its own (`own_worker.rs`).
+/// Its listeners and loops outlive it; only a test runs it without [`run`].
 pub fn serve() -> Result<()> {
-    serve_with(None)
-}
-
-fn serve_with(join_own: Option<super::own_worker::JoinOwn>) -> Result<()> {
     let mut harnesses = HarnessWatcher::default();
     harnesses.refresh_now();
-    let config = super::Config::load_tolerant(&super::config_path())?;
+    let config = super::Config::load(&super::config_path())?;
     let state = super::state_directory();
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -350,7 +345,7 @@ fn serve_with(join_own: Option<super::own_worker::JoinOwn>) -> Result<()> {
             Box::new(move |event| subscribers.publish(event))
         },
     )?);
-    let coordinator_plugins = config.coordinator_plugins();
+    let coordinator_plugins = config.plugins.clone();
     let coordinator = Arc::new(Coordinator {
         router: super::route::Router::new(registry.clone()),
         registry,
@@ -423,7 +418,7 @@ fn serve_with(join_own: Option<super::own_worker::JoinOwn>) -> Result<()> {
         active_sessions: Mutex::new((0, HashMap::new())),
         calls,
     });
-    coordinator.settings.refresh(&coordinator.registry);
+    coordinator.settings.refresh();
     super::plugin_secrets::settle(&coordinator)?;
     adopt_handover(&coordinator);
     super::groups::start(&coordinator)?;
@@ -565,12 +560,8 @@ fn serve_with(join_own: Option<super::own_worker::JoinOwn>) -> Result<()> {
         std::process::id(),
         socket_path.display()
     );
-    if let Some(join_own) = join_own {
-        super::own_worker::start(coordinator.clone(), format!("http://{address}"), join_own)?;
-    }
     let heartbeat = vendetta_protocol_rt::Heartbeat::new("Coordinator", Duration::from_secs(60));
     let mut awaited = coordinator.registry.awaited();
-    let mut master_noted = false;
     loop {
         heartbeat.beat();
         if let Some(signal) = stopping() {
@@ -585,10 +576,7 @@ fn serve_with(join_own: Option<super::own_worker::JoinOwn>) -> Result<()> {
             return Ok(());
         }
         coordinator.master.refresh();
-        coordinator.settings.refresh(&coordinator.registry);
-        coordinator
-            .master
-            .note_closed(&coordinator.registry, &mut master_noted);
+        coordinator.settings.refresh();
         if !awaited.is_empty() {
             let now_awaited = coordinator.registry.awaited();
             if now_awaited != awaited {

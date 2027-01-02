@@ -361,7 +361,6 @@ fn no_button_of_a_chat_without_a_computer_reaches_a_worker() {
         name: "vm".into(),
         state: wire::WorkerState::Unreachable,
         needs_update: false,
-        no_agents: false,
         url: None,
         os: String::new(),
         icon: None,

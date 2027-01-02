@@ -322,7 +322,6 @@ impl Linking {
                     url: Some(format!("wss://{name}.example:8743/v1")),
                     state: wire::WorkerState::Linked,
                     needs_update: false,
-                    no_agents: false,
                 })
                 .into();
         } else {
