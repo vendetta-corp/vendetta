@@ -43,6 +43,7 @@ pub mod shared;
 pub mod status;
 pub mod tools;
 pub mod waiting_deletions;
+pub mod who_runs;
 
 use anyhow::{Context, Result};
 use std::{net::SocketAddr, path::PathBuf};

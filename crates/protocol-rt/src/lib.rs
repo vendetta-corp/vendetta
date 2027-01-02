@@ -64,6 +64,24 @@ pub mod child {
     pub use vendetta_child::*;
 }
 
+/// The time since this computer started, its sleep counted: what a grant runs out by. `Instant`
+/// stands still while a computer sleeps, and the wall clock jumps. `CLOCK_BOOTTIME` on Linux,
+/// `CLOCK_MONOTONIC` elsewhere, which on macOS goes on through sleep.
+pub fn boot_now() -> std::time::Duration {
+    #[cfg(target_os = "linux")]
+    const CLOCK: libc::clockid_t = libc::CLOCK_BOOTTIME;
+    #[cfg(not(target_os = "linux"))]
+    const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC;
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: writes one timespec it is given.
+    let read = unsafe { libc::clock_gettime(CLOCK, &mut time) };
+    assert_eq!(read, 0, "no clock that counts sleep");
+    std::time::Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+}
+
 /// A monotonic clock of a few milliseconds' resolution that costs no system
 /// call: on Linux `CLOCK_MONOTONIC_COARSE`, read from memory the kernel
 /// shares, where `Instant::now()` is a system call whenever the sandbox's

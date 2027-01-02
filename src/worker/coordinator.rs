@@ -767,6 +767,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
     let (link, lines) =
         vendetta_base::link::Link::new(vendetta_link::Side::Dialer, accept, on_event);
     link.agreed(negotiated);
+    super::leases::linked(negotiated);
     let telling = super::fleet_agents::Telling::start(&link, hooks, negotiated)?;
     *CURRENT_LINK.lock().unwrap() = Some(link.clone());
     // What happened while unlinked is the fleet's to reread, not to pass on.
@@ -822,11 +823,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
         &lines,
         |own| {
             match own {
-                Own::Leases { grants } => {
-                    if super::leases::told(&grants) {
-                        publish(&Event::Coordinator);
-                    }
-                }
+                Own::Leases { grants } => super::leases::told(&grants),
                 Own::Credentials { versions } => super::credentials::told(versions),
                 Own::Update { revision } => detached(
                     path,
@@ -911,13 +908,13 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
             if link.answered() {
                 super::proxies::wake_awaiting();
             }
-            // Lease calls, each on a channel of its own; the answer is the
+            // The grants' calls, each on a channel of its own; the answer is the
             // leases module's to take.
-            let (calls, changed) = super::leases::calls();
+            let (call, changed) = super::leases::calls();
             if changed {
                 publish(&Event::Coordinator);
             }
-            for call in calls {
+            if let Some(call) = call {
                 lease_call(&link, call);
             }
             projects_sync(&link);
@@ -945,9 +942,6 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                 .is_some();
             if notes_due {
                 (hooks.deliver)(&Event::Notes);
-            }
-            if LEASE_ANSWERED.swap(false, std::sync::atomic::Ordering::AcqRel) {
-                publish(&Event::Coordinator);
             }
             // This worker's own changes, once each per pass.
             let mut events: Vec<Event> = Vec::new();
@@ -1193,11 +1187,6 @@ fn sync_claims() {
         });
 }
 
-vendetta_instance::instance_local! {
-    /// A lease call's answer changed what this worker holds since the last pass.
-    static LEASE_ANSWERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-}
-
 /// One lease call on a channel of its own, its answer the leases module's;
 /// on a thread, since the answer comes through the pass that asked.
 fn lease_call(link: &Arc<vendetta_base::link::Link>, call: vendetta_protocol::Frame) {
@@ -1210,14 +1199,12 @@ fn lease_call(link: &Arc<vendetta_base::link::Link>, call: vendetta_protocol::Fr
         .spawn(move || {
             let (result, error) = match link
                 .lease()
-                .and_then(|mut lease| lease.call(&method, params, Duration::from_secs(15)))
+                .and_then(|mut lease| lease.call(&method, params, super::leases::call_within()))
             {
                 Ok(result) => (Some(result), None),
                 Err(error) => (None, Some(format!("{error:#}"))),
             };
-            if super::leases::answered(id, result, error) {
-                LEASE_ANSWERED.store(true, std::sync::atomic::Ordering::Release);
-            }
+            super::leases::answered(id, result, error);
         });
 }
 

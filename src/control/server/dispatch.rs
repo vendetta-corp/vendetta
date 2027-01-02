@@ -912,18 +912,13 @@ pub(super) fn try_handle(
                 })
             }
         })(),
-        // A leased plugin asks before a write its lease guards.
+        // A plugin that runs once asks before a write its grant guards.
         "lease_fence" => (|| -> Result<Value> {
             let plugin = supervised("lease_fence")?;
             let _: vendetta_protocol::rpc::ui::LeaseFence = serde_json::from_value(params)?;
             let job = vendetta_base::config::load_current()
                 .ok()
-                .and_then(|config| {
-                    config
-                        .plugins
-                        .get(&plugin)
-                        .and_then(|p| p.lease_job(&plugin))
-                });
+                .and_then(|config| config.plugins.get(&plugin).and_then(|p| p.job(&plugin)));
             if let Some(job) = job {
                 crate::worker::leases::fence(&job)?;
             }

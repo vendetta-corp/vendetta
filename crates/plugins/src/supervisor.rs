@@ -34,19 +34,24 @@ const DECLARES: Duration = Duration::from_secs(60);
 const DECLARES_DOUBLED: u32 = 4;
 /// A plugin that stayed up this long starts its backoff over.
 const STABLE: Duration = Duration::from_secs(60);
-/// Consecutive unstable starts or spawn failures after which a leased plugin
-/// stops asking for its lease for [`lease_backoff`].
-const LEASE_FAILS: u32 = 3;
-/// How long a leased plugin stops asking for its lease after [`LEASE_FAILS`]
-/// unstable starts in a row.
-const LEASE_BACKOFF: Duration = Duration::from_secs(10 * 60);
+/// After this many unstable starts in a row, a plugin that runs once for the fleet is left to
+/// another computer for [`job_backoff`].
+const JOB_FAILS: u32 = 3;
+const JOB_BACKOFF: Duration = Duration::from_secs(10 * 60);
+/// How often the thread of a plugin that runs under a grant looks at it: a computer that wakes
+/// from sleep finds it ended, and no bell rings for that.
+const GRANT_CHECK: Duration = Duration::from_secs(1);
+
+fn first_restart() -> Duration {
+    vendetta_protocol::deadline("PLUGIN_RESTART", FIRST_RESTART)
+}
 
 fn stable() -> Duration {
     vendetta_protocol::timer("PLUGIN_STABLE", STABLE)
 }
 
-fn lease_backoff() -> Duration {
-    vendetta_protocol::timer("LEASE_BACKOFF", LEASE_BACKOFF)
+fn job_backoff() -> Duration {
+    vendetta_protocol::timer("JOB_BACKOFF", JOB_BACKOFF)
 }
 const POLL: Duration = Duration::from_millis(100);
 /// How long a supervising thread sleeps with nothing to wake it: its plugin's
@@ -158,7 +163,7 @@ fn set_on_demand(id: u64, plugins: &Plugins) {
 struct Slot {
     spawned: bool,
     running: bool,
-    /// It waits for its job's lease, which another worker holds.
+    /// It waits for its job's grant, which another computer has.
     standby: bool,
     /// Why it is down, from when it ended by itself or did not start until it starts again.
     why: Option<String>,
@@ -259,7 +264,7 @@ impl Supervisor {
             table: started::with(name, table),
             manifest: plugin.manifest(name),
             argv: plugin.argv(name)?,
-            lease: plugin.lease_job(name),
+            job: plugin.job(name),
             control: self.control.clone(),
             config: self.config.clone(),
             env: self.env.clone(),
@@ -463,8 +468,8 @@ struct Launch {
     table: Arc<Started>,
     manifest: Manifest,
     argv: Vec<String>,
-    /// The job whose lease it runs under.
-    lease: Option<String>,
+    /// The job whose grant it runs under.
+    job: Option<String>,
     control: PathBuf,
     config: Option<PathBuf>,
     env: Vec<(String, String)>,
@@ -495,16 +500,16 @@ fn supervise(run: &Run) {
     if let Some(folder) = last_error.parent() {
         let _ = vendetta_protocol_rt::private_state_directory(folder);
     }
-    let mut delay = FIRST_RESTART;
+    let mut delay = first_restart();
     let mut allow_scope = true;
     // Its starts in a row that ran out of time to declare.
     let mut late = 0;
-    // Consecutive unstable starts or spawn failures of a leased plugin, and
-    // until when it stops asking for its lease after LEASE_FAILS of them.
-    let mut lease_fails: u32 = 0;
-    let mut lease_backoff_until: Option<Instant> = None;
+    // Consecutive unstable starts or spawn failures of a plugin with a job, and the job it
+    // leaves to another computer after JOB_FAILS of them, until when.
+    let mut job_fails: u32 = 0;
+    let mut job_left: Option<(String, Instant)> = None;
     while !run.stopping() {
-        if let Some(until) = lease_backoff_until {
+        if let Some((job, until)) = job_left.take() {
             while Instant::now() < until && !run.stopping() && !run.restart.load(Ordering::Acquire)
             {
                 run.bell.wait(
@@ -517,32 +522,48 @@ fn supervise(run: &Run) {
             if run.stopping() {
                 break;
             }
-            lease_backoff_until = None;
-            lease_fails = 0;
-            delay = FIRST_RESTART;
+            if let Some((grants, job)) = run.supervision.grants(Some(&job)) {
+                grants.failed(job, Duration::ZERO);
+            }
+            job_fails = 0;
+            delay = first_restart();
             allow_scope = true;
         }
         // This run reads the launch as it is now, so any restart asked so far is in it.
         if run.restart.swap(false, Ordering::AcqRel) {
-            lease_fails = 0;
-            delay = FIRST_RESTART;
+            job_fails = 0;
+            delay = first_restart();
             allow_scope = true;
         }
         let started = Instant::now();
         let launch = run.launch.lock().unwrap().clone();
         let supervision = &run.supervision;
-        // A lease, and where a plugin runs, change with no bell: it looks each POLL.
-        let polled =
-            |launch: &Launch| launch.lease.is_some() || supervision.may_run_elsewhere(&launch.name);
-        let leased = || {
-            launch
-                .lease
-                .as_deref()
-                .is_none_or(|job| supervision.leased(job))
+        let grants = supervision.grants(launch.job.as_deref());
+        // How long it may run on without another word.
+        let left = || match grants {
+            Some((grants, job)) => grants.left(job),
+            None => Some(Duration::MAX),
+        };
+        // Where a plugin runs changes with no bell: it looks each POLL. So does a grant that
+        // runs out, at the latest as it does.
+        let check = |idle: Duration| {
+            if supervision.may_run_elsewhere(&launch.name) {
+                return POLL;
+            }
+            match left() {
+                Some(Duration::MAX) => idle,
+                None if grants.is_none() => idle,
+                None => idle.min(GRANT_CHECK),
+                Some(left) => idle.min(GRANT_CHECK).min(left),
+            }
+        };
+        let granted = || {
+            left().is_some()
                 && supervision.runs_here(&launch.name)
+                && supervision.placed(&launch.name)
         };
         let wanted = || !launch.manifest.on_demand || demand::wanted(&launch.name);
-        let runs = || leased() && wanted();
+        let runs = || granted() && wanted();
         // Another worker holds its job, another process runs it for this
         // worker, or nothing asks for it: it waits, not started, until it runs here.
         if !runs() {
@@ -551,13 +572,12 @@ fn supervise(run: &Run) {
                 slot.standby = true;
                 slot.why = None;
             }
-            // An ask, a stop and a restart ring the bell.
-            let check = if polled(&launch) { POLL } else { IDLE_CHECK };
+            // An ask, a grant, a stop and a restart ring the bell.
             while !runs() && !run.stopping() && !run.restart.load(Ordering::Acquire) {
-                run.bell.wait(None, check);
+                run.bell.wait(None, check(IDLE_CHECK));
             }
             run.slot.lock().unwrap().standby = false;
-            delay = FIRST_RESTART;
+            delay = first_restart();
             allow_scope = true;
             continue;
         }
@@ -572,21 +592,29 @@ fn supervise(run: &Run) {
             limit.is_some_and(|limit| spawning.elapsed() >= limit)
                 && demand::held(&launch.name).is_some()
         };
+        // Taken in one step with the look: a grant given up since is not started under, nor
+        // released while this one runs.
+        if let Some((grants, job)) = grants
+            && !grants.starts(job)
+        {
+            run.bell.wait(None, POLL);
+            continue;
+        }
+        let ended_job = || {
+            if let Some((grants, job)) = grants {
+                grants.ended(job);
+            }
+        };
         let mut failed_start = false;
         match spawn(&launch, supervision, allow_scope) {
             Ok((child, stdin, pid, start, ack, used_scope)) => {
-                if let Some(job) = launch.lease.as_deref() {
-                    supervision.lease_running(job, true);
-                }
                 {
                     let mut slot = run.slot.lock().unwrap();
                     slot.spawned = true;
                     slot.running = true;
                     slot.why = None;
                 }
-                let check = if polled(&launch) {
-                    POLL
-                } else if launch.manifest.on_demand {
+                let idle = if launch.manifest.on_demand {
                     IDLE_CHECK.min(demand::idle() / 2)
                 } else {
                     IDLE_CHECK
@@ -596,7 +624,7 @@ fn supervise(run: &Run) {
                     stdin,
                     ack,
                     &run.bell,
-                    check,
+                    || check(idle),
                     || {
                         run.stopping()
                             || run.restart.load(Ordering::Acquire)
@@ -609,12 +637,11 @@ fn supervise(run: &Run) {
                             && !run.restart.load(Ordering::Acquire)
                             && (!runs() || run.stop[1].load(Ordering::Acquire))
                     },
+                    || grants.map_or(SHUTDOWN, |(grants, job)| grants.to_end(job)),
                 );
                 supervision.revoke(pid, &start);
                 supervision.forget_health(&launch.name);
-                if let Some(job) = launch.lease.as_deref() {
-                    supervision.lease_running(job, false);
-                }
+                ended_job();
                 let left = take_last_error(&last_error, pid);
                 let by_itself = ended.is_some();
                 {
@@ -632,16 +659,17 @@ fn supervise(run: &Run) {
                     }
                     failed_start = started.elapsed() < stable();
                     if !failed_start {
-                        lease_fails = 0;
+                        job_fails = 0;
                     }
                 } else {
                     allow_scope = true;
                     if started.elapsed() >= stable() {
-                        lease_fails = 0;
+                        job_fails = 0;
                     }
                 }
             }
             Err(error) => {
+                ended_job();
                 eprintln!("Plugin {} did not start: {error:#}", launch.name);
                 let mut slot = run.slot.lock().unwrap();
                 slot.spawned = true;
@@ -652,44 +680,41 @@ fn supervise(run: &Run) {
         // A restart the config asked for starts it again at once, with its backoff over.
         if run.restart.load(Ordering::Acquire) {
             eprintln!("Plugin {}: config changed; restarted", launch.name);
-            lease_fails = 0;
-            delay = FIRST_RESTART;
+            job_fails = 0;
+            delay = first_restart();
             allow_scope = true;
             continue;
         }
-        // After LEASE_FAILS unstable starts in a row, stop asking for and release
-        // the lease for LEASE_BACKOFF so another worker can keep the job.
-        if failed_start && let Some(job) = launch.lease.as_deref() {
-            lease_fails += 1;
-            if lease_fails >= LEASE_FAILS {
+        // After JOB_FAILS unstable starts in a row another computer may keep the job.
+        if failed_start && let Some((grants, job)) = grants {
+            job_fails += 1;
+            if job_fails >= JOB_FAILS && grants.failed(job, job_backoff()) {
                 eprintln!(
-                    "Plugin {}: failed {} times in a row; releasing lease {job} for {} s",
+                    "Plugin {}: failed {job_fails} times in a row; left to another computer for {} s",
                     launch.name,
-                    lease_fails,
-                    lease_backoff().as_secs()
+                    job_backoff().as_secs()
                 );
-                supervision.lease_unwanted(job);
-                lease_backoff_until = Some(Instant::now() + lease_backoff());
+                job_left = Some((job.to_owned(), Instant::now() + job_backoff()));
                 continue;
             }
         }
-        // A lost lease stops it on purpose: it waits for the lease again.
-        if !leased() {
+        // A grant that ended stops it on purpose: it waits for the next.
+        if !granted() {
             if supervision.runs_here(&launch.name) {
                 eprintln!(
-                    "Plugin {}: this worker lost its lease; stopped",
+                    "Plugin {}: no longer granted to this computer; stopped",
                     launch.name
                 );
             } else {
                 eprintln!("Plugin {}: runs elsewhere now; stopped", launch.name);
             }
-            delay = FIRST_RESTART;
+            delay = first_restart();
             allow_scope = true;
             continue;
         }
         if !wanted() {
             eprintln!("Plugin {}: unused for a while; stopped", launch.name);
-            delay = FIRST_RESTART;
+            delay = first_restart();
             allow_scope = true;
             continue;
         }
@@ -704,12 +729,12 @@ fn supervise(run: &Run) {
                 "Plugin {}: has not declared its harness; restarted",
                 launch.name
             );
-            delay = FIRST_RESTART;
+            delay = first_restart();
             allow_scope = true;
             continue;
         }
         if started.elapsed() >= stable() {
-            delay = FIRST_RESTART;
+            delay = first_restart();
             allow_scope = true;
         }
         let until = Instant::now() + delay;
@@ -856,16 +881,17 @@ fn spawn(
 }
 
 /// Wait for the plugin to exit. On shutdown, close its stdin, ask it to
-/// terminate, and kill it only after the grace period unless it acknowledges
-/// handover/drain. Returns how the plugin ended by itself, or none where it was stopped.
+/// terminate, and kill it only after the grace period, [`SHUTDOWN`] or what `to_end` leaves,
+/// unless it acknowledges handover/drain. Returns how the plugin ended by itself, or none where it was stopped.
 fn wait(
     mut child: Child,
     mut stdin: ChildStdin,
     ack: HandoverAck,
     bell: &Bell,
-    check: Duration,
+    check: impl Fn() -> Duration,
     stop: impl Fn() -> bool,
     standby: impl Fn() -> bool,
+    to_end: impl Fn() -> Duration,
 ) -> Option<String> {
     let exits = Exits::of(child.id());
     loop {
@@ -884,7 +910,7 @@ fn wait(
             break;
         }
         match &exits {
-            Some(exits) => bell.wait(Some(exits), check),
+            Some(exits) => bell.wait(Some(exits), check()),
             None => thread::sleep(POLL),
         }
     }
@@ -901,7 +927,7 @@ fn wait(
     // The child is ours and not yet reaped, so its pid cannot name another process.
     unsafe { kill(child.id() as i32, 15) };
     let deadline = Instant::now() + SHUTDOWN;
-    while Instant::now() < deadline {
+    while Instant::now() < deadline && !to_end().is_zero() {
         if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
             if let Some((_, ack_path)) = ack {
                 let _ = std::fs::remove_file(ack_path);

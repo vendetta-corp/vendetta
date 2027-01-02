@@ -206,6 +206,12 @@ pub struct Coordinator {
 }
 
 impl Coordinator {
+    /// The linked worker that holds `plugin`'s job now.
+    pub fn runs_plugin(&self, plugin: &str) -> Option<String> {
+        let holder = self.leases.holder_of(plugin);
+        holder.filter(|id| self.registry.linked(id))
+    }
+
     /// What each schedule's target is found from now.
     pub(crate) fn schedule_fleet(&self) -> super::schedules::Fleet {
         super::schedules::Fleet {
@@ -353,7 +359,7 @@ fn serve_with(join_own: Option<super::own_worker::JoinOwn>) -> Result<()> {
         router: super::route::Router::new(registry.clone()),
         registry,
         invites: Invites::default(),
-        leases: Leases::open(state.join("leases.json"), super::now_ms())?,
+        leases: Leases::open(state.join("leases.json"), vendetta_protocol_rt::boot_now())?,
         credentials: super::credentials::Credentials::open(state.join("credentials"))?,
         rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
         projects: super::projects::Projects::open(state.join("projects.json"))?,
@@ -1084,7 +1090,7 @@ fn link(stream: TcpStream, coordinator: &Arc<Coordinator>, slot: Slot) -> Result
                 .registry
                 .leave(&worker_id, &token)
                 .map(|()| super::groups::worker_left(coordinator))
-                .and_then(|()| coordinator.leases.drop_worker(&worker_id))
+                .inspect(|()| coordinator.leases.drop_worker(&worker_id))
                 .and_then(|()| drop_places(coordinator, &worker_id))
                 .and_then(|()| coordinator.credentials.drop_worker(&worker_id))
                 .and_then(|()| {
@@ -1646,7 +1652,7 @@ pub(super) fn remove_worker(coordinator: &Coordinator, id: &str, by_owner: bool)
     if by_owner {
         coordinator.homes.worker_removed(id)?;
     }
-    coordinator.leases.drop_worker(id)?;
+    coordinator.leases.drop_worker(id);
     drop_places(coordinator, id)?;
     coordinator.credentials.drop_worker(id)?;
     coordinator.installs.drop_worker(id);
