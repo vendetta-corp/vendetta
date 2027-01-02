@@ -5,8 +5,8 @@ use super::*;
 use std::{collections::BTreeSet, path::Path};
 
 const TTL_MS: u64 = 3000;
-/// For a test that says how soon a plugin stops: it has TTL/6 after the grant's own end to be
-/// seen to, 1.5 s, on a loaded computer too.
+/// For a test that says how soon a plugin stops: it has TTL/6 after the grant's own end here
+/// to be seen to, 1.5 s, on a loaded computer too.
 const ROOMY_MS: u64 = 9000;
 
 fn ttl() -> Duration {
