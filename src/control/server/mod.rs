@@ -329,7 +329,21 @@ impl Server {
             let workers = crate::worker::fleet::enrolled().into_iter();
             workers.map(|(_, name)| name).collect()
         });
-        vendetta_people::secrets::worker().install(server.publisher(), stopping);
+        let publish = server.publisher();
+        vendetta_people::secrets::worker().install(
+            Box::new(move |event| {
+                if let vendetta_protocol::Event::Secrets { changed } = event
+                    && changed.iter().any(|what| {
+                        use vendetta_protocol::secrets::Changed;
+                        matches!(what, Changed::Policy | Changed::Providers)
+                    })
+                {
+                    crate::worker::plugin_keys::changed();
+                }
+                publish(event);
+            }),
+            stopping,
+        );
         vendetta_agents::agents::harness_plugins::install(&server.path, server.publisher());
         vendetta_projects::projects::registry::install(server.publisher());
         vendetta_agents::agents::bindings::install(
