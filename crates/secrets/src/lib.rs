@@ -197,6 +197,7 @@ pub(crate) fn creates_vault(scheme: &str, agent: bool, forwarded: bool, admin: b
 
 pub use asks::Command;
 pub use handing::Handing;
+pub use policy_ops::Readable;
 pub(crate) use sight::Sight;
 pub use sight::{Asker, Context, Given, target_of};
 
