@@ -7,7 +7,8 @@
 //! A grant ends for this worker a sixth of a TTL before the coordinator may give it to
 //! another, by the time the renewing call was sent and a clock that counts sleep. While the
 //! coordinator is out of reach, a plugin's grant also runs on from each check that found the
-//! internet ([`super::internet`]), if it had not run out by then.
+//! internet ([`super::internet`]), if it had not run out by then. A coordinator that refuses
+//! this worker was reached: the internet counts for nothing until it links again.
 
 use super::internet;
 use super::plugin_state;
@@ -43,6 +44,8 @@ struct Held {
     lease: Lease,
     /// When this worker stops using it, by [`boot_now`].
     until: Duration,
+    /// When the last answered sync alone would have it stop.
+    synced: Duration,
     /// It is to run elsewhere: stopped, then released.
     hand_over: bool,
     /// Another has it, or nobody: kept only while a process of it still runs.
@@ -69,6 +72,8 @@ struct State {
     can: bool,
     /// A link is up.
     linked: bool,
+    /// The coordinator refused this worker, and has not taken it since.
+    refused: bool,
     /// Jobs asked about, and when last.
     wanted: BTreeMap<String, Instant>,
     /// What the config says this computer lacks for a job.
@@ -118,6 +123,11 @@ impl State {
         usable.then_some(held)
     }
 
+    /// Whether the coordinator is out of reach, for a grant to run on with the internet.
+    fn alone(&self) -> bool {
+        !self.linked && !self.refused
+    }
+
     /// Whether a plugin's grant `held` under `job` runs on with the internet.
     fn runs_on(job: &str, held: &Held, now: Duration) -> bool {
         job_plugin(job).is_some() && !held.hand_over && held.current(now)
@@ -128,7 +138,7 @@ impl State {
     fn look(&self) {
         let now = boot_now();
         let mut held = self.held.iter();
-        let wanted = !self.linked && held.any(|(job, held)| Self::runs_on(job, held, now));
+        let wanted = self.alone() && held.any(|(job, held)| Self::runs_on(job, held, now));
         internet::watch(wanted, checked);
     }
 
@@ -165,7 +175,7 @@ fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
 /// A check for the internet ended.
 fn checked() {
     with(|state| {
-        if let Some(seen) = internet::seen().filter(|_| !state.linked) {
+        if let Some(seen) = internet::seen().filter(|_| state.alone()) {
             let now = boot_now();
             for (job, held) in &mut state.held {
                 // One that has run out stays so, until granted again.
@@ -327,6 +337,7 @@ pub fn enrolled(id: Option<&str>) {
     with(|state| {
         if state.me.as_deref() != id {
             state.me = id.map(str::to_owned);
+            state.refused = false;
             state.held.clear();
             state.call = None;
             state.sent = None;
@@ -341,6 +352,7 @@ pub fn linked(protocol: u32) {
     with(|state| {
         state.can = protocol >= LEASES_PROTOCOL;
         state.linked = true;
+        state.refused = false;
         state.soon = true;
         state.look();
     })
@@ -355,6 +367,25 @@ pub fn unlinked() {
         state.call = None;
         state.look();
     })
+}
+
+/// The coordinator answered and refused this worker: removed, or of a version that does not
+/// fit. What the internet added to a grant is taken back.
+pub fn refused() {
+    let cut = with(|state| {
+        state.refused = true;
+        let mut cut = Vec::new();
+        for (job, held) in &mut state.held {
+            if held.synced < held.until {
+                held.until = held.synced;
+                cut.push(job.clone());
+            }
+        }
+        state.changed |= !cut.is_empty();
+        state.look();
+        cut
+    });
+    ring(cut);
 }
 
 /// Refuses `lease_stale` unless this worker holds `job` now: with a coordinator linked, as
@@ -510,6 +541,7 @@ pub fn answered(id: u64, result: Option<Value>, error: Option<String>) {
                 Held {
                     lease: answer.lease,
                     until: sent + span(),
+                    synced: sent + span(),
                     hand_over: answer.hand_over,
                     lost: false,
                 },
@@ -685,6 +717,22 @@ mod tests {
             std::thread::sleep(2 * ttl());
             assert!(gate("forges"));
             assert!(!gate("refresh:claude"), "a login's refresh stays strict");
+
+            // Refused, what the internet added is gone, long past as the sync's own end is.
+            refused();
+            assert!(!gate("forges"));
+            linked(LEASES_PROTOCOL);
+            let (id, _) = sync_call();
+            grant(id, 2, false);
+            refused();
+            unlinked();
+            assert!(gate("forges"), "its present deadline is left it");
+            // sleep-ok: twice the LEASE_TTL, refused and then out of reach
+            std::thread::sleep(2 * ttl());
+            assert!(
+                !gate("forges"),
+                "the internet counts for nothing once refused"
+            );
 
             // Linked, nothing prolongs it; run out, it stays so though the internet is seen.
             linked(LEASES_PROTOCOL);

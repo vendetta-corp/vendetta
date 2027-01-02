@@ -816,6 +816,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
             (master, newest.min(hello_protocol))
         }
         Own::Refused { error } => {
+            super::leases::refused();
             *again = older_protocol(hello_protocol, &error);
             bail!("The coordinator refused this worker: {error}");
         }
@@ -962,7 +963,10 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                     rx_written,
                     wrote_eof,
                 } => link.finish_resume_open(s, rx_written, wrote_eof),
-                Own::Refused { error } => bail!("The coordinator ended the link: {error}"),
+                Own::Refused { error } => {
+                    super::leases::refused();
+                    bail!("The coordinator ended the link: {error}")
+                }
                 other => bail!("Unexpected line from the coordinator: {other:?}"),
             }
             Ok(())

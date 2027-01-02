@@ -290,6 +290,25 @@ fn taken_over_meanwhile_it_stops_once_linked_again() {
 }
 
 #[test]
+fn a_holder_the_owner_removed_stops_before_another_starts_though_it_has_internet() {
+    let _internet = Internet::up();
+    let two = two(TTL_MS);
+    let shared = two.shared.path();
+    add(&two.b, &pager(shared, "b", POLITE));
+    let held = starts(shared, "b");
+    add(&two.a, &pager(shared, "a", POLITE));
+    let b = two.b.status()["worker_id"].as_str().unwrap().to_owned();
+
+    two.coordinator.call("coordinator_remove", json!({"id": b}));
+    starts(shared, "a");
+    assert!(!alive(held), "the removed computer still runs it");
+    never_twice(shared);
+    // sleep-ok: it stays stopped in twice the LEASE_TTL
+    thread::sleep(2 * ttl());
+    assert_eq!(pids(shared, "b"), [held]);
+}
+
+#[test]
 fn every_computer_reads_where_it_runs_by_name() {
     let two = two(TTL_MS);
     let shared = two.shared.path();

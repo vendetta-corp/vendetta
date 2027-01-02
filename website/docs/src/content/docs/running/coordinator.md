@@ -750,6 +750,8 @@ looks for the internet at once and then every 10 seconds:
 - With internet, it goes on running them.
 - Without internet, it stops them before a minute is over.
 - A computer that starts while it can't reach the coordinator starts none of them.
+- A coordinator that answers and refuses the computer (you removed it, or their versions don't
+  fit) is not out of reach: the internet counts for nothing, and they stop within the minute.
 
 If the computer has internet and only its way to the coordinator is broken, another may take
 over its plugins. Two then run the same one for a short time, until the link is back. The one
