@@ -1919,12 +1919,12 @@ describe("the browser's own notifications", () => {
     await handed({ message: "31" });
   });
 
-  it("left untouched in front, answers that it shows no push, and is still the tab a click opens in", () => {
+  it("not in front, answers that it shows no notice, and is still a tab a click opens in", () => {
     const { store } = notifying({});
-    Object.assign(store, { link: { kind: "online" }, idle: false });
+    Object.assign(store, { link: { kind: "online" }, foreground: true });
     const target = { topic: "t1", server: here };
     expect(store.showsPush(target)).toBe(true);
-    store.idle = true;
+    store.foreground = false;
     expect(store.showsPush(target)).toBe(false);
     expect(store.showsPush(target, true)).toBe(true);
   });

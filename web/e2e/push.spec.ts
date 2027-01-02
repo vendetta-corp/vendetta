@@ -348,13 +348,13 @@ const say = (topic: string, text: string) => fetch(`${MOCK}/say?topic=${topic}&t
 /** Counts what pages hand the worker and what it shows. */
 const watch = (worker: Worker) =>
   worker.evaluate(() => {
-    const sw = self as unknown as WorkerScope & { handed: number; shows: string[] };
+    const sw = self as unknown as WorkerScope & { handed: number; bodies: string[] };
     sw.handed = 0;
-    sw.shows = [];
+    sw.bodies = [];
     sw.addEventListener("message", () => void sw.handed++);
     const show = sw.registration.showNotification.bind(sw.registration);
     sw.registration.showNotification = (title, options) => {
-      sw.shows.push(options?.body ?? "");
+      sw.bodies.push(options?.body ?? "");
       return show(title, options);
     };
   });
@@ -363,7 +363,7 @@ const watch = (worker: Worker) =>
 async function shownAfter(worker: Worker, handed: number): Promise<string[]> {
   await expect.poll(() => worker.evaluate(() => (self as unknown as { handed: number }).handed)).toBeGreaterThanOrEqual(handed);
   await worker.evaluate("turn");
-  return worker.evaluate(() => (self as unknown as { shows: string[] }).shows);
+  return worker.evaluate(() => (self as unknown as { bodies: string[] }).bodies);
 }
 
 const open_ = (worker: Worker) => worker.evaluate(async () => (await (self as unknown as WorkerScope).registration.getNotifications()).map((n) => n.body));
@@ -395,6 +395,8 @@ test("where pushes are refused, open tabs show each notice once, and pushes take
   await say("t4", "Done.");
   expect(await shownAfter(worker, 2)).toEqual(["Done."]);
 
+  // Both tabs are elsewhere, so only the click can open the chat.
+  await page.evaluate(() => void (location.hash = "#/settings"));
   await worker.evaluate(async () => {
     const sw = self as unknown as WorkerScope;
     const [notification] = await sw.registration.getNotifications();
