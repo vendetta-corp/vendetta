@@ -268,6 +268,8 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
         "git-proxy",
         Manifest {
             proxies_git: true,
+            // With hosts set, one computer serves the fleet's git.
+            lease: Some("git-proxy"),
             commands: &[(
                 "git-proxy",
                 "The git proxy: the admin's git login for sandboxes and instances (status)",

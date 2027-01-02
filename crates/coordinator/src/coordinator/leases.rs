@@ -390,8 +390,11 @@ pub fn serve(
     Ok(match method {
         "lease_acquire" => {
             let LeaseAcquire { job } = serde_json::from_value(params)?;
-            if coordinator.registry.provisioned(id) {
-                // A made host's worker holds no lease: it reads standby.
+            let serves_logins = super::proxies::HELD.contains(&job.as_str())
+                && !coordinator.registry.is_owner_worker(id);
+            if coordinator.registry.provisioned(id) || serves_logins {
+                // A made host's worker holds no lease, and only the owner's
+                // own serve the logins: it reads standby.
                 return Ok(serde_json::to_value(leases.holder(&job)?)?);
             }
             serde_json::to_value(leases.acquire(id, &job, &fleet(), now)?)?

@@ -6,8 +6,8 @@
 //! naming it), each sandbox's, and each of its people's sandboxes', once this
 //! worker knows it, whenever the coordinator said what it has ([`Word`]). Their
 //! files are copied, and each connection to one of their sockets is a pipe
-//! on the coordinator link, joined there to the coordinator's proxy for that
-//! target. While the link is down a git connection ends at once, and a login's
+//! on the coordinator link, which the coordinator joins to the computer that
+//! serves the proxy ([`holder`], this one or another). While the link is down a git connection ends at once, and a login's
 //! waits; Claude's goes to this computer's own login meanwhile ([`reserve`]).
 //!
 //! The coordinator asks what this worker's own proxies would ask
@@ -19,6 +19,7 @@
 //! whose coordinator runs no proxy, mirrors nothing and keeps its own
 //! proxies as before.
 
+pub mod holder;
 mod reserve;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -46,7 +47,7 @@ use vendetta_base::proxies::{
     git, joined, offered, told,
 };
 use vendetta_base::proxies::{FILE, coordinator_dir};
-use vendetta_coordinator::coordinator::proxies::{is_git, valid_file, valid_socket};
+use vendetta_coordinator::coordinator::proxies::{is_git, plugin_of, valid_file, valid_socket};
 use vendetta_protocol::rpc::coordinator::Proxies;
 use vendetta_protocol_rt::poller::{Event, Events, PollMode, Poller};
 
@@ -61,22 +62,24 @@ const MAX_SOCKETS: usize = 1024;
 /// `proxy_folders` line carries.
 const MAX_FILE_BYTES: usize = 48 * 1024 * 1024;
 
-/// Whether plugin `name` waits in standby here: the coordinator runs it for
-/// this worker. Claude's runs beside the coordinator's, for the targets on this
-/// worker's own login and as the reserve; without a table, for nothing else.
+/// Whether plugin `name` waits in standby here: another computer serves it.
+/// Claude's runs on every one, for the targets on its own login, as the
+/// reserve, and for the fleet's while it holds the grant. Git's waits by its
+/// lease; with no hosts of its own it has none, and is another's.
 pub fn elsewhere(name: &str) -> bool {
     if name == CLAUDE_PLUGIN {
         joined() && !vendetta_people::claude_proxy::wanted()
     } else {
-        offered(name)
+        offered(name) && holder::git_hosts().is_empty()
     }
 }
 
-/// Whether a proxy's report counts: the coordinator's for a proxy it runs
-/// for this worker, else this worker's own plugin's. The Claude proxy's
-/// both count, each for its own targets.
+/// Whether a proxy's report counts: what another computer's proxy serves for
+/// this worker, as the coordinator says, else this worker's own plugin's. A
+/// joined worker's git proxy serves only the fleet's targets; the Claude
+/// proxy's both count, each for its own targets.
 pub fn counts(as_proxy: Option<&str>, plugin: &str) -> bool {
-    as_proxy.is_some() || plugin == CLAUDE_PLUGIN || !elsewhere(plugin)
+    as_proxy.is_some() || plugin == CLAUDE_PLUGIN || !joined()
 }
 
 /// The coordinator's `proxy_call {method, params}` on its link: the
@@ -95,7 +98,7 @@ pub fn proxy_call(coordinator: bool, params: Value) -> Result<(String, Value, &'
     };
     ensure!(
         runs,
-        "proxy_call: the coordinator runs no {plugin} for this worker"
+        "proxy_call: no computer serves {plugin} for this worker"
     );
     Ok((method, params["params"].clone(), plugin))
 }
@@ -1093,6 +1096,8 @@ struct Reach {
     joined: bool,
     link: Option<Arc<vendetta_base::link::Link>>,
     claude: bool,
+    /// The plugins whose computer is not linked.
+    away: Vec<String>,
     /// This computer's own login can take what the coordinator does not.
     reserve: bool,
 }
@@ -1113,6 +1118,7 @@ impl Reach {
             joined: joined(),
             link: vendetta_base::link::link(),
             claude: claude(),
+            away: told().map(|proxies| proxies.away).unwrap_or_default(),
             reserve: vendetta_people::claude_proxy::reserve_ready(),
         }
     }
@@ -1120,8 +1126,15 @@ impl Reach {
     /// Whether the coordinator can't be reached for `target`'s `socket`.
     fn unreached(&self, target: &str, socket: &str) -> bool {
         self.link.as_ref().is_none_or(|link| {
-            link.closed() || (told_of(target, socket) && self.silent(link, target, socket))
+            link.closed()
+                || self.away(socket)
+                || (told_of(target, socket) && self.silent(link, target, socket))
         })
+    }
+
+    /// Whether the computer that serves `socket`'s proxy is not linked.
+    fn away(&self, socket: &str) -> bool {
+        (self.away.iter()).any(|plugin| plugin == plugin_of(socket))
     }
 
     /// Whether the coordinator hangs, asked only where the reserve could serve.
@@ -1147,7 +1160,7 @@ impl Reach {
         }
         // A link that is up though the coordinator hangs would keep the request
         // till it is dropped.
-        if self.silent(link, target, socket) {
+        if self.away(socket) || self.silent(link, target, socket) {
             return Routed::Waits(stream, UNREACHABLE);
         }
         match link.try_open_pipe(target, socket, stream) {
@@ -1179,7 +1192,7 @@ pub fn wake_awaiting() {
 const NOT_JOINED: &str = "Vendetta: this Claude login comes from the coordinator, and this worker is not joined to one. Join a coordinator, or take this worker's own login: vendetta share TARGET --claude-login own.";
 const UNREACHABLE: &str = "Vendetta: the coordinator is unreachable, and this Claude login comes from it. Agents on this worker's own login keep working; this one works again once the coordinator is back.";
 const STARTING: &str = "Vendetta: this Claude login comes from the coordinator, which has not started serving it for this worker yet. Try again in a moment.";
-const NOT_OFFERED: &str = "Vendetta: this Claude login comes from the coordinator, which runs no Claude proxy. Add [plugins.claude-proxy] to the coordinator, or take this worker's own login: vendetta share TARGET --claude-login own.";
+const NOT_OFFERED: &str = "Vendetta: this Claude login comes from the coordinator, and no computer serves one. Set [plugins.claude-proxy] fleet = true on a computer that is signed in, or take this worker's own login: vendetta share TARGET --claude-login own.";
 
 /// `why` for the login `socket` gives.
 fn login_why(socket: &str, why: &str) -> String {

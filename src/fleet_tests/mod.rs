@@ -28,6 +28,7 @@ mod fleet_projects;
 mod groups;
 mod harness_limits;
 mod held_replies;
+mod holders;
 mod homes;
 mod host_devices;
 mod hosts;
@@ -989,6 +990,93 @@ impl StandIn {
         // it told before is taken by then.
         linked.call("list_workers", json!({})).unwrap();
         linked
+    }
+}
+
+/// A stand-in that holds both proxies' grants, as a computer that serves
+/// them: its targets are none of its own, the coordinator is told its git
+/// `hosts`, and each pipe the coordinator opens to it is joined to what
+/// `serves` gives for the target and socket, or refused. A test of it sets a
+/// short `LEASE_TTL`, as nothing is granted for one after a start.
+pub(crate) struct Holder {
+    pub standin: StandIn,
+    pub linked: Arc<Linked>,
+    pub claude: u64,
+    pub git: u64,
+}
+
+pub(crate) type Serves = Arc<dyn Fn(&str, &str) -> Option<PathBuf> + Send + Sync>;
+
+pub(crate) fn holder(
+    coordinator: &Coordinator,
+    name: &str,
+    hosts: &[&str],
+    serves: Serves,
+) -> Holder {
+    let standin = StandIn::join(coordinator, name);
+    let linked = Arc::new(standin.link(
+        coordinator,
+        Arc::new(|method, _| {
+            Ok(match method {
+                "proxy_call" => json!({"targets": []}),
+                _ => json!({}),
+            })
+        }),
+    ));
+    linked.serve_pipes(serves);
+    let [claude, git] = ["claude-proxy", "git-proxy"].map(|job| {
+        wait(
+            || format!("{name} was not granted {job}"),
+            || {
+                let grant = linked.call("lease_acquire", json!({"job": job})).ok()?;
+                (grant["holder"] == standin.id.as_str()).then(|| grant["epoch"].as_u64().unwrap())
+            },
+        )
+    });
+    let params = json!({"method": "git_targets", "epoch": git, "hosts": hosts});
+    linked.call("fleet_proxy", params).unwrap();
+    Holder {
+        standin,
+        linked,
+        claude,
+        git,
+    }
+}
+
+impl Linked {
+    /// Joins each pipe the coordinator opens from now on, as `serves` says.
+    fn serve_pipes(self: &Arc<Self>, serves: Serves) {
+        let (heard, link, instance) =
+            (self.heard.clone(), self.link.clone(), self.instance.clone());
+        let stop = self.stop.clone();
+        thread::spawn(move || {
+            let _entered = instance.enter();
+            let mut seen = 0;
+            while !stop.load(Ordering::Acquire) {
+                let opened: Vec<_> = {
+                    let lines = heard.0.lock().unwrap();
+                    let opened = lines[seen..]
+                        .iter()
+                        .filter_map(|line| match line {
+                            Own::Connect {
+                                s,
+                                target,
+                                socket,
+                                id,
+                            } => Some((*s, target.clone(), socket.clone(), id.clone())),
+                            _ => None,
+                        })
+                        .collect();
+                    seen = lines.len();
+                    opened
+                };
+                for (s, target, socket, id) in opened {
+                    let path = serves(&target, &socket);
+                    link.join_pipe_resumable(s, id, &target, &socket, path);
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        });
     }
 }
 

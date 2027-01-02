@@ -34,10 +34,12 @@ fn a_joined_workers_login_sockets_wait_for_the_coordinators_word() {
         ("COORDINATOR_POLL", "200"),
         ("CLAUDE_SOURCES", "100"),
         ("PROXY_TOLD", "1000"),
+        ("LEASE_TTL", "500"),
     ]);
-    // A Claude proxy that never asks for its targets: the coordinator never
-    // has a word on this worker's folders.
-    let coordinator = Coordinator::start("[plugins.claude-proxy]\ncommand = [\"cat\"]\n");
+    // A holder that never says what its folders hold: the coordinator never
+    // has a word on this worker's.
+    let coordinator = Coordinator::start("");
+    let _holder = holder(&coordinator, "h", HOSTS, Arc::new(|_, _| None));
     let worker = Worker::start("w", "");
     worker.join(&coordinator, "w");
     wait(
@@ -61,8 +63,8 @@ fn a_joined_workers_login_sockets_wait_for_the_coordinators_word() {
     assert!(answer.contains("Antigravity login"), "{answer}");
     assert!(sockets.iter().all(|socket| socket.exists()));
 
-    // The word has claude.sock: its connection goes to the coordinator, which
-    // ends it, as its proxy serves no socket there; agy.sock still waits.
+    // The word has claude.sock: its connection goes to the holder, which
+    // ends it, serving no socket there; agy.sock still waits.
     worker.0.run(|| {
         crate::worker::proxies::folders(vec![Folder {
             target: vendetta_base::proxies::HOST.into(),
@@ -80,18 +82,26 @@ fn a_joined_workers_login_sockets_wait_for_the_coordinators_word() {
 /// a model request under way since before ends whole.
 #[test]
 fn a_worker_that_stepped_down_as_the_coordinator_was_updated_links_at_the_newest() {
-    timers(&[("COORDINATOR_POLL", "200"), ("CLAUDE_SOURCES", "100")]);
-    let coordinator = Coordinator::start("[plugins.claude-proxy]\ncommand = [\"cat\"]\n");
+    timers(&[
+        ("COORDINATOR_POLL", "200"),
+        ("CLAUDE_SOURCES", "100"),
+        ("LEASE_TTL", "500"),
+    ]);
+    let coordinator = Coordinator::start("");
+    // The holder's proxy, which answers in two halves.
+    let folder = vendetta_layers_testing::tempdir().unwrap();
+    let served = folder.path().join("claude.sock");
+    let proxy = UnixListener::bind(&served).unwrap();
+    let path = served.clone();
+    let _holder = holder(
+        &coordinator,
+        "h",
+        HOSTS,
+        Arc::new(move |_, _| Some(path.clone())),
+    );
     let worker = Worker::start("w", "");
     let id = worker.join(&coordinator, "w");
     let host = vendetta_base::proxies::HOST;
-    // The coordinator's proxy, which answers in two halves.
-    let served = coordinator
-        .world
-        .run(|| vendetta_coordinator::coordinator::proxies::folder(&id, host))
-        .join("claude.sock");
-    std::fs::create_dir_all(served.parent().unwrap()).unwrap();
-    let proxy = UnixListener::bind(&served).unwrap();
     let socket = worker.state().join("coordinator/proxies/claude.sock");
     wait(
         || format!("linked, it has no {}", socket.display()),
@@ -136,10 +146,15 @@ fn a_worker_that_stepped_down_as_the_coordinator_was_updated_links_at_the_newest
     assert_eq!((&first, rest.as_str()), (b"first,", "second"));
 }
 
-/// Proxies that never ask for their targets, so the only word is the test's.
-const SILENT: &str = "[plugins.claude-proxy]\ncommand = [\"cat\"]\n\
-     [plugins.git-proxy]\ncommand = [\"cat\"]\n\
-     [plugins.git-proxy.hosts.\"git.example.dev\"]\ntoken = [\"true\"]\n";
+const HOSTS: &[&str] = &["git.example.dev"];
+
+/// A coordinator and a holder that says nothing of its folders, so the only
+/// word is the test's.
+fn silent(rules: &str) -> (Coordinator, Holder) {
+    let coordinator = Coordinator::start(rules);
+    let holder = holder(&coordinator, "h", HOSTS, Arc::new(|_, _| None));
+    (coordinator, holder)
+}
 
 /// The coordinator's folder for `target`, its `gitconfig` `text` if told anew.
 fn told(target: &str, sockets: &[&str], text: Option<&str>) -> Folder {
@@ -232,8 +247,12 @@ const SHOP: &str = "instance:ana/sandbox:shop";
 
 #[test]
 fn a_target_told_before_it_is_known_is_served_once_it_is_with_its_files() {
-    timers(&[("COORDINATOR_POLL", "200"), ("CLAUDE_SOURCES", "100")]);
-    let coordinator = Coordinator::start(SILENT);
+    timers(&[
+        ("COORDINATOR_POLL", "200"),
+        ("CLAUDE_SOURCES", "100"),
+        ("LEASE_TTL", "500"),
+    ]);
+    let (coordinator, _holder) = silent("");
     let worker = with_ana(&coordinator);
     let ana = worker.state().join("people/ana/targets");
     let (claude, git) = (ana.join("sandboxes/shop"), ana.join("git/shop"));
@@ -321,8 +340,12 @@ fn bound(path: &std::path::Path) -> (UnixListener, u64) {
 
 #[test]
 fn listeners_waiting_for_their_target_outlast_restart_after_restart() {
-    timers(&[("COORDINATOR_POLL", "200"), ("CLAUDE_SOURCES", "100")]);
-    let coordinator = Coordinator::start(SILENT);
+    timers(&[
+        ("COORDINATOR_POLL", "200"),
+        ("CLAUDE_SOURCES", "100"),
+        ("LEASE_TTL", "500"),
+    ]);
+    let (coordinator, _holder) = silent("");
     let mut worker = with_ana(&coordinator);
     let ana = worker.state().join("people/ana/targets");
     let sockets = ["sandboxes/shop/claude.sock", "git/shop/git.sock"].map(|at| ana.join(at));
@@ -400,8 +423,12 @@ fn listeners_waiting_for_their_target_outlast_restart_after_restart() {
 /// stays when that listener closes, moves or is handed on.
 #[test]
 fn a_waiting_listener_leaves_the_socket_another_proxy_bound_there() {
-    timers(&[("COORDINATOR_POLL", "200"), ("CLAUDE_SOURCES", "100")]);
-    let coordinator = Coordinator::start(SILENT);
+    timers(&[
+        ("COORDINATOR_POLL", "200"),
+        ("CLAUDE_SOURCES", "100"),
+        ("LEASE_TTL", "500"),
+    ]);
+    let (coordinator, _holder) = silent("");
     let worker = with_ana(&coordinator);
     let targets = worker.state().join("people/ana/targets");
     let path = targets.join("sandboxes/shop/claude.sock");
@@ -513,8 +540,12 @@ fn asked(worker: &Worker) -> (Vec<String>, Vec<String>) {
 
 #[test]
 fn a_config_that_cannot_be_read_keeps_its_sandboxes_and_no_login_taken_away() {
-    timers(&[("COORDINATOR_POLL", "200"), ("CLAUDE_SOURCES", "100")]);
-    let coordinator = Coordinator::start(SILENT);
+    timers(&[
+        ("COORDINATOR_POLL", "200"),
+        ("CLAUDE_SOURCES", "100"),
+        ("LEASE_TTL", "500"),
+    ]);
+    let (coordinator, _holder) = silent("");
     let (worker, sockets) = both_served(&coordinator);
     let all = ["sandbox:lab", SHOP, "host"].map(str::to_owned).to_vec();
     let not_anas = ["sandbox:lab", "host"].map(str::to_owned).to_vec();
@@ -543,8 +574,12 @@ fn a_config_that_cannot_be_read_keeps_its_sandboxes_and_no_login_taken_away() {
 
 #[test]
 fn sharing_that_cannot_be_read_serves_no_login_it_may_have_taken_away() {
-    timers(&[("COORDINATOR_POLL", "200"), ("CLAUDE_SOURCES", "100")]);
-    let coordinator = Coordinator::start(SILENT);
+    timers(&[
+        ("COORDINATOR_POLL", "200"),
+        ("CLAUDE_SOURCES", "100"),
+        ("LEASE_TTL", "500"),
+    ]);
+    let (coordinator, _holder) = silent("");
     let (worker, sockets) = both_served(&coordinator);
     write_private(&worker.state().join("sharing.json"), "{");
     // The owner's git is never shared away; whose Claude login lab takes is.
@@ -565,21 +600,26 @@ fn sharing_that_cannot_be_read_serves_no_login_it_may_have_taken_away() {
 const ROUTED: &str = "[harnesses.routed]\ncommand = [\"/usr/bin/true\"]\n";
 
 /// Worker `w` with `config`, joined to a coordinator whose proxy serves its logins.
-fn routing(config: &str) -> (Coordinator, Worker) {
+fn routing(config: &str) -> (Coordinator, Worker, Holder) {
     routing_under("", config)
 }
 
 /// As [`routing`], under the coordinator's placement `rules`.
-fn routing_under(rules: &str, config: &str) -> (Coordinator, Worker) {
-    timers(&[("COORDINATOR_POLL", "50"), ("CLAUDE_SOURCES", "50")]);
-    let coordinator = Coordinator::start(&format!("{SILENT}{rules}"));
+fn routing_under(rules: &str, config: &str) -> (Coordinator, Worker, Holder) {
+    timers(&[
+        ("COORDINATOR_POLL", "50"),
+        ("CLAUDE_SOURCES", "50"),
+        ("LEASE_TTL", "500"),
+    ]);
+    let coordinator = Coordinator::start(rules);
+    let holder = holder(&coordinator, "h", HOSTS, Arc::new(|_, _| None));
     let worker = Worker::start("w", config);
     worker.join(&coordinator, "w");
     wait(
         || format!("its logins are not served: {}", worker.status()),
         || (worker.status()["proxies"]["claude"] == true).then_some(()),
     );
-    (coordinator, worker)
+    (coordinator, worker, holder)
 }
 
 /// What a proxy says of a login where it looked and there is none.
@@ -620,7 +660,8 @@ fn menu(worker: &Worker) -> (String, Vec<String>) {
 #[test]
 fn a_harness_is_judged_anew_when_the_coordinator_says_which_logins_it_has() {
     timers(&[("HARNESSES", "600000")]);
-    let (_coordinator, worker) = routing(&format!("{ROUTED}[claude]\nlogin = \"coordinator\"\n"));
+    let (_coordinator, worker, _holder) =
+        routing(&format!("{ROUTED}[claude]\nlogin = \"coordinator\"\n"));
     let refused = |what: &str, is: &dyn Fn(Option<&str>) -> bool| {
         wait(
             || what.to_owned(),
@@ -653,7 +694,7 @@ fn a_harness_is_judged_anew_when_the_coordinator_says_which_logins_it_has() {
 /// #736: `auto` takes from the coordinator only a login it has, or may have.
 #[test]
 fn a_login_the_coordinator_says_it_lacks_is_this_workers_own() {
-    let (_coordinator, worker) = routing(ROUTED);
+    let (_coordinator, worker, _holder) = routing(ROUTED);
     let home = worker.state().join("fixture-home");
     std::fs::create_dir_all(&home).unwrap();
     worker.0.instance.set_var("FIXTURE_AGENT_DIR", &home);
@@ -751,7 +792,7 @@ fn a_login_the_coordinator_says_it_lacks_is_this_workers_own() {
 /// while the coordinator is signed out; set to its own login, it goes.
 #[test]
 fn a_running_agy_keeps_its_key_while_the_coordinator_is_signed_out() {
-    let (_coordinator, worker) = routing("");
+    let (_coordinator, worker, _holder) = routing("");
     let key = worker.0.run(|| {
         let home = vendetta_protocol_rt::dirs::var_os("HOME").unwrap();
         std::path::PathBuf::from(home).join(".gemini/antigravity-cli/antigravity-oauth-token")
@@ -786,7 +827,7 @@ fn a_login_denied_as_its_own_stays_the_coordinators_where_it_lacks_it() {
         LoginProvider::{Codex, Google},
         rpc::launch::LoginPick,
     };
-    let (_coordinator, worker) = routing_under(
+    let (_coordinator, worker, _holder) = routing_under(
         "[[placement]]\ndeny = \"*\"\nlogin = { codex = \"own\" }\n",
         ROUTED,
     );
@@ -823,7 +864,7 @@ fn a_login_denied_as_its_own_stays_the_coordinators_where_it_lacks_it() {
 #[test]
 fn a_login_named_without_its_source_moves_where_that_is_denied() {
     use vendetta_protocol::{LoginProvider::Codex, rpc::ui::LoginSource};
-    let (_coordinator, worker) = routing_under(
+    let (_coordinator, worker, _holder) = routing_under(
         "[[placement]]\ndeny = \"*\"\nlogin = { codex = \"coordinator\" }\n",
         &format!("{ROUTED}logins = {{ codex = \"coordinator\" }}\n"),
     );
@@ -849,7 +890,7 @@ fn a_login_named_without_its_source_moves_where_that_is_denied() {
 /// A source the config names is never swapped.
 #[test]
 fn a_named_coordinators_login_stays_where_the_coordinator_lacks_it() {
-    let (_coordinator, worker) =
+    let (_coordinator, worker, _holder) =
         routing(&format!("{ROUTED}logins = {{ codex = \"coordinator\" }}\n"));
     says(
         &worker,
@@ -895,11 +936,13 @@ fn a_restart_moves_a_running_agent_to_another_login() {
     // SAFETY: as in `timers`.
     unsafe { std::env::set_var(vendetta_layers_testing::fixture::LOGINS, "codex,google") };
     timers(&[
+        ("LEASE_TTL", "500"),
         ("COORDINATOR_POLL", "50"),
         ("CLAUDE_SOURCES", "50"),
         ("AGENT_SCAN", "250"),
     ]);
-    let coordinator = Coordinator::start(SILENT);
+    // The holder enrolls first, and the first worker would run the Master.
+    let (coordinator, _holder) = silent("master_worker = \"w\"");
     let worker = Worker::with_tmux("w", None, |_| {
         "[master.start]\nharness = \"fixture\"\n".to_owned()
     });
@@ -1029,11 +1072,12 @@ fn an_agent_on_the_coordinators_login_shows_its_limits() {
     // SAFETY: as in `timers`.
     unsafe { std::env::set_var(vendetta_layers_testing::fixture::LOGINS, "claude") };
     timers(&[
+        ("LEASE_TTL", "500"),
         ("COORDINATOR_POLL", "50"),
         ("CLAUDE_SOURCES", "50"),
         ("AGENT_SCAN", "250"),
     ]);
-    let coordinator = Coordinator::start(SILENT);
+    let (coordinator, _holder) = silent("");
     let worker = Worker::with_tmux("w", None, |_| String::new());
     worker.join(&coordinator, "w");
     wait(

@@ -516,11 +516,13 @@ impl Session {
         // This worker's own Claude proxy ended: its report goes; the coordinator's stays.
         if self.registrations.proxy_reported {
             vendetta_people::claude_proxy::forget(connection);
+            crate::worker::proxies::holder::ended(vendetta_base::proxies::CLAUDE_PLUGIN);
         }
-        if self.registrations.git_reported
-            && !crate::worker::proxies::elsewhere(vendetta_base::proxies::GIT_PLUGIN)
-        {
-            vendetta_people::git_proxy::forget();
+        if self.registrations.git_reported {
+            crate::worker::proxies::holder::ended(vendetta_base::proxies::GIT_PLUGIN);
+            if !vendetta_base::proxies::joined() {
+                vendetta_people::git_proxy::forget();
+            }
         }
         if self.registrations.shares_reported
             && vendetta_people::people::sharing::reported::forget()

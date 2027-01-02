@@ -50,6 +50,8 @@ pub const CALLS: &[(&str, For)] = &[
     ("fleet_take_back_deletion", For::Owners),
     // The owner's computers, which a contained worker is told nothing of.
     ("fleet_pick_place", For::Owners),
+    // Answered the computer that holds the proxy's grant alone (`proxies.rs`).
+    ("fleet_proxy", For::Owners),
     ("home_about", For::Owners),
     ("home_move", For::Owners),
     ("home_ready", For::Owners),
@@ -124,7 +126,8 @@ pub(super) fn line(own: &Own) -> Option<For> {
         | Own::Reads { .. }
         | Own::PluginsState(_)
         | Own::Harnesses { .. }
-        | Own::MasterStart(_) => Some(For::Owners),
+        | Own::MasterStart(_)
+        | Own::HolderFolders { .. } => Some(For::Owners),
         // A connection's first line, answered before any link.
         Own::Hello(_)
         | Own::Join(_)
@@ -138,6 +141,7 @@ pub(super) fn line(own: &Own) -> Option<For> {
         // The coordinator's to say.
         Own::Welcome { .. }
         | Own::ProxyFolders { .. }
+        | Own::Proxies(_)
         | Own::Joined(_)
         | Own::Left
         | Own::Refused { .. }

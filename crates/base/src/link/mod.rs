@@ -56,7 +56,7 @@ const QUEUED_BYTES: usize = 128 * 1024 * 1024;
 const LOCAL_WRITE: Duration = Duration::from_secs(5);
 /// Connections to the coordinator's proxies open at once on one link: as
 /// many as a worker's target takes of both (`plugins/claude-proxy`).
-pub(crate) const PIPES: usize = 192;
+pub(crate) const PIPES: usize = 768;
 
 /// How long the other end has to answer a channel's hello.
 /// `VENDETTA_TEST_LINK_HELLO_MS` in a test.
@@ -415,6 +415,28 @@ impl Link {
                 }
                 self.pipes.start_resumed_accept(s, peer_weof);
             }
+            Err(error) => self.refuse_pipe(s, &format!("{error:#}")),
+        }
+    }
+
+    /// The peer's pipe `s`, accepted and joined to `stream`, a connection of
+    /// this side's own, resumable as [`Self::join_pipe_resumable`].
+    pub fn join_pipe_stream(
+        self: &Arc<Self>,
+        s: u32,
+        id: Option<String>,
+        target: &str,
+        socket: &str,
+        stream: UnixStream,
+    ) {
+        let accepted = match id.filter(|_| self.resumable_pipes()) {
+            Some(id) => self
+                .pipes
+                .accept_resumable(s, id, target.to_owned(), socket.to_owned()),
+            None => self.pipes.accept(s),
+        };
+        match accepted {
+            Ok(()) => self.pipes.start(s, stream),
             Err(error) => self.refuse_pipe(s, &format!("{error:#}")),
         }
     }

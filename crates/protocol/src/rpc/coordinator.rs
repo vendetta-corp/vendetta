@@ -32,8 +32,12 @@ use serde_json::Value;
 /// 21: a worker brings it the groups it kept itself (`group_bring`, `group_hand_over`).
 /// 22: people in groups (`group_people`, `group_for_person`, `group_add_person`, `group_person`).
 /// 23: it looks at the file of a group before that is handed over (`group_bring`).
+/// 24: a computer serves the proxies: its folders (`holder_folders`), and what
+/// is offered told again as it changes (`proxies`).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 23;
+pub const LINK_PROTOCOL: u32 = 24;
+/// The oldest link protocol that hears of the proxies' holder.
+pub const HOLDERS_PROTOCOL: u32 = 24;
 /// The first link protocol over which a worker's app reaches the groups the coordinator keeps.
 pub const GROUPS_PROTOCOL: u32 = 20;
 /// The first link protocol over which a worker brings its own groups (`group_joining`).
@@ -320,6 +324,9 @@ pub struct Proxies {
     /// Its own tools plugin runs a gateway for this worker's agents.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tools: bool,
+    /// The plugins offered whose computer is not linked now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub away: Vec<String>,
 }
 
 impl Proxies {
@@ -646,7 +653,8 @@ pub enum Expiry {
 }
 
 /// A job one worker runs for the whole fleet: `chat:PLATFORM:ACCOUNT`,
-/// `personal-hub`, `forges`, `telegram-group`, or `refresh:CREDENTIAL`. `None` for any other.
+/// `personal-hub`, `forges`, `telegram-group`, `claude-proxy`, `git-proxy`, or
+/// `refresh:CREDENTIAL`. `None` for any other.
 pub fn lease_expiry(job: &str) -> Option<Expiry> {
     let part = |value: &str| {
         !value.is_empty()
@@ -658,6 +666,7 @@ pub fn lease_expiry(job: &str) -> Option<Expiry> {
         ["personal-hub"] => Some(Expiry::Strict),
         ["forges"] => Some(Expiry::Held),
         ["telegram-group"] => Some(Expiry::Held),
+        ["claude-proxy" | "git-proxy"] => Some(Expiry::Held),
         ["chat", platform, account] if part(platform) && part(account) => Some(Expiry::Held),
         ["refresh", credential] if part(credential) => Some(Expiry::Strict),
         _ => None,

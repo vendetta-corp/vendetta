@@ -134,6 +134,16 @@ impl Plugin {
             Some(shipped) => shipped.lease?,
             None => self.lease.as_deref()?,
         };
+        // A git proxy with no hosts has nothing to serve anybody.
+        if kind == "git-proxy"
+            && self
+                .settings
+                .get("hosts")
+                .and_then(toml::Value::as_table)
+                .is_none_or(|hosts| hosts.is_empty())
+        {
+            return None;
+        }
         if kind != "chat" {
             return Some(kind.to_owned());
         }
