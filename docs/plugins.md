@@ -211,8 +211,6 @@ agent of yours. What it takes, and how: [Skills and MCP servers](skills-and-tool
 
 On Linux, make your user Tailscale's operator once:
 `sudo tailscale set --operator=$USER`. On a Mac an administrator's account needs nothing.
-On a coordinator's computer, put the table in `coordinator.toml`: [the coordinator runs it](coordinator.md#the-coordinators-config).
-
 The plugin serves your app endpoint (the port of whichever plugin serves
 [`endpoint`](protocol.md#methods-the-worker-asks-for): the app plugin's
 `[plugins.app] listen`) and each
@@ -449,8 +447,8 @@ only for a plugin Vendetta does not ship; Vendetta sets its own plugins':
 [plugins.alert-log]
 command = ["/home/you/bin/alert-log"]
 runs = "once"             # where it runs in a fleet: "once" (one computer for everyone;
-                          # coordinator's host, Master, then join order), "every" (every computer,
-                          # shown as one; Master, coordinator's host, then join order), or "local"
+                          # Master, then join order), "every" (every computer,
+                          # shown as one, in that order), or "local"
                           # (default; only where used)
 host_only = true          # works on this host's terminals or desktop, or serves you alone:
                           # a person's Vendetta (docs/people.md) refuses to run it

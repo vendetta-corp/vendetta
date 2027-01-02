@@ -401,18 +401,7 @@ pub(crate) fn run(
                     if outcome.sections.contains("plugins") {
                         crate::plugins::install::auto::reconcile_soon();
                     }
-                    if let Some(problem) = vendetta_protocol_rt::config::coordinator_problem() {
-                        let text =
-                            crate::worker::config_reload::alert_text(&anyhow::anyhow!("{problem}"));
-                        if reported.as_deref() != Some(text.as_str()) {
-                            if let Some(alert) = &owner_alert {
-                                alert("Vendetta config", &text);
-                            }
-                            reported = Some(text);
-                        }
-                    } else {
-                        reported = None;
-                    }
+                    reported = None;
                     if restart.is_none() {
                         restart.clone_from(&outcome.restart);
                     }

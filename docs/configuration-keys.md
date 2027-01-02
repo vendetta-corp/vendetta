@@ -569,7 +569,6 @@ Every key the coordinator's `~/.config/vendetta/coordinator.toml` takes.
 | Key | Type | Default | What it sets |
 | --- | --- | --- | --- |
 | `[coordinator]` | table |  | The coordinator itself: where it listens and how workers reach it. |
-| `[coordinator] agents` | boolean | `false` | Whether agents may start on the coordinator's own computer. |
 | `[coordinator] listen` | string | `"127.0.0.1:8760"` | Where workers dial, a loopback address: TLS comes from `tailscale serve` or a reverse proxy. |
 | `[coordinator] master_worker` | string |  | The worker that runs the Master, by name; the first enrolled when unset. |
 | `[coordinator] public_url` | string |  | The URL workers join with, as they reach it. |
@@ -583,7 +582,7 @@ Every key the coordinator's `~/.config/vendetta/coordinator.toml` takes.
 | `[[placement]] on` | table or list of table |  | The places it applies to, every key given matching, or a list of such tables, one of which matches; absent: every place. For `plugins`, earlier in the list is preferred. |
 | `[[placement]] plugins` | string or list of string |  | The plugins it places: a name, a list of names, or `"*"` for all that run once. They run only on the computers `on` names; one that runs once goes to the first of them that can run it. |
 | `[[placement]] reason` | string |  | What a refused start says, and why a plugin does not run where the rule keeps it from. |
-| `[plugins.NAME]` | table |  | Plugins on the coordinator's computer: the eight the coordinator's process serves itself (`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`), and every other plugin, which runs on the worker of the coordinator's computer. |
+| `[plugins.NAME]` | table |  | The plugins the coordinator's process serves itself: `app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. |
 | `[[shared]]` | list of table |  | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. |
 | `[[shared]] on` | table |  | The workers it applies to, every key given matching; absent, every worker. |
 | `[[shared]] on.os` | `"linux"`, `"macos"`, `null` |  | `linux` or `macos`. |

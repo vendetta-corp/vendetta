@@ -69,7 +69,7 @@ pub fn env() -> Vec<(String, String)> {
 /// are. Every other table in `coordinator.toml` runs on the worker of the
 /// coordinator's computer.
 pub fn plugins(config: &super::Config) -> Result<vendetta_plugins::Plugins> {
-    let mut plugins: vendetta_plugins::Plugins = toml::Value::Table(config.coordinator_plugins())
+    let mut plugins: vendetta_plugins::Plugins = toml::Value::Table(config.plugins.clone())
         .try_into()
         .context("[plugins]")?;
     vendetta_plugins::validate(&plugins, false)?;
@@ -114,7 +114,7 @@ pub fn start(
     }
     let raw: toml::Table = [(
         "plugins".to_owned(),
-        toml::Value::Table(config.coordinator_plugins()),
+        toml::Value::Table(config.plugins.clone()),
     )]
     .into_iter()
     .collect();

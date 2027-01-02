@@ -44,19 +44,6 @@ impl Master {
         }
     }
 
-    /// Says once that `master_worker` names the coordinator's own computer while no agent may
-    /// start there; `said` is whether it did.
-    pub fn note_closed(&self, registry: &Registry, said: &mut bool) {
-        let closed = registry.without_agents().and_then(|id| registry.name(&id));
-        let named = closed.filter(|name| self.configured().as_ref() == Some(name));
-        if let Some(name) = named.as_ref().filter(|_| !*said) {
-            eprintln!(
-                "Coordinator: the Master runs elsewhere: master_worker names {name}, where agents start only with `[coordinator] agents = true`"
-            );
-        }
-        *said = named.is_some();
-    }
-
     /// `master_worker` as configured, by name.
     pub fn configured(&self) -> Option<String> {
         self.configured.lock().unwrap().clone()
@@ -65,17 +52,12 @@ impl Master {
     /// The worker that runs the Master now: the configured one while it is
     /// enrolled, else none; with none configured, the first enrolled. One
     /// whose placement rules deny its Master's harness is skipped for the
-    /// first enrolled that allows it, as is the coordinator's own computer while
-    /// `[coordinator] agents` is off.
+    /// first enrolled that allows it.
     pub fn resolve(&self, registry: &Registry) -> Option<MasterWorker> {
         let records = registry.records();
         let rules = self.placement.lock().unwrap().clone();
-        // By id: `allows` passes one that told no harness.
-        let without_agents = registry.without_agents();
         let allowed = |record: &&super::registry::Record| {
-            record.provisioned_by.is_none()
-                && without_agents.as_ref() != Some(&record.id)
-                && allows(&rules, record)
+            record.provisioned_by.is_none() && allows(&rules, record)
         };
         let chosen = match self.configured() {
             Some(name) => {

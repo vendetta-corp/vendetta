@@ -30,18 +30,12 @@ pub fn command(setup: &Setup) -> Result<()> {
             path.display()
         );
     }
-    let agents = agents_here(&path)?;
-    let text = config_text(setup, agents)?;
+    let text = config_text(setup)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("Make {}", parent.display()))?;
     }
     vendetta_base::files::write_replacing(&path, &text, 0o644)?;
     println!("Wrote {}.", path.display());
-    if agents {
-        println!(
-            "This computer runs a worker, so agents may start on it: `agents = true`. Remove that line to keep them off."
-        );
-    }
     match SERVICE.start()? {
         Some(started) => println!("{started}"),
         None => {
@@ -52,19 +46,6 @@ pub fn command(setup: &Setup) -> Result<()> {
     Ok(())
 }
 
-/// Whether agents may start on this computer: where a worker runs, or its service is enabled,
-/// they do. One this coordinator has already is as the config at `path`, about to be replaced,
-/// says.
-fn agents_here(path: &std::path::Path) -> Result<bool> {
-    if vendetta_protocol_rt::config::same_host_coordinator()
-        && let Ok(before) = super::Config::load_tolerant(path)
-    {
-        return Ok(before.coordinator.agents);
-    }
-    Ok(vendetta_protocol_rt::worker("coordinator-setup").is_ok()
-        || crate::service::worker_enabled()? == Some(true))
-}
-
 fn print_next(setup: &Setup) {
     let url = setup.public_url.as_deref().map_or_else(
         || format!("https://THIS-HOST:{}", setup.listen.port()),
@@ -72,7 +53,7 @@ fn print_next(setup: &Setup) {
     );
     println!(
         "\nNext:\n\
-         \x20 Reach it from your other hosts over TLS: in coordinator.toml, set\n\
+         \x20 Reach it from your other hosts over TLS: in config.toml here, set\n\
          \x20 [plugins.tailscale] coordinator = \"vendetta-coordinator\", or use your own proxy.\n\
          \x20 vendetta coordinator invite             here, once for each worker\n\
          \x20 vendetta coordinator join {url} CODE    on that worker\n\
@@ -80,9 +61,8 @@ fn print_next(setup: &Setup) {
     );
 }
 
-/// `[coordinator]` with `listen`, `public_url` and `master_worker` when given, and `agents`
-/// when they may start here, checked as `coordinator run` reads it.
-fn config_text(setup: &Setup, agents: bool) -> Result<String> {
+/// `[coordinator]` with `listen`, and `public_url` and `master_worker` when given, checked as `coordinator run` reads it.
+fn config_text(setup: &Setup) -> Result<String> {
     let mut table = toml::Table::new();
     table.insert("listen".into(), setup.listen.to_string().into());
     if let Some(url) = &setup.public_url {
@@ -91,9 +71,6 @@ fn config_text(setup: &Setup, agents: bool) -> Result<String> {
     if let Some(name) = &setup.master_worker {
         ensure!(!name.trim().is_empty(), "--master-worker names a worker");
         table.insert("master_worker".into(), name.as_str().into());
-    }
-    if agents {
-        table.insert("agents".into(), true.into());
     }
     let body = toml::to_string(&toml::Table::from_iter([(
         "coordinator".to_owned(),
@@ -121,25 +98,21 @@ mod tests {
 
     #[test]
     fn the_config_has_only_what_was_given() {
-        let text = config_text(&setup(None, None), false).unwrap();
+        let text = config_text(&setup(None, None)).unwrap();
         let config = super::super::Config::parse(&text).unwrap();
         assert_eq!(config.coordinator, super::super::Settings::default());
-        let text = config_text(
-            &setup(Some("https://fleet.example.ts.net/"), Some("desk")),
-            true,
-        )
-        .unwrap();
+        let text =
+            config_text(&setup(Some("https://fleet.example.ts.net/"), Some("desk"))).unwrap();
         let config = super::super::Config::parse(&text).unwrap();
         assert_eq!(
             config.coordinator.public_url.as_deref(),
             Some("https://fleet.example.ts.net")
         );
         assert_eq!(config.coordinator.master_worker.as_deref(), Some("desk"));
-        assert!(config.coordinator.agents);
-        assert!(config_text(&setup(Some("ftp://x"), None), false).is_err());
+        assert!(config_text(&setup(Some("ftp://x"), None)).is_err());
         let mut open = setup(None, None);
         open.listen = SocketAddr::from(([0, 0, 0, 0], 8760));
-        assert!(config_text(&open, false).is_err());
+        assert!(config_text(&open).is_err());
     }
 
     #[test]
