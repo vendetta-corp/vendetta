@@ -49,7 +49,7 @@ fn line(from: &mut UnixStream) -> String {
 }
 
 #[test]
-fn the_library_is_reached_on_its_computer_and_no_other_takes_over() {
+fn the_library_is_reached_on_its_computer() {
     timers(&[("COORDINATOR_POLL", "100"), ("LEASE_TTL", "1000")]);
     let coordinator = Coordinator::start("");
     let holder = Worker::start("holder", KEEPS);
@@ -72,17 +72,31 @@ fn the_library_is_reached_on_its_computer_and_no_other_takes_over() {
         heard.write_all(b"answer\n").unwrap();
         assert_eq!(line(&mut asks), "answer");
     }
+}
 
-    // The holder is gone: nobody takes over, and nothing reaches a library.
+#[test]
+fn with_its_computer_away_no_other_takes_the_library_over() {
+    timers(&[("COORDINATOR_POLL", "100"), ("LEASE_TTL", "1000")]);
+    let coordinator = Coordinator::start("");
+    let away = StandIn::join(&coordinator, "away");
+    let link = away.link(&coordinator, refuse_all());
+    let claim = json!({"job": JOB, "library": {"id": "one", "revision": 3}});
+    wait(
+        || "no library grant".into(),
+        || {
+            let grant = link.call("lease_acquire", claim.clone()).ok()?;
+            (grant["holder"] == away.id.as_str()).then_some(())
+        },
+    );
+    drop(link);
+
     let newer = Worker::start("newer", KEEPS);
     library_of(&newer, "one", 9);
     newer.join(&coordinator, "newer");
-    drop(holder);
-    wait(
-        || "still reached".into(),
-        || matches!(ask(&asker, "provide").read(&mut [0; 1]), Ok(0)).then_some(()),
-    );
     // sleep-ok: well past a lease's TTL, the grant stays where it was.
     std::thread::sleep(Duration::from_millis(2500));
     assert_eq!(epoch(&newer), None);
+    let asker = StandIn::join(&coordinator, "x");
+    let asker = asker.link(&coordinator, refuse_all());
+    assert_eq!(ask(&asker, "provide").read(&mut [0; 1]).unwrap(), 0);
 }

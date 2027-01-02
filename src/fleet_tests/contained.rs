@@ -573,16 +573,23 @@ fn a_contained_workers_sync_files_its_places_and_no_project() {
 
 #[test]
 fn a_contained_workers_other_lines_reach_nothing_of_the_coordinators() {
-    timers(&[("COORDINATOR_POLL", "100")]);
+    timers(&[("COORDINATOR_POLL", "100"), ("LEASE_TTL", "1000")]);
     let coordinator = Coordinator::start("");
     let a = StandIn::join(&coordinator, "a");
     let link_a = a.link(&coordinator, serve_all());
     let lab = made(&coordinator, &a, &link_a, "lab");
     let link = lab.link(&coordinator, refuse_all());
-    let tools = coordinator
-        .world
-        .run(vendetta_coordinator::coordinator::plugins::state_home)
-        .join("vendetta/tools");
+    // The computer that keeps the library; its plugin says nothing.
+    let keeper = Worker::start(
+        "keeper",
+        "[plugins.library]\ncommand = [\"/bin/sh\", \"-c\", \"exec cat >/dev/null\"]\n",
+    );
+    keeper.join(&coordinator, "keeper");
+    wait(
+        || "no library grant".into(),
+        || keeper.0.run(|| crate::worker::leases::epoch("library")),
+    );
+    let tools = keeper.state().join("tools");
     std::fs::create_dir_all(&tools).unwrap();
 
     // The shared library's two sockets: what the plugin there reads first.
