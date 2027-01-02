@@ -2,8 +2,8 @@
 //! "Jobs that run once"): the state files its worker mirrors here, `plugin-state/`, one
 //! record a job with the epoch it was written at. A worker puts what changed
 //! (`plugin_state_put`) and the next holder reads it (`plugin_state_get`),
-//! both under the job's fence. [`folder`] and [`may_hold`] say which files
-//! each job has, for the workers too.
+//! both under the job's fence. Which files a job has is its plugin's manifest
+//! (`vendetta_plugins::Keeps`).
 
 use super::leases::Leases;
 use anyhow::{Context, Result, ensure};
@@ -18,7 +18,8 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use vendetta_protocol::rpc::coordinator::Lease;
+use vendetta_plugins::{MAX_STATE_FILES, kept, plain_name, shipped_manifest};
+use vendetta_protocol::rpc::coordinator::{Lease, job_plugin};
 use vendetta_protocol_rt::write_private;
 
 /// A job's state isn't here yet: its earlier holder has still to hand it in.
@@ -28,26 +29,22 @@ pub const STATE_AWAITED: &str = "state_awaited";
 pub const MAX_FILE: u64 = 8 * 1024 * 1024;
 /// The most a job's files hold together, unpacked.
 pub const MAX_JOB: u64 = 16 * 1024 * 1024;
-const MAX_NAME: usize = 200;
 /// A record as stored: packed files, should none pack at all.
 const MAX_RECORD: u64 = 3 * MAX_JOB;
 
-/// The folder under a worker's state folder with `job`'s files; `None` for a
-/// job that keeps nothing to move.
-pub fn folder(job: &str) -> Option<&'static str> {
-    match job.split(':').collect::<Vec<_>>().as_slice() {
-        ["chat", "telegram" | "discord", owner] if !owner.is_empty() => Some("notifications"),
-        ["telegram-group"] => Some("telegram-group"),
-        ["github"] => Some("github"),
-        ["personal-hub"] => Some("personal-hub"),
-        _ => None,
+/// Whether `job` may keep files: a shipped plugin's whose manifest names some, or any of a
+/// plugin Vendetta does not ship, of which there is no table here.
+pub fn keeps(job: &str) -> bool {
+    match job_plugin(job) {
+        Some(name) if shipped_manifest(name).is_none() => true,
+        _ => kept(job).is_some(),
     }
 }
 
 /// The file of `job` that is a secret: it travels as a synced credential's
 /// name and version ([`credential`]), never as bytes.
 pub fn secret(job: &str) -> Option<&'static str> {
-    (job == "github").then_some("account.json")
+    kept(job)?.0.secret
 }
 
 /// The synced credential that holds `job`'s [`secret`] file.
@@ -55,39 +52,12 @@ pub fn credential(job: &str) -> String {
     format!("plugin.{job}")
 }
 
-/// Whether `name`, a file in [`folder`], is `job`'s.
-pub fn may_hold(job: &str, name: &str) -> bool {
-    if folder(job).is_none()
-        || name.len() > MAX_NAME
-        || name.starts_with('.')
-        || name.chars().any(|c| c == '/' || c.is_control())
-    {
-        return false;
+/// Whether the record of `job` may have a file `name`.
+fn may_hold(job: &str, name: &str) -> bool {
+    match kept(job) {
+        Some((keeps, owner)) => keeps.holds(owner, name),
+        None => keeps(job) && plain_name(name),
     }
-    let ["chat", platform, owner] = job.split(':').collect::<Vec<_>>()[..] else {
-        return name == secret(job).unwrap_or("state.json");
-    };
-    let state = name.strip_suffix(".cursors").unwrap_or(name);
-    state
-        .strip_prefix(&format!("messaging-{platform}-"))
-        .and_then(|rest| rest.strip_suffix(&format!("-{owner}.json")))
-        .is_some_and(|account| !account.is_empty())
-}
-
-/// The folders [`folder`] names.
-pub const FOLDERS: [&str; 4] = ["notifications", "telegram-group", "personal-hub", "github"];
-
-/// The job whose file `name` in `folder_name` is, if it is any job's.
-pub fn job_of(folder_name: &str, name: &str) -> Option<String> {
-    let job = if folder_name == "notifications" {
-        let rest = name.strip_prefix("messaging-")?.strip_suffix(".json")?;
-        let (platform, rest) = rest.split_once('-')?;
-        let (_, owner) = rest.rsplit_once('-')?;
-        format!("chat:{platform}:{owner}")
-    } else {
-        folder_name.to_owned()
-    };
-    (folder(&job) == Some(folder_name) && may_hold(&job, name)).then_some(job)
 }
 
 /// A file as it travels and is kept.
@@ -164,7 +134,7 @@ impl PluginState {
         } else {
             let awaited: BTreeMap<String, String> = grants
                 .iter()
-                .filter(|grant| folder(&grant.job).is_some() && !grant.holder.is_empty())
+                .filter(|grant| keeps(&grant.job) && !grant.holder.is_empty())
                 .map(|grant| (grant.job.clone(), grant.holder.clone()))
                 .collect();
             write_private(&path, &serde_json::to_vec(&awaited)?)?;
@@ -199,7 +169,7 @@ impl PluginState {
         epoch: u64,
         files: BTreeMap<String, Option<Content>>,
     ) -> Result<()> {
-        ensure!(folder(job).is_some(), "{job} keeps no state");
+        ensure!(keeps(job), "{job} keeps no state");
         for (name, content) in &files {
             ensure!(may_hold(job, name), "{name:?} is no file of {job}");
             let secret = secret(job) == Some(name.as_str());
@@ -242,6 +212,10 @@ impl PluginState {
                 }
             }
         }
+        ensure!(
+            kept(job).is_some() || record.files.len() <= MAX_STATE_FILES,
+            "{job} keeps at most {MAX_STATE_FILES} files"
+        );
         ensure!(
             record.files.values().map(|file| file.len).sum::<u64>() <= MAX_JOB,
             "The files of {job} hold at most 16 MiB"
@@ -376,6 +350,10 @@ mod tests {
 
     /// `worker` is granted the job, `at` seconds after the coordinator started.
     fn grant(leases: &Leases, worker: &str, at: u64) -> u64 {
+        grant_of(leases, JOB, worker, at)
+    }
+
+    fn grant_of(leases: &Leases, job: &str, worker: &str, at: u64) -> u64 {
         let computer = |id: &str| Computer {
             id: id.into(),
             place: Place {
@@ -400,7 +378,7 @@ mod tests {
         let said = LeasesSync {
             held: Vec::new(),
             wants: vec![WantedJob {
-                job: JOB.into(),
+                job: job.into(),
                 lacks: None,
             }],
         };
@@ -441,7 +419,7 @@ mod tests {
             );
         }
         let cursors = format!("{FILE}.cursors");
-        assert!(may_hold(JOB, &cursors) && folder("forges").is_none());
+        assert!(may_hold(JOB, &cursors) && !keeps("forges"));
         let big = vec![0; MAX_FILE as usize + 1];
         assert!(
             store
@@ -485,7 +463,6 @@ mod tests {
         assert!(store.put(&leases, A, JOB, 0, files(FILE, b"[1]")).is_err());
         let kept = store.get(&leases, B, JOB, second, |_| None).unwrap();
         assert_eq!(kept.unwrap().files[FILE].unpack().unwrap(), b"[2]");
-        assert_eq!(job_of("notifications", FILE).as_deref(), Some(JOB));
     }
 
     #[test]
@@ -514,6 +491,40 @@ mod tests {
         let kept = store.get(&leases, B, JOB, second, named).unwrap().unwrap();
         assert_eq!(kept.epoch, 0);
         assert!(store.put(&leases, A, JOB, 0, files(FILE, b"{}")).is_err());
+    }
+
+    #[test]
+    fn a_job_keeps_what_its_manifest_names_and_an_unshipped_ones_any_plain_name() {
+        assert!(may_hold(JOB, FILE) && may_hold(JOB, &format!("{FILE}.cursors")));
+        for (job, name) in [
+            (JOB, "messaging-discord-7-42.json"),
+            (JOB, "messaging-telegram-7-43.json"),
+            ("telegram", FILE),
+            ("telegram-group", "other.json"),
+            ("ntfy", "state.json"),
+            ("refresh:claude", "state.json"),
+            ("pager", "../state.json"),
+            ("pager", ".hidden"),
+            ("pager", "a\nb"),
+        ] {
+            assert!(!may_hold(job, name), "{job} {name:?}");
+        }
+        assert!(may_hold("telegram-group", "state.json") && may_hold("pager", "any.db"));
+        assert!(may_hold("chat:pager:me", "any.db"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let leases = Leases::open(dir.path().join("leases.json"), Duration::ZERO).unwrap();
+        let store = PluginState::open(dir.path().join("plugin-state"), &[]).unwrap();
+        let epoch = grant_of(&leases, "pager", A, 100_000);
+        let put = |names: std::ops::Range<usize>| {
+            let files = names
+                .flat_map(|at| files(&format!("{at}.json"), b"{}"))
+                .collect();
+            store.put(&leases, A, "pager", epoch, files)
+        };
+        put(0..MAX_STATE_FILES).unwrap();
+        let more = put(MAX_STATE_FILES..MAX_STATE_FILES + 1).unwrap_err();
+        assert!(format!("{more:#}").contains("at most 16"), "{more:#}");
     }
 
     #[test]

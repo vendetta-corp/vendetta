@@ -389,6 +389,7 @@ delivers_alerts = false
 live_keys = false
 harness = false
 runs = "local"                      # once, every, or local
+state = []                          # with runs = "once": files that go along, "seen.json"
 services = []                       # services it serves
 slots = []                          # nav, chat_menu, connections, new_project, people
 secrets = []                        # in words: "A Forgejo token with repo access"
@@ -412,6 +413,12 @@ url = "https://example.com/alert-log-linux-x86_64"
 sha256 = "..."
 path = "target/release/alert-log"   # where it goes, as command names it
 ```
+
+With `runs = "once"`, one computer runs the plugin at a time. Name in `state` the files the next
+one needs (at most 16 plain names, 8 MiB each and 16 MiB together) and keep them in the folder
+`VENDETTA_PLUGIN_STATE` names: they are there before the plugin starts elsewhere. A JSON file has
+its agent keys rewritten for that computer, and any other file goes as it is; keep keys and tokens
+out of them.
 
 A platform is `OS-ARCH`: `linux-x86_64`, `linux-aarch64`, `macos-aarch64`. A host
 with no download of its own runs the build; a plugin with neither, such as a script, runs

@@ -620,7 +620,12 @@ for all your computers runs only on the one the coordinator granted it. Vendetta
 command = ["pager"]
 runs = "once"
 owner_id = "me"       # optional: each owner's runs side by side
+state = ["seen.json"] # optional: files that go along to the next computer
 ```
+
+`state` names files the plugin keeps in the folder `VENDETTA_PLUGIN_STATE`, which is
+`plugins/NAME/` under Vendetta's state folder
+([Publishing a plugin](/building/plugin-reference/#publishing-a-plugin)).
 
 Elsewhere the plugin reads `standby` and is not started. [Placement rules](/running/configuration/#placement)
 choose the computer. Without a `[coordinator]` table it runs as any other.

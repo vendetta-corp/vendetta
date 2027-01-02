@@ -374,6 +374,63 @@ impl Plugged {
 }
 
 #[test]
+fn a_plugin_vendetta_does_not_ship_takes_the_files_it_declares() {
+    timers(&[
+        ("LEASE_TTL", "1000"),
+        ("COORDINATOR_POLL", "100"),
+        ("PLUGIN_STATE", "50"),
+    ]);
+    let coordinator = Coordinator::start("");
+    let pids = vendetta_layers_testing::tempdir().unwrap();
+    // Each says where it was told to keep its files.
+    let worker = |name: &str| {
+        let worker = Worker::start(name, "icons = \"text\"\n");
+        worker.join(&coordinator, name);
+        let at = pids.path().join(name);
+        let script = format!(
+            "echo \"$VENDETTA_PLUGIN_STATE\" > {0}.folder; echo $$ >> {0}.pid; exec cat >/dev/null",
+            at.display()
+        );
+        let table = format!(
+            "\n[plugins.pager]\ncommand = [\"/bin/sh\", \"-c\", {}]\nruns = \"once\"\n\
+             state = [\"seen.json\", \"note.txt\"]\n",
+            toml::Value::String(script)
+        );
+        let plain = std::fs::read_to_string(worker.0.config()).unwrap();
+        (worker, format!("{plain}{table}"), at)
+    };
+    let folder = |worker: &Worker| worker.state().join("plugins/pager");
+    let started = |at: &std::path::Path| {
+        wait(
+            || format!("The plugin did not start: {}", at.display()),
+            || running(&at.with_extension("pid")),
+        );
+        std::fs::read_to_string(at.with_extension("folder")).unwrap()
+    };
+
+    let (a, a_on, a_at) = worker("a");
+    std::fs::write(a.0.config(), &a_on).unwrap();
+    assert_eq!(std::path::Path::new(started(&a_at).trim()), folder(&a));
+    let (b, b_on, b_at) = worker("b");
+    std::fs::write(b.0.config(), b_on).unwrap();
+    for (name, raw) in [
+        ("seen.json", r#"{"last":7}"#),
+        ("note.txt", "not JSON\n"),
+        ("other.json", "{}"),
+    ] {
+        std::fs::write(folder(&a).join(name), raw).unwrap();
+    }
+    let off = a_on.replace("[plugins.pager]\n", "[plugins.pager]\nenabled = false\n");
+    std::fs::write(a.0.config(), off).unwrap();
+
+    assert_eq!(std::path::Path::new(started(&b_at).trim()), folder(&b));
+    let read = |name: &str| std::fs::read_to_string(folder(&b).join(name)).ok();
+    assert_eq!(read("seen.json").as_deref(), Some(r#"{"last":7}"#));
+    assert_eq!(read("note.txt").as_deref(), Some("not JSON\n"));
+    assert_eq!(read("other.json"), None);
+}
+
+#[test]
 fn a_last_put_made_with_the_link_away_goes_out_before_the_job_is_given_up() {
     // A grant that outlasts the cut.
     timers(&[
