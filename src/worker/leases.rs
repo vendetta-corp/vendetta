@@ -5,7 +5,9 @@
 //! With no coordinator every gate is open.
 //!
 //! A grant ends for this worker a sixth of a TTL before the coordinator may give it to
-//! another, by the time the renewing call was sent and a clock that counts sleep. While the
+//! another, by the time the renewing call was sent and a clock that counts sleep. A plugin
+//! still running then is killed a fifteenth of a TTL later, which leaves a tenth for a slow
+//! computer to be late by. While the
 //! coordinator is out of reach, a plugin's grant also runs on from each check that found the
 //! internet ([`super::internet`]), if it had not run out by then. A coordinator that refuses
 //! this worker was reached: the internet counts for nothing until it links again.
@@ -38,6 +40,12 @@ const PROGRAM_LOOK: Duration = Duration::from_secs(60);
 /// How long a grant holds here from what last renewed it.
 fn span() -> Duration {
     ttl() * 5 / 6
+}
+
+/// How long past [`span`] a process told to end has before it is killed. What is left of the
+/// TTL then, a tenth, is how late this computer may be with it.
+fn grace() -> Duration {
+    ttl() / 15
 }
 
 struct Held {
@@ -319,7 +327,7 @@ impl vendetta_plugins::Grants for Grants {
                 return Duration::MAX;
             }
             state.held.get(job).map_or(Duration::ZERO, |held| {
-                (held.until + ttl() * 2 / 15).saturating_sub(boot_now())
+                (held.until + grace()).saturating_sub(boot_now())
             })
         })
     }
@@ -703,11 +711,11 @@ mod tests {
             let usable = Grants.left("forges").unwrap();
             assert!(usable <= ttl() * 5 / 6, "{usable:?}");
             let dead = Grants.to_end("forges");
-            assert!(dead < ttl(), "{dead:?}");
+            assert!(dead <= ttl() * 9 / 10, "{dead:?}");
             // Lost, it is not given longer than it had.
             told(&[]);
             assert!(!gate("forges"));
-            assert!(Grants.to_end("forges") <= ttl() * 2 / 15);
+            assert!(Grants.to_end("forges") <= grace());
         });
     }
 
