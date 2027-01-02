@@ -827,7 +827,7 @@ mod tests {
     }
 
     #[test]
-    fn a_server_has_the_state_the_tools_plugin_says() {
+    fn a_server_has_the_state_the_library_says() {
         vendetta_layers_testing::serve();
         let dir = vendetta_layers_testing::tempdir().unwrap();
         let tools = dir.path().join("vendetta/tools");
@@ -854,9 +854,9 @@ mod tests {
         }
     }
 
-    /// With no tools plugin the servers it kept are listed, none as fine.
+    /// With no library plugin the servers it kept are listed, none as fine.
     #[test]
-    fn with_no_tools_plugin_every_state_is_unknown() {
+    fn with_no_library_plugin_every_state_is_unknown() {
         vendetta_layers_testing::serve();
         let dir = vendetta_layers_testing::tempdir().unwrap();
         let tools = dir.path().join("vendetta/tools");
@@ -866,7 +866,10 @@ mod tests {
         assert_eq!(listing["servers"][0]["name"], "shop");
         assert_eq!(listing["servers"][0]["state"], "unknown");
         let why = listing["unavailable"].as_str().unwrap();
-        assert!(why.starts_with("The tools plugin is not running"), "{why}");
+        assert!(
+            why.starts_with("The library plugin is not running"),
+            "{why}"
+        );
         assert!(!listing.to_string().contains("hunter2"), "{listing}");
     }
 

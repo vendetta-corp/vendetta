@@ -408,7 +408,7 @@ fn a_library_change_is_the_owners_decision() {
     vendetta_layers_testing::serve();
     // Each call, and what it reaches past the owner's check: the library, which
     // no plugin runs here.
-    let library = "The tools plugin is not running";
+    let library = "The library plugin is not running";
     let calls = [
         ("skill_install", json!({"source": "/x"}), library),
         ("skill_update", json!({"name": "x", "commit": "0"}), library),
