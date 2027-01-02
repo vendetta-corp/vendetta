@@ -436,9 +436,11 @@ path = "target/release/alert-log"   # where it goes, as command names it
 
 With `runs = "once"`, one computer runs the plugin at a time. Name in `state` the files the next
 one needs (at most 16 plain names, 8 MiB each and 16 MiB together) and keep them in the folder
-`VENDETTA_PLUGIN_STATE` names: they are there before the plugin starts elsewhere. A JSON file has
-its agent keys rewritten for that computer, and any other file goes as it is; keep keys and tokens
-out of them.
+`VENDETTA_PLUGIN_STATE` names, one for each `owner_id` (which must then be a plain name): they are
+there before the plugin starts elsewhere. In a JSON file the keys of agents, and the ids of prompts
+and secret cards under `waiting`, `secret_cards`, `unseen`, and `active_turns`, are rewritten for
+that computer, so keep your own text in a file that isn't JSON or under other names. Any other file
+goes as it is. Keep keys and tokens out of them.
 
 A platform is `OS-ARCH`: `linux-x86_64`, `linux-aarch64`, `macos-aarch64`. A host
 with no download of its own runs the build; a plugin with neither, such as a script, runs

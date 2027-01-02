@@ -270,8 +270,10 @@ impl Supervisor {
             control: self.control.clone(),
             config: self.config.clone(),
             env: self.env.clone(),
-            state: (!plugin.state().is_empty())
-                .then(|| vendetta_protocol_rt::state_directory().join(crate::state_folder(name))),
+            state: (!plugin.state().is_empty()).then(|| {
+                let folder = crate::state_folder(name, plugin.owner().as_deref());
+                vendetta_protocol_rt::state_directory().join(folder)
+            }),
         })
     }
 

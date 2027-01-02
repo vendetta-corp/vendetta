@@ -130,6 +130,15 @@ impl Plugin {
         })
     }
 
+    /// The account its table names as `owner_id`.
+    pub fn owner(&self) -> Option<String> {
+        match self.settings.get("owner_id")? {
+            toml::Value::String(id) => Some(id.clone()),
+            toml::Value::Integer(id) => Some(id.to_string()),
+            _ => None,
+        }
+    }
+
     /// The files its table says go along with its job.
     pub fn state(&self) -> &[String] {
         &self.state
@@ -141,12 +150,7 @@ impl Plugin {
         if self.manifest(name).runs != Runs::Once {
             return None;
         }
-        let account = match self.settings.get("owner_id") {
-            Some(toml::Value::String(id)) => Some(id.clone()),
-            Some(toml::Value::Integer(id)) => Some(id.to_string()),
-            _ => None,
-        };
-        Some(plugin_job(name, account.as_deref()))
+        Some(plugin_job(name, self.owner().as_deref()))
     }
 
     /// The argv for this plugin: configured, else `vendetta-<name>` beside the
@@ -639,6 +643,13 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
                 plugin.state.len() <= MAX_STATE_FILES
                     && plugin.state.iter().all(|file| plain_name(file)),
                 "plugins.{name}.state: at most {MAX_STATE_FILES} file names, without paths or a leading dot"
+            );
+            // It names the owner's own folder.
+            ensure!(
+                plugin
+                    .owner()
+                    .is_none_or(|owner| plain_name(&owner) && !plugin.state.contains(&owner)),
+                "plugins.{name}.owner_id: with state, a folder's name that is none of its files"
             );
         }
         if plugin.manifest(name).commands_only {

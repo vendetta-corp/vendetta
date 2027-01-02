@@ -120,7 +120,7 @@ impl PluginState {
         } else {
             let awaited: BTreeMap<String, String> = grants
                 .iter()
-                .filter(|grant| keeps(&grant.job) && !grant.holder.is_empty())
+                .filter(|grant| kept(&grant.job).is_some() && !grant.holder.is_empty())
                 .map(|grant| (grant.job.clone(), grant.holder.clone()))
                 .collect();
             write_private(&path, &serde_json::to_vec(&awaited)?)?;
@@ -339,6 +339,23 @@ mod tests {
         let lease = &answer.jobs[0].lease;
         assert_eq!(lease.holder, worker);
         lease.epoch
+    }
+
+    #[test]
+    fn a_job_of_an_unshipped_plugin_held_before_is_not_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let leases = open(dir.path().join("leases.json"));
+        let first = grant_of(&leases, "pager", A, 100);
+        let store = PluginState::open(dir.path().join("plugin-state"), &leases.all()).unwrap();
+        leases.release(A, "pager", first).unwrap();
+        let second = grant_of(&leases, "pager", B, 300);
+        let named = |_: &str| Some("one".to_owned());
+        assert!(
+            store
+                .get(&leases, B, "pager", second, named)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

@@ -635,8 +635,7 @@ owner_id = "me"       # optional: each owner's runs side by side
 state = ["seen.json"] # optional: files that go along to the next computer
 ```
 
-`state` names files the plugin keeps in the folder `VENDETTA_PLUGIN_STATE`, which is
-`plugins/NAME/` under Vendetta's state folder
+`state` names files the plugin keeps in the folder `VENDETTA_PLUGIN_STATE` names
 ([Publishing a plugin](/building/plugin-reference/#publishing-a-plugin)).
 
 Elsewhere the plugin reads `standby` and is not started. [Placement rules](/running/configuration/#placement)

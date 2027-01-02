@@ -19,7 +19,9 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_coordinator::coordinator::plugin_state::{Content, Kept, MAX_FILE, MAX_JOB};
-use vendetta_plugins::{Keeps, kept, plain_name, shipped_keeping, shipped_manifest};
+use vendetta_plugins::{
+    Keeps, job_owner, kept, plain_name, shipped_keeping, shipped_manifest, state_folder,
+};
 use vendetta_protocol::{
     moving,
     rpc::coordinator::{LEASE_STALE, job_plugin, plugin_job},
@@ -61,6 +63,9 @@ struct Job {
     /// The worker id and epoch the local files were made ready for.
     ready: Option<(String, u64)>,
     running: usize,
+    /// What its processes started with, nothing or some names, while one runs or its last put
+    /// is owed: a config changed under them changes neither.
+    started: Option<Option<Goes>>,
     /// The last put after an exit has not gone through: the leases still
     /// count that plugin, so the grant is not given up.
     owed: bool,
@@ -105,12 +110,14 @@ pub fn declared(plugins: BTreeMap<String, Option<Declared>>) {
 }
 
 /// What goes along for one job.
+#[derive(Clone)]
 struct Goes {
     /// Under Vendetta's state folder.
     folder: PathBuf,
     names: Names,
 }
 
+#[derive(Clone)]
 enum Names {
     Shipped(Keeps, Option<String>),
     Declared(Vec<String>),
@@ -149,7 +156,13 @@ fn json_file(raw: &[u8]) -> bool {
     serde_json::from_slice::<serde::de::IgnoredAny>(raw).is_ok()
 }
 
+/// What goes along for `job`: what its processes started with, else what is declared now.
 fn goes(job: &str) -> Option<Goes> {
+    let started = with(|state| state.jobs.get(job).and_then(|entry| entry.started.clone()));
+    started.unwrap_or_else(|| declares(job))
+}
+
+fn declares(job: &str) -> Option<Goes> {
     let name = job_plugin(job)?;
     if shipped_manifest(name).is_some() {
         let (keeps, owner) = kept(job)?;
@@ -160,7 +173,7 @@ fn goes(job: &str) -> Option<Goes> {
     }
     let (_, files) = DECLARED.lock().unwrap().get(name).cloned()?;
     Some(Goes {
-        folder: vendetta_plugins::state_folder(name),
+        folder: state_folder(name, job_owner(job)),
         names: Names::Declared(files),
     })
 }
@@ -209,12 +222,13 @@ pub fn owed(job: &str) -> bool {
 /// A process of `job` starts: true when the grants count an earlier one still, which is this one
 /// now.
 pub fn started(job: &str) -> bool {
-    if goes(job).is_none() {
-        return false;
-    }
+    let declares = declares(job);
     with(|state| {
         let entry = state.jobs.entry(job.to_owned()).or_default();
         entry.running += 1;
+        if entry.running == 1 {
+            entry.started = Some(declares);
+        }
         std::mem::take(&mut entry.owed)
     })
 }
@@ -222,14 +236,22 @@ pub fn started(job: &str) -> bool {
 /// A process of `job` has exited. Its files are put a last time, which takes up to [`LAST`],
 /// and until they went out the grants are not told, so the job is not given up.
 pub fn ended(job: &str) {
-    if goes(job).is_none() {
-        return super::leases::plugin_running(job, false);
-    }
     let last = with(|state| {
         let entry = state.jobs.entry(job.to_owned()).or_default();
         entry.running = entry.running.saturating_sub(1);
-        let ready = entry.ready.clone().filter(|_| entry.running == 0);
-        let (me, epoch) = ready.filter(|_| !entry.lost)?;
+        if entry.running > 0 {
+            return None;
+        }
+        if !matches!(entry.started, Some(Some(_))) {
+            // Nothing went along: what is here is looked at again before the next start.
+            entry.started = None;
+            entry.ready = None;
+            return None;
+        }
+        let Some((me, epoch)) = entry.ready.clone().filter(|_| !entry.lost) else {
+            entry.started = None;
+            return None;
+        };
         entry.owed = true;
         let sent = entry.sent.clone();
         watch(state);
@@ -248,7 +270,11 @@ pub fn ended(job: &str) {
 fn settle(job: &str) {
     let owed = with(|state| {
         let entry = state.jobs.entry(job.to_owned()).or_default();
-        std::mem::take(&mut entry.owed)
+        let owed = std::mem::take(&mut entry.owed);
+        if entry.running == 0 {
+            entry.started = None;
+        }
+        owed
     });
     if owed {
         super::leases::plugin_running(job, false);
@@ -324,7 +350,7 @@ fn jobs_here() -> BTreeSet<String> {
     }
     let declared = DECLARED.lock().unwrap().clone();
     for (name, (job, files)) in declared {
-        let folder = root.join(vendetta_plugins::state_folder(&name));
+        let folder = root.join(state_folder(&name, job_owner(&job)));
         if files.iter().any(|file| folder.join(file).is_file()) {
             jobs.insert(job);
         }
@@ -363,6 +389,9 @@ fn look(job: &str) {
         let (ready, sent) = (entry.ready.clone(), entry.sent.clone());
         (ready, entry.lost, entry.running, entry.owed, sent)
     });
+    if !owed && goes(job).is_none() {
+        return;
+    }
     // By what it was ready for: a job handed over is held no more, yet still
     // granted until released.
     if owed && let Some((me, epoch)) = &ready {
@@ -427,9 +456,13 @@ fn sync(job: &str, me: &str, epoch: u64, sent: &Mutex<Sent>) -> Result<()> {
     }
     let mut sent = sent.lock().unwrap();
     *sent = Sent::default();
-    // Whatever the record has that is not here is removed from it.
+    // Whatever of this computer's names the record has that is not here is removed from it.
+    let goes = goes(job).context("It keeps nothing here")?;
     let kept = record.iter().flat_map(|record| record.files.keys());
-    sent.files = kept.map(|name| (name.clone(), [0; 32])).collect();
+    sent.files = kept
+        .filter(|name| goes.holds(name))
+        .map(|name| (name.clone(), [0; 32]))
+        .collect();
     send(job, me, epoch, &mut sent, true, CALL)?;
     let mut markers = markers();
     let worker = me.to_owned();
@@ -496,6 +529,10 @@ fn send(
     whole: bool,
     time: Duration,
 ) -> Result<()> {
+    // With nothing declared, nothing is said: not even that a file is gone.
+    let Some(goes) = goes(job) else {
+        return Ok(());
+    };
     let stamps = stamps(job)?;
     if !whole && stamps == sent.stamps {
         return Ok(());
@@ -513,7 +550,7 @@ fn send(
     }
     // Only what is gone here: one left out above stays as it was sent.
     for name in sent.files.keys() {
-        if !stamps.contains_key(name) {
+        if goes.holds(name) && !stamps.contains_key(name) {
             hashes.remove(name);
             files.insert(name.clone(), None);
         }
@@ -667,4 +704,44 @@ fn markers() -> BTreeMap<String, Marker> {
 
 fn call(method: &str, params: Value, time: Duration) -> Result<Value> {
     super::coordinator::call(method, params, time)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const JOB: &str = "chat:pager:me";
+
+    fn declare(files: Option<&[&str]>) {
+        let takes = files.map(|files| {
+            let files = files.iter().map(|file| (*file).to_owned()).collect();
+            (JOB.to_owned(), files)
+        });
+        declared(BTreeMap::from([("pager".to_owned(), takes)]));
+    }
+
+    #[test]
+    fn a_config_changed_under_a_running_plugin_takes_nothing_of_its_files_away() {
+        declare(Some(&["seen.json"]));
+        assert_eq!(goes(JOB).unwrap().folder, PathBuf::from("plugins/pager/me"));
+        started(JOB);
+        declare(None);
+        // Its last put still knows its names.
+        assert!(goes(JOB).is_some_and(|goes| goes.holds("seen.json")));
+        ended(JOB);
+        assert!(goes(JOB).is_none());
+
+        // With nothing declared nothing is said: a call would fail here, unlinked.
+        let mut sent = Sent::default();
+        sent.files.insert("seen.json".to_owned(), [0; 32]);
+        send(JOB, "me", 1, &mut sent, true, CALL).unwrap();
+
+        // One started so is counted out again, whatever is declared when it ends.
+        started(JOB);
+        declare(Some(&["seen.json"]));
+        assert!(goes(JOB).is_none());
+        ended(JOB);
+        assert!(goes(JOB).is_some());
+        with(|state| assert_eq!(state.jobs[JOB].running, 0));
+    }
 }

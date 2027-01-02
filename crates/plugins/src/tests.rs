@@ -467,6 +467,9 @@ fn state_is_plain_names_of_a_plugin_that_runs_once() {
         "[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['../seen.json']\n",
         "[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['.seen']\n",
         "[plugins.telegram]\nstate = ['seen.json']\n",
+        "[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['a']\nowner_id = '../me'\n",
+        "[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['a']\nowner_id = '.me'\n",
+        "[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['a']\nowner_id = 'a'\n",
     ] {
         assert!(load(table).is_err(), "{table}");
     }

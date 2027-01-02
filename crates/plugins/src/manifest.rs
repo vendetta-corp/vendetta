@@ -93,22 +93,27 @@ pub fn plain_name(name: &str) -> bool {
 }
 
 /// The folder, under Vendetta's state folder, of the files a plugin Vendetta does not ship
-/// takes along.
-pub fn state_folder(name: &str) -> std::path::PathBuf {
-    ["plugins", name].iter().collect()
+/// takes along: one for each `owner_id`.
+pub fn state_folder(name: &str, owner: Option<&str>) -> std::path::PathBuf {
+    ["plugins", name].into_iter().chain(owner).collect()
 }
 
 /// The most files a plugin Vendetta does not ship takes along.
 pub const MAX_STATE_FILES: usize = 16;
 
+/// The chat owner `job` names, if it names one.
+pub fn job_owner(job: &str) -> Option<&str> {
+    match job.split(':').collect::<Vec<_>>()[..] {
+        ["chat", _, owner] if !owner.is_empty() => Some(owner),
+        _ => None,
+    }
+}
+
 /// What a shipped plugin keeps under `job`, with the chat's owner where its files are named
 /// by one.
 pub fn kept(job: &str) -> Option<(Keeps, Option<&str>)> {
     let keeps = shipped_manifest(job_plugin(job)?)?.state;
-    let owner = match job.split(':').collect::<Vec<_>>()[..] {
-        ["chat", _, owner] if !owner.is_empty() => Some(owner),
-        _ => None,
-    };
+    let owner = job_owner(job);
     (!keeps.files.is_empty() && keeps.by_owner() == owner.is_some()).then_some((keeps, owner))
 }
 
