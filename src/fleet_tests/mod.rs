@@ -1056,7 +1056,7 @@ pub(crate) fn holder(
     ));
     linked.serve_pipes(serves);
     let jobs = ["shared-logins", "git-proxy"];
-    let wants = json!({"wants": jobs.map(|job| json!({"job": job}))});
+    let wants = json!({"held": [], "wants": jobs.map(|job| json!({"job": job}))});
     let [claude, git] = wait(
         || format!("{name} was not granted the proxies"),
         || {
@@ -1072,7 +1072,7 @@ pub(crate) fn holder(
     );
     // Renewed as a worker does, until its link ends.
     let renews = linked.clone();
-    let held = json!({"held": [{"job": jobs[0], "epoch": claude}, {"job": jobs[1], "epoch": git}]});
+    let held = json!({"wants": [], "held": [{"job": jobs[0], "epoch": claude}, {"job": jobs[1], "epoch": git}]});
     vendetta_instance::Builder::new()
         .name("stand-in grants".into())
         .spawn(move || {
