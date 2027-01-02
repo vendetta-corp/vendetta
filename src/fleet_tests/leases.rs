@@ -5,6 +5,9 @@ use super::*;
 use std::{collections::BTreeSet, path::Path};
 
 const TTL_MS: u64 = 3000;
+/// For a test that says how soon a plugin stops: it has TTL/6 after the grant's own end to be
+/// seen to, 1.5 s, on a loaded computer too.
+const ROOMY_MS: u64 = 9000;
 
 fn ttl() -> Duration {
     Duration::from_millis(TTL_MS)
@@ -237,16 +240,45 @@ fn with_internet_it_runs_on_while_the_coordinator_is_away() {
     assert_eq!(pid(shared, "a"), Some(first));
     assert_eq!(epoch(&two.a), Some(granted));
     assert_eq!(pids(shared, "a"), [first]);
-
-    // The internet goes too, later: it stops in time.
-    two.coordinator.cut();
-    // sleep-ok: two LEASE_TTLs on the internet alone
-    thread::sleep(2 * ttl());
-    assert_eq!(pid(shared, "a"), Some(first));
     drop(internet);
-    wait_for(ttl(), || "it ran on without internet".into(), &mut || {
+}
+
+/// Waits, as long as a grant under [`ROOMY_MS`] takes, until `a` has started it.
+fn started_roomy(shared: &Path) -> i32 {
+    wait(|| "a did not start it".into(), || pid(shared, "a"))
+}
+
+/// The process `first` ends before the coordinator would give its job to another.
+fn stops_in_time(first: i32) {
+    let within = Duration::from_millis(ROOMY_MS);
+    wait_for(within, || "it ran on without internet".into(), &mut || {
         (!alive(first)).then_some(())
     });
+}
+
+#[test]
+fn with_the_internet_gone_too_after_a_relink_it_stops_in_time() {
+    let internet = Internet::up();
+    let two = two(ROOMY_MS);
+    let shared = two.shared.path();
+    add(&two.a, &pager(shared, "a", POLITE));
+    let first = started_roomy(shared);
+    // Away once and back: the next time is not the first.
+    two.coordinator.cut();
+    wait(
+        || "a is still linked".into(),
+        || (two.a.status()["state"] != "linked").then_some(()),
+    );
+    two.coordinator.restore();
+    two.a.0.linked_to(&two.coordinator.world, "a");
+
+    two.coordinator.cut();
+    // sleep-ok: two LEASE_TTLs on the internet alone
+    thread::sleep(2 * Duration::from_millis(ROOMY_MS));
+    assert_eq!(pid(shared, "a"), Some(first));
+    fence(&two.a).unwrap();
+    drop(internet);
+    stops_in_time(first);
     assert!(fence(&two.a).is_err());
 }
 
@@ -254,15 +286,13 @@ fn with_internet_it_runs_on_while_the_coordinator_is_away() {
 fn without_internet_it_stops_before_the_ttl_is_over() {
     let internet = Internet::up();
     drop(internet);
-    let two = two(TTL_MS);
+    let two = two(ROOMY_MS);
     let shared = two.shared.path();
     add(&two.a, &pager(shared, "a", POLITE));
-    let first = starts(shared, "a");
+    let first = started_roomy(shared);
 
     two.coordinator.cut();
-    wait_for(ttl(), || "it ran on without internet".into(), &mut || {
-        (!alive(first)).then_some(())
-    });
+    stops_in_time(first);
 }
 
 #[test]

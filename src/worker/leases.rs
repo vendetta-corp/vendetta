@@ -703,52 +703,79 @@ mod tests {
         });
     }
 
-    #[test]
-    fn the_internet_prolongs_a_plugins_grant_alone_and_none_that_ran_out() {
+    const JOBS: [&str; 2] = ["forges", "refresh:claude"];
+
+    /// `then` on a linked worker granted [`JOBS`] under a TTL of 1200 ms, with internet to find.
+    fn with_internet(name: &str, then: impl FnOnce()) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let instance = vendetta_instance::Instance::new("grants-internet");
+        let instance = vendetta_instance::Instance::new(name);
         let address = listener.local_addr().unwrap().to_string();
         instance.set_var("VENDETTA_TEST_INTERNET_ADDRESSES", address);
         instance.set_var("VENDETTA_TEST_INTERNET_CHECK_MS", "50");
         instance.set_var("VENDETTA_TEST_LEASE_TTL_MS", "1200");
         instance.run(|| {
-            let jobs = ["forges", "refresh:claude"];
             enrolled(Some(ME));
             linked(LEASES_PROTOCOL);
-            assert!(jobs.iter().all(|job| !gate(job)));
+            assert!(JOBS.iter().all(|job| !gate(job)));
             let (id, _) = sync_call();
-            let granted = jobs.map(|job| {
+            let granted = JOBS.map(|job| {
                 json!({"lease": {"job": job, "holder": ME, "epoch": 1, "expires_ms": 0},
                     "hand_over": false})
             });
             answered(id, Some(json!({"jobs": granted})), None);
-            assert!(jobs.iter().all(|job| gate(job)));
+            assert!(JOBS.iter().all(|job| gate(job)));
+            then();
+            internet::watch(false, checked);
+        });
+    }
+
+    /// Past what a grant was given without another word.
+    fn outlast() {
+        // sleep-ok: a whole LEASE_TTL, longer than a grant holds by itself
+        std::thread::sleep(ttl());
+    }
+
+    #[test]
+    fn the_internet_prolongs_a_plugins_grant_alone_and_no_refresh() {
+        with_internet("grants-internet", || {
             unlinked();
-            // sleep-ok: twice the LEASE_TTL, past what either was granted
-            std::thread::sleep(2 * ttl());
+            outlast();
             assert!(gate("forges"));
             assert!(!gate("refresh:claude"), "a login's refresh stays strict");
+        });
+    }
 
-            // Refused, what the internet added is gone, long past as the sync's own end is.
+    #[test]
+    fn a_refusal_takes_back_what_the_internet_added() {
+        with_internet("grants-refused", || {
+            unlinked();
+            outlast();
+            assert!(gate("forges"));
+            // Long past as the sync's own end is.
             refused();
             assert!(!gate("forges"));
-            linked(LEASES_PROTOCOL);
-            let (id, _) = sync_call();
-            grant(id, 2, false);
+        });
+    }
+
+    #[test]
+    fn refused_and_then_out_of_reach_the_internet_counts_for_nothing() {
+        with_internet("grants-refused-first", || {
             refused();
             unlinked();
             assert!(gate("forges"), "its present deadline is left it");
-            // sleep-ok: twice the LEASE_TTL, refused and then out of reach
-            std::thread::sleep(2 * ttl());
+            outlast();
             assert!(
                 !gate("forges"),
                 "the internet counts for nothing once refused"
             );
+        });
+    }
 
-            // Linked, nothing prolongs it; run out, it stays so though the internet is seen.
-            linked(LEASES_PROTOCOL);
-            // sleep-ok: twice the LEASE_TTL with no answered sync
-            std::thread::sleep(2 * ttl());
+    #[test]
+    fn a_grant_that_ran_out_stays_so_though_the_internet_is_seen() {
+        with_internet("grants-run-out", || {
+            // Linked, nothing prolongs it.
+            outlast();
             unlinked();
             let before = internet::seen();
             internet::watch(true, checked);
@@ -757,7 +784,6 @@ mod tests {
             }
             checked();
             assert!(!gate("forges"));
-            internet::watch(false, checked);
         });
     }
 
