@@ -281,12 +281,9 @@ says how to run and reach it. It takes these keys, and refuses any other section
 | `[[placement]] allow` | string or list of string |  | The harnesses it allows, as an exception to an earlier `deny`. |
 | `[[placement]] deny` | string or list of string |  | The harnesses it denies: an id, a list of ids, or `"*"` for all. |
 | `[[placement]] login.NAME` | `"own"`, `"coordinator"` |  | The logins it applies to: `{PROVIDER = SOURCE}`, each provider's start taking that source; a harness using none of them never matches. |
-| `[[placement]] on` | table |  | The places it applies to, every key given matching; absent: every place. |
-| `[[placement]] on.kind` | `"host"`, `"sandbox"`, `null` |  | A host or a sandbox. |
-| `[[placement]] on.os` | `"linux"`, `"macos"`, `null` |  | The place's own OS (a sandbox is `linux`). |
-| `[[placement]] on.tag` | string |  | One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`). |
-| `[[placement]] on.worker` | string |  | A worker's name: its host and its sandboxes. |
-| `[[placement]] reason` | string |  | What a refused start says. |
+| `[[placement]] on` | table or list of table |  | The places it applies to, every key given matching, or a list of such tables, one of which matches; absent: every place. For `plugins`, earlier in the list is preferred. |
+| `[[placement]] plugins` | string or list of string |  | The plugins it places: a name, a list of names, or `"*"` for all that run once. They run only on the computers `on` names; one that runs once goes to the first of them that can run it. |
+| `[[placement]] reason` | string |  | What a refused start says, and why a plugin does not run where the rule keeps it from. |
 | `[plugins.NAME]` | table |  | Plugins on the coordinator's computer: the eight the coordinator's process serves itself (`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`), and every other plugin, which runs on the worker of the coordinator's computer. |
 | `[[shared]]` | list of table |  | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. |
 | `[[shared]] on` | table |  | The workers it applies to, every key given matching; absent, every worker. |
