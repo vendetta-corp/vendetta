@@ -9,9 +9,11 @@ pub mod forward;
 pub mod limits;
 pub mod login_proxy;
 pub mod policy;
+pub mod run;
+mod status;
 pub mod token;
 
-pub use vendetta_socket_proxy::{listen, on_coordinator};
+pub use vendetta_socket_proxy::listen;
 
 /// A product timer, shortened for a test's own proxy by
 /// `VENDETTA_TEST_<NAME>_MS`, which only tests set; `real` otherwise.

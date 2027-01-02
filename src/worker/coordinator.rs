@@ -26,9 +26,10 @@ use std::{
 use vendetta_protocol::{
     Event,
     rpc::coordinator::{
-        COORDINATOR_UNREACHABLE, CoordinatorStatusReply, HARNESSES_PROTOCOL, HOMES_PROTOCOL, Join,
-        Joined, LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, LinkState, ListWorkersReply,
-        MASTER_START_PROTOCOL, MasterStart, WorkerSetIcon, WorkerState,
+        COORDINATOR_UNREACHABLE, CoordinatorStatusReply, HARNESSES_PROTOCOL, HOLDERS_PROTOCOL,
+        HOMES_PROTOCOL, Join, Joined, LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, LinkState,
+        ListWorkersReply, MASTER_START_PROTOCOL, MasterStart, PluginRun, PluginRunsReply,
+        WorkerSetIcon, WorkerState, job_plugin,
     },
 };
 use vendetta_protocol_rt::write_private;
@@ -364,6 +365,38 @@ pub fn installs_call(method: &str, params: serde_json::Value) -> Result<serde_js
     vendetta_base::link::coordinator_call(method, params)
 }
 
+/// Where each plugin that runs once runs: as the coordinator says, or, while it can't be
+/// reached, what this computer holds. Nothing with no coordinator.
+pub fn plugin_runs() -> PluginRunsReply {
+    if enrollment().is_none() {
+        return PluginRunsReply::default();
+    }
+    let asked =
+        vendetta_base::link::ask_coordinator("plugin_runs", serde_json::json!({}), RUNS_ASK);
+    if let Some(reply) = asked
+        .ok()
+        .and_then(|reply| serde_json::from_value(reply).ok())
+    {
+        return reply;
+    }
+    let me = vendetta_projects::projects::registry::me();
+    let held = super::leases::held().into_iter().filter_map(|lease| {
+        Some(PluginRun {
+            plugin: job_plugin(&lease.job)?.to_owned(),
+            job: lease.job,
+            runs_on: Some(me.clone()),
+            ..PluginRun::default()
+        })
+    });
+    PluginRunsReply {
+        away: true,
+        jobs: held.collect(),
+    }
+}
+
+/// How long `plugin_runs` waits for the coordinator before it says what is known here.
+const RUNS_ASK: Duration = Duration::from_secs(5);
+
 struct SuspendedPipeEntry {
     pipe: vendetta_link::pipes::SuspendedPipe,
     expires: Instant,
@@ -391,6 +424,9 @@ vendetta_instance::instance_local! {
 vendetta_instance::instance_local! {
     static SUSPENDED_OPENED: Mutex<Vec<SuspendedPipeEntry>> = Mutex::new(Vec::new());
 }
+vendetta_instance::instance_local! {
+    static SUSPENDED_ACCEPTED: Mutex<Vec<SuspendedPipeEntry>> = Mutex::new(Vec::new());
+}
 
 fn wait_or_stop(duration: Duration) -> bool {
     let (lock, cv) = &*STOP_GATE;
@@ -403,26 +439,54 @@ fn wait_or_stop(duration: Duration) -> bool {
     *stopped || HANDOVER_STOP.load(Ordering::Acquire)
 }
 
+/// Keeps `pipes` of a link that ended: those this worker opened it resumes,
+/// and those the coordinator opened, to a proxy served here, it waits for the
+/// coordinator to resume.
 fn store_suspended(pipes: Vec<vendetta_link::pipes::SuspendedPipe>) {
     if pipes.is_empty() {
         return;
     }
     let expires = Instant::now() + suspend_ttl();
-    let mut opened = SUSPENDED_OPENED.lock().unwrap();
     for pipe in pipes {
-        opened.push(SuspendedPipeEntry { pipe, expires });
+        let kept = if opened_by_coordinator(&pipe.target) {
+            &SUSPENDED_ACCEPTED
+        } else {
+            &SUSPENDED_OPENED
+        };
+        kept.lock()
+            .unwrap()
+            .push(SuspendedPipeEntry { pipe, expires });
     }
+}
+
+/// The coordinator names a target wrapped as its worker's; this worker its own.
+fn opened_by_coordinator(target: &str) -> bool {
+    target.starts_with("worker:")
 }
 
 fn prune_suspended() -> bool {
     let now = Instant::now();
-    let mut opened = SUSPENDED_OPENED.lock().unwrap();
-    opened.retain(|entry| entry.expires > now);
-    !opened.is_empty()
+    [&SUSPENDED_OPENED, &SUSPENDED_ACCEPTED]
+        .into_iter()
+        .map(|kept| {
+            let mut kept = kept.lock().unwrap();
+            kept.retain(|entry| entry.expires > now);
+            !kept.is_empty()
+        })
+        .fold(false, std::ops::BitOr::bitor)
 }
 
 fn clear_suspended() {
     SUSPENDED_OPENED.lock().unwrap().clear();
+    SUSPENDED_ACCEPTED.lock().unwrap().clear();
+}
+
+/// The accepted pipe `id` of an ended link, for the coordinator to resume.
+fn take_accepted(id: &str) -> Option<vendetta_link::pipes::SuspendedPipe> {
+    let mut kept = SUSPENDED_ACCEPTED.lock().unwrap();
+    let at = kept.iter().position(|entry| entry.pipe.id == id)?;
+    let entry = kept.swap_remove(at);
+    (entry.expires > Instant::now()).then_some(entry.pipe)
 }
 
 /// Adopts suspended pipes handed over from a previous worker process.
@@ -445,13 +509,15 @@ pub fn suspend_for_handover() -> Vec<vendetta_link::pipes::SuspendedPipe> {
         let _ = thread.join();
     }
     let now = Instant::now();
-    SUSPENDED_OPENED
-        .lock()
-        .unwrap()
-        .drain(..)
-        .filter(|entry| entry.expires > now)
-        .map(|entry| entry.pipe)
-        .collect()
+    let mut pipes = Vec::new();
+    for kept in [&SUSPENDED_OPENED, &SUSPENDED_ACCEPTED] {
+        pipes.extend(
+            (kept.lock().unwrap().drain(..))
+                .filter(|entry| entry.expires > now)
+                .map(|entry| entry.pipe),
+        );
+    }
+    pipes
 }
 
 /// One call to the coordinator on a channel of its own.
@@ -783,6 +849,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
             (master, newest.min(hello_protocol))
         }
         Own::Refused { error } => {
+            super::leases::refused();
             *again = older_protocol(hello_protocol, &error);
             bail!("The coordinator refused this worker: {error}");
         }
@@ -846,6 +913,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
     let check = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
     let mut checked = Instant::now();
     let mut devices_told = None;
+    let mut holding = super::proxies::holder::Holding::default();
     let mut harnesses_told = None;
     let mut reads_told = None;
     let fd = std::os::fd::AsRawFd::as_raw_fd(tcp(&socket)?);
@@ -915,21 +983,43 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                 Own::ProxyFolders { folders } => super::proxies::folders(folders),
                 Own::AgentsAgain {} => telling.again(),
                 Own::ListAgain { list } => telling.list_again(&list),
-                // The coordinator's pipe from another gateway to this one's.
+                // Another worker's connection to a proxy served here.
                 Own::Connect {
                     s,
                     target,
                     socket,
                     id,
-                } => link.join_pipe_resumable(s, id, &target, &socket, None),
-                // The coordinator opens no pipe to a worker that outlives a link.
-                Own::ResumePipe { s, .. } => link.refuse_pipe(s, "Pipe timed out before relink"),
+                } => {
+                    let path = super::proxies::holder::socket(&target, &socket);
+                    link.join_pipe_resumable(s, id, &target, &socket, path);
+                }
+                // One the last link carried: the coordinator resumes only
+                // those of a proxy this worker still serves.
+                Own::ResumePipe {
+                    s,
+                    id,
+                    rx_written,
+                    wrote_eof,
+                } => match take_accepted(&id) {
+                    Some(pipe) => link.resume_accepted(s, pipe, rx_written, wrote_eof),
+                    None => link.refuse_pipe(s, "Pipe timed out before relink"),
+                },
+                Own::Proxies(proxies) => {
+                    super::proxies::remember(&proxies);
+                    super::proxies::refresh();
+                    super::proxies::wake_awaiting();
+                    publish(&Event::Coordinator);
+                    publish(&Event::ProxyTargets);
+                }
                 Own::ResumedPipe {
                     s,
                     rx_written,
                     wrote_eof,
                 } => link.finish_resume_open(s, rx_written, wrote_eof),
-                Own::Refused { error } => bail!("The coordinator ended the link: {error}"),
+                Own::Refused { error } => {
+                    super::leases::refused();
+                    bail!("The coordinator ended the link: {error}")
+                }
                 other => bail!("Unexpected line from the coordinator: {other:?}"),
             }
             Ok(())
@@ -947,6 +1037,8 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
             let (call, changed) = super::leases::calls();
             if changed {
                 publish(&Event::Coordinator);
+                // A proxy's grant gained or gone: its plugin asks for the fleet's targets.
+                publish(&Event::ProxyTargets);
             }
             if let Some(call) = call {
                 lease_call(&link, call);
@@ -976,6 +1068,9 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                 .is_some();
             if notes_due {
                 (hooks.deliver)(&Event::Notes);
+            }
+            if negotiated >= HOLDERS_PROTOCOL {
+                holding.tick(&link)?;
             }
             // This worker's own changes, once each per pass.
             let mut events: Vec<Event> = Vec::new();

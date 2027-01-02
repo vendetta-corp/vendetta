@@ -45,6 +45,7 @@ bin vendetta-voice-elevenlabs
 bin vendetta-voice-brain
 bin vendetta-personal-hub
 bin vendetta-claude-proxy
+bin vendetta-shared-logins
 bin vendetta-tools
 bin vendetta-git-proxy
 bin vendetta-tailscale

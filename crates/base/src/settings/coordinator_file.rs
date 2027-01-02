@@ -50,7 +50,7 @@ impl Default for Settings {
 }
 
 /// `coordinator.toml`, read whole: `[coordinator]`, `[app]`, `[[shared]]`,
-/// `[[placement]]`, `[features]`, and `[plugins.*]` (the seven the
+/// `[[placement]]`, `[features]`, and `[plugins.*]` (the five the
 /// coordinator's process runs itself). Any other top-level section or plugin
 /// is refused.
 #[derive(Clone, Debug, Default, PartialEq, schemars::JsonSchema)]
@@ -63,12 +63,11 @@ pub struct Config {
     /// The coordinator's app, which serves the iPhone and web apps: the keys
     /// of a worker's `[plugins.app]`.
     ///
-    /// Guide: [The coordinator's apps](coordinator.md#the-coordinators-apps)
+    /// Guide: [The coordinator's apps](coordinator.md#pair-the-apps-with-it)
     #[schemars(schema_with = "app_table")]
     pub app: Option<toml::Table>,
     /// The plugins the coordinator's process serves itself: `ntfy`,
-    /// `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`,
-    /// `places`. Any other plugin's settings are `[[shared]]`.
+    /// `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`.
     ///
     /// Guide: [Plugins](plugins.md)
     #[schemars(schema_with = "plugin_tables")]

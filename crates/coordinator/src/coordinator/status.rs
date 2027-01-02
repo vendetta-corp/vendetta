@@ -135,6 +135,7 @@ mod tests {
                 name: "desk".into(),
             }),
             proxies: Some(Proxies {
+                away: Vec::new(),
                 claude: true,
                 git: vec!["git.example.dev".into()],
                 tools: false,

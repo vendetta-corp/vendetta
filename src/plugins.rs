@@ -88,7 +88,11 @@ pub(crate) fn judge(config: &Config, raw: &toml::Table) {
         {
             absent.insert(job.clone(), program.clone());
         }
-        if let Some((parts, _)) = crate::worker::config_check::lacks(name, raw).first() {
+        if name == vendetta_base::proxies::GIT_PLUGIN
+            && crate::worker::proxies::holder::git_hosts().is_empty()
+        {
+            found.insert(job, Lacks::NotSetUp("it needs hosts".into()));
+        } else if let Some((parts, _)) = crate::worker::config_check::lacks(name, raw).first() {
             let key = parts.join(".");
             found.insert(job, Lacks::NotSetUp(format!("it needs {key}")));
         }

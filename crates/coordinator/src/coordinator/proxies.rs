@@ -1,28 +1,35 @@
-//! The coordinator's proxies (docs/dev/coordinator-proxies.md): the
-//! `claude-proxy` and `git-proxy` plugins of `coordinator.toml`, which hold
-//! the owner's logins and shared MCP servers on the coordinator's host.
+//! The proxies a computer serves for the fleet (docs/dev/coordinator-proxies.md):
+//! `shared-logins` and `git-proxy`, each on the one worker that holds its grant
+//! ([`holder`]), which has the logins. The coordinator reads none of what they
+//! serve.
 //!
 //! Their targets are each linked worker's own, from that worker's own code:
 //! the coordinator asks the worker the plugin's question (`proxy_call`) and
-//! passes its answer on, each target's id, person, and folder wrapped as
-//! that worker's ([`wrap`]), as the fleet wraps listings. Reports go back to
-//! each worker, its part unwrapped, and its people's own names and reloads
-//! are asked of it. Nothing here decides who gets what: the worker's
-//! sharing store and resolver do.
+//! gives the holder the answers, each target's id and person wrapped as that
+//! worker's ([`wrap`]), as the fleet wraps listings. Reports go back to each
+//! worker, its part unwrapped. Nothing here decides who gets what: the
+//! worker's sharing store and resolver do.
 //!
-//! Each target has a folder here (`p/KEY`); a worker mirrors its
-//! sockets and files into the target's folder on its side ([`Told`],
-//! `Own::ProxyFolders`), and each connection to one of those sockets
-//! arrives as a pipe on its link (`Own::Connect`), joined here to a socket
-//! in that worker's own target's folder only ([`socket`]).
+//! Each target has a folder on the holder ([`fleet_folder`]). The holder says
+//! what is in them ([`Told`], `Own::HolderFolders`), which the coordinator
+//! keeps and gives each worker its part of ([`Sent`], `Own::ProxyFolders`).
+//! Each connection to one of those sockets arrives as a pipe on the worker's
+//! link (`Own::Connect`) and is joined to a pipe opened to the holder
+//! ([`connect`]).
+//!
+//! `tools` still runs under the coordinator, and is answered here ([`answer`]).
 
 use super::serve::Coordinator;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    os::unix::fs::{FileTypeExt, MetadataExt},
+    os::unix::{
+        fs::{FileTypeExt, MetadataExt},
+        net::UnixStream,
+    },
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -34,9 +41,11 @@ use std::{
 use vendetta_base::link::wire::{File, Folder};
 use vendetta_protocol::{Welcome, rpc::coordinator::Proxies};
 
-pub const CLAUDE: &str = "claude-proxy";
+pub const CLAUDE: &str = "shared-logins";
 pub const GIT: &str = "git-proxy";
 pub const TOOLS: &str = "tools";
+/// The plugins one worker serves for the fleet, each named by its grant's job.
+pub const HELD: [&str; 2] = [CLAUDE, GIT];
 use vendetta_base::proxies::HOST;
 
 /// How often a proxy plugin hears that the workers or their targets changed.
@@ -45,37 +54,22 @@ pub(super) const WATCH: Duration = Duration::from_millis(500);
 const CALL: Duration = Duration::from_secs(10);
 /// A gitconfig's size, at most.
 const MAX_FOLDER_BYTES: u64 = 16 * 1024 * 1024;
-/// The files one `proxy_folders` line carries, at most; the rest follow.
+/// The files one line of folders carries, at most; the rest follow.
 const LINE_BYTES: u64 = 24 * 1024 * 1024;
+/// The most folders one holder keeps.
+const MAX_FOLDERS: usize = 4096;
 
-/// What `coordinator.toml` runs: the Claude proxy, and the git proxy's hosts.
-pub fn offered(plugins: &toml::Table) -> Proxies {
-    let on = |name: &str| {
-        plugins
-            .get(name)
-            .is_some_and(|table| table.get("enabled").and_then(toml::Value::as_bool) != Some(false))
-    };
-    Proxies {
-        claude: on(CLAUDE),
-        // On with no table: a coordinator runs it by default.
-        tools: !plugins.contains_key(TOOLS) || on(TOOLS),
-        git: if on(GIT) {
-            plugins[GIT]
-                .get("hosts")
-                .and_then(toml::Value::as_table)
-                .map(|hosts| hosts.keys().cloned().collect())
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        },
-    }
+/// Whether `coordinator.toml` runs the tools plugin: by default it does.
+pub fn tools_offered(plugins: &toml::Table) -> bool {
+    plugins
+        .get(TOOLS)
+        .is_none_or(|table| table.get("enabled").and_then(toml::Value::as_bool) != Some(false))
 }
 
-/// Whether `plugin` is one of the coordinator's proxies, or its tools
-/// plugin, which has no targets of its own and offers its gateway to the
-/// fleet (`super::tools`).
+/// Whether `plugin` is the tools plugin of the coordinator's, which has no
+/// targets of its own and offers its gateway to the fleet (`super::tools`).
 pub(crate) fn is_proxy(plugin: &str) -> bool {
-    plugin == CLAUDE || plugin == GIT || plugin == TOOLS
+    plugin == TOOLS
 }
 
 /// A socket of a target's folder: the Claude proxy's or the git proxy's.
@@ -92,6 +86,11 @@ pub fn valid_file(path: &str) -> bool {
 /// Whether a folder's entry is the git proxy's, else the Claude proxy's.
 pub fn is_git(name: &str) -> bool {
     matches!(name, "git.sock" | "gitconfig")
+}
+
+/// The plugin that serves the folder's entry `name`.
+pub fn plugin_of(name: &str) -> &'static str {
+    if is_git(name) { GIT } else { CLAUDE }
 }
 
 // Ids, people, and folders, wrapped as their worker's.
@@ -125,19 +124,19 @@ fn wrap_person(worker: &str, person: Option<&str>) -> String {
     }
 }
 
-/// A worker's target's folder here, `p/KEY`: short, since a socket's path
-/// is at most 107 bytes and a shared server's is `shared/mcp/NAME.sock` in it.
-pub fn folder(worker: &str, id: &str) -> PathBuf {
-    let key = super::digest(&format!("{worker}/{id}"));
-    super::state_directory().join("p").join(&key[..12])
+/// The holder's folder for the wrapped target `id`, `p/KEY` under its
+/// `state`: short, since a socket's path is at most 107 bytes.
+pub fn fleet_folder(state: &Path, id: &str) -> PathBuf {
+    let key = vendetta_protocol::reference::key_hash(id);
+    state.join("p").join(&key[..12])
 }
 
-/// A worker's target as the plugins see it.
+/// A worker's target as the holder sees it, its folder the holder's to name.
 fn wrap(worker: &str, mut target: Value) -> Option<Value> {
     let id = target["id"].as_str()?.to_owned();
     target["id"] = json!(wrap_id(worker, &id));
     target["instance"] = json!(wrap_person(worker, target["instance"].as_str()));
-    target["dir"] = json!(folder(worker, &id));
+    target.as_object_mut()?.remove("dir");
     Some(target)
 }
 
@@ -207,22 +206,6 @@ impl Targets {
         self.version.load(Ordering::Acquire)
     }
 
-    /// Worker `worker`'s target ids of either proxy.
-    fn ids(&self, worker: &str) -> BTreeSet<String> {
-        let known = self.known.lock().unwrap();
-        known
-            .get(worker)
-            .into_iter()
-            .flat_map(|known| known.claude.iter().chain(&known.git))
-            .filter_map(|target| target["id"].as_str().map(str::to_owned))
-            .collect()
-    }
-
-    /// Whether worker `worker`'s targets were asked since the coordinator started.
-    fn knows(&self, worker: &str) -> bool {
-        self.known.lock().unwrap().contains_key(worker)
-    }
-
     /// Whether worker `worker`'s pipe may join its target `id`: one it
     /// answered, or any while that proxy's targets were not asked of it yet
     /// (a coordinator just started), as its proxy binds a socket only for
@@ -264,29 +247,365 @@ impl Targets {
     }
 }
 
-/// The socket a worker's pipe joins: `socket` in the folder of one of its
-/// own targets, never another worker's or a path it names. A worker that
-/// relinks to a coordinator just started connects at once, as it was told
-/// its sockets before: its pipe waits for the proxy to learn its targets
-/// and bind there ([`vendetta_link::pipes::join_wait`]), never refused.
-pub fn socket(
+// The holder.
+
+/// Whether any worker was granted `plugin`, linked or not.
+fn granted(coordinator: &Coordinator, plugin: &str) -> bool {
+    (coordinator.leases.all().iter()).any(|grant| grant.job == plugin)
+}
+
+/// The linked worker that holds `plugin` now, and its link.
+pub(super) fn holder(
     coordinator: &Coordinator,
-    worker: &str,
+    plugin: &str,
+) -> Option<(String, Arc<super::link::Link>)> {
+    let id = coordinator.runs_plugin(plugin)?;
+    let link = coordinator.router.linked(&id)?;
+    Some((id, link))
+}
+
+/// What worker `id` is offered: what has a holder, its git hosts as that
+/// holder said, and which of the holders are not linked now.
+pub(super) fn offered(coordinator: &Coordinator, id: &str) -> Proxies {
+    let claude = granted(coordinator, CLAUDE);
+    let git = if granted(coordinator, GIT) {
+        coordinator.relay.hosts()
+    } else {
+        Vec::new()
+    };
+    let proxies = Proxies {
+        claude,
+        git,
+        tools: coordinator.tools,
+        away: Vec::new(),
+    };
+    let mut proxies = of(&proxies, &coordinator.registry, id);
+    proxies.away = HELD
+        .into_iter()
+        .filter(|plugin| match *plugin {
+            CLAUDE => proxies.claude,
+            _ => !proxies.git.is_empty(),
+        })
+        .filter(|plugin| holder(coordinator, plugin).is_none())
+        .map(str::to_owned)
+        .collect();
+    proxies
+}
+
+/// Worker `id`'s pipe `s` on `link` to `socket` of its own target `target`,
+/// never another's or a path it names: joined to one opened to the holder,
+/// which hears which worker asks from here. A worker that relinks to a
+/// coordinator just started connects at once, so its targets may not be known
+/// yet; the holder's socket is then waited for there.
+pub(super) fn connect(
+    coordinator: &Coordinator,
+    id: &str,
+    link: &Arc<super::link::Link>,
+    s: u32,
+    pipe_id: Option<String>,
     target: &str,
     socket: &str,
-) -> Option<PathBuf> {
-    if !valid_socket(socket) || !vendetta_protocol::rpc::coordinator::valid_worker_id(worker) {
-        return None;
-    }
+) {
     let git = is_git(socket);
-    let proxies = of(&coordinator.proxies, &coordinator.registry, worker);
-    let offered = if git {
+    let proxies = offered(coordinator, id);
+    let offers = if git {
         !proxies.git.is_empty()
     } else {
         proxies.claude
     };
-    (offered && coordinator.proxy_targets.may_join(worker, git, target))
-        .then(|| folder(worker, target).join(socket))
+    // A coordinator's own pipes are told by their wrapped targets.
+    if !valid_socket(socket)
+        || !offers
+        || target.starts_with("worker:")
+        || !vendetta_protocol::rpc::coordinator::valid_worker_id(id)
+        || !coordinator.proxy_targets.may_join(id, git, target)
+    {
+        return link.refuse_pipe(s, "No such socket");
+    }
+    let Some((_, holder)) = holder(coordinator, plugin_of(socket)) else {
+        return link.refuse_pipe(s, "The computer that serves it is not linked");
+    };
+    let opened = UnixStream::pair()
+        .map_err(anyhow::Error::from)
+        .and_then(|(near, far)| {
+            holder
+                .try_open_pipe(&wrap_id(id, target), socket, far)
+                .map_err(|(_, error)| error)?;
+            Ok(near)
+        });
+    match opened {
+        Ok(near) => link.join_pipe_stream(s, pipe_id, target, socket, near),
+        Err(error) => link.refuse_pipe(s, &format!("{error:#}")),
+    }
+}
+
+/// Whether the suspended pipe to `target` is one the coordinator opened, to
+/// the holder.
+pub(super) fn opened_here(target: &str) -> bool {
+    target.starts_with("worker:")
+}
+
+/// The holder's `fleet_proxy {method, epoch}` on its link, as worker `id`:
+/// `proxy_targets` or `git_targets` (with `hosts`), answering every worker's
+/// targets, and `proxy_report` or `git_report`, told each worker. Only the
+/// holder at its grant's `epoch` is answered, by the link's identity.
+pub(super) fn holder_call(coordinator: &Coordinator, id: &str, params: Value) -> Result<Value> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Call {
+        method: String,
+        epoch: u64,
+        #[serde(default)]
+        params: Value,
+        #[serde(default)]
+        hosts: Vec<String>,
+    }
+    let call: Call = serde_json::from_value(params).context("fleet_proxy")?;
+    let (method, plugin) = match call.method.as_str() {
+        "proxy_targets" => ("proxy_targets", CLAUDE),
+        "proxy_report" => ("proxy_report", CLAUDE),
+        "git_targets" => ("git_targets", GIT),
+        "git_report" => ("git_report", GIT),
+        method => bail!("fleet_proxy: {method} is no proxy's"),
+    };
+    coordinator.leases.fence(plugin, id, call.epoch)?;
+    Ok(match method {
+        "proxy_report" | "git_report" => {
+            report(coordinator, method, call.params);
+            json!({})
+        }
+        "git_targets" => {
+            coordinator.relay.set_hosts(call.hosts);
+            targets(coordinator, plugin)
+        }
+        _ => targets(coordinator, plugin),
+    })
+}
+
+/// The holder's folders of `plugin`, whole, on its link as worker `id`.
+pub(super) fn holder_folders(
+    coordinator: &Coordinator,
+    id: &str,
+    plugin: &str,
+    epoch: u64,
+    folders: Vec<Folder>,
+) -> Result<()> {
+    ensure!(HELD.contains(&plugin), "{plugin} is no proxy");
+    coordinator.leases.fence(plugin, id, epoch)?;
+    coordinator.relay.take(id, plugin, epoch, folders);
+    Ok(())
+}
+
+// What the holders keep in their folders.
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Words {
+    /// The git proxy's hosts, as its holder said.
+    #[serde(default)]
+    hosts: Vec<String>,
+    /// Each plugin's folders, by wrapped target.
+    #[serde(default)]
+    plugins: BTreeMap<String, Word>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Word {
+    holder: String,
+    epoch: u64,
+    folders: BTreeMap<String, Kept>,
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Kept {
+    sockets: Vec<String>,
+    files: Vec<File>,
+    /// Raised when the files change.
+    #[serde(skip)]
+    revision: u64,
+}
+
+/// The holders' last word on their folders, and the git hosts, kept across
+/// restarts: a worker that links later, or while a holder is away, is told
+/// the same.
+pub struct Relay {
+    path: PathBuf,
+    words: Mutex<Words>,
+    version: AtomicU64,
+}
+
+impl Relay {
+    pub fn open(path: PathBuf) -> Result<Self> {
+        let words = vendetta_protocol_rt::load_json::<Words>(&path, super::MAX_STATE)?;
+        Ok(Self {
+            path,
+            words: Mutex::new(words),
+            version: AtomicU64::new(1),
+        })
+    }
+
+    fn version(&self) -> u64 {
+        self.version.load(Ordering::Acquire)
+    }
+
+    fn hosts(&self) -> Vec<String> {
+        self.words.lock().unwrap().hosts.clone()
+    }
+
+    fn changed(&self, words: &Words) {
+        self.version.fetch_add(1, Ordering::AcqRel);
+        let written = serde_json::to_vec(words)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| vendetta_protocol_rt::write_private(&self.path, &bytes));
+        if let Err(error) = written {
+            eprintln!("Coordinator proxies: keeping their folders: {error:#}");
+        }
+    }
+
+    fn set_hosts(&self, hosts: Vec<String>) {
+        let mut words = self.words.lock().unwrap();
+        if words.hosts != hosts {
+            words.hosts = hosts;
+            self.changed(&words);
+        }
+    }
+
+    /// `holder`'s folders of `plugin` at `epoch`: only its own entries, and a
+    /// folder's files stay where it says nothing of them.
+    fn take(&self, holder: &str, plugin: &str, epoch: u64, folders: Vec<Folder>) {
+        let mut words = self.words.lock().unwrap();
+        let revision = self.version() + 1;
+        let before = words.plugins.remove(plugin).unwrap_or_default();
+        let same = before.holder == holder && before.epoch == epoch;
+        let mut next = Word {
+            holder: holder.to_owned(),
+            epoch,
+            folders: BTreeMap::new(),
+        };
+        for folder in folders.into_iter().take(MAX_FOLDERS) {
+            if unwrap(&folder.target).is_none() {
+                continue;
+            }
+            let mut kept = before
+                .folders
+                .get(&folder.target)
+                .filter(|_| same)
+                .cloned()
+                .unwrap_or_default();
+            kept.sockets = folder
+                .sockets
+                .into_iter()
+                .filter(|name| valid_socket(name) && plugin_of(name) == plugin)
+                .collect();
+            if let Some(mut files) = folder.files {
+                files.retain(|file| {
+                    plugin == GIT
+                        && valid_file(&file.path)
+                        && file.link.is_none()
+                        && (file.data.as_ref())
+                            .is_none_or(|data| data.len() as u64 <= MAX_FOLDER_BYTES * 2)
+                });
+                files.truncate(1);
+                if kept.files != files || kept.revision == 0 {
+                    (kept.files, kept.revision) = (files, revision);
+                }
+            }
+            next.folders.insert(folder.target, kept);
+        }
+        let unchanged = same && next.folders == before.folders;
+        words.plugins.insert(plugin.to_owned(), next);
+        if !unchanged {
+            self.changed(&words);
+        }
+    }
+}
+
+/// What one link last told its worker of the holders' folders.
+#[derive(Default)]
+pub struct Sent {
+    version: u64,
+    granted: [bool; 2],
+    told: BTreeMap<String, Vec<String>>,
+    files: BTreeMap<String, u64>,
+}
+
+impl Sent {
+    /// The `proxy_folders` line for worker `id`, when its part changed since
+    /// this link last told it. Nothing until it has a part, so a coordinator
+    /// just started never tells it it has none.
+    pub(super) fn next(&mut self, coordinator: &Coordinator, id: &str) -> Option<super::Own> {
+        let proxies = offered(coordinator, id);
+        let granted = [proxies.claude, !proxies.git.is_empty()];
+        let version = coordinator.relay.version();
+        if version == self.version && granted == self.granted {
+            return None;
+        }
+        let (folders, whole) = self.part(&coordinator.relay, id, granted);
+        // What did not fit one line is looked at again.
+        (self.version, self.granted) = (if whole { version } else { 0 }, granted);
+        folders.map(|folders| super::Own::ProxyFolders { folders })
+    }
+
+    /// Worker `id`'s part of the words, if new; and whether all of it fit.
+    fn part(&mut self, relay: &Relay, id: &str, granted: [bool; 2]) -> (Option<Vec<Folder>>, bool) {
+        let words = relay.words.lock().unwrap();
+        let mut folders = BTreeMap::<String, Folder>::new();
+        let mut files = BTreeMap::new();
+        let mut budget = LINE_BYTES;
+        let (mut new_files, mut whole) = (false, true);
+        for (plugin, offered) in HELD.into_iter().zip(granted) {
+            let Some(word) = words.plugins.get(plugin).filter(|_| offered) else {
+                continue;
+            };
+            for (wrapped, kept) in &word.folders {
+                let Some((worker, inner)) = unwrap(wrapped) else {
+                    continue;
+                };
+                if worker != id {
+                    continue;
+                }
+                let target = inner.unwrap_or(HOST).to_owned();
+                let folder = folders.entry(target.clone()).or_insert_with(|| Folder {
+                    target: target.clone(),
+                    sockets: Vec::new(),
+                    files: None,
+                });
+                folder.sockets.extend(kept.sockets.iter().cloned());
+                if plugin != GIT || kept.revision == 0 && kept.files.is_empty() {
+                    continue;
+                }
+                // Read back after a restart, revision 0 is told once all the same.
+                let revision = kept.revision + 1;
+                if self.files.get(&target) == Some(&revision) {
+                    files.insert(target, revision);
+                    continue;
+                }
+                let size: u64 = (kept.files.iter())
+                    .filter_map(|file| file.data.as_ref())
+                    .map(|data| data.len() as u64)
+                    .sum();
+                if size > budget {
+                    whole = false;
+                    continue;
+                }
+                budget -= size;
+                folder.files = Some(kept.files.clone());
+                files.insert(target, revision);
+                new_files = true;
+            }
+        }
+        let told: BTreeMap<String, Vec<String>> = folders
+            .iter()
+            .map(|(target, folder)| (target.clone(), folder.sockets.clone()))
+            .collect();
+        if told == self.told && !new_files {
+            return (None, whole);
+        }
+        (self.told, self.files) = (told, files);
+        (Some(folders.into_values().collect()), whole)
+    }
 }
 
 // Asking a worker.
@@ -439,6 +758,10 @@ pub fn linked(coordinator: &Coordinator, id: &str) {
     super::approvals::announce(coordinator);
     let reports = coordinator.proxy_targets.reports.lock().unwrap().clone();
     for (method, report) in reports {
+        let plugin = if method == "git_report" { GIT } else { CLAUDE };
+        if !granted(coordinator, plugin) {
+            continue;
+        }
         tell(
             coordinator,
             id,
@@ -461,6 +784,7 @@ fn people(coordinator: &Coordinator) -> Value {
         .unwrap_or_else(|| json!({"people": []}))
 }
 
+/// The coordinator's tools plugin's calls.
 pub(super) fn answer(
     coordinator: &Coordinator,
     plugin: &str,
@@ -473,16 +797,6 @@ pub(super) fn answer(
             tmux_socket: Default::default(),
             build: coordinator.registry.build().clone(),
         })?,
-        "proxy_targets" if plugin == CLAUDE => targets(coordinator, plugin),
-        "git_targets" if plugin == GIT => targets(coordinator, plugin),
-        "proxy_report" if plugin == CLAUDE => {
-            report(coordinator, "proxy_report", params);
-            json!({})
-        }
-        "git_report" if plugin == GIT => {
-            report(coordinator, "git_report", params);
-            json!({})
-        }
         "people" => people(coordinator),
         // Items of its own in a provider, and the references it reads.
         method if vendetta_secrets::plugin_api::serves(method) => {
@@ -492,10 +806,8 @@ pub(super) fn answer(
             super::plugins::secret_config(coordinator, plugin, params)?
         }
         // The coordinator's gateway serves the fleet only: no targets here.
-        "tools_targets" if plugin == TOOLS => json!({"targets": []}),
-        "tools_report" | "share_items_report" if plugin == TOOLS => json!({}),
-        // The coordinator's proxy refreshes its own login; nothing is synced to it.
-        "claude_sync" if plugin == CLAUDE => json!({"synced": false}),
+        "tools_targets" => json!({"targets": []}),
+        "tools_report" | "share_items_report" => json!({}),
         // Its own pages: each worker shows its part of the reports.
         "subscribe" | "report_health" | "ui_set_page" | "ui_set_contributions" => json!({}),
         _ => bail!("{method} is not served to a coordinator's {plugin}"),
@@ -513,7 +825,7 @@ pub(super) fn watched(coordinator: &Coordinator) -> (BTreeSet<String>, u64) {
     (enrolled, coordinator.proxy_targets.version())
 }
 
-// The folders a worker mirrors.
+// The holder's folders, as it reads them.
 
 /// A folder as it is now: its sockets, and a stamp of its files.
 struct Scanned {
@@ -575,7 +887,7 @@ fn read(dir: &Path) -> Result<Vec<File>> {
     }])
 }
 
-/// What one link last told its worker of its folders.
+/// What one link of the holder's last told the coordinator of its folders.
 #[derive(Default)]
 pub struct Told {
     folders: BTreeMap<String, (Vec<String>, String)>,
@@ -585,27 +897,9 @@ pub struct Told {
 }
 
 impl Told {
-    /// The `proxy_folders` line for worker `id`, when anything changed
-    /// since this link last told it; always once at first, once its targets
-    /// are known, so a coordinator just started never tells it it has none.
-    pub fn next(&mut self, coordinator: &Coordinator, id: &str) -> Option<super::Own> {
-        if !coordinator.proxy_targets.knows(id) {
-            return None;
-        }
-        let targets = coordinator.proxy_targets.ids(id).into_iter();
-        self.tell(
-            id,
-            targets.map(|target| {
-                let folder = folder(id, &target);
-                (target, folder)
-            }),
-        )
-        .map(|folders| super::Own::ProxyFolders { folders })
-    }
-
     /// What of `targets`, each with its folder here, is new to the worker: a
     /// file that could not be read is told at the pass that can.
-    fn tell(
+    pub fn tell(
         &mut self,
         id: &str,
         targets: impl Iterator<Item = (String, PathBuf)>,
@@ -649,7 +943,7 @@ impl Told {
                             kept = before.map(|(_, before)| before.clone()).unwrap_or_default();
                             let why = format!("{error:#}");
                             if self.unread.get(&target) != Some(&why) {
-                                eprintln!("Coordinator proxies: {target} of worker {id}: {why}");
+                                eprintln!("Coordinator proxies: {target} of {id}: {why}");
                                 self.unread.insert(target.clone(), why);
                             }
                         }
@@ -691,27 +985,64 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_config_says_which_proxies_run_and_the_git_hosts() {
-        let plugins: toml::Table = toml::from_str(
-            "[claude-proxy]\n[git-proxy.hosts.\"git.example.dev\"]\ntoken = [\"true\"]\n[app]\n",
-        )
-        .unwrap();
-        assert_eq!(
-            offered(&plugins),
-            Proxies {
-                claude: true,
-                git: vec!["git.example.dev".into()],
-                tools: true,
-            }
+    fn tools_runs_unless_it_is_turned_off() {
+        assert!(tools_offered(&toml::Table::new()));
+        let off: toml::Table = toml::from_str("[tools]\nenabled = false\n").unwrap();
+        assert!(!tools_offered(&off));
+    }
+
+    #[test]
+    fn a_holders_word_keeps_only_its_own_entries_and_files_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("words.json");
+        let relay = Relay::open(path.clone()).unwrap();
+        let config = File {
+            path: "gitconfig".into(),
+            mode: 0o600,
+            data: Some("eA==".into()),
+            link: None,
+        };
+        let folder = |target: &str, files| Folder {
+            target: target.into(),
+            sockets: vec!["git.sock".into(), "claude.sock".into(), "../x".into()],
+            files,
+        };
+        let sent = vec![
+            folder("worker:a", Some(vec![config.clone()])),
+            // Not a wrapped target: nobody's.
+            folder("host", None),
+        ];
+        relay.take("h", GIT, 1, sent);
+        let version = relay.version();
+        relay.take("h", GIT, 1, vec![folder("worker:a", None)]);
+        assert_eq!(relay.version(), version, "unchanged");
+        relay.take(
+            "h",
+            CLAUDE,
+            1,
+            vec![folder("worker:a", Some(vec![config.clone()]))],
         );
-        // `tools` runs on a coordinator with no table, and not when it is off.
-        let off: toml::Table = toml::from_str(
-            "[claude-proxy]\nenabled = false\n[git-proxy]\n[tools]\nenabled = false\n",
-        )
-        .unwrap();
-        assert!(!offered(&off).any());
-        let bare = offered(&toml::Table::new());
-        assert!(bare.tools && !bare.claude && bare.git.is_empty());
+        let again = Relay::open(path).unwrap();
+        let words = again.words.lock().unwrap();
+        let git = &words.plugins[GIT].folders["worker:a"];
+        assert_eq!(
+            (git.sockets.as_slice(), git.files.len()),
+            (&["git.sock".to_owned()][..], 1)
+        );
+        assert_eq!(words.plugins[GIT].folders.len(), 1);
+        let claude = &words.plugins[CLAUDE].folders["worker:a"];
+        assert_eq!(
+            (claude.sockets.as_slice(), claude.files.len()),
+            (&["claude.sock".to_owned()][..], 0)
+        );
+        drop(words);
+        // Another holder's word replaces it whole.
+        again.take("i", GIT, 2, vec![folder("worker:a", None)]);
+        assert!(
+            again.words.lock().unwrap().plugins[GIT].folders["worker:a"]
+                .files
+                .is_empty()
+        );
     }
 
     #[test]
@@ -724,6 +1055,7 @@ mod tests {
         .unwrap();
         assert_eq!(host["id"], "worker:00112233aabbccdd");
         assert_eq!(host["instance"], "worker:00112233aabbccdd");
+        assert!(host.get("dir").is_none(), "the holder names its folder");
         let theirs = wrap(
             id,
             json!({"id": "instance:ana/sandbox:shop", "instance": "ana", "dir": "/w/x"}),
@@ -734,12 +1066,12 @@ mod tests {
             "worker:00112233aabbccdd/instance:ana/sandbox:shop"
         );
         assert_eq!(theirs["instance"], "worker:00112233aabbccdd/ana");
-        assert_ne!(theirs["dir"], host["dir"]);
+        assert!(theirs.get("dir").is_none());
         // Short, for its sockets' paths.
-        let key = Path::new(theirs["dir"].as_str().unwrap())
-            .file_name()
-            .unwrap();
-        assert_eq!(key.len(), 12);
+        let state = Path::new("/s");
+        let folder = fleet_folder(state, theirs["id"].as_str().unwrap());
+        assert_ne!(folder, fleet_folder(state, host["id"].as_str().unwrap()));
+        assert_eq!(folder.file_name().unwrap().len(), 12);
         let limits = json!([{"name": "weekly", "used_percent": 7.0}]);
         let source = json!({"present": true, "limits": limits, "account": "a",
             "organization": "b", "email": "c"});

@@ -40,11 +40,12 @@ impl Runs {
         }
     }
 
+    /// The mode in words for the owner; none for a plugin that runs where it is used.
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Once => "once",
-            Self::Every => "every computer",
-            Self::Local => "local",
+            Self::Once => "on one computer",
+            Self::Every => "on every computer",
+            Self::Local => "",
         }
     }
 }
@@ -175,7 +176,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
+pub(crate) const SHIPPED: [(&str, Manifest); 39] = [
     (
         APP,
         Manifest {
@@ -240,6 +241,15 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
         },
     ),
     (
+        "shared-logins",
+        Manifest {
+            runs: Runs::Once,
+            proxies: true,
+            drain_on_stop: true,
+            ..HOST_ONLY
+        },
+    ),
+    (
         "tools",
         Manifest {
             shares_tools: true,
@@ -251,6 +261,8 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
         "git-proxy",
         Manifest {
             proxies_git: true,
+            // With hosts set, one computer serves the fleet's git.
+            runs: Runs::Once,
             commands: &[(
                 "git-proxy",
                 "The git proxy: the admin's git login for sandboxes and instances (status)",

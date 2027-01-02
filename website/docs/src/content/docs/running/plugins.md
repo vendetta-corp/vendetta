@@ -45,6 +45,7 @@ run first and leaves the plugin off. The table names each plugin's `config.toml`
 | `scopes` | Linux: each agent in its own systemd user scope with CPU, IO, task, and memory limits, stopped with whatever the agent left running once it exits | `[plugins.scopes]` | [Agent scopes](#agent-scopes) |
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](/using/webhooks/) |
 | `claude-proxy` | Your Claude login for sandbox projects, yours and people's, through Unix sockets of their own, never a copy | `[plugins.claude-proxy]` | [Claude proxy](#claude-proxy), [sandboxes](/running/sandboxes/#your-claude-login) |
+| `shared-logins` | Your Claude, Codex, and agy logins, lent to your other computers by the one that runs it | `[plugins.shared-logins]` | [Shared logins](#shared-logins) |
 | `tools` | Your library of skills and MCP servers, given to your agents on every host and shared with people and sandbox projects | On with no table, on a coordinator and on a worker; `[plugins.tools] enabled = false` turns it off | [Skills and MCP servers](#skills-and-mcp-servers) |
 | `git-proxy` | Your git login for the hosts you list, for sandbox projects, yours and people's, through a socket of their own, never a copy | `[plugins.git-proxy]` and its `hosts` | [Git proxy](#git-proxy), [sandboxes](/running/sandboxes/#your-git-login) |
 | `github` | Your own GitHub account, connected with `vendetta providers connect github`: github.com git for you and your sandboxes from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](/building/plugin-reference/#providers) |
@@ -153,10 +154,25 @@ Refreshes on live events without reading or storing credentials or prompts. See 
 Each sandbox project with Claude on its [Sharing list](/running/people/#sharing) (your own
 always) gets `claude.sock` in a folder of its own ([sandboxes](/running/sandboxes/#your-claude-login)).
 `vendetta claude-proxy status` shows the login and each target. On a worker joined to a
-coordinator that serves your Claude login it runs without a table, as the
+coordinator where a computer lends your Claude login it runs without a table, as the
 [reserve](/running/coordinator/#when-the-coordinator-does-not-answer); `enabled = false` turns that off.
 
+### Shared logins
+
+```toml
+[plugins.shared-logins]   # the keys of [plugins.claude-proxy]
+```
+
+Lends this computer's Claude, Codex, and agy logins to every computer joined to your
+coordinator ([how they reach them](/running/coordinator/#claude-and-git-for-every-computer)). One
+computer runs it at a time, among those with the table and a login signed in, and it stops
+where there is none. The tokens never leave that computer. It runs beside that computer's
+Claude proxy, which keeps serving its own.
+
 ### Git proxy
+
+Joined to a coordinator, one computer with hosts set serves the git of all of them
+([how](/running/coordinator/#claude-and-git-for-every-computer)).
 
 ```toml
 # Your git login for a host, for every sandbox project with Git (your own always).
@@ -454,8 +470,8 @@ only for a plugin Vendetta does not ship; Vendetta sets its own plugins':
 [plugins.alert-log]
 command = ["/home/you/bin/alert-log"]
 runs = "once"             # where it runs in a fleet: "once" (one computer for everyone;
-                          # Master, then join order), "every" (every computer,
-                          # shown as one, in that order), or "local"
+                          # the one that runs it), "every" (every computer, shown as one;
+                          # the caller's, the Master's, then join order), or "local"
                           # (default; only where used)
 host_only = true          # works on this host's terminals or desktop, or serves you alone:
                           # a person's Vendetta (docs/people.md) refuses to run it
@@ -606,6 +622,20 @@ while True:
         ask("service_reply", {"call": call, "result": {"computer": fewest["computer"]}})
 ```
 
+### Where it runs
+
+`vendetta plugin list` says how a plugin runs across your computers: `on one computer`,
+`on every computer`, or nothing for one that runs where it is used. With a
+[coordinator](/running/coordinator/), a plugin that runs on one computer has a line below it:
+
+```text
+runs on desk, next studio
+runs nowhere: desk: its key can't be read; studio: a placement rule keeps it off
+```
+
+With the coordinator unreachable it says so and shows what this computer holds. `--json`
+has the mode as `mode` and the lines as `where`.
+
 ### Plugins that run once
 
 On a worker that joined a [coordinator](/running/coordinator/#jobs-that-run-once), a plugin that runs once
@@ -684,7 +714,7 @@ manifest lists in `shared` are those a coordinator may set for every worker
 
 | Command | Does |
 |---|---|
-| `vendetta plugin list` | Every plugin: on, off, or not installed. `--json` adds an installed one's version, commit, and source |
+| `vendetta plugin list` | Every plugin: on, off, or not installed, and [where it runs](#where-it-runs). `--json` adds an installed one's version, commit, and source |
 | `vendetta plugin update [NAME]` | Fetches each again and, for a new commit, shows what changed in what it asks for; installs once you confirm. Your settings and on or off stay. A `source` in `[plugins.NAME]` decides the login it fetches with: one without a login means none. The one the plugin was installed with counts only when your config names no `source`, or one of another repository or folder. `--check` only lists new commits |
 | `vendetta plugin enable NAME`, `disable NAME` | Turns any plugin on or off, Vendetta's own too |
 | `vendetta plugin remove NAME` | Removes its table and its folder |

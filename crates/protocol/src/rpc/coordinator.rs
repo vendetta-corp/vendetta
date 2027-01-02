@@ -32,12 +32,16 @@ use serde_json::Value;
 /// 21: a worker brings it the groups it kept itself (`group_bring`, `group_hand_over`).
 /// 22: people in groups (`group_people`, `group_for_person`, `group_add_person`, `group_person`).
 /// 23: it looks at the file of a group before that is handed over (`group_bring`). 24: one call
-/// for every job that runs once (`leases_sync`), and placement rules for plugins.
+/// for every job that runs once (`leases_sync`), placement rules for plugins, and a computer that
+/// serves the proxies: its folders (`holder_folders`), and what is offered told again as it
+/// changes (`proxies`).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
 pub const LINK_PROTOCOL: u32 = 24;
 /// The first link protocol over which a worker asks for jobs ([`LeasesSync`]): over an older one
 /// it is granted none, and so runs no plugin that runs once.
 pub const LEASES_PROTOCOL: u32 = 24;
+/// The oldest link protocol that hears of the proxies' holder.
+pub const HOLDERS_PROTOCOL: u32 = 24;
 /// The first link protocol over which a worker's app reaches the groups the coordinator keeps.
 pub const GROUPS_PROTOCOL: u32 = 20;
 /// The first link protocol over which a worker brings its own groups (`group_joining`).
@@ -201,6 +205,44 @@ pub struct ListWorkersReply {
     pub workers: Vec<Worker>,
 }
 
+/// Where each plugin that runs once runs, as the coordinator decides it. The owner and
+/// supervised plugins, on any computer.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginRuns {}
+
+request!(PluginRuns = "plugin_runs" => PluginRunsReply);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginRunsReply {
+    /// The coordinator can't be reached: only what this computer holds is listed.
+    #[serde(default)]
+    pub away: bool,
+    #[serde(default)]
+    pub jobs: Vec<PluginRun>,
+}
+
+/// One job of a plugin that runs once, its computers by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginRun {
+    pub plugin: String,
+    pub job: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_on: Option<String>,
+    /// Who gets it after that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    /// The other computers that can't run it now.
+    #[serde(default)]
+    pub cannot: Vec<CannotRun>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct CannotRun {
+    pub computer: String,
+    pub why: String,
+}
+
 /// A single-use code a worker joins with, for 10 minutes. Owner only,
 /// on the coordinator.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -317,6 +359,9 @@ pub struct Proxies {
     /// Its own tools plugin runs a gateway for this worker's agents.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tools: bool,
+    /// The plugins offered whose computer is not linked now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub away: Vec<String>,
 }
 
 impl Proxies {
@@ -1120,6 +1165,7 @@ mod tests {
                 claude: true,
                 git: vec!["git.example.dev".into()],
                 tools: true,
+                away: Vec::new(),
             }),
             app_url: Some("wss://coordinator-app/v1".into()),
             web_address: Some("https://web.example".into()),

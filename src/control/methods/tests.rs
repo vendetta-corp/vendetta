@@ -1573,6 +1573,22 @@ fn a_worker_alone_reads_its_coordinator_off_and_refuses_a_coordinators_methods()
 }
 
 #[test]
+fn where_plugins_run_is_the_owners_and_supervised_plugins_to_read() {
+    vendetta_layers_testing::serve();
+    let (_dir, mut plugin) = plugin_control(true);
+    assert_eq!(
+        plugin.call("plugin_runs", json!({})).unwrap(),
+        json!({"away": false, "jobs": []})
+    );
+    let (_dir, mut other) = plugin_control(false);
+    let error = other
+        .call("plugin_runs", json!({}))
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("owner_only:"), "{error}");
+}
+
+#[test]
 fn fleet_installs_are_the_owners_at_their_terminal_and_need_a_coordinator() {
     vendetta_layers_testing::serve();
     let calls = [

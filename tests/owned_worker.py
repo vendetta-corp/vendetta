@@ -27,6 +27,9 @@ from fixtures import git_env
 # An agent Vendetta launched with a profile runs tests with its own launch
 # marker; fixture agents inheriting it would need a snapshot the test lacks.
 os.environ.pop('VENDETTA_SESSION_PROFILE', None)
+# No worker a test starts looks for the internet while its coordinator is out of reach
+# (src/worker/internet.rs): it finds none, unless the test names an address of its own.
+os.environ.setdefault('VENDETTA_TEST_INTERNET_ADDRESSES', '')
 
 
 def own_terminal():
@@ -577,3 +580,19 @@ class Control:
 
     def close(self):
         self.socket.close()
+
+
+@contextlib.contextmanager
+def holder(binary, root, coordinator_env, url, tables, env):
+    """An owned worker, `holder`, joined to the coordinator with `tables`: the computer
+    that serves the fleet's proxies. Yields its control socket and config."""
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    tmux, config = str(root / 'tmux.sock'), root / 'worker.toml'
+    config.write_text(tmux_table(tmux) + tables)
+    with worker(binary, tmux, config, env, root / 'worker.log'):
+        invited = subprocess.run([str(binary), 'coordinator', 'invite'], env=coordinator_env,
+                                 capture_output=True, text=True, check=True, timeout=30)
+        subprocess.run([str(binary), '--config', str(config), 'coordinator', 'join', url, invited.stdout.strip(),
+                        '--name', 'holder'], env=env, capture_output=True, check=True, timeout=60)
+        yield Control(env, 'holder'), config

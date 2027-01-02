@@ -20,6 +20,19 @@ Often something smaller will do:
 Write a plugin for something that should keep running with the worker and react to
 your agents, such as a new chat platform or a status light.
 
+## Where it runs
+
+`runs` in the manifest says how a plugin runs across the owner's computers:
+
+| `runs` | Pick it for | What follows |
+|---|---|---|
+| `"once"` | One bot, inbox or poller for everyone: two copies would answer twice | The coordinator grants it to one computer, its state goes along, and another computer takes over when that one goes away |
+| `"every"` | Something each computer knows about itself | It runs on all of them, and the apps show them together |
+| `"local"` (default) | Something that works where it is used | It runs on this computer alone and offers nothing to the others |
+
+[Placement rules](coordinator.md#jobs-that-run-once) choose only computers; they never
+change the mode.
+
 ## Write one
 
 This plugin writes a line to a file for each alert. It needs Python 3.11 or newer and

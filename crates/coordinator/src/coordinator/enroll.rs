@@ -611,6 +611,7 @@ mod tests {
             claude: true,
             git: vec!["git.example.dev".into()],
             tools: false,
+            away: Vec::new(),
         };
         assert_eq!(proxies::of(&all, &registry, &vm), all);
         let offered = proxies::of(&all, &registry, &run);

@@ -2358,7 +2358,7 @@ vendetta_instance::instance_local! {
 }
 
 /// All owner computers' plugin offers, ordered by the one fleet routing rule
-/// (caller's own computer first, then coordinator host, Master, join order).
+/// (caller's own computer first, then the Master's, then join order).
 /// `None` when not coordinated, contained, unlinked, or speaking an older link protocol.
 pub(crate) fn plugin_offers() -> Option<Vec<vendetta_base::link::offers::WorkerOffers>> {
     use vendetta_base::link::offers::{self, WorkerOffers};
