@@ -99,7 +99,7 @@ def main():
                                                                        'commit', '-q', '-m', 'one']):
             subprocess.run(['git', '-C', str(repo), *command], check=True, capture_output=True)
         # A coordinator grants nothing for one TTL after it starts.
-        wait_for(lambda: 'unavailable' not in json.loads(vendetta('mcp', 'list', '--json').stdout),
+        wait_for(lambda: vendetta('mcp', 'list', '--json', check=False).returncode == 0,
                  'a computer has the library', 60)
         vendetta('skill', 'install', f'{repo}//skills', '--skill', 'greeter', '--yes')
         libraries = [world.state / 'tools/library.json']
