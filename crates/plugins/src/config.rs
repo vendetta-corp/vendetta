@@ -1,6 +1,8 @@
 //! `[plugins.<name>]` table parsing, validation, discovery, and command/role resolution.
 
-use crate::manifest::{LEASES, Manifest, Runs, SHIPPED, shipped_manifest};
+use crate::manifest::{
+    Keeps, MAX_STATE_FILES, Manifest, Runs, SHIPPED, plain_name, shipped_manifest,
+};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
@@ -8,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
+use vendetta_protocol::rpc::coordinator::{plugin_job, valid_job};
 
 /// A `[plugins.NAME]` table: what the worker reads of it, and the manifest of a
 /// plugin Vendetta does not ship. The plugin's own keys are its settings.
@@ -33,7 +36,7 @@ pub struct Plugin {
     #[serde(default)]
     pub commit: Option<String>,
     /// Manifest, for a plugin Vendetta does not ship: where it runs in a fleet
-    /// (`once`, `every`, or `local`).
+    /// (`once`, on the one computer the coordinator granted it; `every`; or `local`).
     #[serde(default)]
     pub runs: Runs,
     /// Manifest, for a plugin Vendetta does not ship: it works on this host's
@@ -69,13 +72,13 @@ pub struct Plugin {
     /// Manifest: it serves a harness.
     #[serde(default)]
     harness: bool,
+    /// Manifest: with `runs = "once"`, the files it keeps in `VENDETTA_PLUGIN_STATE`
+    /// that go along when it moves to another computer.
+    #[serde(default)]
+    state: Vec<String>,
     /// Manifest: the `vendetta` commands it registers.
     #[serde(default)]
     commands: Vec<crate::commands::Declared>,
-    /// Manifest: its kind of lease, one of `chat`, `personal-hub`, `forges`, `telegram-group`;
-    /// it runs only on the worker that holds it.
-    #[serde(default)]
-    lease: Option<String>,
     #[serde(flatten)]
     #[schemars(skip)]
     settings: toml::Table,
@@ -121,38 +124,33 @@ impl Plugin {
             standalone: false,
             joined_only: false,
             commands: &[],
-            lease: None,
             on_demand: false,
             drain_on_stop: false,
+            state: Keeps::default(),
         })
     }
 
-    /// The job plugin `name` runs under a lease, if any: `chat:NAME:OWNER_ID`
-    /// for a chat, else its kind. A worker with no coordinator ignores it.
-    pub fn lease_job(&self, name: &str) -> Option<String> {
-        let kind = match shipped_manifest(name) {
-            Some(shipped) => shipped.lease?,
-            None => self.lease.as_deref()?,
-        };
-        // A git proxy with no hosts has nothing to serve anybody.
-        if kind == "git-proxy"
-            && self
-                .settings
-                .get("hosts")
-                .and_then(toml::Value::as_table)
-                .is_none_or(|hosts| hosts.is_empty())
-        {
+    /// The account its table names as `owner_id`.
+    pub fn owner(&self) -> Option<String> {
+        match self.settings.get("owner_id")? {
+            toml::Value::String(id) => Some(id.clone()),
+            toml::Value::Integer(id) => Some(id.to_string()),
+            _ => None,
+        }
+    }
+
+    /// The files its table says go along with its job.
+    pub fn state(&self) -> &[String] {
+        &self.state
+    }
+
+    /// The job plugin `name` runs under when it runs once for the whole fleet: its own, or its
+    /// account's where its table names an `owner_id`. A worker with no coordinator ignores it.
+    pub fn job(&self, name: &str) -> Option<String> {
+        if self.manifest(name).runs != Runs::Once {
             return None;
         }
-        if kind != "chat" {
-            return Some(kind.to_owned());
-        }
-        let account = match self.settings.get("owner_id")? {
-            toml::Value::String(id) => id.clone(),
-            toml::Value::Integer(id) => id.to_string(),
-            _ => return None,
-        };
-        Some(format!("chat:{name}:{account}"))
+        Some(plugin_job(name, self.owner().as_deref()))
     }
 
     /// The argv for this plugin: configured, else `vendetta-<name>` beside the
@@ -482,9 +480,9 @@ pub(crate) fn implicit() -> Plugin {
         draws_pictures: false,
         serves_apps: false,
         live_keys: false,
+        state: Vec::new(),
         harness: false,
         commands: Vec::new(),
-        lease: None,
         settings: toml::Table::new(),
     }
 }
@@ -626,26 +624,32 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
                 command.name
             );
         }
-        if let Some(kind) = &plugin.lease {
+        if let Some(job) = plugin.job(name) {
             ensure!(
-                !shipped,
-                "plugins.{name}.lease: Vendetta sets its own plugins' leases"
-            );
-            ensure!(
-                LEASES.contains(&kind.as_str()),
-                "plugins.{name}.lease must be one of {}",
-                LEASES.join(", ")
+                valid_job(&job),
+                "plugins.{name}.owner_id: 1 to 128 characters, no colon"
             );
         }
-        if let Some(job) = plugin.lease_job(name) {
+        if !plugin.state.is_empty() {
             ensure!(
-                vendetta_protocol::rpc::coordinator::lease_expiry(&job).is_some(),
-                "plugins.{name}: {job:?} is no lease job"
+                !shipped,
+                "plugins.{name}.state: Vendetta declares what its own plugins keep"
             );
-        } else {
             ensure!(
-                plugin.lease.as_deref() != Some("chat"),
-                "plugins.{name}.lease = \"chat\" needs the chat's owner_id"
+                plugin.runs == Runs::Once,
+                "plugins.{name}.state: only a plugin with runs = \"once\" takes files along"
+            );
+            ensure!(
+                plugin.state.len() <= MAX_STATE_FILES
+                    && plugin.state.iter().all(|file| plain_name(file)),
+                "plugins.{name}.state: at most {MAX_STATE_FILES} file names, without paths or a leading dot"
+            );
+            // It names the owner's own folder.
+            ensure!(
+                plugin
+                    .owner()
+                    .is_none_or(|owner| plain_name(&owner) && !plugin.state.contains(&owner)),
+                "plugins.{name}.owner_id: with state, a folder's name that is none of its files"
             );
         }
         if plugin.manifest(name).commands_only {

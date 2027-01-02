@@ -15,7 +15,9 @@ use vendetta_protocol_rt::Client;
 fn plugin_bridge(dir: &std::path::Path, plugin: &str) -> (String, PathBuf) {
     let bridge = dir.join(format!("bridge-{plugin}.py"));
     let socket = dir.join(format!("{plugin}.sock"));
-    std::fs::write(&bridge, BRIDGE).unwrap();
+    // A plugin that runs once starts again once granted, over the socket its first run left.
+    let again = "import os, sys\nif os.path.exists(sys.argv[1]): os.unlink(sys.argv[1])";
+    std::fs::write(&bridge, format!("{again}{BRIDGE}")).unwrap();
     let toml = format!(
         "[plugins.{plugin}]\ncommand = [\"python3\", {:?}, {:?}]\n",
         bridge.to_str().unwrap(),
@@ -31,6 +33,32 @@ fn coordinator_with_app(scratch: &std::path::Path, extra: &str) -> (Coordinator,
     let app_toml = app_toml.replace("[plugins.app]", "[app]");
     let coordinator = Coordinator::start(&format!("{extra}\n{app_toml}"));
     (coordinator, socket)
+}
+
+/// Long enough for a test to cut a link and restore it before a grant runs out. A
+/// coordinator just started grants nothing for one.
+const LEASE_TTL_MS: &str = "6000";
+
+fn fleet_timers() {
+    timers(&[
+        ("COORDINATOR_POLL", "150"),
+        ("ADOPT_DEVICES", "0"),
+        ("LEASE_TTL", LEASE_TTL_MS),
+    ]);
+}
+
+/// Waits until the joined `worker` is granted `plugin`, which it stopped as it joined.
+fn granted(worker: &Worker, plugin: &str) {
+    wait(
+        || format!("no grant of {plugin}: {}", worker.status()),
+        || {
+            worker.status()["leases"]
+                .as_array()?
+                .iter()
+                .any(|lease| lease["job"] == plugin)
+                .then_some(())
+        },
+    );
 }
 
 /// Connects to a bridged plugin socket once it is ready.
@@ -111,19 +139,21 @@ fn speech_method(
 /// three-worker priority (caller > Master > join order).
 #[test]
 fn services_route_to_the_worker_that_runs_them_and_merge_split_offers() {
-    timers(&[("COORDINATOR_POLL", "150"), ("ADOPT_DEVICES", "0")]);
+    fleet_timers();
     let scratch = vendetta_layers_testing::tempdir().unwrap();
     let (coordinator, app_socket) = coordinator_with_app(scratch.path(), "master_worker = \"a\"");
     let (b_toml, b_speech) = {
         let dir = scratch.path().join("b");
         std::fs::create_dir_all(&dir).unwrap();
-        plugin_bridge(&dir, "speech")
+        plugin_bridge(&dir, "narrator")
     };
     let (c_toml, c_speech) = {
         let dir = scratch.path().join("c");
         std::fs::create_dir_all(&dir).unwrap();
-        plugin_bridge(&dir, "speech")
+        plugin_bridge(&dir, "transcriber")
     };
+    let b_toml = format!("{b_toml}runs = \"once\"\n");
+    let c_toml = format!("{c_toml}runs = \"once\"\n");
     let (a, b, c) = std::thread::scope(|scope| {
         let b = scope.spawn(|| Worker::start("b", &b_toml));
         let c = scope.spawn(|| Worker::start("c", &c_toml));
@@ -146,11 +176,13 @@ fn services_route_to_the_worker_that_runs_them_and_merge_split_offers() {
     .unwrap();
     b.0.linked_to(&coordinator.world, "b");
     c.0.linked_to(&coordinator.world, "c");
+    granted(&b, "narrator");
+    granted(&c, "transcriber");
 
     // Only B serves `speech` narration; only C serves `speech` transcription; both serve `offer` (fill=true).
     let _stop_b = serve_service(
         &b_speech,
-        "speech",
+        "narrator",
         ServiceDeclaration {
             name: "speech".into(),
             events: vec![],
@@ -173,7 +205,7 @@ fn services_route_to_the_worker_that_runs_them_and_merge_split_offers() {
     );
     let _stop_c = serve_service(
         &c_speech,
-        "speech",
+        "transcriber",
         ServiceDeclaration {
             name: "speech".into(),
             events: vec![],
@@ -266,7 +298,7 @@ fn services_route_to_the_worker_that_runs_them_and_merge_split_offers() {
 /// never silently fail over to another worker), and works again when back.
 #[test]
 fn mid_reading_away_fails_with_computer_name_and_recovers_when_back() {
-    timers(&[("COORDINATOR_POLL", "150"), ("ADOPT_DEVICES", "0")]);
+    fleet_timers();
     let scratch = vendetta_layers_testing::tempdir().unwrap();
     let (coordinator, app_socket) = coordinator_with_app(scratch.path(), "master_worker = \"a\"");
     let (a_toml, a_speech) = {
@@ -277,8 +309,10 @@ fn mid_reading_away_fails_with_computer_name_and_recovers_when_back() {
     let (b_toml, b_speech) = {
         let dir = scratch.path().join("b");
         std::fs::create_dir_all(&dir).unwrap();
-        plugin_bridge(&dir, "speech")
+        plugin_bridge(&dir, "standby")
     };
+    let a_toml = format!("{a_toml}label = \"Voice\"\n");
+    let b_toml = format!("{b_toml}runs = \"once\"\n");
     // A dials through the cuttable relay; B dials directly.
     let a = Worker::start("a", &a_toml);
     let b = Worker::start("b", &b_toml);
@@ -291,6 +325,8 @@ fn mid_reading_away_fails_with_computer_name_and_recovers_when_back() {
     )
     .unwrap();
     b.0.linked_to(&coordinator.world, "b");
+    granted(&a, "speech");
+    granted(&b, "standby");
 
     let speech_decl = || ServiceDeclaration {
         name: "speech".into(),
@@ -316,7 +352,7 @@ fn mid_reading_away_fails_with_computer_name_and_recovers_when_back() {
     );
     let _stop_b = serve_service(
         &b_speech,
-        "speech",
+        "standby",
         speech_decl(),
         |method, args| match method {
             "offer" => Ok(json!({"narration": true, "from": "b"})),
@@ -398,7 +434,7 @@ fn mid_reading_away_fails_with_computer_name_and_recovers_when_back() {
 /// Also verifies `Runs::Local` plugins offer nothing and contained hosts are refused.
 #[test]
 fn plugin_page_on_second_worker_opens_calls_updates_and_shows_away() {
-    timers(&[("COORDINATOR_POLL", "150"), ("ADOPT_DEVICES", "0")]);
+    fleet_timers();
     let scratch = vendetta_layers_testing::tempdir().unwrap();
     let (coordinator, app_socket) = coordinator_with_app(scratch.path(), "master_worker = \"a\"");
     let b_dir = scratch.path().join("b");
@@ -418,6 +454,7 @@ fn plugin_page_on_second_worker_opens_calls_updates_and_shows_away() {
     .unwrap();
     a.0.linked_to(&coordinator.world, "a");
     b.join(&coordinator, "b");
+    granted(&b, "board");
 
     // Publish custom `board` (`runs = "once"`) and shipped `hud` (`Runs::Local`) on B.
     let board_client = connect_plugin(&board_sock, "board");
@@ -629,7 +666,7 @@ fn plugin_page_on_second_worker_opens_calls_updates_and_shows_away() {
 /// that agent's computer (`Reach::At`) rather than another worker.
 #[test]
 fn agent_diff_and_folder_pages_stay_on_their_agents_computer() {
-    timers(&[("COORDINATOR_POLL", "150"), ("ADOPT_DEVICES", "0")]);
+    fleet_timers();
     let scratch = vendetta_layers_testing::tempdir().unwrap();
     let (coordinator, app_socket) = coordinator_with_app(scratch.path(), "master_worker = \"a\"");
     let a = Worker::start("a", "");
@@ -668,7 +705,7 @@ fn agent_diff_and_folder_pages_stay_on_their_agents_computer() {
 /// enforced on the answering side, and a local client cannot supply `caller`.
 #[test]
 fn a_plugin_on_another_computer_hears_who_asks() {
-    timers(&[("COORDINATOR_POLL", "150"), ("ADOPT_DEVICES", "0")]);
+    fleet_timers();
     let scratch = vendetta_layers_testing::tempdir().unwrap();
     let (coordinator, _app_socket) = coordinator_with_app(scratch.path(), "master_worker = \"a\"");
     let (caller_toml, caller_sock) = plugin_bridge(scratch.path(), "caller-plugin");
@@ -677,6 +714,8 @@ fn a_plugin_on_another_computer_hears_who_asks() {
     let b = Worker::start("b", &format!("{echo_toml}runs = \"once\"\n"));
     a.join(&coordinator, "a");
     b.join(&coordinator, "b");
+    granted(&a, "caller-plugin");
+    granted(&b, "echo");
 
     // Plugin `echo` on worker `b` echoes back the caller it receives.
     let echo = connect_plugin(&echo_sock, "echo");
@@ -857,7 +896,7 @@ fn a_plugin_on_another_computer_hears_who_asks() {
 ///   `Event::Ui { plugin: "diff" }`.
 #[test]
 fn chat_context_ui_call_routes_to_chats_computer_unwrapped() {
-    timers(&[("COORDINATOR_POLL", "150"), ("ADOPT_DEVICES", "0")]);
+    fleet_timers();
     let scratch = vendetta_layers_testing::tempdir().unwrap();
     let (coordinator, app_socket) = coordinator_with_app(scratch.path(), "master_worker = \"a\"");
     let (diff_a_toml, diff_a_sock) = plugin_bridge(scratch.path(), "diff");
@@ -1129,12 +1168,13 @@ fn chat_context_ui_call_routes_to_chats_computer_unwrapped() {
 #[test]
 fn twenty_page_updates_write_no_offers_file_and_publish_no_services() {
     use std::os::unix::fs::MetadataExt;
-    timers(&[("COORDINATOR_POLL", "150"), ("ADOPT_DEVICES", "0")]);
+    fleet_timers();
     let scratch = vendetta_layers_testing::tempdir().unwrap();
     let (coordinator, app_socket) = coordinator_with_app(scratch.path(), "master_worker = \"a\"");
     let (board_toml, board_sock) = plugin_bridge(scratch.path(), "board");
     let a = Worker::start("a", &format!("{board_toml}runs = \"once\"\n"));
     a.join(&coordinator, "a");
+    granted(&a, "board");
 
     let board = connect_plugin(&board_sock, "board");
     board
@@ -1232,7 +1272,7 @@ fn twenty_page_updates_write_no_offers_file_and_publish_no_services() {
 /// still names the worker as away once it disconnects.
 #[test]
 fn stopping_worker_keeps_last_plugin_offers_as_away() {
-    timers(&[("COORDINATOR_POLL", "150"), ("ADOPT_DEVICES", "0")]);
+    fleet_timers();
     let scratch = vendetta_layers_testing::tempdir().unwrap();
     let (coordinator, app_socket) = coordinator_with_app(scratch.path(), "");
     let (b_toml, b_speech) = {
@@ -1242,6 +1282,7 @@ fn stopping_worker_keeps_last_plugin_offers_as_away() {
     };
     let b = Worker::start("b", &b_toml);
     b.join(&coordinator, "b");
+    granted(&b, "speech");
     let app = connect_plugin(&app_socket, "app");
 
     let stop_b = serve_service(

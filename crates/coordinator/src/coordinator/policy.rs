@@ -20,6 +20,8 @@ pub enum For {
 pub const CALLS: &[(&str, For)] = &[
     ("coordinator_app", For::Every),
     // Answered the holder: a contained worker is granted none.
+    ("leases_sync", For::Every),
+    // Refused, for a worker too old to ask for jobs.
     ("lease_acquire", For::Every),
     // Its own conversations, wrapped as its.
     ("fleet_chats_deleted", For::Every),
@@ -99,6 +101,8 @@ pub const CALLS: &[(&str, For)] = &[
     ("plugin_install_confirm", For::Owners),
     ("plugin_install_retry", For::Owners),
     ("plugin_installs", For::Owners),
+    // The owner's computers by name.
+    ("plugin_runs", For::Owners),
     ("plugin_state_get", For::Owners),
     ("plugin_state_put", For::Owners),
     ("projects_bindings", For::Owners),

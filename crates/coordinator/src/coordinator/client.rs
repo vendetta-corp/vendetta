@@ -17,9 +17,18 @@ use vendetta_base::settings::coordinator::Settings;
 /// The `[coordinator]` table of the config at `path`, read alone and often:
 /// the link follows a `join` or `leave` without a restart.
 pub fn settings(path: &Path) -> Option<Settings> {
-    let raw = std::fs::read_to_string(path).ok()?;
-    let mut table: toml::Table = toml::from_str(&raw).ok()?;
-    table.remove("coordinator")?.try_into().ok()
+    read(path).ok().flatten()
+}
+
+/// [`settings`], where `Ok(None)` is a config that reads without the table. An error says
+/// nothing of the table: the file is missing for a moment, does not parse, or reads empty, as one
+/// rewritten in place can mid-write.
+pub fn read(path: &Path) -> Result<Option<Settings>> {
+    let raw = std::fs::read_to_string(path)?;
+    ensure!(!raw.trim().is_empty(), "{} is empty", path.display());
+    let mut table: toml::Table = toml::from_str(&raw)?;
+    let settings = table.remove("coordinator").map(toml::Value::try_into);
+    Ok(settings.transpose()?)
 }
 
 pub fn config_file(config: Option<PathBuf>) -> Result<PathBuf> {

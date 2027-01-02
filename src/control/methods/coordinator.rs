@@ -9,13 +9,14 @@ use super::*;
 use vendetta_protocol::rpc::coordinator::{
     CoordinatorInvite, CoordinatorRemove, CoordinatorStatus, CoordinatorStatusReply, ListReleases,
     ListWorkers, NOT_COORDINATOR, PluginInstallConfirm, PluginInstallRetry, PluginInstalls,
-    RolloutStart, RolloutStatus, WorkerSetIcon,
+    PluginRuns, RolloutStart, RolloutStatus, WorkerSetIcon,
 };
 
 pub(super) const METHODS: &[Method] = &[
     ("coordinator_status", coordinator_status),
     ("list_workers", list_workers),
     ("worker_set_icon", worker_set_icon),
+    ("plugin_runs", plugin_runs),
     ("plugin_installs", plugin_installs::<PluginInstalls>),
     (
         "plugin_install_confirm",
@@ -41,6 +42,14 @@ fn coordinator_status(_: &mut Control, _: &str, arguments: Value) -> Result<Valu
 fn list_workers(_: &mut Control, _: &str, arguments: Value) -> Result<Value> {
     let _: ListWorkers = serde_json::from_value(arguments)?;
     Ok(serde_json::to_value(crate::worker::coordinator::workers())?)
+}
+
+fn plugin_runs(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    control.require_owner(name)?;
+    let _: PluginRuns = serde_json::from_value(arguments)?;
+    Ok(serde_json::to_value(
+        crate::worker::coordinator::plugin_runs(),
+    )?)
 }
 
 fn worker_set_icon(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {

@@ -470,8 +470,8 @@ only for a plugin Vendetta does not ship; Vendetta sets its own plugins':
 [plugins.alert-log]
 command = ["/home/you/bin/alert-log"]
 runs = "once"             # where it runs in a fleet: "once" (one computer for everyone;
-                          # Master, then join order), "every" (every computer,
-                          # shown as one, in that order), or "local"
+                          # the one that runs it), "every" (every computer, shown as one;
+                          # the caller's, the Master's, then join order), or "local"
                           # (default; only where used)
 host_only = true          # works on this host's terminals or desktop, or serves you alone:
                           # a person's Vendetta (docs/people.md) refuses to run it
@@ -622,30 +622,44 @@ while True:
         ask("service_reply", {"call": call, "result": {"computer": fewest["computer"]}})
 ```
 
-### Leases
+### Where it runs
 
-On a worker that joined a [coordinator](/running/coordinator/), a plugin that must run once for
-all your workers runs only on the worker that holds its lease. Vendetta's `telegram`
-and `discord` (job `chat:NAME:OWNER_ID`), `telegram-group`, `forges`, and `personal-hub`
-have one. Your own plugin takes `lease` in its table:
+`vendetta plugin list` says how a plugin runs across your computers: `on one computer`,
+`on every computer`, or nothing for one that runs where it is used. With a
+[coordinator](/running/coordinator/), a plugin that runs on one computer has a line below it:
+
+```text
+runs on desk, next studio
+runs nowhere: desk: its key can't be read; studio: a placement rule keeps it off
+```
+
+With the coordinator unreachable it says so and shows what this computer holds. `--json`
+has the mode as `mode` and the lines as `where`.
+
+### Plugins that run once
+
+On a worker that joined a [coordinator](/running/coordinator/#jobs-that-run-once), a plugin that runs once
+for all your computers runs only on the one the coordinator granted it. Vendetta's `telegram`,
+`discord`, `telegram-group`, `forges`, and `personal-hub` are among them. Your own plugin takes
+`runs = "once"` in its table:
 
 ```toml
 [plugins.pager]
 command = ["pager"]
-lease = "chat"        # chat (needs owner_id), telegram-group, personal-hub, or forges
-owner_id = "me"
+runs = "once"
+owner_id = "me"       # optional: each owner's runs side by side
+state = ["seen.json"] # optional: files that go along to the next computer
 ```
 
-Elsewhere the plugin reads `standby` and is not started; it starts when its worker gets
-the lease and stops when it loses it. `chat`, `telegram-group`,
-and `forges` keep running while the coordinator is unreachable; `personal-hub` stops
-within a minute. Without a `[coordinator]` table, `lease` is ignored and the plugin runs
-as any other.
+`state` names files the plugin keeps in the folder `VENDETTA_PLUGIN_STATE` names
+([Publishing a plugin](/building/plugin-reference/#publishing-a-plugin)).
 
-Before a write the lease guards, such as telling an outside service what ran, a
-leased plugin asks its worker `lease_fence {}`: it is refused `lease_stale` once its
-worker no longer holds the job ([protocol](/building/protocol/#leases)). The schedules it keeps
-run on the worker that holds its lease.
+Elsewhere the plugin reads `standby` and is not started. [Placement rules](/running/configuration/#placement)
+choose the computer. Without a `[coordinator]` table it runs as any other.
+
+Before a write that must not happen twice, such as telling an outside service what ran, the plugin
+asks its worker `lease_fence {}`: it is refused `lease_stale` once its computer no longer holds the
+job ([protocol](/building/protocol/#leases)). The schedules it keeps run on the computer that holds it.
 
 The worker applies a saved config by itself: it starts a plugin turned on, stops one
 turned off, and restarts one whose table changed
@@ -660,7 +674,7 @@ vendetta notify status
 | `starting` | It has not reported yet. |
 | `running` | It reported that it is ready. |
 | `unavailable` | It exited and is waiting to restart, could not start, or reported this itself. |
-| `standby` | Another worker holds its [lease](#leases), or it runs on demand and nothing has asked for it. |
+| `standby` | Another computer [runs it](#plugins-that-run-once), a placement rule keeps it off this one, or it runs on demand and nothing has asked for it. |
 
 `harness-codex`, `harness-omp`, `harness-opencode`, and `harness-agy` run on demand: one
 starts when the worker first calls its harness (a launch, a transcript, a session list) or
@@ -704,7 +718,7 @@ manifest lists in `shared` are those a coordinator may set for every worker
 
 | Command | Does |
 |---|---|
-| `vendetta plugin list` | Every plugin: on, off, or not installed. `--json` adds an installed one's version, commit, and source |
+| `vendetta plugin list` | Every plugin: on, off, or not installed, and [where it runs](#where-it-runs). `--json` adds an installed one's version, commit, and source |
 | `vendetta plugin update [NAME]` | Fetches each again and, for a new commit, shows what changed in what it asks for; installs once you confirm. Your settings and on or off stay. A `source` in `[plugins.NAME]` decides the login it fetches with: one without a login means none. The one the plugin was installed with counts only when your config names no `source`, or one of another repository or folder. `--check` only lists new commits |
 | `vendetta plugin enable NAME`, `disable NAME` | Turns any plugin on or off, Vendetta's own too |
 | `vendetta plugin remove NAME` | Removes its table and its folder |

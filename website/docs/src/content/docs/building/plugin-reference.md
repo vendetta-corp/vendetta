@@ -1,7 +1,7 @@
 ---
 title: "Writing a plugin"
 description: "A plugin is a program the worker starts, keeps running, and stops with itself; it reaches Vendetta only through the worker's control socket (Control protocol)."
-lastUpdated: 2026-12-30
+lastUpdated: 2027-01-02
 lead: false
 ---
 
@@ -26,6 +26,19 @@ Often something smaller will do:
 
 Write a plugin for something that should keep running with the worker and react to
 your agents, such as a new chat platform or a status light.
+
+## Where it runs
+
+`runs` in the manifest says how a plugin runs across the owner's computers:
+
+| `runs` | Pick it for | What follows |
+|---|---|---|
+| `"once"` | One bot, inbox or poller for everyone: two copies would answer twice | The coordinator grants it to one computer, its state goes along, and another computer takes over when that one goes away |
+| `"every"` | Something each computer knows about itself | It runs on all of them, and the apps show them together |
+| `"local"` (default) | Something that works where it is used | It runs on this computer alone and offers nothing to the others |
+
+[Placement rules](/running/coordinator/#jobs-that-run-once) choose only computers; they never
+change the mode.
 
 ## Write one
 
@@ -395,7 +408,8 @@ host_only = false                   # the manifest keys of "Turning one on"
 delivers_alerts = false
 live_keys = false
 harness = false
-# lease = "forges"
+runs = "local"                      # once, every, or local
+state = []                          # with runs = "once": files that go along, "seen.json"
 services = []                       # services it serves
 slots = []                          # nav, chat_menu, connections, new_project, people
 secrets = []                        # in words: "A Forgejo token with repo access"
@@ -419,6 +433,14 @@ url = "https://example.com/alert-log-linux-x86_64"
 sha256 = "..."
 path = "target/release/alert-log"   # where it goes, as command names it
 ```
+
+With `runs = "once"`, one computer runs the plugin at a time. Name in `state` the files the next
+one needs (at most 16 plain names, 8 MiB each and 16 MiB together) and keep them in the folder
+`VENDETTA_PLUGIN_STATE` names, one for each `owner_id` (which must then be a plain name): they are
+there before the plugin starts elsewhere. In a JSON file the keys of agents, and the ids of prompts
+and secret cards under `waiting`, `secret_cards`, `unseen`, and `active_turns`, are rewritten for
+that computer, so keep your own text in a file that isn't JSON or under other names. Any other file
+goes as it is. Keep keys and tokens out of them.
 
 A platform is `OS-ARCH`: `linux-x86_64`, `linux-aarch64`, `macos-aarch64`. A host
 with no download of its own runs the build; a plugin with neither, such as a script, runs

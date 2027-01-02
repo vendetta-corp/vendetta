@@ -482,7 +482,7 @@ const ANY_PLUGIN: &str = "
     people_remove_plan person_group_file person_group_leave person_group_read person_group_send
     person_group_stop person_groups person_notes picture_read picture_report picture_targets pictures pins
     plan_history_deletion plan_selection plugin_call plugin_install_confirm
-    plugin_install_retry plugin_installs plugin_offers plugin_prompt plugin_secret_read
+    plugin_install_retry plugin_installs plugin_offers plugin_prompt plugin_runs plugin_secret_read
     plugin_secret_references plugin_secret_save plugin_secret_update prepare_agent_messages
     preview_schedule previous_agent process_gone process_replaced project_colors
     project_files prompts provider_inherits provider_targets proxy_report proxy_sync
@@ -1570,6 +1570,22 @@ fn a_worker_alone_reads_its_coordinator_off_and_refuses_a_coordinators_methods()
         let error = control.call(method, arguments).unwrap_err().to_string();
         assert!(error.starts_with("not_coordinator:"), "{method}: {error}");
     }
+}
+
+#[test]
+fn where_plugins_run_is_the_owners_and_supervised_plugins_to_read() {
+    vendetta_layers_testing::serve();
+    let (_dir, mut plugin) = plugin_control(true);
+    assert_eq!(
+        plugin.call("plugin_runs", json!({})).unwrap(),
+        json!({"away": false, "jobs": []})
+    );
+    let (_dir, mut other) = plugin_control(false);
+    let error = other
+        .call("plugin_runs", json!({}))
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("owner_only:"), "{error}");
 }
 
 #[test]

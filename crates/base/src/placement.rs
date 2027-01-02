@@ -8,7 +8,7 @@
 //! with none, a start is allowed.
 
 use crate::logins::{Login, Logins};
-use crate::settings::placement::{Kind, Os, Rule};
+use crate::settings::placement::{Kind, On, Os, Rule};
 use vendetta_protocol::LoginProvider;
 use vendetta_protocol::rpc::projects::refusals::{HARNESS_DENIED, LOGIN_DENIED};
 
@@ -97,21 +97,41 @@ impl Choices {
     }
 }
 
-fn matches(rule: &Rule, place: &Place, harness: &str, start: &Start) -> bool {
-    if !rule.harnesses().0.names(harness) {
-        return false;
+/// Whether `on` names `place`: every key it gives matches.
+fn names(on: &On, place: &Place) -> bool {
+    on.worker
+        .as_ref()
+        .is_none_or(|worker| *worker == place.worker)
+        && on.os.is_none_or(|os| os == place.os)
+        && on.tag.as_ref().is_none_or(|tag| place.tags.contains(tag))
+        && on.kind.is_none_or(|kind| kind == place.kind)
+}
+
+/// Where in `rule`'s `on` the first table that names `place` stands; 0 without an `on`.
+fn position(rule: &Rule, place: &Place) -> Option<usize> {
+    match &rule.on {
+        Some(on) => on.all().iter().position(|on| names(on, place)),
+        None => Some(0),
     }
-    if let Some(on) = &rule.on {
-        let fits = on
-            .worker
-            .as_ref()
-            .is_none_or(|worker| *worker == place.worker)
-            && on.os.is_none_or(|os| os == place.os)
-            && on.tag.as_ref().is_none_or(|tag| place.tags.contains(tag))
-            && on.kind.is_none_or(|kind| kind == place.kind);
-        if !fits {
-            return false;
-        }
+}
+
+/// What the rules say of plugin `name`, which `once` says runs once, on `place`: where it
+/// stands in the preference of the last rule that names the plugin, 0 with no such rule;
+/// else why it may not run there.
+pub fn plugin_on(rules: &[Rule], name: &str, once: bool, place: &Place) -> Result<usize, String> {
+    let Some(rule) = rules.iter().rev().find(|rule| rule.places(name, once)) else {
+        return Ok(0);
+    };
+    position(rule, place).ok_or_else(|| {
+        rule.reason
+            .clone()
+            .unwrap_or_else(|| format!("a placement rule keeps {name} off {}", place.name))
+    })
+}
+
+fn matches(rule: &Rule, place: &Place, harness: &str, start: &Start) -> bool {
+    if !rule.harnesses().0.names(harness) || position(rule, place).is_none() {
+        return false;
     }
     rule.login
         .iter()
@@ -431,7 +451,7 @@ pub fn active() -> Active {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::placement::{Harnesses, On};
+    use crate::settings::placement::{Harnesses, Ons};
 
     /// A joined worker never takes its own `[[placement]]`: not before its
     /// first shared layer arrives, not with one, and its rules are the
@@ -471,7 +491,7 @@ mod tests {
         Rule {
             deny: deny.then(|| named.clone()),
             allow: (!deny).then_some(named),
-            on,
+            on: on.map(Into::into),
             ..Rule::default()
         }
     }
@@ -686,6 +706,73 @@ mod tests {
             let rules = [rule(true, &["claude"], Some(changed))];
             assert!(!verdict(own(&rules), &studio_box(), "claude", &claude()).restricts());
         }
+    }
+
+    #[test]
+    fn a_list_of_places_matches_any_of_them() {
+        let on = |worker: &str| On {
+            worker: Some(worker.into()),
+            ..On::default()
+        };
+        let mut both = rule(true, &["claude"], None);
+        both.on = Some(Ons::Many(vec![on("mac"), on("studio")]));
+        let denied = |worker: &str| {
+            let place = Place {
+                worker: worker.into(),
+                ..mac()
+            };
+            let rules = [both.clone()];
+            verdict(own(&rules), &place, "claude", &claude())
+                .denied
+                .is_some()
+        };
+        assert!(denied("mac") && denied("studio") && !denied("desk"));
+    }
+
+    #[test]
+    fn the_last_rule_that_names_a_plugin_places_it_in_the_order_of_its_on() {
+        let on = |worker: &str| On {
+            worker: Some(worker.into()),
+            ..On::default()
+        };
+        let plugins = |named: &str, on: Vec<On>, reason: Option<&str>| Rule {
+            plugins: Some(Harnesses::One(named.into())),
+            on: Some(Ons::Many(on)),
+            reason: reason.map(str::to_owned),
+            ..Rule::default()
+        };
+        let shared = On {
+            tag: Some("shared".into()),
+            ..On::default()
+        };
+        let rules = [
+            plugins("*", vec![on("mac"), shared], None),
+            plugins("ntfy", vec![on("studio")], Some("the server's alone")),
+            rule(true, &["*"], None),
+        ];
+        let studio = Place {
+            kind: Kind::Host,
+            ..studio_box()
+        };
+        assert_eq!(plugin_on(&rules, "forges", true, &mac()), Ok(0));
+        assert_eq!(plugin_on(&rules, "forges", true, &studio), Ok(1));
+        assert_eq!(plugin_on(&rules, "ntfy", true, &studio), Ok(0));
+        assert_eq!(
+            plugin_on(&rules, "ntfy", true, &mac()),
+            Err("the server's alone".into())
+        );
+        // One that runs on every computer is placed by its name alone.
+        assert_eq!(plugin_on(&rules[1..], "usage", false, &mac()), Ok(0));
+        let desk = Place {
+            worker: "desk".into(),
+            name: "desk".into(),
+            tags: Vec::new(),
+            ..mac()
+        };
+        assert_eq!(plugin_on(&rules, "usage", false, &desk), Ok(0));
+        assert!(plugin_on(&rules, "forges", true, &desk).is_err());
+        // A rule for plugins says nothing of harnesses.
+        assert!(!verdict(own(&rules[..2]), &mac(), "ntfy", &claude()).restricts());
     }
 
     #[test]

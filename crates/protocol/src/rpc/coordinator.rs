@@ -31,11 +31,15 @@ use serde_json::Value;
 /// group chats, and tells a worker what is new in them (`group_*`, `groups`, `chat_log`).
 /// 21: a worker brings it the groups it kept itself (`group_bring`, `group_hand_over`).
 /// 22: people in groups (`group_people`, `group_for_person`, `group_add_person`, `group_person`).
-/// 23: it looks at the file of a group before that is handed over (`group_bring`).
-/// 24: a computer serves the proxies: its folders (`holder_folders`), and what
-/// is offered told again as it changes (`proxies`).
+/// 23: it looks at the file of a group before that is handed over (`group_bring`). 24: one call
+/// for every job that runs once (`leases_sync`), placement rules for plugins, and a computer that
+/// serves the proxies: its folders (`holder_folders`), and what is offered told again as it
+/// changes (`proxies`).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
 pub const LINK_PROTOCOL: u32 = 24;
+/// The first link protocol over which a worker asks for jobs ([`LeasesSync`]): over an older one
+/// it is granted none, and so runs no plugin that runs once.
+pub const LEASES_PROTOCOL: u32 = 24;
 /// The oldest link protocol that hears of the proxies' holder.
 pub const HOLDERS_PROTOCOL: u32 = 24;
 /// The first link protocol over which a worker's app reaches the groups the coordinator keeps.
@@ -71,9 +75,6 @@ pub const WORKER_REMOVED: &str = "worker_unreachable: its worker is not one of t
 pub const NOT_COORDINATOR: &str = "not_coordinator";
 /// A write under a lease whose epoch is no longer the job's.
 pub const LEASE_STALE: &str = "lease_stale";
-/// A lease renewal refused because the job belongs on the coordinator's worker:
-/// the holder stops its plugin and releases the lease once it has exited.
-pub const LEASE_HANDOVER: &str = "lease_handover";
 /// A release whose signature or digest does not check, or whose publisher
 /// the worker does not trust.
 pub const RELEASE_REFUSED: &str = "release_refused";
@@ -202,6 +203,44 @@ request!(ListWorkers = "list_workers" => ListWorkersReply);
 pub struct ListWorkersReply {
     #[serde(default)]
     pub workers: Vec<Worker>,
+}
+
+/// Where each plugin that runs once runs, as the coordinator decides it. The owner and
+/// supervised plugins, on any computer.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginRuns {}
+
+request!(PluginRuns = "plugin_runs" => PluginRunsReply);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginRunsReply {
+    /// The coordinator can't be reached: only what this computer holds is listed.
+    #[serde(default)]
+    pub away: bool,
+    #[serde(default)]
+    pub jobs: Vec<PluginRun>,
+}
+
+/// One job of a plugin that runs once, its computers by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginRun {
+    pub plugin: String,
+    pub job: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_on: Option<String>,
+    /// Who gets it after that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    /// The other computers that can't run it now.
+    #[serde(default)]
+    pub cannot: Vec<CannotRun>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct CannotRun {
+    pub computer: String,
+    pub why: String,
 }
 
 /// A single-use code a worker joins with, for 10 minutes. Owner only,
@@ -638,34 +677,41 @@ pub struct MasterLogins {
 
 // Leases.
 
-/// How a lease's job behaves while the coordinator cannot be reached.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Expiry {
-    /// Stops at expiry: a credential's refresh, the Personal Hub.
-    Strict,
-    /// Runs on while the coordinator is unreachable: chat polling, forges.
-    Held,
+/// The job of plugin `name`, which runs once for the whole fleet: its own id, or
+/// `chat:NAME:OWNER` for one whose table names an `owner_id`, so two owners' chats run side by
+/// side.
+pub fn plugin_job(name: &str, owner: Option<&str>) -> String {
+    match owner {
+        Some(owner) => format!("chat:{name}:{owner}"),
+        None => name.to_owned(),
+    }
 }
 
-/// A job one worker runs for the whole fleet: `chat:PLATFORM:ACCOUNT`,
-/// `personal-hub`, `forges`, `telegram-group`, `shared-logins`, `git-proxy`, or
-/// `refresh:CREDENTIAL`. `None` for any other.
-pub fn lease_expiry(job: &str) -> Option<Expiry> {
+/// The plugin whose job `job` is, if it is a plugin's.
+pub fn job_plugin(job: &str) -> Option<&str> {
+    match job.split(':').collect::<Vec<_>>().as_slice() {
+        [name] | ["chat", name, _] => Some(name),
+        _ => None,
+    }
+}
+
+/// Whether `job` is one a single computer runs for the whole fleet: a plugin's id,
+/// `chat:NAME:OWNER`, or `refresh:CREDENTIAL`.
+pub fn valid_job(job: &str) -> bool {
     let part = |value: &str| {
-        !value.is_empty()
-            && value.len() <= 128
-            && !value.contains(':')
-            && !value.chars().any(char::is_control)
+        !value.is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
+    };
+    let plugin = |name: &str| {
+        part(name)
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     };
     match job.split(':').collect::<Vec<_>>().as_slice() {
-        ["personal-hub"] => Some(Expiry::Strict),
-        ["forges"] => Some(Expiry::Held),
-        ["telegram-group"] => Some(Expiry::Held),
-        ["shared-logins" | "git-proxy"] => Some(Expiry::Held),
-        ["chat", platform, account] if part(platform) && part(account) => Some(Expiry::Held),
-        ["refresh", credential] if part(credential) => Some(Expiry::Strict),
-        _ => None,
+        [name] => plugin(name),
+        ["chat", name, owner] => plugin(name) && part(owner),
+        ["refresh", credential] => part(credential),
+        _ => false,
     }
 }
 
@@ -680,25 +726,73 @@ pub struct Lease {
     pub expires_ms: i64,
 }
 
-/// Asks for a job's lease; the answer is the grant, this worker's or the
-/// current holder's. On the link only.
+/// A job its worker holds, at the epoch it was granted.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct LeaseAcquire {
-    pub job: String,
-}
-
-request!(LeaseAcquire = "lease_acquire" => Lease);
-
-/// Renews this worker's grant of the epoch it holds.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct LeaseRenew {
+pub struct HeldJob {
     pub job: String,
     pub epoch: u64,
 }
 
-request!(LeaseRenew = "lease_renew" => Lease);
+/// A job a worker would run.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WantedJob {
+    pub job: String,
+    /// Why it can't run there now; it is granted none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lacks: Option<Lacks>,
+}
+
+/// Why a computer can't run a job, with a sentence that says it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case", tag = "why", content = "says")]
+pub enum Lacks {
+    MissingProgram(String),
+    MissingKey(String),
+    NotSetUp(String),
+    /// Its operating system can't run it.
+    System(String),
+}
+
+impl Lacks {
+    pub fn says(&self) -> &str {
+        match self {
+            Self::MissingProgram(says)
+            | Self::MissingKey(says)
+            | Self::NotSetUp(says)
+            | Self::System(says) => says,
+        }
+    }
+}
+
+/// Renews every job this worker holds and asks for every other it wants, all
+/// in one call. On the link only.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LeasesSync {
+    pub held: Vec<HeldJob>,
+    pub wants: Vec<WantedJob>,
+}
+
+/// Who runs each job asked about.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LeasesSynced {
+    pub jobs: Vec<JobAnswer>,
+}
+
+/// One job's grant, this worker's or another's; an empty `holder` while no
+/// worker has it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct JobAnswer {
+    pub lease: Lease,
+    /// It is to run elsewhere: this worker stops it and releases the lease
+    /// once its process has exited.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hand_over: bool,
+}
+
+request!(LeasesSync = "leases_sync" => LeasesSynced);
 
 /// Gives a grant up before it expires.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1136,28 +1230,41 @@ mod tests {
     }
 
     #[test]
-    fn lease_jobs_and_how_each_expires() {
-        assert_eq!(lease_expiry("chat:telegram:me"), Some(Expiry::Held));
-        assert_eq!(lease_expiry("chat:discord:bot"), Some(Expiry::Held));
-        assert_eq!(lease_expiry("forges"), Some(Expiry::Held));
-        assert_eq!(lease_expiry("telegram-group"), Some(Expiry::Held));
-        assert_eq!(lease_expiry("personal-hub"), Some(Expiry::Strict));
-        assert_eq!(lease_expiry("refresh:claude"), Some(Expiry::Strict));
+    fn a_job_is_a_plugins_or_a_credentials() {
+        assert_eq!(plugin_job("telegram", Some("42")), "chat:telegram:42");
+        assert_eq!(plugin_job("forges", None), "forges");
+        assert_eq!(job_plugin("chat:telegram:42"), Some("telegram"));
+        assert_eq!(job_plugin("forges"), Some("forges"));
+        assert_eq!(job_plugin("refresh:claude"), None);
+        for job in [
+            "forges",
+            "claude-proxy",
+            "chat:telegram:42",
+            "refresh:claude",
+        ] {
+            assert!(valid_job(job), "{job:?}");
+        }
         for job in [
             "",
-            "chat",
+            "Forges",
             "chat:telegram",
             "chat::me",
-            "refresh:",
-            "schedules",
             "x:y:z:w",
+            "refresh:",
+            "refresh:a:b",
         ] {
-            assert_eq!(lease_expiry(job), None, "{job:?}");
+            assert!(!valid_job(job), "{job:?}");
         }
         round_trip(lease());
-        round_trip(LeaseRenew {
-            job: "forges".into(),
-            epoch: 4,
+        round_trip(LeasesSync {
+            held: vec![HeldJob {
+                job: "forges".into(),
+                epoch: 4,
+            }],
+            wants: vec![WantedJob {
+                job: "ntfy".into(),
+                lacks: Some(Lacks::NotSetUp("its url is not set".into())),
+            }],
         });
     }
 

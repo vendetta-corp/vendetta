@@ -203,7 +203,7 @@ afresh.
 | `secrets {changed}` | [Secrets](#secrets): requests, grants, the audit, the policy, or providers changed (topic `secrets`). |
 | `harnesses` | A [harness](#harnesses) was declared, went down, or came back, here or on another of the owner's computers; reread `harnesses`. |
 | `activity {seq}` | The [activity feed](#activity) grew to entry `seq`; read the new ones with `activity`. |
-| `coordinator` | This worker's link to its [coordinator](#coordinator) changed; reread `coordinator_status`. |
+| `coordinator` | This worker's link to its [coordinator](#coordinator) or the grants of [run-once plugins](#coordinator) changed; reread `coordinator_status` and `plugin_runs`. |
 | `workers` | On a coordinator: a worker enrolled, linked, went unreachable, or was removed; reread `list_workers`. |
 | `agent_started {pid, start_time, process_key, conversation_key, provider, cwd, project, terminal}` | Topic `agent_lifecycle`, supervised plugins only: an agent process of this host appeared in the worker's scan (about every 2 s), launched by the worker or found running; `start_time` is the kernel's start of process `pid`, as `process_identity` reads from the process key, and `terminal` the terminal's server it shows in (empty outside every terminal). On subscribing, one comes for each agent already running. It tells of a process already started: the launch never waits for it. |
 | `agent_exited {…}` | Topic `agent_lifecycle`: that agent's process is gone, with the fields `agent_started` gave. After a `resync`, reread `list_agents`. |
@@ -2857,6 +2857,7 @@ and its own methods below, and refuses the rest.
 | `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, worker_name?, since_ms?, leases, master?: {id, name}, proxies?: {claude, git}, app_url?, web_address?, awaits_homes_ms?}`: its link, its name in the fleet as the coordinator last said, the [leases](#leases) it holds, the worker that runs the Master as the coordinator last said, the coordinator's [proxies](#the-shared-proxies) this worker uses (`git` their hosts), absent when none, and the coordinator's own app as it last answered `coordinator_app` (`wss://…/v1`), absent when it runs none, with the web app's address its links open at. `awaits_homes_ms` is how long, just started or linked, it still waits to hear [which of its chats moved](#chats-that-moved). Event `coordinator`. `vendetta coordinator status [--json]` prints it. |
 | `list_workers {}` | any | `{workers: [{id, name, os, arch, tags, state: "linked"\|"needs_update"\|"unreachable", awaited?, last_seen_ms, version, revision?, build, outdated, app_url?, icon?, run?, sandboxes: [{name, state, version?, outdated}], leases}]}`. `awaited: true`: linked as the coordinator last stopped and not back yet, for 30 s after its start at most. `needs_update`: linked by a link protocol older than 12. The coordinator still tells it its update and its [proxies](#the-shared-proxies)', but no other worker reaches it, nor it them: a call to it or of its own is refused `worker_unreachable: NAME needs the update`, and no listing has it. A worker whose coordinator is the older one sends it no call: `coordinator_unreachable: the coordinator needs the update`. `outdated`: another commit (`revision`) than the coordinator's, or another `build` when either has no revision; a sandbox's, another than its worker's (recreate it to update). `icon`: the owner's pick, one of `linux`, `apple`, `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, the default for its `os`. `run`: set for a [run](#hosts)'s worker, its kind as `list_projects` gives it: what its agents' chats show. On a worker, the list its coordinator last gave it (kept in `coordinator/workers.json`), every other worker `unreachable` while its link is down; `{workers: []}` with no coordinator. Event `workers`. |
 | `worker_set_icon {id, icon?}` | the owner | `{}`: sets worker `id`'s icon, none for its default; refused `invalid icon:` outside the set and not one emoji. The coordinator keeps it in its registry; a worker passes it on over its link, refused `coordinator_unreachable:` while its link is down. Event `workers`. |
+| `plugin_runs {}` | the owner and supervised plugins, on any of the owner's computers or the coordinator | `{away, jobs: [{plugin, job, runs_on?, next?, cannot: [{computer, why}]}]}`: where each job of a [plugin that runs once](coordinator.md#jobs-that-run-once) runs, computers by name: the one that has it (`the coordinator` for one it runs itself), the one that gets it next, and the others that can't run it now, each with why. With the coordinator unreachable a worker answers `away: true` and only the jobs it holds; with no coordinator, `{away: false, jobs: []}`. Read it when shown; event `coordinator` follows a change of the grants. `vendetta plugin list` prints it. |
 | `plugin_installs {}` | the owner, at their terminal (no agent or plugin), on a worker | `{version, entries: [{id, plugin, source, commit, asks, confirmed, retry?, workers: [{id, name, state}]}]}`: the coordinator's [fleet installs](coordinator.md#installing-plugins-on-every-worker), one entry per plugin, source (without user info), commit, and asks some worker's config turns on and lacks. `state` is `{state: "needs_confirm"\|"installing"\|"installed"}`, `{state: "failed", reason}`, or `{state: "keeps", source}`; `commit` is empty where no worker could read one. A worker passes it on over its link, refused `coordinator_unreachable:` while its link is down. `vendetta plugin fleet list` prints those unconfirmed or failed somewhere. |
 | `plugin_install_confirm {id}` | as `plugin_installs` | The entry, `confirmed`: every worker that turns its plugin on installs it, now and later; the coordinator pins its `source` and `commit` in the untargeted `[[shared]]` (none for Vendetta's own) before it records the confirmation. Refused `install_unknown:` for no such entry and `install_refused:` for one with no commit. `vendetta plugin fleet confirm ID`. |
 | `plugin_install_retry {id}` | as `plugin_installs` | The entry, its `retry` set to the store's new version: each worker that failed it fetches and reads it again once it hears a `retry` above the one it last read under. Refused `install_refused:` when no worker failed it. `vendetta plugin fleet retry ID`. |
@@ -3007,7 +3008,7 @@ reaches the others once the coordinator has the change. A worker opens them too 
 `fleet_call` (below), `fleet_pick_place {harness, project_id?, refused?}` (the computer whose turn
 it is for a launch on `auto`, `{worker, place, checks}`: `refused` names those that refused this launch,
 and one that `checks` takes `create_agent`'s `picked`; `harness_not_ready:` with each one's reason when none is left),
-`list_workers {}` (the coordinator's `list_workers`, asked at link and on each `workers` event the coordinator sends every linked worker on channel 0 as its registry changes), `worker_set_icon {id, icon?}` (for the owner, whom the asking worker checked), `plugin_installs {}`, `plugin_install_confirm {id}`, and `plugin_install_retry {id}` (the owner's, whom the asking worker checked at their terminal), `coordinator_app {}` (`{app_url?, web_address?}`, the coordinator's own app, its `[app] public_url` as `wss://…/v1`, and `web_address`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_chats_deleted {deleted}`
+`list_workers {}` (the coordinator's `list_workers`, asked at link and on each `workers` event the coordinator sends every linked worker on channel 0 as its registry changes), `worker_set_icon {id, icon?}` (for the owner, whom the asking worker checked), `plugin_installs {}`, `plugin_install_confirm {id}`, and `plugin_install_retry {id}` (the owner's, whom the asking worker checked at their terminal), `plugin_runs {}` (the owner's or a supervised plugin's, whom the asking worker checked), `coordinator_app {}` (`{app_url?, web_address?}`, the coordinator's own app, its `[app] public_url` as `wss://…/v1`, and `web_address`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_chats_deleted {deleted}`
 (conversations of its own it deleted, `[{conversation, processes}]`, which the coordinator keeps
 until the worker its app is relayed to deleted its plugins' chats of them with
 `delete_bound_chats {deleted, app}`, each `conversation` wrapped, a call only the coordinator's
@@ -3391,37 +3392,36 @@ each link `{"credentials": {versions: [[name, version]]}}` when any changed. A
 
 ### Leases
 
-A job that must run once for all the workers runs on the one holding its lease:
-`chat:PLATFORM:ACCOUNT` (Telegram and Discord polling; `ACCOUNT` is the plugin's
-`owner_id`, never its token), `telegram-group`, `forges`, `personal-hub`, and `refresh:CREDENTIAL` (a
-synced credential's refresh). A grant is `{job, holder, epoch, expires_ms}`, for 60 s
-unless renewed; `holder` is a worker id, empty while none holds it. `epoch` rises with
-each grant of a job, restarts included. On the link only, worker to coordinator, as
-control frames on a channel the worker opens (`{"open":{"c":1}}`):
+A job that must run once for all the workers runs on the one holding its lease: a plugin that
+[runs once](plugins.md#plugins-that-run-once), named by its id, or `chat:NAME:OWNER` when its table
+has an `owner_id` (never its token); and `refresh:CREDENTIAL` (a synced credential's refresh). A
+grant is `{job, holder, epoch, expires_ms}`, for 60 s unless renewed; `holder` is a worker id, empty
+while none holds it. `epoch` rises with each grant of a job, restarts included. On the link only,
+worker to coordinator, as control frames on a channel the worker opens (`{"open":{"c":1}}`):
 
 | Method | Result |
 |---|---|
-| `lease_acquire {job}` | The grant: this worker's, or the current holder's. |
-| `lease_renew {job, epoch}` | The renewed grant; `lease_stale` unless this worker holds `job` at `epoch`. |
-| `lease_release {job, epoch}` | `{}`; `lease_stale` as for a renewal. |
+| `leases_sync {held: [{job, epoch}], wants: [{job, lacks?}]}` | `{jobs: [{lease, hand_over?}]}`: renews what is held, and grants of what is wanted what is this worker's to run. |
+| `lease_release {job, epoch}` | `{}`; `lease_stale` unless this worker holds `job` at `epoch`. |
+
+A worker sends `leases_sync` every 10 s and when something changes. `lacks`, why it can't run the
+job, is `{why, says}`: `why` is `missing_program`, `missing_key`, `not_set_up`, or `system`, and
+`says` a sentence. `hand_over` tells the holder to stop the job and release it. A worker releases
+only once its process has exited.
 
 Every write a lease guards carries `lease: {job, epoch}` among its params, and the
 coordinator refuses it `lease_stale`, changing nothing, unless the caller holds that job
 at that epoch. The coordinator sends each linked worker `{"leases": {"grants": [...]}}`
 at welcome and whenever a grant is made or given up.
 
-A holder renews every 20 s. The coordinator grants a job to another worker only once its
-grant expired and its holder's link has been gone 60 s, and after it restarts it grants
-nothing new for 60 s, so holders renew first. It grants to the Master's worker
-(`[coordinator] master_worker`, else the first enrolled) while that worker is linked
-and asks for the job, and for 20 s after it links, so it asks first; otherwise to the
-first linked worker that asks. While the
-coordinator cannot be reached, `chat:*`, `telegram-group`, and `forges` run on with their holder;
-`personal-hub` and `refresh:*` stop when their grant expires. Removing or leaving a
-worker drops its grants.
+A worker stops using a grant 50 s after it sent the call that renewed it, and its process is dead
+8 s later; the coordinator gives the job to another only 60 s after it received that call, and for
+60 s after it restarts grants no job anew. It grants to the linked worker the
+[placement rules](coordinator.md#jobs-that-run-once) put first. A removed worker's grants run out
+by themselves. `lease_acquire` and `lease_renew` are refused `lease_stale`.
 
 `lease_fence {lease: {job, epoch}}` changes nothing: it answers `{}` while the caller
-holds the job at that epoch, for a write elsewhere that its lease guards. A leased plugin
+holds the job at that epoch, for a write elsewhere that its lease guards. A plugin
 asks its worker first with `lease_fence {}` (supervised plugins only): `{}` with no
 coordinator; with one linked, as the coordinator answers for the job its worker holds;
 while it is down, while the grant has not run out. The Personal Hub acknowledges a
@@ -3435,8 +3435,8 @@ The state files a run-once plugin goes on with elsewhere are kept under the same
 | `plugin_state_get {job, epoch}` | `{record: {epoch, files: {name: {gz}}} \| null}`. |
 
 `gz` is a file's gzip in base64; a file holds at most 8 MiB unpacked and a job 16 MiB.
-Only `chat:telegram:*`, `chat:discord:*`, `telegram-group`, and `personal-hub` keep
-files, and only under their own names. Keys in them name their computers. A job held
+A shipped plugin's job keeps the files of its manifest (the chats, `telegram-group`, and
+`personal-hub`); any other plugin's job takes up to 16 plain file names. Keys in a file name their computers. A job held
 when its coordinator began keeping state answers `state_awaited` to other workers
 until its holder then has put it, which that worker may do without the lease.
 

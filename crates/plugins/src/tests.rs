@@ -460,33 +460,44 @@ fn a_plugin_is_trusted_by_pid_and_start_time_and_receives_its_environment() {
 }
 
 #[test]
-fn lease_jobs_come_from_the_manifest_or_a_plugins_own_table() {
+fn state_is_plain_names_of_a_plugin_that_runs_once() {
+    load("[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['seen.json']\n").unwrap();
+    for table in [
+        "[plugins.pager]\ncommand = ['pager']\nstate = ['seen.json']\n",
+        "[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['../seen.json']\n",
+        "[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['.seen']\n",
+        "[plugins.telegram]\nstate = ['seen.json']\n",
+        "[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['a']\nowner_id = '../me'\n",
+        "[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['a']\nowner_id = '.me'\n",
+        "[plugins.pager]\ncommand = ['pager']\nruns = 'once'\nstate = ['a']\nowner_id = 'a'\n",
+    ] {
+        assert!(load(table).is_err(), "{table}");
+    }
+}
+
+#[test]
+fn a_plugin_that_runs_once_has_a_job_of_its_own_or_its_accounts() {
     let config = load(
         "[plugins.telegram]\nowner_id = 42\n[plugins.discord]\nowner_id = '7'\n\
-             [plugins.telegram-group]\n\
-             [plugins.forges]\n[plugins.personal-hub]\n[plugins.app]\n\
-             [plugins.pager]\ncommand = ['pager']\nlease = 'chat'\nowner_id = 'me'\n\
-             [plugins.hub]\ncommand = ['hub']\nlease = 'personal-hub'\n",
+             [plugins.ntfy]\n[plugins.app]\n[plugins.usage]\n[plugins.github]\n\
+             [plugins.pager]\ncommand = ['pager']\nruns = 'once'\nowner_id = 'me'\n\
+             [plugins.hub]\ncommand = ['hub']\nowner_id = 'me'\n",
     )
     .unwrap();
-    let job = |name: &str| config[name].lease_job(name);
+    let job = |name: &str| config[name].job(name);
     assert_eq!(job("telegram").as_deref(), Some("chat:telegram:42"));
     assert_eq!(job("discord").as_deref(), Some("chat:discord:7"));
-    assert_eq!(job("telegram-group").as_deref(), Some("telegram-group"));
-    assert_eq!(job("forges").as_deref(), Some("forges"));
-    assert_eq!(job("personal-hub").as_deref(), Some("personal-hub"));
+    // Each computer delivers its own alerts while the coordinator is away.
+    assert_eq!(job("ntfy"), None);
     assert_eq!(job("pager").as_deref(), Some("chat:pager:me"));
-    assert_eq!(job("hub").as_deref(), Some("personal-hub"));
-    assert_eq!(job("app"), None);
-    // Vendetta sets its own plugins' leases; another's must be a known kind.
-    for bad in [
-        "[plugins.app]\nlease = 'chat'\n",
-        "[plugins.x]\ncommand = ['x']\nlease = 'schedules'\n",
-        "[plugins.x]\ncommand = ['x']\nlease = 'chat'\n",
-        "[plugins.x]\ncommand = ['x']\nlease = 'chat'\nowner_id = 'a:b'\n",
-    ] {
-        assert!(load(bad).is_err(), "{bad}");
+    for other in ["app", "usage", "github", "hub"] {
+        assert_eq!(job(other), None, "{other}");
     }
+    for (name, manifest) in SHIPPED {
+        let has = Plugin::job(&crate::config::implicit(), name).is_some();
+        assert_eq!(has, manifest.runs == Runs::Once, "{name}");
+    }
+    assert!(load("[plugins.x]\ncommand = ['x']\nruns = 'once'\nowner_id = 'a:b'\n").is_err());
 }
 
 #[test]
@@ -656,51 +667,130 @@ fn a_harness_whose_program_the_config_names_runs_without_a_table() {
     assert_eq!(plugins.len(), 2);
 }
 
-#[test]
-fn a_leased_plugin_runs_only_while_its_worker_holds_the_lease() {
-    let directory = tempfile::tempdir().unwrap();
-    let runs = directory.path().join("runs");
-    let config = load(&format!(
-        "[plugins.terminal-tmux]\nsocket = '{}'\n[plugins.fake]\nlease = 'forges'\n\
-             command = ['/bin/sh', '-c', 'echo run >> {}; exec sleep 600']\n",
-        directory.path().join("tmux.sock").display(),
-        runs.display()
-    ))
-    .unwrap();
-    let held = Arc::new(AtomicBool::new(false));
-    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
-    let supervision = Supervision::default().with_leases({
-        let (held, asked) = (held.clone(), asked.clone());
-        Arc::new(move |job: &str| {
-            asked.lock().unwrap().push(job.to_owned());
-            held.load(Ordering::Acquire)
-        })
-    });
-    let supervisor = Supervisor::start(
-        &config,
+/// Grants a test decides: how long the job is left, and how long its process may take to end.
+#[derive(Default)]
+struct Decided {
+    left: Mutex<Option<Duration>>,
+    to_end: Mutex<Duration>,
+    running: AtomicBool,
+    failed: Mutex<Vec<Duration>>,
+    alone: AtomicBool,
+}
+
+impl Grants for Decided {
+    fn placed(&self, _: &str) -> bool {
+        true
+    }
+    fn left(&self, job: &str) -> Option<Duration> {
+        assert_eq!(job, "fake");
+        *self.left.lock().unwrap()
+    }
+    fn starts(&self, job: &str) -> bool {
+        self.left(job).is_some() && !self.running.swap(true, Ordering::AcqRel)
+    }
+    fn ended(&self, _: &str) {
+        assert!(self.running.swap(false, Ordering::AcqRel));
+    }
+    fn to_end(&self, _: &str) -> Duration {
+        *self.to_end.lock().unwrap()
+    }
+    fn failed(&self, _: &str, span: Duration) -> bool {
+        self.failed.lock().unwrap().push(span);
+        !self.alone.load(Ordering::Acquire)
+    }
+}
+
+fn once(directory: &Path, script: &str) -> Plugins {
+    let mut config = supervised_config(directory, script);
+    config.get_mut("fake").unwrap().runs = Runs::Once;
+    config
+}
+
+fn under(config: &Plugins, directory: &Path, grants: &Arc<Decided>) -> Supervisor {
+    Supervisor::start(
+        config,
         &toml::Table::new(),
-        &directory.path().join("control.sock"),
+        &directory.join("control.sock"),
         None,
-        &supervision,
+        &Supervision::default().with_grants(grants.clone()),
         Vec::new(),
     )
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn a_plugin_that_runs_once_runs_only_while_it_is_granted() {
+    let directory = tempfile::tempdir().unwrap();
+    let pid = directory.path().join("pid");
+    // It ignores SIGTERM and the end of its input.
+    let config = once(
+        directory.path(),
+        &format!(
+            "trap \"\" TERM; echo $$ > {}; while :; do sleep 0.05; done",
+            pid.display()
+        ),
+    );
+    let grants = Arc::new(Decided::default());
+    let supervisor = under(&config, directory.path(), &grants);
+    let allow = |left: Option<Duration>| {
+        *grants.left.lock().unwrap() = left;
+        ring(&["fake".to_owned()].into());
+    };
+    wait_for("it did not wait for its grant", || {
+        supervisor.states()["fake"] == "standby"
+    });
+    assert!(!pid.exists());
+    *grants.to_end.lock().unwrap() = Duration::MAX;
+    allow(Some(Duration::from_secs(50)));
+    let started = || fs::read_to_string(&pid).ok()?.trim().parse::<u32>().ok();
+    wait_for("it did not start with its grant", || started().is_some());
+    let first = started().unwrap();
+    assert!(grants.running.load(Ordering::Acquire));
+    // Its grant over, it is told to end, and is dead once it may take no longer.
+    allow(None);
+    *grants.to_end.lock().unwrap() = Duration::ZERO;
+    wait_for("it outlived its grant", || {
+        supervisor.states()["fake"] == "standby"
+    });
+    assert!(!vendetta_protocol_rt::process::alive(first));
+    assert!(!grants.running.load(Ordering::Acquire));
+    // One that has not ended keeps another of the job from starting.
+    grants.running.store(true, Ordering::Release);
+    fs::remove_file(&pid).unwrap();
+    allow(Some(Duration::MAX));
+    // sleep-ok: nothing may start for as long as the other runs.
+    thread::sleep(Duration::from_millis(300));
+    assert!(!pid.exists());
+    grants.running.store(false, Ordering::Release);
+    wait_for("it did not start again", || started().is_some());
+}
+
+#[test]
+fn a_plugin_that_fails_three_times_is_left_to_another_computer_unless_this_one_is_alone() {
+    // SAFETY: nextest runs each test in its own process.
+    unsafe { std::env::set_var("VENDETTA_TEST_JOB_BACKOFF_MS", "60000") };
+    unsafe { std::env::set_var("VENDETTA_TEST_PLUGIN_RESTART_MS", "20") };
+    let directory = tempfile::tempdir().unwrap();
+    let runs = directory.path().join("runs");
+    let config = once(
+        directory.path(),
+        &format!("echo run >> {}; exit 1", runs.display()),
+    );
+    let grants = Arc::new(Decided::default());
+    *grants.left.lock().unwrap() = Some(Duration::MAX);
+    let supervisor = under(&config, directory.path(), &grants);
     let count = || fs::read_to_string(&runs).map_or(0, |text| text.lines().count());
-    wait_for("it did not wait for the lease", || {
-        supervisor.states()["fake"] == "standby"
+    wait_for("it was not given up", || {
+        !grants.failed.lock().unwrap().is_empty()
     });
-    assert_eq!(count(), 0);
-    assert!(asked.lock().unwrap().iter().all(|job| job == "forges"));
-    held.store(true, Ordering::Release);
-    wait_for("it did not start with the lease", || count() == 1);
-    held.store(false, Ordering::Release);
-    wait_for("it did not stop when the lease was lost", || {
-        supervisor.states()["fake"] == "standby"
+    assert_eq!(count(), 3);
+    // Asked to start again, it is wanted at once.
+    grants.alone.store(true, Ordering::Release);
+    supervisor.restart(&["fake".to_owned()]);
+    wait_for("alone, it was not tried a fourth time in a row", || {
+        count() >= 7
     });
-    held.store(true, Ordering::Release);
-    wait_for("it did not start again", || count() == 2);
-    // Without a gate, as without a coordinator, it just runs.
-    assert!(Supervision::default().leased("forges"));
+    assert!(grants.failed.lock().unwrap().contains(&Duration::ZERO));
 }
 
 #[test]

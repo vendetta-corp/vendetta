@@ -27,6 +27,9 @@ from fixtures import git_env
 # An agent Vendetta launched with a profile runs tests with its own launch
 # marker; fixture agents inheriting it would need a snapshot the test lacks.
 os.environ.pop('VENDETTA_SESSION_PROFILE', None)
+# No worker a test starts looks for the internet while its coordinator is out of reach
+# (src/worker/internet.rs): it finds none, unless the test names an address of its own.
+os.environ.setdefault('VENDETTA_TEST_INTERNET_ADDRESSES', '')
 
 
 def own_terminal():

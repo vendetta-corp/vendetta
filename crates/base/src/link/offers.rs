@@ -37,20 +37,19 @@ pub struct WorkerOffers {
     pub plugins: Vec<PluginOffer>,
 }
 
-/// Sorts computers into the one fleet routing priority order:
-/// 1. The caller's own computer
-/// 2. The Master's worker
-/// 3. Other computers in the order they joined (`enrolled_ms`, then `id`).
-pub fn order(workers: &mut [WorkerOffers]) {
-    workers.sort_by(|a, b| priority(a).cmp(&priority(b)));
-}
-
-/// Priority key for sorting [`WorkerOffers`].
+/// The one fleet routing order: the caller's own computer, the Master's, then
+/// the others in the order they joined (`enrolled_ms`, then `id`). Every pick
+/// takes a linked computer before one that is away.
 fn priority(w: &WorkerOffers) -> (bool, bool, i64, &str) {
     (!w.caller, !w.master, w.enrolled_ms, w.id.as_str())
 }
 
-/// References to `workers` in [`order`]'s order.
+/// Sorts computers by [`priority`].
+pub fn order(workers: &mut [WorkerOffers]) {
+    workers.sort_by(|a, b| priority(a).cmp(&priority(b)));
+}
+
+/// `workers` by [`priority`].
 fn ordered(workers: &[WorkerOffers]) -> Vec<&WorkerOffers> {
     let mut list: Vec<&WorkerOffers> = workers.iter().collect();
     list.sort_by(|a, b| priority(a).cmp(&priority(b)));
@@ -333,7 +332,8 @@ pub fn context_worker(params: &Value) -> Option<&str> {
 }
 
 /// Picks which computer runs UI plugin `plugin`, preferring `chat_worker` when
-/// the call's context names a chat whose computer runs `plugin`.
+/// the call's context names a chat whose computer runs `plugin`. While that one
+/// is away, a plugin that runs once is taken from whoever runs it now.
 pub fn pick_ui_plugin_for_chat(
     workers: &[WorkerOffers],
     plugin: &str,
@@ -345,6 +345,7 @@ pub fn pick_ui_plugin_for_chat(
             .plugins
             .iter()
             .find(|offer| offer.plugin == plugin && has_ui(offer))
+        && (worker.linked || offer.runs == "every")
     {
         if worker.linked {
             return UiPick::Linked {
@@ -395,7 +396,6 @@ pub fn pick_ui_plugin_at(workers: &[WorkerOffers], plugin: &str, target_id: &str
 }
 
 /// Picks which computer runs UI plugin `plugin` among `workers`.
-/// `once` plugins use caller → Master → join order;
 pub fn pick_ui_plugin(workers: &[WorkerOffers], plugin: &str) -> UiPick {
     let ordered = ordered(workers);
     for worker in ordered.iter().copied().filter(|w| w.linked) {
@@ -430,8 +430,7 @@ pub fn pick_ui_plugin(workers: &[WorkerOffers], plugin: &str) -> UiPick {
 }
 
 /// Merges `ui_contributions` across `workers`: union over computers, each
-/// plugin once from its picked linked computer (respecting `once` vs `every`
-/// priority), or with `away` set from the first offline computer whose
+/// plugin once from its picked linked computer, or with `away` set from the first offline computer whose
 /// last-known offer had it.
 pub fn merge_contributions(workers: &[WorkerOffers]) -> ContributionList {
     let mut plugins: BTreeSet<&str> = BTreeSet::new();
@@ -497,7 +496,7 @@ pub fn merge_contributions(workers: &[WorkerOffers]) -> ContributionList {
 }
 
 /// Merges `services` across linked `workers`: union of services and methods,
-/// each method taken from its highest-priority linked worker (`once` vs `every`).
+/// each method taken from its highest-priority linked worker.
 pub fn merge_services(workers: &[WorkerOffers]) -> ServiceList {
     let mut service_names: BTreeSet<&str> = BTreeSet::new();
     for worker in workers {
@@ -977,6 +976,33 @@ mod tests {
                 json!({"transcription": "whisper", "narration": true, "piece_chars": 500, "extra": 1})
             ),
             json!({"transcription": "chatgpt", "narration": true, "piece_chars": 500, "extra": 1})
+        );
+    }
+
+    #[test]
+    fn a_plugin_that_runs_once_is_taken_from_the_linked_computer() {
+        let offer = || PluginOffer {
+            plugin: "forges".into(),
+            runs: "once".into(),
+            contributions: vec![Contribution {
+                id: "issues".into(),
+                slot: "nav".into(),
+                label: "Issues".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut away = worker("a", "studio", false, 100, vec![offer()]);
+        away.master = true;
+        let workers = vec![away, worker("b", "laptop", true, 200, vec![offer()])];
+        let linked = UiPick::Linked {
+            worker_id: "b".into(),
+            worker_name: "laptop".into(),
+        };
+        assert_eq!(pick_ui_plugin(&workers, "forges"), linked);
+        assert_eq!(
+            pick_ui_plugin_for_chat(&workers, "forges", Some("a")),
+            linked
         );
     }
 

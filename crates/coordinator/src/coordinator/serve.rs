@@ -44,7 +44,7 @@ use vendetta_base::{
 };
 use vendetta_protocol::rpc::coordinator::{
     FleetCall, ListWorkersReply, PluginInstallConfirm, PluginInstallRetry, PluginInstalls,
-    WorkerSetIcon,
+    PluginRuns, WorkerSetIcon,
 };
 use vendetta_protocol::{rpc::homes::redirect, worker_identity, worker_key};
 
@@ -210,6 +210,12 @@ pub struct Coordinator {
 }
 
 impl Coordinator {
+    /// The linked worker that holds `plugin`'s job now.
+    pub fn runs_plugin(&self, plugin: &str) -> Option<String> {
+        let holder = self.leases.holder_of(plugin);
+        holder.filter(|id| self.registry.linked(id))
+    }
+
     /// What each schedule's target is found from now.
     pub(crate) fn schedule_fleet(&self) -> super::schedules::Fleet {
         super::schedules::Fleet {
@@ -348,7 +354,7 @@ pub fn serve() -> Result<()> {
         },
     )?);
     let coordinator_plugins = config.tables();
-    let leases = Leases::open(state.join("leases.json"), super::now_ms())?;
+    let leases = Leases::open(state.join("leases.json"), vendetta_protocol_rt::boot_now())?;
     let coordinator = Arc::new(Coordinator {
         router: super::route::Router::new(registry.clone()),
         registry,
@@ -1094,7 +1100,7 @@ fn link(stream: TcpStream, coordinator: &Arc<Coordinator>, slot: Slot) -> Result
                 .registry
                 .leave(&worker_id, &token)
                 .map(|()| super::groups::worker_left(coordinator))
-                .and_then(|()| coordinator.leases.drop_worker(&worker_id))
+                .inspect(|()| coordinator.leases.drop_worker(&worker_id))
                 .and_then(|()| drop_places(coordinator, &worker_id))
                 .and_then(|()| coordinator.credentials.drop_worker(&worker_id))
                 .and_then(|()| {
@@ -1336,6 +1342,11 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, mut params: Value)
             let set: WorkerSetIcon = serde_json::from_value(params)?;
             coordinator.registry.set_icon(&set.id, set.icon)?;
             return Ok(json!({}));
+        }
+        // The owner's or a supervised plugin's, whom the asking worker checked.
+        "plugin_runs" => {
+            let _: PluginRuns = serde_json::from_value(params)?;
+            return Ok(serde_json::to_value(super::leases::runs(coordinator))?);
         }
         // The owner's fleet installs (`installs.rs`), whom the asking worker
         // checked at their terminal.
@@ -1662,7 +1673,7 @@ pub(super) fn remove_worker(coordinator: &Coordinator, id: &str, by_owner: bool)
     if by_owner {
         coordinator.homes.worker_removed(id)?;
     }
-    coordinator.leases.drop_worker(id)?;
+    coordinator.leases.drop_worker(id);
     drop_places(coordinator, id)?;
     coordinator.credentials.drop_worker(id)?;
     coordinator.installs.drop_worker(id);
@@ -1746,7 +1757,7 @@ pub(super) fn take_opened_pipes(
         .map(|entry| entry.pipe)
         .filter(|pipe| {
             let plugin = super::proxies::plugin_of(&pipe.socket_name);
-            super::proxies::holder(coordinator, plugin).is_some_and(|(grant, _)| grant.holder == id)
+            super::proxies::holder(coordinator, plugin).is_some_and(|(holder, _)| holder == id)
         })
         .collect()
 }
