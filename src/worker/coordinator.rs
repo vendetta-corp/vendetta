@@ -440,7 +440,7 @@ fn prune_suspended() -> bool {
             kept.retain(|entry| entry.expires > now);
             !kept.is_empty()
         })
-        .fold(false, |any, some| any || some)
+        .fold(false, std::ops::BitOr::bitor)
 }
 
 fn clear_suspended() {

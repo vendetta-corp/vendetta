@@ -521,10 +521,8 @@ impl Session {
         if let Some(plugin) = self.peer.plugin() {
             crate::worker::proxies::holder::ended(&plugin);
         }
-        if self.registrations.git_reported {
-            if !vendetta_base::proxies::joined() {
-                vendetta_people::git_proxy::forget();
-            }
+        if self.registrations.git_reported && !vendetta_base::proxies::joined() {
+            vendetta_people::git_proxy::forget();
         }
         if self.registrations.shares_reported
             && vendetta_people::people::sharing::reported::forget()
