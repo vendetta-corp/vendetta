@@ -759,8 +759,10 @@ impl Secrets {
                     Readable::Unknown
                 };
             }
-            // One that just started may not have declared yet.
+            // One that just started, restarts or crashed has not declared.
             let starting = self.started.elapsed() < self.late
+                || (self.confirmed_providers().iter())
+                    .any(|claim| claim.scheme == scheme && self.providers.enabled(&claim.plugin))
                 || self.providers.plugin_provider(scheme) == crate::plugin_api::Provider::Starting;
             return if starting {
                 Readable::Unknown

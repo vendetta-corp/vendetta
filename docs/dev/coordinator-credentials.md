@@ -36,3 +36,7 @@ The owner's rules: change only when asked.
 - `src/worker/plugin_keys.rs` says which key a worker can't read, by name alone: it reads no
   value, raises no confirm card, and unlocks or wakes no password manager. What nothing says
   yet (a provider starting, asleep, locked, or not answering) is not missing.
+- Only a key at the top of a plugin's table keeps it from running; one of a hook or a host is
+  said and no more.
+- What leaves the worker is the setting and the reason, never the reference; an environment
+  variable's name is printed nowhere.

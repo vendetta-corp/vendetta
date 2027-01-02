@@ -18,14 +18,43 @@ const EVERY: Duration = Duration::from_secs(60);
 /// on demand awake.
 const ASKED: Duration = Duration::from_secs(600);
 
+fn asked() -> Duration {
+    vendetta_protocol::deadline("PLUGIN_KEYS_ASKED", ASKED)
+}
+
 /// A key of a plugin that can't be read here. Never holds a value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Missing {
     /// The setting in `[plugins.NAME]`, as `token` or `hosts.0.token`.
     pub setting: String,
-    /// The reference, the environment variable, or the command's program.
+    /// The reference or the command's program; empty for an environment variable, whose
+    /// name may be a value put there by mistake.
     pub reference: String,
     pub why: Why,
+    /// The setting is the plugin's own, not one entry's of several it can do without.
+    top: bool,
+}
+
+impl Missing {
+    /// For what leaves this computer: the setting and the reason, without the reference.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the worker says it where it asks for a plugin's job"
+        )
+    )]
+    pub(crate) fn brief(&self) -> String {
+        let why = match self.why {
+            Why::NotSynced => "not synced to this computer",
+            Why::NotConfirmed => "not confirmed yet",
+            Why::NoProvider => "no password manager here for it",
+            Why::NoItem => "not in the password manager here",
+            Why::EnvUnset => "its environment variable isn't set",
+            Why::NoProgram => "its command's program isn't here",
+        };
+        format!("can't read its key `{}`: {why}", self.setting)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +77,7 @@ impl fmt::Display for Missing {
             setting,
             reference,
             why,
+            ..
         } = self;
         write!(f, "can't read its key `{setting}`: ")?;
         match why {
@@ -66,7 +96,7 @@ impl fmt::Display for Missing {
             ),
             Why::NoProvider => write!(f, "no password manager here reads {reference}"),
             Why::NoItem => write!(f, "the password manager here has no {reference}"),
-            Why::EnvUnset => write!(f, "the environment variable {reference} isn't set"),
+            Why::EnvUnset => write!(f, "its environment variable isn't set"),
             Why::NoProgram => write!(f, "its command's program {reference} isn't here"),
         }
     }
@@ -187,7 +217,7 @@ fn secret(plugin: &str, path: &[String], reference: &SecretRef, fresh: bool) -> 
     let key = (plugin.to_owned(), path.to_vec(), reference.to_string());
     let before = with(|kept| kept.found.get(&key).copied());
     let stands = before.filter(|(found, at)| {
-        !fresh && matches!(found, Readable::Yes | Readable::NoItem) && at.elapsed() < ASKED
+        !fresh && matches!(found, Readable::Yes | Readable::NoItem) && at.elapsed() < asked()
     });
     let found = match stands {
         Some((found, _)) => found,
@@ -201,6 +231,11 @@ fn secret(plugin: &str, path: &[String], reference: &SecretRef, fresh: bool) -> 
             let (found, at) = match (now, before) {
                 // It is past the confirmation, so that no longer holds.
                 (Readable::Unknown, Some((Readable::NotConfirmed, _))) => {
+                    (Readable::Unknown, Instant::now())
+                }
+                // A manager that sleeps is woken by the plugin alone, which a lacking
+                // key keeps from running: an old `NoItem` does not stand for ever.
+                (Readable::Unknown, Some((Readable::NoItem, at))) if at.elapsed() >= asked() => {
                     (Readable::Unknown, Instant::now())
                 }
                 (Readable::Unknown, Some(before)) => before,
@@ -226,7 +261,7 @@ fn why(plugin: &str, path: &[String], source: &Source, fresh: bool) -> Option<(S
         // Only whether it is there: its value is not looked at.
         Source::Env(name) => vendetta_instance::var_os(name)
             .is_none_or(|value| value.is_empty())
-            .then(|| (name.clone(), Why::EnvUnset)),
+            .then(|| (String::new(), Why::EnvUnset)),
         Source::Command(program) => vendetta_protocol_rt::programs::on_path(program)
             .is_err()
             .then(|| (program.clone(), Why::NoProgram)),
@@ -244,12 +279,18 @@ pub(crate) fn look(fresh: bool) -> BTreeMap<String, Missing> {
         sources(&table, &mut Vec::new(), &mut found);
         for (path, source) in found {
             if let Some((reference, why)) = why(&plugin, &path, &source, fresh) {
-                let setting = path.join(".");
-                missing.entry(plugin.clone()).or_insert(Missing {
-                    setting,
+                let found = Missing {
+                    setting: path.join("."),
                     reference,
                     why,
-                });
+                    top: path.len() == 1,
+                };
+                let first = missing
+                    .entry(plugin.clone())
+                    .or_insert_with(|| found.clone());
+                if found.top && !first.top {
+                    *first = found;
+                }
             }
         }
     }
@@ -294,7 +335,8 @@ pub(crate) fn changed() {
 }
 
 /// The first key of configured run-once plugin `plugin` this worker can't read, as last
-/// found: a worker that lacks one says so instead of asking for the plugin's job. It never
+/// found: a worker that lacks one says so instead of asking for the plugin's job. Only a
+/// key at the top of its table counts: a plugin goes on without one hook's or host's. It never
 /// waits, reads a value, raises a card or unlocks a password manager. `None` also until the
 /// first look is done, and where nothing says yet.
 #[cfg_attr(
@@ -306,7 +348,7 @@ pub(crate) fn changed() {
 )]
 pub(crate) fn missing(plugin: &str) -> Option<Missing> {
     start();
-    with(|kept| kept.missing.get(plugin).cloned())
+    with(|kept| kept.missing.get(plugin).filter(|found| found.top).cloned())
 }
 
 /// Every plugin's [`missing`] key, in words.

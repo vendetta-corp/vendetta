@@ -11,7 +11,7 @@ use vendetta_secrets::sealed::{Sealed, public_key};
 fn a_run_once_plugins_unreadable_key_is_named_and_a_synced_one_is_read() {
     const VALUE: &str = "fixture-synced-value-one";
     const NEWER: &str = "fixture-synced-value-two";
-    timers(&[("SECRETS_TOLD", "1")]);
+    timers(&[("SECRETS_TOLD", "1"), ("PLUGIN_KEYS_ASKED", "1")]);
     let world = World::new();
     let vault = Vault::serve();
     world.trust();
@@ -55,6 +55,10 @@ fn a_run_once_plugins_unreadable_key_is_named_and_a_synced_one_is_read() {
             secret("item", "test://Personal/Nothing"),
             secret("scheme", "nope://Vault/Item"),
             secret("ok", "test://Personal/Bank"),
+        format!(
+            "{}[plugins.hooks.hooks]\none = {{ secret = {unset} }}\ntwo = {{ secret = {{ env = \"PATH\" }} }}\n",
+            "\n[plugins.hooks]\nruns = \"once\"\ncommand = [\"/bin/sh\", \"x\"]\n"
+        ),
             // Runs on every computer, or is off: not this question.
             format!("\n[plugins.local]\ncommand = [\"/bin/sh\", \"x\"]\ntoken = {unset}\n"),
             format!("{}enabled = false\n", table("off", unset)),
@@ -78,6 +82,7 @@ fn a_run_once_plugins_unreadable_key_is_named_and_a_synced_one_is_read() {
         found(),
         named(&[
             ("env", Why::EnvUnset),
+            ("hooks", Why::EnvUnset),
             ("item", Why::NotConfirmed),
             ("mine", Why::NotConfirmed),
             ("ok", Why::NotConfirmed),
@@ -99,6 +104,7 @@ fn a_run_once_plugins_unreadable_key_is_named_and_a_synced_one_is_read() {
         found(),
         named(&[
             ("env", Why::EnvUnset),
+            ("hooks", Why::EnvUnset),
             ("item", Why::NoItem),
             ("program", Why::NoProgram),
             ("scheme", Why::NoProvider),
@@ -116,11 +122,25 @@ fn a_run_once_plugins_unreadable_key_is_named_and_a_synced_one_is_read() {
         ),
         "{said}"
     );
-    for hidden in [VALUE, MARKER, "--argument"] {
+    // One hook's key keeps nothing from running, and is said all the same.
+    assert_eq!(missing("hooks"), None);
+    assert!(said.contains("`hooks.one.secret`"), "{said}");
+    assert_eq!(
+        missing("theirs").unwrap().brief(),
+        "can't read its key `token`: not synced to this computer"
+    );
+    for hidden in [VALUE, MARKER, "--argument", "VENDETTA_TEST_NO_SUCH_KEY"] {
         assert!(!said.contains(hidden), "{said}");
     }
     assert_eq!(missing("env").unwrap().setting, "token");
     assert_eq!(missing("mine"), None);
+
+    // An old "no such item" goes once the password manager can't say.
+    vault.set_state("locked");
+    // sleep-ok: the kept answer has to age past its 1 ms.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert!(!look(false).contains_key("item"));
+    vault.set_state("ready");
 
     // The plugin reads the synced key, and its next version.
     let read = || {
