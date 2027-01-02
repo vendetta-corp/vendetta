@@ -1284,7 +1284,7 @@ mod tests {
         for key in [
             "command",
             "enabled",
-            "lease",
+            "runs",
             "socket",
             "frontend.command",
             "recording.device",
