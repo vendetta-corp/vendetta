@@ -78,7 +78,8 @@
 
 - `vendetta-shared-logins` is the same code lending this computer's logins to the fleet
   (`run::Serving`): its own state, policy, and handover files, the fleet's limits. Both may refresh
-  one login, in the same refresh folders.
+  one login: each refresh holds that login's lock (`token::refresh_lock`) and reads it again
+  first, as a refresh token may be used once only.
 
 ### Independence
 

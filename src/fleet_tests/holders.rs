@@ -162,3 +162,33 @@ fn a_holder_gone_is_said_away_and_another_takes_over_at_a_higher_epoch() {
     let (mut asks, mut answers) = open(&worker, &served);
     says(&mut asks, &mut answers, b"question");
 }
+
+#[test]
+fn a_worker_too_old_to_know_of_a_holder_away_is_not_told() {
+    use vendetta_protocol::rpc::coordinator::{HOLDERS_PROTOCOL, LINK_PROTOCOL};
+    timers(&[("COORDINATOR_POLL", "200"), ("LEASE_TTL", "1000")]);
+    let coordinator = Coordinator::start("");
+    let holder = holder(
+        &coordinator,
+        "h",
+        &["git.example.dev"],
+        Arc::new(|_, _| None),
+    );
+    holder.linked.close();
+    let asks = StandIn::join(&coordinator, "x");
+    let told = |protocol| match asks.welcome(&coordinator, protocol) {
+        Own::Welcome { proxies, .. } => proxies,
+        other => panic!("no welcome: {other:?}"),
+    };
+    wait(
+        || format!("the holder is not away: {:?}", told(LINK_PROTOCOL)),
+        || (!told(LINK_PROTOCOL).away.is_empty()).then_some(()),
+    );
+    let old = told(HOLDERS_PROTOCOL - 1);
+    assert_eq!(
+        serde_json::to_value(&old).unwrap().get("away"),
+        None,
+        "{old:?}"
+    );
+    assert_eq!(old.git, ["git.example.dev"]);
+}

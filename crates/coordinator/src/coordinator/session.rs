@@ -107,7 +107,12 @@ impl Session {
         slot: Slot,
     ) -> Option<Self> {
         let master_told = coordinator.master.resolve(&coordinator.registry);
-        let proxies = super::proxies::offered(coordinator, id);
+        let holds = peer_protocol >= vendetta_protocol::rpc::coordinator::HOLDERS_PROTOCOL;
+        let mut proxies = super::proxies::offered(coordinator, id);
+        // An older worker reads no field it doesn't know.
+        if !holds {
+            proxies.away.clear();
+        }
         let welcome = Line::Other(Own::Welcome {
             worker_id: id.to_owned(),
             build: coordinator.registry.build().clone(),
@@ -210,7 +215,7 @@ impl Session {
             name: name.to_owned(),
             session,
             moves,
-            holds: peer_protocol >= vendetta_protocol::rpc::coordinator::HOLDERS_PROTOCOL,
+            holds,
         };
         let mut session = Self {
             socket,

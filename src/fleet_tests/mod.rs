@@ -810,6 +810,19 @@ impl StandIn {
         self.link_as(coordinator, LINK_PROTOCOL, answer, tells)
     }
 
+    /// The welcome a hello at link protocol `protocol` gets.
+    pub(crate) fn welcome(&self, coordinator: &Coordinator, protocol: u32) -> Own {
+        let _entered = self.instance.enter();
+        let mut socket = client::dial(&coordinator.direct, WAIT).unwrap();
+        let hello = LinkHello {
+            protocol,
+            ..self.hello("stand-in")
+        };
+        serve::send(&mut socket, &Line::Other(Own::Hello(hello))).unwrap();
+        client::tick(&socket, Duration::from_millis(100)).unwrap();
+        client::answer(&mut socket, WAIT).unwrap()
+    }
+
     /// [`Self::link`], by link protocol `protocol`.
     pub(crate) fn link_speaking(
         &self,

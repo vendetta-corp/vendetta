@@ -20,7 +20,7 @@ use crate::{
 use crate::status;
 
 use anyhow::{Context, Result};
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches, Parser};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -104,6 +104,8 @@ impl Serving {
 
 #[derive(Parser)]
 #[command(
+    name = "vendetta-claude-proxy",
+    bin_name = "vendetta claude-proxy",
     version,
     about = "The admin's Claude login for sandboxes and instances; started by the notification worker"
 )]
@@ -896,7 +898,13 @@ pub fn main(serving: Serving) {
 
 fn run(serving: Serving) -> Result<()> {
     let plugin = serving.plugin();
-    let cli = Cli::parse();
+    let mut command = Cli::command();
+    if serving == Serving::Fleet {
+        command = command
+            .name("vendetta-shared-logins")
+            .bin_name("vendetta-shared-logins");
+    }
+    let cli = Cli::from_arg_matches(&command.get_matches())?;
     if let Some(Command::Status { json }) = cli.command {
         return status::command(json);
     }
