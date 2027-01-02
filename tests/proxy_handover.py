@@ -332,6 +332,8 @@ def test_relay_pipe_handover(temp: Path, upstream: Server, no_refresh: Path):
         'VENDETTA_TEST_CLAUDE_SOURCES_MS': '200',
         'VENDETTA_TEST_HANDOVER_MS': '8000',
         'VENDETTA_TEST_PIPE_TTL_MS': '20000',
+        # Nothing is granted until a TTL after the coordinator starts.
+        'VENDETTA_TEST_LEASE_TTL_MS': '10000',
     }
 
     def environment(name: str):
@@ -390,7 +392,8 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
     lender, _ = holding.enter_context(
         owned_worker.holder(BINARY, temp / 'holder', coord_env, url, lends, holder_env))
     waiting.wait(lambda: lender.call('coordinator_status').get('proxies', {}).get('claude'),
-                 'the holder was not granted the shared logins', 30)
+                 lambda: 'the holder was not granted the shared logins'
+                 + owned_worker.logs(coord_log, temp / 'holder/worker.log'), 30)
 
     env = environment('worker')
     runtime = short_runtime('vrh-')
@@ -1164,6 +1167,8 @@ def test_steady_load_across_restarts(temp: Path, upstream: Server, no_refresh: P
         'VENDETTA_TEST_CLAUDE_SOURCES_MS': '200',
         'VENDETTA_TEST_HANDOVER_MS': '8000',
         'VENDETTA_TEST_PIPE_TTL_MS': '20000',
+        # Nothing is granted until a TTL after the coordinator starts.
+        'VENDETTA_TEST_LEASE_TTL_MS': '10000',
         'VENDETTA_TEST_PROXY_TOLD_MS': '15000',
     }
 
@@ -1223,7 +1228,8 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
     lender, _ = holding.enter_context(
         owned_worker.holder(BINARY, temp / 'holder', coord_env, url, lends, holder_env))
     waiting.wait(lambda: lender.call('coordinator_status').get('proxies', {}).get('claude'),
-                 'the holder was not granted the shared logins', 30)
+                 lambda: 'the holder was not granted the shared logins'
+                 + owned_worker.logs(coord_log, temp / 'holder/worker.log'), 30)
 
     env = environment('sw')
     runtime = short_runtime('vsl-')

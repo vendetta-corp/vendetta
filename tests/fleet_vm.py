@@ -87,7 +87,7 @@ import coordinator as fleet  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = build.BIN / 'vendetta'
-PLUGINS = ['vendetta-claude-proxy', 'vendetta-git-proxy', 'vendetta-tools', 'vendetta-terminal-tmux']
+PLUGINS = ['vendetta-claude-proxy', 'vendetta-shared-logins', 'vendetta-git-proxy', 'vendetta-tools', 'vendetta-terminal-tmux']
 STAND_IN_MCP = ROOT / 'tests/stand_in_mcp.py'
 CLAUDE_TOKEN = 'sk-ant-oat01-SYNTHETIC-fleetvm-' + 'f' * 40
 GIT_TOKEN = forge.TOKENS[0]
@@ -819,8 +819,10 @@ def main():
         port = free_port()
         (scratch / 'c/config/vendetta/coordinator.toml').write_text(f'''[coordinator]
 listen = "127.0.0.1:{port}"
-
-[plugins.claude-proxy]
+''')
+        # The computer that lends the fleet its login and serves its git.
+        lends = f'''
+[plugins.shared-logins]
 credentials = "{login}"
 claude = "{no_refresh}"
 upstream = "{stand_in.server.base_url}"
@@ -829,7 +831,7 @@ upstream = "{stand_in.server.base_url}"
 username = "owner"
 token = {{ command = ["{token_command}"] }}
 upstream = "http://127.0.0.1:{git_host.server_address[1]}"
-''')
+'''
         coordinator_log = scratch / 'coordinator.log'
         with open(coordinator_log, 'ab') as log:
             coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=owned_worker.guarded(coordinator_env),
@@ -841,6 +843,17 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         stack.callback(stop_coordinator)
         waiting.wait(lambda: 'Coordinator running' in coordinator_log.read_text(errors='replace'),
                      lambda: 'the coordinator did not start:\n' + coordinator_log.read_text(errors='replace'))
+
+        holder_env = {**environment('h'), 'HOME': coordinator_env['HOME']}
+        lender, _ = stack.enter_context(owned_worker.holder(
+            BINARY, scratch / 'h', coordinator_env, f'http://127.0.0.1:{port}', lends, holder_env))
+
+        def lent():
+            proxies = lender.call('coordinator_status').get('proxies') or {}
+            return proxies.get('claude') and proxies.get('git')
+        # Nothing is granted until a TTL after the coordinator starts.
+        waiting.wait(lent, lambda: 'the holder was not granted the fleet\'s logins and git'
+                     + owned_worker.logs(coordinator_log, scratch / 'h/worker.log'), 150)
 
         # An MCP server on the coordinator's host, in its library: the gateway is its own.
         stand_port_file = scratch / 'cstand-port'

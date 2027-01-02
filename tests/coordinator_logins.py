@@ -363,7 +363,9 @@ class Fleet:
         # An agent running this test carries its own logins and pick.
         for name in ('VENDETTA_SESSION_PROFILE', 'VENDETTA_LOGINS', 'VENDETTA_LOGIN'):
             environ.pop(name, None)
-        timers = {'VENDETTA_TEST_COORDINATOR_POLL_MS': '200', 'VENDETTA_TEST_CLAUDE_SOURCES_MS': '300'}
+        # Nothing is granted until a TTL after the coordinator starts.
+        timers = {'VENDETTA_TEST_COORDINATOR_POLL_MS': '200', 'VENDETTA_TEST_CLAUDE_SOURCES_MS': '300',
+                  'VENDETTA_TEST_LEASE_TTL_MS': '10000'}
 
         def environment(name):
             env = {**environ, **timers, 'XDG_STATE_HOME': str(temp / name / 'state'),
