@@ -169,6 +169,126 @@ fn a_coordinator_back_within_the_grant_changes_nothing_and_later_starts_it_once(
     never_twice(&shared);
 }
 
+/// An "internet" of this computer's own for the workers to find, gone once dropped.
+struct Internet {
+    address: std::net::SocketAddr,
+    gone: Arc<AtomicBool>,
+    serves: Option<thread::JoinHandle<()>>,
+}
+
+impl Internet {
+    /// Named to every worker started after.
+    fn up() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let gone = Arc::new(AtomicBool::new(false));
+        let stop = gone.clone();
+        let serves = thread::spawn(move || {
+            for _ in listener.incoming() {
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
+            }
+        });
+        // SAFETY: as `timers`: before a worker's thread reads it.
+        unsafe { std::env::set_var("VENDETTA_TEST_INTERNET_ADDRESSES", address.to_string()) };
+        timers(&[("INTERNET_CHECK", "200")]);
+        Self {
+            address,
+            gone,
+            serves: Some(serves),
+        }
+    }
+}
+
+impl Drop for Internet {
+    fn drop(&mut self) {
+        self.gone.store(true, Ordering::Release);
+        let _ = std::net::TcpStream::connect(self.address);
+        if let Some(serves) = self.serves.take() {
+            let _ = serves.join();
+        }
+    }
+}
+
+fn fence(worker: &Worker) -> anyhow::Result<()> {
+    worker.0.run(|| crate::worker::leases::fence("pager"))
+}
+
+#[test]
+fn with_internet_it_runs_on_while_the_coordinator_is_away() {
+    let internet = Internet::up();
+    let two = two(TTL_MS);
+    let shared = two.shared.path();
+    add(&two.a, &pager(shared, "a", POLITE));
+    let first = starts(shared, "a");
+    let granted = wait(|| "a holds nothing".into(), || epoch(&two.a));
+
+    two.coordinator.cut();
+    // sleep-ok: three LEASE_TTLs without the coordinator
+    thread::sleep(3 * ttl());
+    assert_eq!(pid(shared, "a"), Some(first));
+    fence(&two.a).unwrap();
+
+    two.coordinator.restore();
+    two.a.0.linked_to(&two.coordinator.world, "a");
+    // sleep-ok: nothing changes in twice the LEASE_TTL
+    thread::sleep(2 * ttl());
+    assert_eq!(pid(shared, "a"), Some(first));
+    assert_eq!(epoch(&two.a), Some(granted));
+    assert_eq!(pids(shared, "a"), [first]);
+
+    // The internet goes too, later: it stops in time.
+    two.coordinator.cut();
+    // sleep-ok: two LEASE_TTLs on the internet alone
+    thread::sleep(2 * ttl());
+    assert_eq!(pid(shared, "a"), Some(first));
+    drop(internet);
+    wait_for(ttl(), || "it ran on without internet".into(), &mut || {
+        (!alive(first)).then_some(())
+    });
+    assert!(fence(&two.a).is_err());
+}
+
+#[test]
+fn without_internet_it_stops_before_the_ttl_is_over() {
+    let internet = Internet::up();
+    drop(internet);
+    let two = two(TTL_MS);
+    let shared = two.shared.path();
+    add(&two.a, &pager(shared, "a", POLITE));
+    let first = starts(shared, "a");
+
+    two.coordinator.cut();
+    wait_for(ttl(), || "it ran on without internet".into(), &mut || {
+        (!alive(first)).then_some(())
+    });
+}
+
+#[test]
+fn taken_over_meanwhile_it_stops_once_linked_again() {
+    let _internet = Internet::up();
+    let two = two(TTL_MS);
+    let shared = two.shared.path();
+    add(&two.b, &pager(shared, "b", POLITE));
+    let held = starts(shared, "b");
+    add(&two.a, &pager(shared, "a", POLITE));
+    two.relay.cut(true);
+    let moved = starts(shared, "a");
+    assert!(alive(held), "with internet it runs on");
+
+    two.relay.cut(false);
+    two.b.0.linked_to(&two.coordinator.world, "b");
+    wait_for(ttl(), || "both still run it".into(), &mut || {
+        (!alive(held)).then_some(())
+    });
+    assert!(fence(&two.b).is_err());
+    // sleep-ok: nothing moves back in twice the LEASE_TTL
+    thread::sleep(2 * ttl());
+    assert_eq!(pid(shared, "a"), Some(moved));
+    assert_eq!(pids(shared, "b"), [held]);
+}
+
 #[test]
 fn two_that_start_together_run_it_once() {
     let two = two(TTL_MS);

@@ -1,8 +1,6 @@
 //! Whether the internet works while the coordinator is out of reach (issue #1620): a computer
 //! with internet goes on running its run-once plugins, one without stops them.
 
-#![cfg_attr(not(test), expect(dead_code))]
-
 use std::net::{SocketAddr, TcpStream};
 use std::sync::{Condvar, Mutex, mpsc};
 use std::time::Duration;
@@ -45,8 +43,8 @@ vendetta_instance::instance_local! {
 }
 
 /// Checks from now on, on a thread of its own, while `wanted`: the coordinator is out of reach
-/// and this worker holds a grant. Never blocks.
-pub(crate) fn watch(wanted: bool) {
+/// and this worker holds a grant. `checked` hears as each check ends. Never blocks.
+pub(crate) fn watch(wanted: bool, checked: fn()) {
     let watch: &'static Watch = &WATCH;
     let mut state = watch.state.lock().unwrap();
     if state.checking == wanted {
@@ -61,7 +59,7 @@ pub(crate) fn watch(wanted: bool) {
     let round = state.round;
     let started = vendetta_instance::Builder::new()
         .name("internet".into())
-        .spawn(move || run(watch, round));
+        .spawn(move || run(watch, round, checked));
     // The next call tries again.
     state.checking = started.is_ok();
 }
@@ -71,18 +69,19 @@ pub(crate) fn seen() -> Option<Duration> {
     WATCH.state.lock().unwrap().seen
 }
 
-fn run(watch: &Watch, round: u64) {
+fn run(watch: &Watch, round: u64, checked: fn()) {
     let addresses = addresses();
     let pause = vendetta_protocol::timer("INTERNET_CHECK", PAUSE);
     let mut state = watch.state.lock().unwrap();
     while state.round == round {
         drop(state);
         let began = boot_now();
-        let answered = check(&addresses, connect, WHOLE);
-        state = watch.state.lock().unwrap();
-        if answered {
+        if check(&addresses, connect, WHOLE) {
+            let mut state = watch.state.lock().unwrap();
             state.seen = state.seen.max(Some(began));
         }
+        checked();
+        state = watch.state.lock().unwrap();
         let left = pause.saturating_sub(boot_now().saturating_sub(began));
         let waited = watch
             .told
@@ -183,7 +182,7 @@ mod tests {
         let _entered = instance.enter();
         assert_eq!(seen(), None);
         let began = boot_now();
-        watch(true);
+        watch(true, || {});
         // At once, and again after the pause.
         listener.accept().unwrap();
         listener.accept().unwrap();
@@ -194,12 +193,13 @@ mod tests {
             std::thread::yield_now();
         };
         assert!(first >= began && first <= boot_now());
-        watch(false);
+        watch(false, || {});
         listener.set_nonblocking(true).unwrap();
-        // Outlasts INTERNET_CHECK: what was under way ends, then nothing more comes.
         let pause = Duration::from_millis(200);
+        // sleep-ok: outlasts INTERNET_CHECK, in which what was under way ends
         std::thread::sleep(pause);
         while listener.accept().is_ok() {}
+        // sleep-ok: nothing more comes in ten INTERNET_CHECKs
         std::thread::sleep(pause);
         assert!(listener.accept().is_err());
     }
