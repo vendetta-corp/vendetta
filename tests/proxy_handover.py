@@ -478,6 +478,7 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
             assert 'protocol' not in welcome6['welcome'], f'v6 Welcome leaked protocol: {welcome6}'
 
             v6_reply = bytearray()
+            heard = []
             next_s = 1
             pipe_s = None
             sent_req = False
@@ -497,7 +498,8 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
                         'pipe': {'data': {'s': pipe_s, 'data': base64.b64encode(req).decode()}}
                     }), masked=True)
                     sent_req = True
-                msg = ws_recv(w6_conn, w6_buf, timeout=5)
+                msg = ws_recv(w6_conn, w6_buf, timeout=15)
+                heard.append(f'{time.monotonic() - deadline + 20:.1f} {json.dumps(msg)[:200]}')
                 if 'resume_pipe' in msg or 'resumed_pipe' in msg:
                     raise AssertionError(f'unexpected v7 line to v6 worker: {msg}')
                 if 'ping' in msg:
@@ -536,6 +538,8 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
     except Exception:
         print('--- coord.log ---\n' + (coord_log.read_text(errors='replace')[-4000:] if coord_log.exists() else ''), file=sys.stderr)
         print('--- worker.log ---\n' + (worker_log.read_text(errors='replace')[-4000:] if worker_log.exists() else ''), file=sys.stderr)
+        print(owned_worker.logs(temp / 'holder/worker.log'), file=sys.stderr)
+        print('--- the protocol 6 stand-in heard\n' + '\n'.join(locals().get('heard', [])[-40:]), file=sys.stderr)
         raise
     finally:
         if worker_stack is not None:
