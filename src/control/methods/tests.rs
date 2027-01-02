@@ -482,7 +482,7 @@ const ANY_PLUGIN: &str = "
     people_remove_plan person_group_file person_group_leave person_group_read person_group_send
     person_group_stop person_groups person_notes picture_read picture_report picture_targets pictures pins
     plan_history_deletion plan_selection plugin_call plugin_install_confirm
-    plugin_install_retry plugin_installs plugin_offers plugin_prompt plugin_secret_read
+    plugin_install_retry plugin_installs plugin_offers plugin_prompt plugin_runs plugin_secret_read
     plugin_secret_references plugin_secret_save plugin_secret_update prepare_agent_messages
     preview_schedule previous_agent process_gone process_replaced project_colors
     project_files prompts provider_inherits provider_targets proxy_report proxy_sync

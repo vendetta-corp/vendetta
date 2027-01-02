@@ -181,6 +181,23 @@ impl Plugged {
 }
 
 #[test]
+fn an_enrolled_worker_with_no_coordinator_table_starts_a_plugin_that_keeps_state() {
+    timers(&[("PLUGIN_STATE", "50"), ("COORDINATOR_POLL", "100")]);
+    let at = vendetta_layers_testing::tempdir().unwrap();
+    let a = Plugged::new("a", at.path(), "[1]");
+    // Joined once, its table since taken out.
+    a.worker.0.run(|| {
+        let directory = vendetta_base::enrollment::directory();
+        vendetta_protocol_rt::private_state_directory(&directory).unwrap();
+        let enrolled = br#"{"worker_id":"00112233aabbccdd","token":"none"}"#;
+        vendetta_protocol_rt::write_private(&directory.join("enrollment.json"), enrolled).unwrap();
+    });
+    a.turn_on();
+    a.started();
+    assert_eq!(a.saw(), "[1]");
+}
+
+#[test]
 fn a_last_put_made_with_the_link_away_goes_out_before_the_job_is_given_up() {
     // A grant that outlasts the cut and the backoff of linking again, on a loaded computer
     // too; under the 20 s a wait for the first grant takes.
