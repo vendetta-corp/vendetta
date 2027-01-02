@@ -37,6 +37,8 @@ struct Fixture {
 pub(crate) struct Started {
     /// The config last read: each plugin restarts with it at once.
     config: Option<policy::FromConfig>,
+    /// The plugins enabled here.
+    enabled: Vec<String>,
     /// The commands of a plugin that has not ended yet.
     pub(crate) old: std::collections::BTreeMap<String, Vec<String>>,
 }
@@ -93,6 +95,10 @@ impl Providers for Fixture {
         }
         let new = started.config.iter().map(|read| read.command(plugin));
         new.chain(started.old.get(plugin).cloned()).collect()
+    }
+    fn enabled(&self, plugin: &str) -> bool {
+        let started = self.started.lock().unwrap();
+        started.enabled.iter().any(|enabled| enabled == plugin)
     }
     fn given(&self, agent: &AgentRef) -> Given {
         let given = self.given.lock().unwrap();
@@ -2869,4 +2875,21 @@ fn check_pending_respects_deciding_lock_confirm_closes_card_and_alerted_waits_fo
     drop(guard);
     setup.secrets.check_pending();
     assert_eq!(setup.secrets.requests(&Who::Owner).len(), 1);
+}
+
+#[test]
+fn a_provider_that_is_enabled_but_not_up_is_not_called_absent() {
+    let mut setup = setup();
+    setup.secrets.late = Duration::ZERO;
+    setup.served.lock().unwrap().clear();
+    let reference = SecretRef::parse("test://Agents/GitHub PAT").unwrap();
+    let readable = || {
+        let path = ["token".to_owned()];
+        setup
+            .secrets
+            .config_readable("telegram", &path, &reference, &AtomicBool::new(false))
+    };
+    assert_eq!(readable(), crate::Readable::NoProvider);
+    setup.started.lock().unwrap().enabled = vec!["fake".to_owned()];
+    assert_eq!(readable(), crate::Readable::Unknown);
 }

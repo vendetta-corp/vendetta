@@ -101,6 +101,10 @@ pub trait Providers: Send + Sync {
     /// Each command `plugin` serving `scheme` runs now or starts with next, as
     /// [`policy::command`] reads the table it was started with: none when not known.
     fn started(&self, scheme: &str, plugin: &str) -> Vec<Vec<String>>;
+    /// Whether `plugin` is enabled here, running or not.
+    fn enabled(&self, _plugin: &str) -> bool {
+        false
+    }
     /// Whether `scheme`'s provider runs on demand and is down now: a
     /// background read keeps what it said last.
     fn asleep(&self, _scheme: &str) -> bool {
@@ -197,6 +201,7 @@ pub(crate) fn creates_vault(scheme: &str, agent: bool, forwarded: bool, admin: b
 
 pub use asks::Command;
 pub use handing::Handing;
+pub use policy_ops::Readable;
 pub(crate) use sight::Sight;
 pub use sight::{Asker, Context, Given, target_of};
 

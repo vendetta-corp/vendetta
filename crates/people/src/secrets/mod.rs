@@ -144,6 +144,9 @@ impl Providers for Served {
             .map(|table| policy::command(plugin, table.as_ref().as_ref()))
             .collect()
     }
+    fn enabled(&self, plugin: &str) -> bool {
+        vendetta_plugins::is_enabled(plugin)
+    }
     fn asleep(&self, scheme: &str) -> bool {
         providers::asleep(scheme)
     }

@@ -141,7 +141,7 @@ impl Config {
         }
         if let Some(name) = plugins.keys().find(|name| !is_coordinator_plugin(name)) {
             bail!(
-                "[plugins.{name}]: the coordinator runs {} only; a computer's plugin is set in [[shared]], as settings.plugins.{name}",
+                "[plugins.{name}]: the coordinator runs {} only; a computer's plugin is set in its config.toml, or for all of them in [[shared]] as settings.plugins.{name} (commands, paths and some keys are never shared)",
                 PLUGINS.join(", ")
             );
         }
