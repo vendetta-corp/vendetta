@@ -76,7 +76,7 @@ impl Paths {
     pub fn save_status(&self, state: &WorkerState) -> Result<()> {
         let mut state = state.clone();
         while serde_json::to_vec(&state)?.len() > MAX_STATE_BYTES as usize
-            && state.reasons.pop_last().is_some()
+            && (state.reasons.pop_last().is_some() || state.keys.pop_last().is_some())
         {}
         self.save("status.json", &state)
     }
@@ -104,6 +104,9 @@ pub struct WorkerState {
     /// Why a plugin that ended by itself, or did not start, is down.
     #[serde(default)]
     pub reasons: BTreeMap<String, String>,
+    /// Which key of a run-once plugin can't be read here, in words.
+    #[serde(default)]
+    pub keys: BTreeMap<String, String>,
 }
 
 pub fn stop(paths: &Paths) -> Result<()> {
@@ -189,6 +192,7 @@ mod tests {
             ready: true,
             plugins: named("unavailable".into()).collect(),
             reasons: named("ж".repeat(301)).collect(),
+            keys: BTreeMap::new(),
         };
         paths.save_status(&state).unwrap();
         let saved = paths.load::<WorkerState>("status.json").unwrap().unwrap();

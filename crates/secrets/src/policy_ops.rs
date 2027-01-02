@@ -22,6 +22,20 @@ use vendetta_protocol::{
     },
 };
 
+/// What [`Secrets::config_readable`] found of a config reference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Readable {
+    Yes,
+    /// The owner has not confirmed it, or its provider.
+    NotConfirmed,
+    /// No password manager here serves its scheme.
+    NoProvider,
+    /// The password manager here holds no such item or field.
+    NoItem,
+    /// Nothing says yet: a provider starting, asleep, locked or not answering.
+    Unknown,
+}
+
 /// `current` to confirm: an error while any layer can't be read.
 fn whole(current: policy::FromConfig) -> Result<policy::FromConfig> {
     if let Some(problem) = &current.problem {
@@ -701,6 +715,79 @@ impl Secrets {
         *known = Some(references);
         drop(known);
         self.changed(&[Changed::Policy]);
+    }
+
+    /// Whether `secret_config` could answer plugin `name`'s `reference` at
+    /// `path` of its table, found out by name alone: it reads no value, raises
+    /// no card and wakes no provider that sleeps.
+    pub fn config_readable(
+        &self,
+        name: &str,
+        path: &[String],
+        reference: &SecretRef,
+        stop: &AtomicBool,
+    ) -> Readable {
+        let Ok(current) = self.confirmable() else {
+            return Readable::Unknown;
+        };
+        let Some(found) = current.references.iter().find(|found| {
+            found.plugin == name && found.path == path && found.reference == *reference
+        }) else {
+            return Readable::Unknown;
+        };
+        match self.with_store(|store| Ok(policy::confirmed_at(&store.confirmed, found))) {
+            Ok(true) => {}
+            Ok(false) => return Readable::NotConfirmed,
+            Err(_) => return Readable::Unknown,
+        }
+        let scheme = reference.scheme();
+        // The coordinator's `local://` is the owner's: no plugin reads it.
+        if self.providers.forwarded(scheme) {
+            return Readable::NoProvider;
+        }
+        if self.trusted(scheme, &Asker::default()).is_err() {
+            let claims = self.claims(&current);
+            let mut claims = claims
+                .iter()
+                .filter(|claim| claim.scheme == scheme)
+                .peekable();
+            if claims.peek().is_some() {
+                let confirmed = self.confirmed_providers();
+                return if claims.any(|claim| !policy::provider_trusted(claim, &confirmed)) {
+                    Readable::NotConfirmed
+                } else {
+                    Readable::Unknown
+                };
+            }
+            // One that just started, restarts or crashed has not declared.
+            let starting = self.started.elapsed() < self.late
+                || (self.confirmed_providers().iter())
+                    .any(|claim| claim.scheme == scheme && self.providers.enabled(&claim.plugin))
+                || self.providers.plugin_provider(scheme) == crate::plugin_api::Provider::Starting;
+            return if starting {
+                Readable::Unknown
+            } else {
+                Readable::NoProvider
+            };
+        }
+        if self.providers.asleep(scheme) {
+            return Readable::Unknown;
+        }
+        match self
+            .providers
+            .describe(reference, Duration::ZERO, &Asker::default(), stop)
+        {
+            Ok(_) => Readable::Yes,
+            Err(failed) => match ErrorCode::of(&format!("{failed:#}")) {
+                Some(
+                    ErrorCode::NotFound
+                    | ErrorCode::NoField
+                    | ErrorCode::Ambiguous
+                    | ErrorCode::Denied,
+                ) => Readable::NoItem,
+                _ => Readable::Unknown,
+            },
+        }
     }
 
     /// `secret_config`: a value plugin `name`'s own table names at a path the

@@ -30,11 +30,13 @@ pub(crate) struct Row {
     pub(crate) runs: vendetta_plugins::Runs,
     /// The install it came from, for one Vendetta does not ship.
     pub(crate) record: Option<Record>,
+    /// Which of its keys can't be read on this computer.
+    pub(crate) lacks: Option<String>,
 }
 
-/// Each plugin's state from the worker that runs on the config at `config_path`; none
-/// while none does.
-fn worker_states(config_path: &Path) -> Option<BTreeMap<String, String>> {
+/// What the worker that runs on the config at `config_path` says of its plugins; none while
+/// none does.
+fn worker_states(config_path: &Path) -> Option<WorkerState> {
     if config_path != vendetta_base::config::default_path() {
         return None;
     }
@@ -42,7 +44,7 @@ fn worker_states(config_path: &Path) -> Option<BTreeMap<String, String>> {
     if paths.lock("worker.lock").ok()?.is_some() {
         return None;
     }
-    Some(paths.load::<WorkerState>("status.json").ok()??.plugins)
+    paths.load::<WorkerState>("status.json").ok()?
 }
 
 /// The first sentence of plugin `name`'s description.
@@ -69,7 +71,8 @@ fn missing_program(name: &str, tabled: bool) -> Option<&str> {
 /// Every plugin: Vendetta's own, those installed, and any other the config names.
 pub(crate) fn rows(config_path: &Path) -> Result<Vec<Row>> {
     let plugins = plugins(config_path)?;
-    let states = worker_states(config_path);
+    let worker = worker_states(config_path);
+    let states = worker.as_ref().map(|worker| &worker.plugins);
     let mut names: Vec<String> = vendetta_plugins::shipped_with_settings()
         .map(str::to_owned)
         .collect();
@@ -102,7 +105,7 @@ pub(crate) fn rows(config_path: &Path) -> Result<Vec<Row>> {
                 && vendetta_plugins::configured(&plugins, &name)
                     .is_some_and(|plugin| plugin.enabled);
             let state = match (on, here) {
-                (true, true) => doing(&name, states.as_ref()),
+                (true, true) => doing(&name, states),
                 (true, false) => "on, but not installed".to_owned(),
                 (false, _) => match program {
                     Some(program) => format!("off: no {program} on your PATH"),
@@ -118,12 +121,17 @@ pub(crate) fn rows(config_path: &Path) -> Result<Vec<Row>> {
                 .map(|plugin| plugin.manifest(&name).runs)
                 .or_else(|| shipped.map(|manifest| manifest.runs))
                 .unwrap_or_default();
+            let lacks = worker
+                .as_ref()
+                .filter(|_| on)
+                .and_then(|worker| worker.keys.get(&name).cloned());
             Row {
                 name,
                 summary,
                 on,
                 installed: here,
                 state,
+                lacks,
                 runs,
                 record,
             }
@@ -170,6 +178,9 @@ fn as_json(row: &Row) -> serde_json::Value {
     value["enabled"] = row.on.into();
     value["installed"] = row.installed.into();
     value["state"] = row.state.clone().into();
+    if let Some(lacks) = &row.lacks {
+        value["lacks"] = lacks.clone().into();
+    }
     value["runs"] = row.runs.as_str().into();
     value["shipped"] = vendetta_plugins::shipped_manifest(&row.name)
         .is_some()
@@ -220,6 +231,9 @@ pub(crate) fn list(config_path: &Path, json: bool) -> Result<()> {
                 );
             } else {
                 println!("  {:width$}  {:runs_width$}  {summary}", row.name, runs);
+            }
+            if let Some(lacks) = &row.lacks {
+                println!("  {:width$}  {lacks}", "");
             }
         }
         println!();
@@ -377,7 +391,7 @@ fn guide(name: &str) -> String {
 fn started(name: &str, config_path: &Path) {
     let deadline = Instant::now() + STARTS;
     loop {
-        let Some(states) = worker_states(config_path) else {
+        let Some(states) = worker_states(config_path).map(|worker| worker.plugins) else {
             return;
         };
         match states.get(name).map(String::as_str) {
