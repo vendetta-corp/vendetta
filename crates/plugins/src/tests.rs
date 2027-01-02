@@ -6,7 +6,7 @@ use crate::config::{
     serves,
 };
 use crate::manifest::SHIPPED;
-use crate::supervisor::table;
+use crate::supervisor::{Bell, table};
 use anyhow::Result;
 use std::{
     path::{Path, PathBuf},
@@ -1087,4 +1087,41 @@ fn a_plugin_is_given_the_programs_of_the_table_it_starts_with() {
 #[test]
 fn a_replaced_executable_keeps_its_directory() {
     assert!(sibling("vendetta-app").unwrap().is_absolute());
+}
+
+#[test]
+fn a_grant_that_runs_out_right_after_the_look_ends_the_plugin_at_once() {
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take().unwrap();
+    // The first look still finds the grant, which runs out as it returns.
+    let ran_out = std::cell::Cell::new(None::<Instant>);
+    let told = std::cell::Cell::new(None::<Duration>);
+    crate::supervisor::wait(
+        child,
+        stdin,
+        None,
+        &Bell::new(),
+        || match ran_out.get() {
+            None => Duration::from_millis(10),
+            Some(_) => Duration::from_secs(1),
+        },
+        || match ran_out.get() {
+            None => {
+                ran_out.set(Some(Instant::now()));
+                false
+            }
+            Some(at) => {
+                told.set(Some(at.elapsed()));
+                true
+            }
+        },
+        || None,
+        || crate::SHUTDOWN,
+    );
+    let told = told.get().unwrap();
+    assert!(told < Duration::from_millis(500), "told after {told:?}");
 }
