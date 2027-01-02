@@ -1883,9 +1883,9 @@ describe("the browser's own notifications", () => {
     Object.assign(store, { pushInPage: { why: "refused" }, foreground: false, ...fields });
     let seq = 1;
     const message = (id: string, said: Record<string, unknown>) => receive({ type: "message", seq: ++seq, message: { id, topic: "t1", from: "agent", ts: Date.now(), kind: "text", text: "", format: "markdown", ...said } });
-    // The worker is handed a notice a few promises on.
-    const handed = () => new Promise((done) => setTimeout(done));
-    return { store, message, shown, handed };
+    /** The notices handed over, once the last of those expected is: they go in order, so none came before unseen. */
+    const handed = (...notices: Record<string, unknown>[]) => vi.waitFor(() => expect(shown).toMatchObject(notices));
+    return { store, message, handed };
   }
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -1893,40 +1893,30 @@ describe("the browser's own notifications", () => {
   });
 
   it("never for a turn's in-between responses, a worker's note, a Progress card, or a countdown, only for what a push would announce", async () => {
-    const { message, shown, handed } = notifying({});
+    const { message, handed } = notifying({});
     message("10", { format: "progress", responses: ["By V I'll take it you mean B…"] });
     message("11", { format: "progress", text: "Reading the logs" });
     message("12", { format: "progress_card", text: "Plan" });
     message("13", { quiet: true, text: "Reloaded" });
     message("14", { text: "Rest", timer: { id: "1", ends_ms: Date.now() + 60_000, state: "running" } });
     message("15", { topic: "t3", text: "Muted" });
-    await handed();
-    expect(shown).toEqual([]);
     message("16", { text: "It means B." });
-    await handed();
-    expect(shown).toMatchObject([{ title: "tq-i-toi", body: "It means B.", topic: "t1", fleet_key: null, message: "16", rings: false }]);
+    await handed({ title: "tq-i-toi", body: "It means B.", topic: "t1", fleet_key: null, message: "16", rings: false });
   });
 
   it("rings for a question, and for a muted chat's approval", async () => {
-    const { message, shown, handed } = notifying({});
+    const { message, handed } = notifying({});
     message("20", { text: "Which one?", format: "question" });
     message("21", { topic: "t3", text: "Run the deploy?", approval: { tool: "Bash" }, buttons: [[{ text: "Allow", data: "a" }]] });
-    await handed();
-    expect(shown).toMatchObject([
-      { message: "20", rings: true },
-      { message: "21", rings: true },
-    ]);
+    await handed({ message: "20", rings: true }, { message: "21", rings: true });
   });
 
   it("is shown by the page where pushes are on and bring nothing, and left to them where they come", async () => {
-    const { store, message, shown, handed } = notifying({ pushInPage: undefined });
+    const { store, message, handed } = notifying({ pushInPage: undefined });
     message("30", { text: "Pushed." });
-    await handed();
-    expect(shown).toEqual([]);
     store.pushInPage = { why: "refused" };
     message("31", { text: "Not pushed." });
-    await handed();
-    expect(shown).toMatchObject([{ message: "31" }]);
+    await handed({ message: "31" });
   });
 
   it("left untouched in front, answers that it shows no push, and is still the tab a click opens in", () => {
@@ -1940,7 +1930,7 @@ describe("the browser's own notifications", () => {
   });
 
   it("shows a message for another chat in the page while the tab is in front, never a notification", async () => {
-    const { store, message, shown, handed } = notifying({ foreground: true, route: { kind: "topic", topic: "t2" } });
+    const { store, message, handed } = notifying({ foreground: true, route: { kind: "topic", topic: "t2" } });
     message("12", { text: "It means B." });
     expect(store.alertNotice).toMatchObject({ chat: "tq-i-toi", text: "It means B.", message: { topic: "t1" } });
     expect(store.alertNotice?.sound).toBeUndefined();
@@ -1949,8 +1939,10 @@ describe("the browser's own notifications", () => {
     Object.assign(store, { route: { kind: "home" } });
     message("13", { text: "And C." });
     expect(store.alertNotice).toBeUndefined();
-    await handed();
-    expect(shown).toEqual([]);
+    // Behind, the next one is handed over, and is the first.
+    store.foreground = false;
+    message("14", { text: "And D." });
+    await handed({ message: "14" });
   });
 
   it("reports foreground only while visible, focused, and active within 2 min, renews every 60 s, and stops auto-reading when idle", () => {
