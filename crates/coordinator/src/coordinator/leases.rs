@@ -6,11 +6,11 @@
 //! nothing. Every write a grant guards carries its epoch, checked by
 //! [`Leases::fence`]: a stale one is refused `lease_stale`.
 
-use super::who_runs::{self, Asked, Computer, Holds, Question};
+use super::who_runs::{self, Asked, Computer, Decision, Holds, Question};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
     sync::{
         Mutex,
@@ -20,7 +20,8 @@ use std::{
 };
 use vendetta_base::settings::placement::Rule;
 use vendetta_protocol::rpc::coordinator::{
-    JobAnswer, LEASE_STALE, Lease, LeasesSync, LeasesSynced, job_plugin, valid_job,
+    CannotRun, JobAnswer, LEASE_STALE, Lease, LeasesSync, LeasesSynced, PluginRun, PluginRunsReply,
+    job_plugin, valid_job,
 };
 use vendetta_protocol_rt::{boot_now, write_private};
 
@@ -269,6 +270,79 @@ impl Leases {
         Ok(LeasesSynced { jobs })
     }
 
+    /// The decision for every plugin's job it knows: granted, asked for, or the
+    /// coordinator's own.
+    fn decisions(&self, facts: &Facts, now: Duration) -> Vec<(String, Decision)> {
+        let state = self.state.lock().unwrap();
+        let jobs: BTreeSet<&String> = state.grants.keys().chain(state.asked.keys()).collect();
+        let nobody = HashMap::new();
+        jobs.into_iter()
+            .filter(|job| job_plugin(job).is_some())
+            .map(|job| {
+                let own = job_plugin(job).is_some_and(|plugin| facts.own.contains(plugin));
+                let decided = Question {
+                    job,
+                    rules: facts.rules,
+                    fleet: &facts.fleet,
+                    asked: state.asked.get(job).unwrap_or(&nobody),
+                    holds: state.grants.get(job).map(|grant| Holds {
+                        id: &grant.holder,
+                        heard: self.heard(&state, job),
+                    }),
+                    none_may: own.then_some(who_runs::COORDINATOR_RUNS),
+                    started: self.started,
+                    now,
+                    ttl: self.ttl,
+                    steady: steady(),
+                }
+                .decide(None);
+                (job.clone(), decided)
+            })
+            .collect()
+    }
+
+    /// [`Self::decisions`] by the computers' names, as `plugin_runs` answers. A host
+    /// another worker made is never granted anything, and is left out.
+    pub fn runs(&self, facts: &Facts, now: Duration) -> Vec<PluginRun> {
+        let named = |id: &str| {
+            let computer = facts.fleet.iter().find(|computer| computer.id == id)?;
+            (!computer.made).then(|| computer.place.name.clone())
+        };
+        let runs = self
+            .decisions(facts, now)
+            .into_iter()
+            .map(|(job, decided)| {
+                let plugin = job_plugin(&job).unwrap_or_default().to_owned();
+                if facts.own.contains(&plugin) {
+                    return PluginRun {
+                        plugin,
+                        job,
+                        runs_on: Some("the coordinator".into()),
+                        ..PluginRun::default()
+                    };
+                }
+                let mut cannot: Vec<CannotRun> = decided
+                    .others
+                    .iter()
+                    .filter_map(|(id, why)| {
+                        Some(CannotRun {
+                            computer: named(id)?,
+                            why: why.clone()?,
+                        })
+                    })
+                    .collect();
+                cannot.sort_by(|a, b| a.computer.cmp(&b.computer));
+                PluginRun {
+                    plugin,
+                    job,
+                    runs_on: decided.holder.as_deref().and_then(named),
+                    next: decided.next.as_deref().and_then(named),
+                    cannot,
+                }
+            });
+        runs.collect()
+    }
+
     /// Refuses a write under `job`'s grant unless `holder` holds it at `epoch`.
     pub fn fence(&self, job: &str, holder: &str, epoch: u64) -> Result<()> {
         Self::fenced(&self.state.lock().unwrap(), job, holder, epoch)
@@ -320,6 +394,27 @@ struct Guard {
     epoch: u64,
 }
 
+/// `plugin_runs`, as the fleet is now.
+pub(super) fn runs(coordinator: &super::serve::Coordinator) -> PluginRunsReply {
+    with_facts(coordinator, |facts| PluginRunsReply {
+        away: false,
+        jobs: coordinator.leases.runs(facts, boot_now()),
+    })
+}
+
+fn with_facts<T>(coordinator: &super::serve::Coordinator, f: impl FnOnce(&Facts) -> T) -> T {
+    let master = coordinator.master.resolve(&coordinator.registry);
+    let rules = coordinator.settings.held().placement;
+    let own = coordinator.settings.runs_itself();
+    f(&Facts {
+        fleet: coordinator
+            .registry
+            .computers(master.as_ref().map(|master| master.id.as_str())),
+        rules: &rules,
+        own: &own,
+    })
+}
+
 /// A linked worker's call on its link, as worker `id`: `leases_sync`,
 /// `lease_release`, or `lease_fence`. A write a grant guards carries
 /// `lease: {job, epoch}`, and is refused `lease_stale` unless `id` holds
@@ -346,17 +441,9 @@ pub fn serve(
     Ok(match method {
         "leases_sync" => {
             let said: LeasesSync = serde_json::from_value(params)?;
-            let master = coordinator.master.resolve(&coordinator.registry);
-            let rules = coordinator.settings.held().placement;
-            let own = coordinator.settings.runs_itself();
-            let facts = Facts {
-                fleet: coordinator
-                    .registry
-                    .computers(master.as_ref().map(|master| master.id.as_str())),
-                rules: &rules,
-                own: &own,
-            };
-            let synced = leases.sync(id, said, &facts, boot_now(), super::now_ms())?;
+            let synced = with_facts(coordinator, |facts| {
+                leases.sync(id, said, facts, boot_now(), super::now_ms())
+            })?;
             serde_json::to_value(synced)?
         }
         "lease_release" => {

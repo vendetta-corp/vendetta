@@ -44,7 +44,7 @@ use vendetta_base::{
 };
 use vendetta_protocol::rpc::coordinator::{
     FleetCall, ListWorkersReply, PluginInstallConfirm, PluginInstallRetry, PluginInstalls,
-    WorkerSetIcon,
+    PluginRuns, WorkerSetIcon,
 };
 use vendetta_protocol::{rpc::homes::redirect, worker_identity, worker_key};
 
@@ -1324,6 +1324,11 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, mut params: Value)
             let set: WorkerSetIcon = serde_json::from_value(params)?;
             coordinator.registry.set_icon(&set.id, set.icon)?;
             return Ok(json!({}));
+        }
+        // The owner's or a supervised plugin's, whom the asking worker checked.
+        "plugin_runs" => {
+            let _: PluginRuns = serde_json::from_value(params)?;
+            return Ok(serde_json::to_value(super::leases::runs(coordinator))?);
         }
         // The owner's fleet installs (`installs.rs`), whom the asking worker
         // checked at their terminal.

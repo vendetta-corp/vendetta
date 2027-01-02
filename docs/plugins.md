@@ -447,8 +447,8 @@ only for a plugin Vendetta does not ship; Vendetta sets its own plugins':
 [plugins.alert-log]
 command = ["/home/you/bin/alert-log"]
 runs = "once"             # where it runs in a fleet: "once" (one computer for everyone;
-                          # Master, then join order), "every" (every computer,
-                          # shown as one, in that order), or "local"
+                          # the one that runs it), "every" (every computer, shown as one;
+                          # the caller's, the Master's, then join order), or "local"
                           # (default; only where used)
 host_only = true          # works on this host's terminals or desktop, or serves you alone:
                           # a person's Vendetta (docs/people.md) refuses to run it
@@ -599,6 +599,20 @@ while True:
         ask("service_reply", {"call": call, "result": {"computer": fewest["computer"]}})
 ```
 
+### Where it runs
+
+`vendetta plugin list` says how a plugin runs across your computers: `on one computer`,
+`on every computer`, or nothing for one that runs where it is used. With a
+[coordinator](coordinator.md), a plugin that runs on one computer has a line below it:
+
+```text
+runs on desk, next studio
+runs nowhere: desk: its key can't be read; studio: a placement rule keeps it off
+```
+
+With the coordinator unreachable it says so and shows what this computer holds. `--json`
+has the mode as `mode` and the lines as `where`.
+
 ### Plugins that run once
 
 On a worker that joined a [coordinator](coordinator.md#jobs-that-run-once), a plugin that runs once
@@ -682,7 +696,7 @@ manifest lists in `shared` are those a coordinator may set for every worker
 
 | Command | Does |
 |---|---|
-| `vendetta plugin list` | Every plugin: on, off, or not installed. `--json` adds an installed one's version, commit, and source |
+| `vendetta plugin list` | Every plugin: on, off, or not installed, and [where it runs](#where-it-runs). `--json` adds an installed one's version, commit, and source |
 | `vendetta plugin update [NAME]` | Fetches each again and, for a new commit, shows what changed in what it asks for; installs once you confirm. Your settings and on or off stay. A `source` in `[plugins.NAME]` decides the login it fetches with: one without a login means none. The one the plugin was installed with counts only when your config names no `source`, or one of another repository or folder. `--check` only lists new commits |
 | `vendetta plugin enable NAME`, `disable NAME` | Turns any plugin on or off, Vendetta's own too |
 | `vendetta plugin remove NAME` | Removes its table and its folder |

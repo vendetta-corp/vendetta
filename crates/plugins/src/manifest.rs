@@ -41,11 +41,12 @@ impl Runs {
         }
     }
 
+    /// The mode in words for the owner; none for a plugin that runs where it is used.
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Once => "once",
-            Self::Every => "every computer",
-            Self::Local => "local",
+            Self::Once => "on one computer",
+            Self::Every => "on every computer",
+            Self::Local => "",
         }
     }
 }

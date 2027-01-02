@@ -564,7 +564,8 @@ without a break. A rule that no longer allows the holder stops the plugin there.
 always stops the plugin before the new one starts it.
 
 - A computer that stops answering keeps its jobs for a minute; then another takes them.
-- While the coordinator is down, these plugins stop within a minute and start again once it is back.
+- While the coordinator is down, they keep running where they are as long as that computer has
+  internet ([When the coordinator is down](#when-the-coordinator-is-down)).
 - A restarted coordinator waits a minute before it gives a job to a new computer.
 - While `coordinator.toml` turns `webhooks` on, the coordinator runs it and no worker does.
 
@@ -724,14 +725,32 @@ Everything else keeps working on each worker:
   what ran once it is back.
 - A worker that starts while the coordinator can't be reached holds messages that waited there, and
   scheduled runs that go on with a chat, for a minute: the chat may live on another worker by now.
-- Telegram, Discord, and forges keep running where they were; the Personal Hub stops
-  within a minute ([Jobs that run once](#jobs-that-run-once)).
+- Plugins that run once for everyone keep running or stop by whether their computer has
+  internet, as below.
 - Teams, mutes, schedules, and projects still show from each worker's copy. Changing
   them, a project's name, or its trust needs the coordinator; teams, mutes, and projects
   refuse with `coordinator_unreachable` until it is back.
 - [Group chats](groups.md#when-a-computer-is-away) are kept on the coordinator: what you write in one waits
   in the app until it is back.
 - No worker starts a Master that is not already its own ([The Master](#the-master)).
+
+A computer that runs plugins which run once for everyone, and can't reach the coordinator,
+looks for the internet at once and then every 10 seconds:
+
+- With internet, it goes on running them.
+- Without internet, it stops them before a minute is over.
+- A computer that starts while it can't reach the coordinator starts none of them.
+- A coordinator that answers and refuses the computer (you removed it, or their versions don't
+  fit) is not out of reach: the internet counts for nothing, and they stop within the minute.
+
+If the computer has internet and only its way to the coordinator is broken, another may take
+over its plugins. Two then run the same one for a short time, until the link is back. The one
+that takes over goes on from [what the coordinator last got](#jobs-that-run-once): nothing saved
+meanwhile reaches it.
+
+To look for the internet it opens a connection to port 443 of the public resolvers 1.1.1.1
+(Cloudflare), 8.8.8.8 (Google) and 9.9.9.9 (Quad9), at their IPv4 and IPv6 addresses, and
+closes it. It sends nothing over it.
 
 ## Update every host
 

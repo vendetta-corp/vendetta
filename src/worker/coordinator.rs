@@ -28,7 +28,8 @@ use vendetta_protocol::{
     rpc::coordinator::{
         COORDINATOR_UNREACHABLE, CoordinatorStatusReply, HARNESSES_PROTOCOL, HOMES_PROTOCOL, Join,
         Joined, LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, LinkState, ListWorkersReply,
-        MASTER_START_PROTOCOL, MasterStart, WorkerSetIcon, WorkerState,
+        MASTER_START_PROTOCOL, MasterStart, PluginRun, PluginRunsReply, WorkerSetIcon, WorkerState,
+        job_plugin,
     },
 };
 use vendetta_protocol_rt::write_private;
@@ -363,6 +364,38 @@ pub fn installs_call(method: &str, params: serde_json::Value) -> Result<serde_js
     );
     vendetta_base::link::coordinator_call(method, params)
 }
+
+/// Where each plugin that runs once runs: as the coordinator says, or, while it can't be
+/// reached, what this computer holds. Nothing with no coordinator.
+pub fn plugin_runs() -> PluginRunsReply {
+    if enrollment().is_none() {
+        return PluginRunsReply::default();
+    }
+    let asked =
+        vendetta_base::link::ask_coordinator("plugin_runs", serde_json::json!({}), RUNS_ASK);
+    if let Some(reply) = asked
+        .ok()
+        .and_then(|reply| serde_json::from_value(reply).ok())
+    {
+        return reply;
+    }
+    let me = vendetta_projects::projects::registry::me();
+    let held = super::leases::held().into_iter().filter_map(|lease| {
+        Some(PluginRun {
+            plugin: job_plugin(&lease.job)?.to_owned(),
+            job: lease.job,
+            runs_on: Some(me.clone()),
+            ..PluginRun::default()
+        })
+    });
+    PluginRunsReply {
+        away: true,
+        jobs: held.collect(),
+    }
+}
+
+/// How long `plugin_runs` waits for the coordinator before it says what is known here.
+const RUNS_ASK: Duration = Duration::from_secs(5);
 
 struct SuspendedPipeEntry {
     pipe: vendetta_link::pipes::SuspendedPipe,
@@ -783,6 +816,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
             (master, newest.min(hello_protocol))
         }
         Own::Refused { error } => {
+            super::leases::refused();
             *again = older_protocol(hello_protocol, &error);
             bail!("The coordinator refused this worker: {error}");
         }
@@ -929,7 +963,10 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                     rx_written,
                     wrote_eof,
                 } => link.finish_resume_open(s, rx_written, wrote_eof),
-                Own::Refused { error } => bail!("The coordinator ended the link: {error}"),
+                Own::Refused { error } => {
+                    super::leases::refused();
+                    bail!("The coordinator ended the link: {error}")
+                }
                 other => bail!("Unexpected line from the coordinator: {other:?}"),
             }
             Ok(())

@@ -5,8 +5,12 @@
 //! With no coordinator every gate is open.
 //!
 //! A grant ends for this worker a sixth of a TTL before the coordinator may give it to
-//! another, by the time the renewing call was sent and a clock that counts sleep.
+//! another, by the time the renewing call was sent and a clock that counts sleep. While the
+//! coordinator is out of reach, a plugin's grant also runs on from each check that found the
+//! internet ([`super::internet`]), if it had not run out by then. A coordinator that refuses
+//! this worker was reached: the internet counts for nothing until it links again.
 
+use super::internet;
 use super::plugin_state;
 use serde_json::{Value, json};
 use std::{
@@ -31,10 +35,17 @@ const UNWANTED: Duration = Duration::from_secs(3);
 /// that keeps failing.
 const PROGRAM_LOOK: Duration = Duration::from_secs(60);
 
+/// How long a grant holds here from what last renewed it.
+fn span() -> Duration {
+    ttl() * 5 / 6
+}
+
 struct Held {
     lease: Lease,
     /// When this worker stops using it, by [`boot_now`].
     until: Duration,
+    /// When the last answered sync alone would have it stop.
+    synced: Duration,
     /// It is to run elsewhere: stopped, then released.
     hand_over: bool,
     /// Another has it, or nobody: kept only while a process of it still runs.
@@ -59,6 +70,10 @@ struct State {
     me: Option<String>,
     /// The link speaks [`LEASES_PROTOCOL`].
     can: bool,
+    /// A link is up.
+    linked: bool,
+    /// The coordinator refused this worker, and has not taken it since.
+    refused: bool,
     /// Jobs asked about, and when last.
     wanted: BTreeMap<String, Instant>,
     /// What the config says this computer lacks for a job.
@@ -78,8 +93,10 @@ struct State {
     sent: Option<Instant>,
     /// Something changed: the next call goes now.
     soon: bool,
-    /// What is held changed since the link last looked.
+    /// What is held, or who holds what, changed since the link last looked.
     changed: bool,
+    /// Every grant as the coordinator last said: job, holder, epoch.
+    grants: Vec<(String, String, u64)>,
     next: u64,
 }
 
@@ -107,6 +124,25 @@ impl State {
         let held = self.held.get(job)?;
         let usable = held.current(boot_now()) && !held.hand_over && self.lacking(job).is_none();
         usable.then_some(held)
+    }
+
+    /// Whether the coordinator is out of reach, for a grant to run on with the internet.
+    fn alone(&self) -> bool {
+        !self.linked && !self.refused
+    }
+
+    /// Whether a plugin's grant `held` under `job` runs on with the internet.
+    fn runs_on(job: &str, held: &Held, now: Duration) -> bool {
+        job_plugin(job).is_some() && !held.hand_over && held.current(now)
+    }
+
+    /// Looks for the internet while the coordinator is out of reach and a plugin's grant is
+    /// held.
+    fn look(&self) {
+        let now = boot_now();
+        let mut held = self.held.iter();
+        let wanted = self.alone() && held.any(|(job, held)| Self::runs_on(job, held, now));
+        internet::watch(wanted, checked);
     }
 
     fn lose(&mut self, job: &str) -> bool {
@@ -137,6 +173,22 @@ vendetta_instance::instance_local! {
 fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
     let mut state = STATE.lock().unwrap();
     f(state.get_or_insert_with(State::default))
+}
+
+/// A check for the internet ended.
+fn checked() {
+    with(|state| {
+        if let Some(seen) = internet::seen().filter(|_| state.alone()) {
+            let now = boot_now();
+            for (job, held) in &mut state.held {
+                // One that has run out stays so, until granted again.
+                if State::runs_on(job, held, now) {
+                    held.until = held.until.max(seen + span());
+                }
+            }
+        }
+        state.look();
+    })
 }
 
 /// Has the supervising threads of `jobs`' plugins look again now.
@@ -288,10 +340,12 @@ pub fn enrolled(id: Option<&str>) {
     with(|state| {
         if state.me.as_deref() != id {
             state.me = id.map(str::to_owned);
+            state.refused = false;
             state.held.clear();
             state.call = None;
             state.sent = None;
             state.changed = true;
+            state.look();
         }
     })
 }
@@ -300,16 +354,41 @@ pub fn enrolled(id: Option<&str>) {
 pub fn linked(protocol: u32) {
     with(|state| {
         state.can = protocol >= LEASES_PROTOCOL;
+        state.linked = true;
+        state.refused = false;
         state.soon = true;
+        state.look();
     })
 }
 
-/// The link ended: its call goes unanswered, and the grants run out.
+/// The link ended: its call goes unanswered, and the grants run out, a plugin's only
+/// without internet.
 pub fn unlinked() {
     with(|state| {
         state.can = false;
+        state.linked = false;
         state.call = None;
+        state.look();
     })
+}
+
+/// The coordinator answered and refused this worker: removed, or of a version that does not
+/// fit. What the internet added to a grant is taken back.
+pub fn refused() {
+    let cut = with(|state| {
+        state.refused = true;
+        let mut cut = Vec::new();
+        for (job, held) in &mut state.held {
+            if held.synced < held.until {
+                held.until = held.synced;
+                cut.push(job.clone());
+            }
+        }
+        state.changed |= !cut.is_empty();
+        state.look();
+        cut
+    });
+    ring(cut);
 }
 
 /// Refuses `lease_stale` unless this worker holds `job` now: with a coordinator linked, as
@@ -464,7 +543,8 @@ pub fn answered(id: u64, result: Option<Value>, error: Option<String>) {
                 job.clone(),
                 Held {
                     lease: answer.lease,
-                    until: sent + ttl() * 5 / 6,
+                    until: sent + span(),
+                    synced: sent + span(),
                     hand_over: answer.hand_over,
                     lost: false,
                 },
@@ -484,6 +564,12 @@ pub fn answered(id: u64, result: Option<Value>, error: Option<String>) {
 /// lost; a wanted job nobody holds is asked for at once.
 pub fn told(grants: &[Lease]) {
     let lost = with(|state| {
+        let said = grants
+            .iter()
+            .map(|grant| (grant.job.clone(), grant.holder.clone(), grant.epoch));
+        let said: Vec<_> = said.collect();
+        state.changed |= state.grants != said;
+        state.grants = said;
         let lost: Vec<String> = state
             .held
             .iter()
@@ -606,6 +692,64 @@ mod tests {
             told(&[]);
             assert!(!gate("forges"));
             assert!(Grants.to_end("forges") <= ttl() * 2 / 15);
+        });
+    }
+
+    #[test]
+    fn the_internet_prolongs_a_plugins_grant_alone_and_none_that_ran_out() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let instance = vendetta_instance::Instance::new("grants-internet");
+        let address = listener.local_addr().unwrap().to_string();
+        instance.set_var("VENDETTA_TEST_INTERNET_ADDRESSES", address);
+        instance.set_var("VENDETTA_TEST_INTERNET_CHECK_MS", "50");
+        instance.set_var("VENDETTA_TEST_LEASE_TTL_MS", "1200");
+        instance.run(|| {
+            let jobs = ["forges", "refresh:claude"];
+            enrolled(Some(ME));
+            linked(LEASES_PROTOCOL);
+            assert!(jobs.iter().all(|job| !gate(job)));
+            let (id, _) = sync_call();
+            let granted = jobs.map(|job| {
+                json!({"lease": {"job": job, "holder": ME, "epoch": 1, "expires_ms": 0},
+                    "hand_over": false})
+            });
+            answered(id, Some(json!({"jobs": granted})), None);
+            assert!(jobs.iter().all(|job| gate(job)));
+            unlinked();
+            // sleep-ok: twice the LEASE_TTL, past what either was granted
+            std::thread::sleep(2 * ttl());
+            assert!(gate("forges"));
+            assert!(!gate("refresh:claude"), "a login's refresh stays strict");
+
+            // Refused, what the internet added is gone, long past as the sync's own end is.
+            refused();
+            assert!(!gate("forges"));
+            linked(LEASES_PROTOCOL);
+            let (id, _) = sync_call();
+            grant(id, 2, false);
+            refused();
+            unlinked();
+            assert!(gate("forges"), "its present deadline is left it");
+            // sleep-ok: twice the LEASE_TTL, refused and then out of reach
+            std::thread::sleep(2 * ttl());
+            assert!(
+                !gate("forges"),
+                "the internet counts for nothing once refused"
+            );
+
+            // Linked, nothing prolongs it; run out, it stays so though the internet is seen.
+            linked(LEASES_PROTOCOL);
+            // sleep-ok: twice the LEASE_TTL with no answered sync
+            std::thread::sleep(2 * ttl());
+            unlinked();
+            let before = internet::seen();
+            internet::watch(true, checked);
+            while internet::seen() == before {
+                std::thread::yield_now();
+            }
+            checked();
+            assert!(!gate("forges"));
+            internet::watch(false, checked);
         });
     }
 
