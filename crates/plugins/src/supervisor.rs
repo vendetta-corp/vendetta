@@ -605,9 +605,10 @@ fn supervise(run: &Run) {
                             || overdue()
                     },
                     || {
-                        !run.stop[0].load(Ordering::Acquire)
+                        (!run.stop[0].load(Ordering::Acquire)
                             && !run.restart.load(Ordering::Acquire)
-                            && (!runs() || run.stop[1].load(Ordering::Acquire))
+                            && (!runs() || run.stop[1].load(Ordering::Acquire)))
+                        .then(|| vendetta_handover::login_proxy_socket(&launch.name))
                     },
                 );
                 supervision.revoke(pid, &start);
@@ -727,7 +728,8 @@ fn supervise(run: &Run) {
         && !run.stop[0].load(Ordering::Acquire)
         && run.launch.lock().unwrap().manifest.drain_on_stop
     {
-        let _ = std::fs::remove_file(vendetta_handover::claude_proxy_socket());
+        let name = run.launch.lock().unwrap().name.clone();
+        let _ = std::fs::remove_file(vendetta_handover::login_proxy_socket(&name));
     }
 }
 
@@ -865,7 +867,8 @@ fn wait(
     bell: &Bell,
     check: Duration,
     stop: impl Fn() -> bool,
-    standby: impl Fn() -> bool,
+    // The handover socket no replacement takes, where it is to stand by.
+    standby: impl Fn() -> Option<PathBuf>,
 ) -> Option<String> {
     let exits = Exits::of(child.id());
     loop {
@@ -888,10 +891,10 @@ fn wait(
             None => thread::sleep(POLL),
         }
     }
-    if standby() {
+    if let Some(socket) = standby() {
         let _ = stdin.write_all(b"standby\n");
         if ack.is_some() {
-            let _ = std::fs::remove_file(vendetta_handover::claude_proxy_socket());
+            let _ = std::fs::remove_file(socket);
         }
     }
     drop(stdin);

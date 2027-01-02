@@ -749,7 +749,7 @@ remove_unchosen() (
         while read -r kind entry _; do
             if [[ -n "$has_coord" && "$kind" == bin ]]; then
                 case "$entry" in
-                    vendetta-app|vendetta-ntfy|vendetta-claude-proxy|vendetta-git-proxy|vendetta-tools|vendetta-local-secrets|vendetta-webhooks|vendetta-web)
+                    vendetta-app|vendetta-ntfy|vendetta-tools|vendetta-local-secrets|vendetta-webhooks|vendetta-web)
                         continue ;;
                 esac
             fi

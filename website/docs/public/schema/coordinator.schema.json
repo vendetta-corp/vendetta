@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "`coordinator.toml`, read whole: `[coordinator]`, `[app]`, `[[shared]]`,\n`[[placement]]`, `[features]`, and `[plugins.*]` (the seven the\ncoordinator's process runs itself). Any other top-level section or plugin\nis refused.",
+  "description": "`coordinator.toml`, read whole: `[coordinator]`, `[app]`, `[[shared]]`,\n`[[placement]]`, `[features]`, and `[plugins.*]` (the five the\ncoordinator's process runs itself). Any other top-level section or plugin\nis refused.",
   "properties": {
     "app": {
-      "description": "The coordinator's app, which serves the iPhone and web apps: the keys\nof a worker's `[plugins.app]`.\n\nGuide: [The coordinator's apps](coordinator.md#the-coordinators-apps)",
+      "description": "The coordinator's app, which serves the iPhone and web apps: the keys\nof a worker's `[plugins.app]`.\n\nGuide: [The coordinator's apps](coordinator.md#pair-the-apps-with-it)",
       "type": "object"
     },
     "coordinator": {
@@ -178,7 +178,7 @@
       "additionalProperties": {
         "type": "object"
       },
-      "description": "The plugins the coordinator's process serves itself: `ntfy`,\n`claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`,\n`places`. Any other plugin's settings are `[[shared]]`.\n\nGuide: [Plugins](plugins.md)",
+      "description": "The plugins the coordinator's process serves itself: `ntfy`,\n`tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`.\n\nGuide: [Plugins](plugins.md)",
       "type": "object"
     },
     "shared": {

@@ -293,7 +293,7 @@ says how to run and reach it. It takes these keys, and refuses any other section
 | `[[placement]] on.tag` | string |  | One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`). |
 | `[[placement]] on.worker` | string |  | A worker's name: its host and its sandboxes. |
 | `[[placement]] reason` | string |  | What a refused start says. |
-| `[plugins.NAME]` | table |  | The plugins the coordinator's process serves itself: `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. |
+| `[plugins.NAME]` | table |  | The plugins the coordinator's process serves itself: `ntfy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. |
 | `[[shared]]` | list of table |  | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. |
 | `[[shared]] on` | table |  | The workers it applies to, every key given matching; absent, every worker. |
 | `[[shared]] on.os` | `"linux"`, `"macos"`, `null` |  | `linux` or `macos`. |

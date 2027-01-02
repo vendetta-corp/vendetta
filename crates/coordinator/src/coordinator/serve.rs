@@ -130,6 +130,8 @@ pub struct Coordinator {
     pub invites: Invites,
     pub leases: Leases,
     pub credentials: super::credentials::Credentials,
+    /// The state files run-once plugins go on with elsewhere (`plugin_state.rs`).
+    pub plugin_state: super::plugin_state::PluginState,
     pub rollouts: super::rollout::Rollouts,
     pub router: super::route::Router,
     pub master: super::master::Master,
@@ -175,8 +177,10 @@ pub struct Coordinator {
     pub(super) links_end: std::sync::atomic::AtomicBool,
     /// Where its ntfy delivers the workers' alerts (`served.rs`).
     pub delivering: super::served::Delivering,
-    /// The proxies `coordinator.toml` runs, told each worker at its welcome.
-    pub proxies: super::Proxies,
+    /// Whether it runs the tools plugin, which offers the fleet its gateway.
+    pub tools: bool,
+    /// What the computers that serve the proxies keep in their folders.
+    pub relay: super::proxies::Relay,
     /// Each worker's targets of them, as it last answered (`proxies.rs`).
     pub proxy_targets: super::proxies::Targets,
     /// Its own app's address, which a worker asks for (`coordinator_app`).
@@ -344,11 +348,16 @@ pub fn serve() -> Result<()> {
         },
     )?);
     let coordinator_plugins = config.tables();
+    let leases = Leases::open(state.join("leases.json"), super::now_ms())?;
     let coordinator = Arc::new(Coordinator {
         router: super::route::Router::new(registry.clone()),
         registry,
         invites: Invites::default(),
-        leases: Leases::open(state.join("leases.json"), super::now_ms())?,
+        plugin_state: super::plugin_state::PluginState::open(
+            state.join("plugin-state"),
+            &leases.all(),
+        )?,
+        leases,
         credentials: super::credentials::Credentials::open(state.join("credentials"))?,
         rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
         projects: super::projects::Projects::open(state.join("projects.json"))?,
@@ -395,7 +404,8 @@ pub fn serve() -> Result<()> {
         app_waits: Default::default(),
         app_marks: Default::default(),
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
-        proxies: super::proxies::offered(&coordinator_plugins),
+        tools: super::proxies::tools_offered(&coordinator_plugins),
+        relay: super::proxies::Relay::open(state.join("proxy-folders.json"))?,
         proxy_targets: Default::default(),
         app_url: super::app_url(config.app.as_ref()),
         web_address: super::web_address(config.app.as_ref()),
@@ -1214,6 +1224,9 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, mut params: Value)
     if method == "fleet_call" {
         return whole_call(coordinator, id, contained, params);
     }
+    if method == "fleet_proxy" {
+        return super::proxies::holder_call(coordinator, id, params);
+    }
     if method == "fleet_pick_place" {
         let picked = super::auto::pick(coordinator, &serde_json::from_value(params)?)?;
         return Ok(serde_json::to_value(picked)?);
@@ -1370,6 +1383,9 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, mut params: Value)
         _ => {}
     }
     if let Some(answer) = super::credentials::serve(coordinator, id, method, params.clone())? {
+        return Ok(answer);
+    }
+    if let Some(answer) = super::plugin_state::serve(coordinator, id, method, &params)? {
         return Ok(answer);
     }
     let before = coordinator.leases.version();
@@ -1686,7 +1702,10 @@ pub(super) fn take_suspended_pipe(
         {
             let mut map = coordinator.suspended_pipes.lock().unwrap();
             map.retain(|_, entry| entry.expires > now);
-            if let Some(entry) = map.remove(&key) {
+            let accepted = map
+                .get(&key)
+                .is_some_and(|entry| !super::proxies::opened_here(&entry.pipe.target));
+            if accepted && let Some(entry) = map.remove(&key) {
                 return Some(entry);
             }
         }
@@ -1699,6 +1718,37 @@ pub(super) fn take_suspended_pipe(
         active = coordinator.pipe_ready.wait_timeout(active, wait).unwrap().0;
         drop(active);
     }
+}
+
+/// The suspended pipes the coordinator opened to worker `id`, which its new
+/// link resumes: those of a proxy it still serves. The others end.
+pub(super) fn take_opened_pipes(
+    coordinator: &Coordinator,
+    id: &str,
+) -> Vec<vendetta_link::pipes::SuspendedPipe> {
+    let mut map = coordinator.suspended_pipes.lock().unwrap();
+    let keys: Vec<_> = map
+        .iter()
+        .filter(|((worker, _), entry)| {
+            worker == id && super::proxies::opened_here(&entry.pipe.target)
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    let now = Instant::now();
+    let opened: Vec<_> = keys
+        .into_iter()
+        .filter_map(|key| map.remove(&key))
+        .collect();
+    drop(map);
+    opened
+        .into_iter()
+        .filter(|entry| entry.expires > now)
+        .map(|entry| entry.pipe)
+        .filter(|pipe| {
+            let plugin = super::proxies::plugin_of(&pipe.socket_name);
+            super::proxies::holder(coordinator, plugin).is_some_and(|(grant, _)| grant.holder == id)
+        })
+        .collect()
 }
 
 fn adopt_handover(coordinator: &Coordinator) {

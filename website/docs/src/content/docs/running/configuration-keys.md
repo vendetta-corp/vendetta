@@ -357,6 +357,20 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says how a
 | `[plugins.scopes] memory_max` | string | `"30%"` | confirm | Past this the kernel kills processes in the agent's scope: bytes with K, M, G or T, a percentage of the host's memory, or "infinity". |
 | `[plugins.scopes] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
 | `[plugins.scopes] tasks_max` | integer | `4096` | yes | The most processes and threads an agent runs at once, at least 16. |
+| `[plugins.shared-logins]` | table |  | some | Your Claude login, and your Codex and Antigravity logins, for your sandboxes and people's, the tokens kept on your side. |
+| `[plugins.shared-logins] agy` | string |  | confirm | Your agy, run as `agy usage --json` to refresh the login; by default `agy` on `PATH`, else `~/.local/bin/agy`. |
+| `[plugins.shared-logins] agy_auth` | string |  | confirm | Your Antigravity login: `keyring`, or agy's token file. By default the keyring when `secret-tool` is on `PATH`, falling back to `~/.gemini/antigravity-cli/antigravity-oauth-token`. |
+| `[plugins.shared-logins] agy_upstream` | string | `"https://daily-cloudcode-pa.googleapis.com"` | confirm | Cloud Code's address, for Antigravity; `http://` only to loopback, for tests. |
+| `[plugins.shared-logins] agy_userinfo_upstream` | string | `"https://www.googleapis.com"` | confirm | Google's user info address, for Antigravity; `http://` only to loopback, for tests. |
+| `[plugins.shared-logins] claude` | string |  | confirm | Your Claude, run as one minimal `claude -p` request to refresh the login; by default `claude` on `PATH`, else `~/.local/bin/claude`. |
+| `[plugins.shared-logins] codex` | string |  | confirm | Your Codex, run as `codex app-server` to refresh the login; by default `codex` on `PATH`. |
+| `[plugins.shared-logins] codex_auth` | string | `"~/.codex/auth.json"` | confirm | Your Codex login. |
+| `[plugins.shared-logins] codex_upstream` | string | `"https://chatgpt.com"` | confirm | ChatGPT's address, for Codex; `http://` only to loopback, for tests. |
+| `[plugins.shared-logins] command` | list of string |  | confirm | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
+| `[plugins.shared-logins] credentials` | string | `"~/.claude/.credentials.json"` | confirm | Your Claude's credentials file, which holds the login; by default, on a Mac, the login keychain too, where Claude signed in at the desktop keeps it. |
+| `[plugins.shared-logins] enabled` | boolean | `true` | yes | Run the plugin. |
+| `[plugins.shared-logins] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
+| `[plugins.shared-logins] upstream` | string | `"https://api.anthropic.com"` | confirm | The Claude API's address; `http://` only to loopback, for tests. |
 | `[plugins.shortcuts]` | table |  | some | Desktop-wide keys for the actions Vendetta and its plugins offer, on Hyprland or macOS. |
 | `[plugins.shortcuts] command` | list of string |  | confirm | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.shortcuts] enabled` | boolean | `true` | yes | Run the plugin. |
@@ -597,7 +611,7 @@ Every key the coordinator's `~/.config/vendetta/coordinator.toml` takes.
 | `[[placement]] on.tag` | string |  | One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`). |
 | `[[placement]] on.worker` | string |  | A worker's name: its host and its sandboxes. |
 | `[[placement]] reason` | string |  | What a refused start says. |
-| `[plugins.NAME]` | table |  | The plugins the coordinator's process serves itself: `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. |
+| `[plugins.NAME]` | table |  | The plugins the coordinator's process serves itself: `ntfy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. |
 | `[[shared]]` | list of table |  | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. |
 | `[[shared]] on` | table |  | The workers it applies to, every key given matching; absent, every worker. |
 | `[[shared]] on.os` | `"linux"`, `"macos"`, `null` |  | `linux` or `macos`. |

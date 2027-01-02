@@ -355,12 +355,13 @@ def test_relay_pipe_handover(temp: Path, upstream: Server, no_refresh: Path):
     url = f'http://127.0.0.1:{port}'
     (temp / 'coord/config/vendetta/coordinator.toml').write_text(f'''[coordinator]
 listen = "127.0.0.1:{port}"
-
-[plugins.claude-proxy]
+''')
+    lends = f'''
+[plugins.shared-logins]
 credentials = "{login}"
 claude = "{no_refresh}"
 upstream = "http://127.0.0.1:{upstream.server_address[1]}"
-''')
+'''
 
     coord_log = temp / 'coord.log'
 
@@ -381,6 +382,15 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
             proc.wait(timeout=30)
 
     coord_proc = start_coordinator()
+    # The computer that lends the fleet its login.
+    holding = contextlib.ExitStack()
+    holder_env = {**environment('holder'), 'HOME': coord_env['HOME']}
+    holder_env['XDG_RUNTIME_DIR'] = str(short_runtime('vhd-'))
+    holding.callback(subprocess.run, ['rm', '-rf', holder_env['XDG_RUNTIME_DIR']])
+    lender, _ = holding.enter_context(
+        owned_worker.holder(BINARY, temp / 'holder', coord_env, url, lends, holder_env))
+    waiting.wait(lambda: lender.call('coordinator_status').get('proxies', {}).get('claude'),
+                 'the holder was not granted the shared logins', 30)
 
     env = environment('worker')
     runtime = short_runtime('vrh-')
@@ -527,6 +537,7 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
     finally:
         if worker_stack is not None:
             worker_stack.close()
+        holding.close()
         stop_coordinator(coord_proc)
         subprocess.run(['tmux', '-S', tmux, 'kill-server'], env=env, capture_output=True)
         subprocess.run(['rm', '-rf', str(runtime)], capture_output=True)
@@ -1177,12 +1188,13 @@ def test_steady_load_across_restarts(temp: Path, upstream: Server, no_refresh: P
     url = f'http://127.0.0.1:{port}'
     (temp / 'sc/config/vendetta/coordinator.toml').write_text(f'''[coordinator]
 listen = "127.0.0.1:{port}"
-
-[plugins.claude-proxy]
+''')
+    lends = f'''
+[plugins.shared-logins]
 credentials = "{login}"
 claude = "{no_refresh}"
 upstream = "http://127.0.0.1:{upstream.server_address[1]}"
-''')
+'''
 
     coord_log = temp / 'steady-coord.log'
 
@@ -1203,6 +1215,15 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
             proc.wait(timeout=30)
 
     coord_proc = start_coordinator()
+    # The computer that lends the fleet its login.
+    holding = contextlib.ExitStack()
+    holder_env = {**environment('holder'), 'HOME': coord_env['HOME']}
+    holder_env['XDG_RUNTIME_DIR'] = str(short_runtime('vhd-'))
+    holding.callback(subprocess.run, ['rm', '-rf', holder_env['XDG_RUNTIME_DIR']])
+    lender, _ = holding.enter_context(
+        owned_worker.holder(BINARY, temp / 'holder', coord_env, url, lends, holder_env))
+    waiting.wait(lambda: lender.call('coordinator_status').get('proxies', {}).get('claude'),
+                 'the holder was not granted the shared logins', 30)
 
     env = environment('sw')
     runtime = short_runtime('vsl-')
@@ -1348,6 +1369,7 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
     finally:
         if worker_stack is not None:
             worker_stack.close()
+        holding.close()
         stop_coordinator(coord_proc)
         subprocess.run(['tmux', '-S', tmux, 'kill-server'], env=env, capture_output=True)
         subprocess.run(['rm', '-rf', str(runtime)], capture_output=True)

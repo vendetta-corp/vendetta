@@ -114,6 +114,18 @@ pub fn gate(job: &str) -> bool {
     })
 }
 
+/// The epoch this worker holds `job` at for its coordinator; none while it
+/// holds no grant, or has no coordinator.
+pub fn epoch(job: &str) -> Option<u64> {
+    with(|state| {
+        state.me.as_ref()?;
+        if state.handover.contains_key(job) {
+            return None;
+        }
+        state.held.get(job).map(|held| held.lease.epoch)
+    })
+}
+
 /// This worker's coordinator enrollment: `None` with no coordinator.
 /// Another id forgets every lease.
 pub fn enrolled(id: Option<&str>) {
@@ -182,7 +194,7 @@ pub fn calls() -> (Vec<Frame>, bool) {
         let unwanted: Vec<String> = state
             .held
             .keys()
-            .filter(|job| !state.wanted.contains_key(*job))
+            .filter(|job| !state.wanted.contains_key(*job) && !state.running.contains_key(*job))
             .cloned()
             .collect();
         for job in unwanted {
@@ -206,7 +218,12 @@ pub fn calls() -> (Vec<Frame>, bool) {
             let params = json!({"job": job, "epoch": epoch});
             calls.push(state.call(job, Op::Release, "lease_release", params, now));
         }
-        let wanted: Vec<String> = state.wanted.keys().cloned().collect();
+        // A held job whose plugin, or its last put, is not done is renewed too.
+        let running = state
+            .running
+            .keys()
+            .filter(|job| state.held.contains_key(*job) && !state.wanted.contains_key(*job));
+        let wanted: Vec<String> = state.wanted.keys().chain(running).cloned().collect();
         for job in wanted {
             if busy(state, &job) || state.handover.contains_key(&job) {
                 continue;

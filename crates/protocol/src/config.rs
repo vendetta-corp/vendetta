@@ -85,8 +85,6 @@ pub const COORDINATOR_FILE: &str = "coordinator.toml";
 /// tables of `coordinator.toml`.
 pub const COORDINATOR_PLUGINS: &[&str] = &[
     "ntfy",
-    "claude-proxy",
-    "git-proxy",
     "tools",
     "local-secrets",
     "webhooks",
