@@ -19,8 +19,8 @@ for name in "$@"; do
         *) echo "$name cannot be compared with the build"; bad=1 ;;
     esac
 done
-# A Claude proxy that handed its sockets to the new one ends once its last requests have, within
-# 10 minutes (DRAIN in plugins/claude-proxy): it alone is waited for.
+# A Claude proxy or the shared logins that handed their sockets to the new one end once their last
+# requests have, within 10 minutes (DRAIN in plugins/claude-proxy): they alone are waited for.
 for _ in $(seq 1 130); do
     stale="" ending=1
     pids=$(pgrep -u "$(id -u)" -f "$bin_dir/vendetta")
@@ -29,7 +29,7 @@ for _ in $(seq 1 130); do
         exe=$(readlink "/proc/$pid/exe")
         [[ "$exe" == *deleted* ]] || continue
         stale+="$pid runs a replaced binary: $(tr '\0' ' ' < "/proc/$pid/cmdline" | cut -c1-80)"$'\n'
-        [[ "$exe" == */vendetta-claude-proxy\ * ]] || ending=0
+        [[ "$exe" == */vendetta-claude-proxy\ * || "$exe" == */vendetta-shared-logins\ * ]] || ending=0
     done
     [ -n "$stale" ] && [ "$bad" = 0 ] && [ "$ending" = 1 ] || break
     sleep 5

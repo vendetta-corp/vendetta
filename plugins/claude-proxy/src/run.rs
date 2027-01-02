@@ -1007,9 +1007,14 @@ fn run(serving: Serving) -> Result<()> {
         )?,
         login: agy_login.clone(),
     });
-    // One that has nothing to lend ends, so the grant goes to a computer that has.
+    // One that has nothing to lend ends, so the grant goes to a computer that has. A
+    // synced login counts, and one that couldn't be read now isn't taken for none.
+    if serving.fleet() {
+        follow_sync(&client, &login);
+    }
     if serving.fleet()
         && login.status().0.is_none()
+        && login.signed_out()
         && codex_login.status().0.is_none()
         && agy_login.status().0.is_none()
     {

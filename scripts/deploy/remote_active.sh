@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Streamed over SSH to a remote coordinator/proxy host: counts the Claude proxy's upstream
-# connections that moved bytes, or opened, within a 2-second window.
+# Streamed over SSH to a remote coordinator/proxy host: counts the Claude proxy's and the shared
+# logins' upstream connections that moved bytes, or opened, within a 2-second window.
 # Prints "<active> <open_conns>"; active 0 means quiet. Works with mawk and gawk.
 set -uo pipefail
 
-# Match the proxy by its binary path: process names are cut to 15 characters.
+# Match the proxies by their binary paths: process names are cut to 15 characters.
 procs=$(ps -u "$(id -u)" -o pid=,args=) || exit 1
-pid=$(awk '$2 ~ /\/vendetta-claude-proxy$/ {print $1; exit}' <<<"$procs")
-if [ -z "$pid" ]; then
+pids=$(awk '$2 ~ /\/vendetta-(claude-proxy|shared-logins)$/ {print $1}' <<<"$procs" | paste -sd'|' -)
+if [ -z "$pids" ]; then
     echo "0 0"
     exit 0
 fi
@@ -16,7 +16,7 @@ fi
 snap() {
     local all
     all=$(ss -tnpi state established) || return 1
-    grep -A1 "pid=$pid," <<<"$all" | awk '
+    grep -E -A1 "pid=($pids)," <<<"$all" | awk '
         /users:/ { peer = $3 }
         /bytes_/ {
             a = 0; r = 0
