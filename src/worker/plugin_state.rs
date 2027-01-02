@@ -191,7 +191,7 @@ fn held(job: &str) -> Option<(String, u64)> {
 /// Whether a plugin that keeps state may start under `job`'s grant: only once its files are
 /// those of that grant. Asking has them looked after.
 pub fn ready(job: &str) -> bool {
-    if goes(job).is_none() || vendetta_base::enrollment::worker_id().is_none() {
+    if goes(job).is_none() || super::leases::me().is_none() {
         return true;
     }
     let held = held(job);
@@ -295,7 +295,7 @@ pub fn unlinked() {
 }
 
 fn offer(link: u64) {
-    let Some(me) = vendetta_base::enrollment::worker_id() else {
+    let Some(me) = super::leases::me() else {
         return;
     };
     let mut jobs = jobs_here();
@@ -396,9 +396,7 @@ fn look(job: &str) {
     // granted until released.
     if owed && let Some((me, epoch)) = &ready {
         // No longer of that coordinator, there is no one to put to.
-        if vendetta_base::enrollment::worker_id().as_ref() != Some(me)
-            || put(job, me, *epoch, &sent, None, true)
-        {
+        if super::leases::me().as_ref() != Some(me) || put(job, me, *epoch, &sent, None, true) {
             settle(job);
         }
         return;

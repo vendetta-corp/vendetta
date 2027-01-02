@@ -335,6 +335,11 @@ impl vendetta_plugins::Grants for Grants {
     }
 }
 
+/// This worker's id while it has a coordinator; none and it is alone.
+pub fn me() -> Option<String> {
+    with(|state| state.me.clone())
+}
+
 /// This worker's coordinator enrollment: `None` with no coordinator.
 /// Another id forgets every grant.
 pub fn enrolled(id: Option<&str>) {
