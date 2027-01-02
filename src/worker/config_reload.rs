@@ -211,10 +211,9 @@ pub(crate) fn say(changed: &crate::worker::config_edit::Changed) {
 pub(crate) fn applied(path: &Path, parts: &[String]) {
     let layers = vendetta_base::settings::shared::Layers::read(path).unwrap_or_default();
     let at: Vec<&str> = parts.iter().map(String::as_str).collect();
-    if !at.is_empty() {
-        if layers.source(&at) == vendetta_base::settings::shared::Source::Coordinator {
-            println!("The coordinator's value applies now");
-        }
+    if !at.is_empty() && layers.source(&at) == vendetta_base::settings::shared::Source::Coordinator
+    {
+        println!("The coordinator's value applies now");
     }
     match at.first() {
         Some(&"tui") => {

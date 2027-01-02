@@ -35,6 +35,7 @@ pub fn install(publish: Publish) {
 }
 
 fn changed() {
+    crate::worker::plugin_keys::changed();
     if let Some(publish) = PUBLISH.lock().unwrap().as_ref() {
         publish(&Event::Secrets {
             changed: Vec::new(),

@@ -406,6 +406,30 @@ On each worker a synced credential is `synced://synced/NAME`, read like any pass
 manager's item: agents and sandboxes take it with `vendetta secret exec`, under the same
 grants and approvals, never as a file.
 
+### A plugin's key on every computer
+
+A plugin that [runs once](#jobs-that-run-once) can move to another computer only if that one
+can read its keys. Sync the key, and name it in the plugin's table, best in
+[shared settings](#shared-settings):
+
+```sh
+vendetta secret sync add telegram < token-file
+```
+
+```toml
+[plugins.telegram]
+token = { secret = "synced://synced/telegram" }
+```
+
+Confirm it with `vendetta secret confirm` where it asks. A computer joined later needs
+`vendetta secret sync approve telegram NAME`, run on one that holds the key. After you sync a
+new value, a running plugin takes it when it next reads the key, at the latest when it
+restarts.
+
+`env` and `command` keys, and `local://` and `pass://` references, work only on a computer that
+has the variable, program, or item. `vendetta plugin list` says which key a computer can't
+read.
+
 ## Projects
 
 A [project](/using/projects/) is one record for every worker: the coordinator keeps the
@@ -528,7 +552,8 @@ own Master again.
 
 Telegram, Telegram group, Discord, forges, and the Personal Hub run on one worker at a time, the one
 holding the job's lease ([Plugins](/running/plugins/#leases)). A chat plugin's own state stays on the old computer when moved. The Master's worker (`master_worker`, else the first enrolled) gets each
-job first; on the others the plugin reads `standby`. `vendetta coordinator workers --json` and
+job first; on the others the plugin reads `standby`.
+Every computer that may run one needs its [keys](#a-plugins-key-on-every-computer). `vendetta coordinator workers --json` and
 `coordinator_status` show who holds what. A worker a [host](/running/hosts/) runs never holds one.
 
 - A worker that stops answering keeps its jobs for a minute; then another worker that
