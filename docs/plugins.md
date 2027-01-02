@@ -211,8 +211,6 @@ agent of yours. What it takes, and how: [Skills and MCP servers](skills-and-tool
 
 On Linux, make your user Tailscale's operator once:
 `sudo tailscale set --operator=$USER`. On a Mac an administrator's account needs nothing.
-On a coordinator's computer, put the table in `coordinator.toml`: [the coordinator runs it](coordinator.md#the-coordinators-config).
-
 The plugin serves your app endpoint (the port of whichever plugin serves
 [`endpoint`](protocol.md#methods-the-worker-asks-for): the app plugin's
 `[plugins.app] listen`) and each

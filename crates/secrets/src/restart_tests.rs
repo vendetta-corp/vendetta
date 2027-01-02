@@ -2,7 +2,7 @@
 //! where providers, plugins and the coordinator tell what they read late.
 use super::*;
 use crate::tests::{APP, CONFIG, FakeOwnerAgents, Setup, setup};
-use std::sync::{Arc, Mutex, atomic::Ordering};
+use std::sync::{Arc, atomic::Ordering};
 use vendetta_protocol::secrets::{ConfigReference, PluginReference};
 
 const PROVIDER: &str = "[plugins.builds]\ncommand = [\"builds\"]\n";
@@ -484,28 +484,4 @@ fn a_provider_counts_as_its_old_command_until_that_ended() {
     assert_eq!(trusted(&setup), ["builds", "local-secrets"]);
     setup.started.lock().unwrap().old.clear();
     assert_eq!(trusted(&setup), ["builds", "local-secrets", "proton-pass"]);
-}
-
-/// `coordinator.toml` names the command, and its layer is left out.
-#[test]
-fn a_command_from_a_layer_left_out_counts_as_started() {
-    let mut setup = managers();
-    let all = setup.config.lock().unwrap().clone();
-    let own = Arc::new(Mutex::new(all.replace(PROVIDER, "")));
-    let text = own.clone();
-    setup.secrets.config = Box::new(move || {
-        let mut found = policy::parse_config(&text.lock().unwrap())?;
-        found.problem = Some("coordinator.toml ignored".into());
-        Ok(found)
-    });
-    assert_eq!(trusted(&setup), ["builds", "local-secrets", "proton-pass"]);
-    // Started with one nobody confirmed.
-    write(&setup, &format!("{all}{OTHER}"));
-    assert_eq!(trusted(&setup), ["builds", "local-secrets"]);
-    // Not started with it yet, but the file that reads names it.
-    write(&setup, &all);
-    own.lock().unwrap().push_str(OTHER);
-    assert_eq!(trusted(&setup), ["builds", "local-secrets"]);
-    setup.secrets.check_pending();
-    assert!(cards(&setup).is_empty() && alerts(&setup) == 0);
 }

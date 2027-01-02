@@ -1190,8 +1190,6 @@ fn projects(coordinator: &Coordinator, copies: &[Copy]) -> Value {
     let known = coordinator.projects.places(&coordinator.registry.list());
     let mut listing = json!({"projects": [], "runs": []});
     joins::projects(&mut listing, answered, unanswered.collect(), &known, &runs);
-    let closed = coordinator.registry.without_agents();
-    joins::leave_out_closed(&mut listing, closed.as_deref(), false);
     let apart = records
         .iter()
         .filter(|record| record.run.is_some() || record.made());

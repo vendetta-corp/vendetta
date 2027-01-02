@@ -744,9 +744,7 @@ fn run() -> Result<()> {
             }
             vendetta_coordinator::coordinator::Command::Run => {
                 plugins::install::first_party::warn_unusable_programs("the coordinator");
-                vendetta_coordinator::coordinator::serve::run(Box::new(move |url, enroll| {
-                    worker::coordinator::join_own(cli.config.clone(), url, enroll)
-                }))
+                vendetta_coordinator::coordinator::serve::run()
             }
             vendetta_coordinator::coordinator::Command::Setup {
                 listen,

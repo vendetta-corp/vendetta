@@ -2037,11 +2037,6 @@ export interface WorkerAddress {
 	 * linked, and to be updated first.
 	 */
 	needs_update?: boolean;
-	/**
-	 * No chat starts there nor moves there: the coordinator's own computer, unless its
-	 * config lets agents run there.
-	 */
-	no_agents?: boolean;
 }
 
 /**

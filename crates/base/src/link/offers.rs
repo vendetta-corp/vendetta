@@ -208,6 +208,7 @@ fn find_service_method<'a>(
 }
 
 /// Picks where `(service, method)` runs among `workers`.
+/// Computers are tried in [`order`]'s order.
 pub fn pick_service(workers: &[WorkerOffers], service: &str, method: &str) -> ServicePick {
     let ordered = ordered(workers);
     let mut linked = Vec::new();

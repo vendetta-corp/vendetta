@@ -588,7 +588,7 @@ impl Told {
         let said = (!record.made())
             .then(|| coordinator.projects.tags(id))
             .flatten();
-        coordinator.settings.close(&coordinator.registry);
+
         let now = (coordinator.settings.version(), said.unwrap_or(record.tags));
         if self.settings.as_ref() != Some(&now) {
             let held = coordinator.settings.held_for(name, &record.os, &now.1);

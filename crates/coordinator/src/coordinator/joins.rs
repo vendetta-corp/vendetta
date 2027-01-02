@@ -351,21 +351,6 @@ fn leave_out_runs(listing: &mut Value, runs: &[String]) {
     }
 }
 
-/// Drops the host and the sandboxes of `closed`, the worker no agent may start on
-/// (`Worker::no_agents`), by id: those without a worker too when they are its `own`.
-/// The runs it makes are machines elsewhere.
-pub fn leave_out_closed(listing: &mut Value, closed: Option<&str>, own: bool) {
-    let Some(closed) = closed else {
-        return;
-    };
-    each_place(listing, |places| {
-        places.retain(|place| {
-            let on = text(place, "worker");
-            place["kind"] == "run" || !(on == closed || own && on.is_empty())
-        });
-    });
-}
-
 /// Marks each project of the whole `listing` that a launch may name the place
 /// `auto` for: there is more than one computer to pick from, those with a
 /// checkout alone where none can be cloned. The workers `apart`, by id or name,

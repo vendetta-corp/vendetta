@@ -36,19 +36,11 @@ pub enum Readable {
     Unknown,
 }
 
-/// `current` to confirm: an error while any layer can't be read.
-fn whole(current: policy::FromConfig) -> Result<policy::FromConfig> {
-    if let Some(problem) = &current.problem {
-        anyhow::bail!("{problem}");
-    }
-    Ok(current)
-}
-
 impl Secrets {
     pub(crate) fn policy_view(&self) -> Result<PolicyView> {
         // An unreadable config grants nothing of its own, and nothing of it waits.
         let read = self.read().ok();
-        let readable = (read.as_ref()).is_some_and(|(current, _)| current.problem.is_none());
+        let readable = read.is_some();
         let (current, told) = read.unwrap_or_default();
         let claims = self.claims_told(&current, &told);
         self.with_store(|store| {
@@ -121,14 +113,7 @@ impl Secrets {
                 // Not known is not trusted, as shipped or otherwise.
                 !started.is_empty()
                     && trusted
-                    && current.as_ref().is_none_or(|current| {
-                        // With a layer left out, the config may name only part of the command.
-                        let part = |command: &Vec<String>| {
-                            claim.command.iter().all(|word| command.contains(word))
-                        };
-                        policy::provider_trusted(claim, &confirmed)
-                            || current.problem.is_some() && started.iter().any(part)
-                    })
+                    && (current.is_none() || policy::provider_trusted(claim, &confirmed))
             })
             .map(|claim| (claim.scheme, claim.plugin))
             .collect();
@@ -162,7 +147,7 @@ impl Secrets {
             .any(|(served, _)| served == scheme)
         {
             let confirmed = self.confirmed_providers();
-            let waits = self.confirmable().is_ok_and(|current| {
+            let waits = self.current().is_ok_and(|current| {
                 (self.claims(&current).iter()).any(|claim| {
                     claim.scheme == scheme && !policy::provider_trusted(claim, &confirmed)
                 })
@@ -268,9 +253,6 @@ impl Secrets {
     /// Keeps what others told the worker for its next start.
     fn keep_told(&self) -> Result<()> {
         let (current, mut told) = self.read()?;
-        if current.problem.is_some() {
-            return Ok(());
-        }
         let serving = self.claims(&current);
         told.providers = self.claims_told(&current, &told);
         self.with_store(|store| {
@@ -529,7 +511,6 @@ impl Secrets {
     pub(crate) fn confirm_without_settling(&self, who: &Who, hash: &str) -> Result<()> {
         let actor = actor_of(who);
         let (current, told) = self.read()?;
-        let current = whole(current)?;
         let claims = self.claims_told(&current, &told);
         self.with_store(|store| {
             let pending = policy::pending(&current, &store.confirmed, &claims)
@@ -653,11 +634,6 @@ impl Secrets {
         Ok((current, told))
     }
 
-    /// [`Self::current`] to confirm: an error while any layer can't be read.
-    pub(crate) fn confirmable(&self) -> Result<policy::FromConfig> {
-        whole(self.current()?)
-    }
-
     /// What plugin `plugin` declared it reads (`plugin_secret_references`),
     /// replacing what it declared before: the owner confirms each as config's
     /// (`path` `references/OWNER`).
@@ -727,7 +703,7 @@ impl Secrets {
         reference: &SecretRef,
         stop: &AtomicBool,
     ) -> Readable {
-        let Ok(current) = self.confirmable() else {
+        let Ok(current) = self.current() else {
             return Readable::Unknown;
         };
         let Some(found) = current.references.iter().find(|found| {
