@@ -366,6 +366,19 @@ async function shownAfter(worker: Worker, handed: number): Promise<string[]> {
   return worker.evaluate(() => (self as unknown as { bodies: string[] }).bodies);
 }
 
+/** Whether the browser has saved a chat state that holds `text`, which the next load draws. */
+const saved = (page: Page, text: string) =>
+  page.evaluate(async (text) => {
+    for (const { name = "" } of await indexedDB.databases()) {
+      if (!name.startsWith("vendetta-state.")) continue;
+      const db = await new Promise<IDBDatabase>((done) => (indexedDB.open(name).onsuccess = (event) => done((event.target as IDBOpenDBRequest).result)));
+      const values = await new Promise<unknown[]>((done) => (db.transaction(db.objectStoreNames[0]).objectStore(db.objectStoreNames[0]).getAll().onsuccess = (event) => done((event.target as IDBRequest).result)));
+      db.close();
+      if (JSON.stringify(values).includes(text)) return true;
+    }
+    return false;
+  }, text);
+
 const open_ = (worker: Worker) => worker.evaluate(async () => (await (self as unknown as WorkerScope).registration.getNotifications()).map((n) => n.body));
 
 test("where pushes are refused, open tabs show each notice once, and pushes take over once accepted", async ({ page, context }) => {
@@ -407,7 +420,9 @@ test("where pushes are refused, open tabs show each notice once, and pushes take
   await say("t7", "Next set.");
   expect(await shownAfter(worker, 4)).toEqual(["Done.", "Next set."]);
   expect(await open_(worker)).toContain("Next set.");
-  // Read in a tab in front, its notice goes.
+  // Read in a tab in front, its notice goes. The reader draws the chat from what the other tabs
+  // saved, and so reads it before its link is up.
+  await expect.poll(() => saved(second, "Next set."), { timeout: 20_000 }).toBe(true);
   const reader = await context.newPage();
   await reader.goto("/#/topic/t7");
   await online(reader);

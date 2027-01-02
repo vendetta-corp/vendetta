@@ -474,6 +474,8 @@ export class AppStore {
   caughtUp?: string;
   /** The network as last reported, so a change can tell what moved. @internal */
   networkPath?: NetworkPath;
+  /** `read`s made while none could be sent, by chat, until the next connection takes them. @internal */
+  unsentReads = new Map<string | null, { topic: string | null } & chat.ReadMark>();
   /** What modules outside the store keep of this pairing, forgotten as it ends. @internal */
   unpairHooks: (() => void)[] = [];
   /** When a frame that could not be read was last said to the owner. @internal */
