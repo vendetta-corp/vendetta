@@ -1,0 +1,384 @@
+//! What a run-once plugin needs to go on elsewhere (docs/coordinator.md,
+//! "Leases"): the state files its worker mirrors here, `plugin-state/`, one
+//! record a job with the epoch it was written at. A worker puts what changed
+//! (`plugin_state_put`) and the next holder reads it (`plugin_state_get`),
+//! both under the job's fence. [`folder`] and [`may_hold`] say which files
+//! each job has, for the workers too.
+
+use super::leases::Leases;
+use anyhow::{Context, Result, ensure};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+use vendetta_protocol::rpc::coordinator::Lease;
+use vendetta_protocol_rt::write_private;
+
+/// A job's state isn't here yet: its earlier holder has still to hand it in.
+pub const STATE_AWAITED: &str = "state_awaited";
+
+/// The most a file holds, unpacked: the chat router's own limit.
+const MAX_FILE: u64 = 8 * 1024 * 1024;
+/// The most a job's files hold together, unpacked.
+const MAX_JOB: u64 = 16 * 1024 * 1024;
+const MAX_NAME: usize = 200;
+/// A record as stored: packed files, should none pack at all.
+const MAX_RECORD: u64 = 3 * MAX_JOB;
+
+/// The folder under a worker's state folder with `job`'s files; `None` for a
+/// job that keeps nothing to move.
+pub fn folder(job: &str) -> Option<&'static str> {
+    match job.split(':').collect::<Vec<_>>().as_slice() {
+        ["chat", "telegram" | "discord", owner] if !owner.is_empty() => Some("notifications"),
+        ["telegram-group"] => Some("telegram-group"),
+        ["personal-hub"] => Some("personal-hub"),
+        _ => None,
+    }
+}
+
+/// Whether `name`, a file in [`folder`], is `job`'s.
+pub fn may_hold(job: &str, name: &str) -> bool {
+    if folder(job).is_none()
+        || name.len() > MAX_NAME
+        || name.starts_with('.')
+        || name.chars().any(|c| c == '/' || c.is_control())
+    {
+        return false;
+    }
+    let ["chat", platform, owner] = job.split(':').collect::<Vec<_>>()[..] else {
+        return name == "state.json";
+    };
+    let state = name.strip_suffix(".cursors").unwrap_or(name);
+    state
+        .strip_prefix(&format!("messaging-{platform}-"))
+        .and_then(|rest| rest.strip_suffix(&format!("-{owner}.json")))
+        .is_some_and(|account| !account.is_empty())
+}
+
+/// A file as it travels and is kept. A file kept as a credential's name
+/// would be another variant.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Content {
+    /// Gzip, then base64.
+    Gz(String),
+}
+
+impl Content {
+    pub fn pack(raw: &[u8]) -> Result<Self> {
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
+        gzip.write_all(raw)?;
+        Ok(Self::Gz(STANDARD.encode(gzip.finish()?)))
+    }
+
+    pub fn unpack(&self) -> Result<Vec<u8>> {
+        let Self::Gz(packed) = self;
+        let packed = STANDARD.decode(packed).context("A file's base64")?;
+        let mut raw = Vec::new();
+        GzDecoder::new(packed.as_slice())
+            .take(MAX_FILE + 1)
+            .read_to_end(&mut raw)
+            .context("A file's gzip")?;
+        ensure!(raw.len() as u64 <= MAX_FILE, "A file holds at most 8 MiB");
+        Ok(raw)
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    content: Option<Content>,
+    /// Unpacked.
+    len: u64,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    epoch: u64,
+    files: BTreeMap<String, Entry>,
+}
+
+/// A record as `plugin_state_get` gives it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Kept {
+    pub epoch: u64,
+    pub files: BTreeMap<String, Content>,
+}
+
+pub struct PluginState {
+    dir: PathBuf,
+    /// The jobs that were held before this coordinator kept their state, and
+    /// by whom: until that worker hands it in, no other starts from its own.
+    /// Held while a record is read or written.
+    awaited: Mutex<BTreeMap<String, String>>,
+}
+
+impl PluginState {
+    /// `grants` are the leases as this start found them. The first start of
+    /// all awaits their state.
+    pub fn open(dir: PathBuf, grants: &[Lease]) -> Result<Self> {
+        vendetta_protocol_rt::private_state_directory(&dir)?;
+        let path = dir.join("awaited.json");
+        let awaited = if path.exists() {
+            vendetta_protocol_rt::load_json(&path, super::MAX_STATE)?
+        } else {
+            let awaited: BTreeMap<String, String> = grants
+                .iter()
+                .filter(|grant| folder(&grant.job).is_some() && !grant.holder.is_empty())
+                .map(|grant| (grant.job.clone(), grant.holder.clone()))
+                .collect();
+            write_private(&path, &serde_json::to_vec(&awaited)?)?;
+            awaited
+        };
+        Ok(Self {
+            dir,
+            awaited: Mutex::new(awaited),
+        })
+    }
+
+    fn path(&self, job: &str) -> PathBuf {
+        let hash: String = Sha256::digest(job.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        self.dir.join(format!("{hash}.json"))
+    }
+
+    fn load(path: &Path) -> Result<Record> {
+        vendetta_protocol_rt::load_json(path, MAX_RECORD)
+    }
+
+    /// Worker `from` puts what changed of `job`'s files; none removes one.
+    /// The worker awaited hands in whether or not it still holds the job.
+    pub fn put(
+        &self,
+        leases: &Leases,
+        from: &str,
+        job: &str,
+        epoch: u64,
+        files: BTreeMap<String, Option<Content>>,
+    ) -> Result<()> {
+        ensure!(folder(job).is_some(), "{job} keeps no state");
+        for name in files.keys() {
+            ensure!(may_hold(job, name), "{name:?} is no file of {job}");
+        }
+        let mut awaited = self.awaited.lock().unwrap();
+        let hands_in = awaited.get(job).is_some_and(|holder| holder == from);
+        let epoch = match leases.fence(job, from, epoch) {
+            Ok(()) => epoch,
+            // From before every grant made since.
+            Err(_) if hands_in => 0,
+            Err(error) => return Err(error),
+        };
+        let path = self.path(job);
+        let mut record = Self::load(&path)?;
+        record.epoch = epoch;
+        for (name, content) in files {
+            match content {
+                Some(content) => {
+                    let len = content.unpack()?.len() as u64;
+                    let content = Some(content);
+                    record.files.insert(name, Entry { content, len });
+                }
+                None => {
+                    record.files.remove(&name);
+                }
+            }
+        }
+        ensure!(
+            record.files.values().map(|file| file.len).sum::<u64>() <= MAX_JOB,
+            "The files of {job} hold at most 16 MiB"
+        );
+        write_private(&path, &serde_json::to_vec(&record)?)?;
+        if hands_in {
+            awaited.remove(job);
+            write_private(
+                &self.dir.join("awaited.json"),
+                &serde_json::to_vec(&*awaited)?,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// `job`'s record for its holder `from`: none when there is none, or one
+    /// without files. `name` gives an enrolled worker's name.
+    pub fn get(
+        &self,
+        leases: &Leases,
+        from: &str,
+        job: &str,
+        epoch: u64,
+        name: impl Fn(&str) -> Option<String>,
+    ) -> Result<Option<Kept>> {
+        let awaited = self.awaited.lock().unwrap();
+        leases.fence(job, from, epoch)?;
+        // A removed worker hands nothing in any more.
+        if let Some(holder) = awaited.get(job).filter(|holder| *holder != from)
+            && let Some(holder) = name(holder)
+        {
+            anyhow::bail!("{STATE_AWAITED}: {job} waits for {holder} to hand its state in");
+        }
+        let record = Self::load(&self.path(job))?;
+        let files: BTreeMap<String, Content> = record
+            .files
+            .into_iter()
+            .filter_map(|(name, file)| Some((name, file.content?)))
+            .collect();
+        Ok((!files.is_empty()).then_some(Kept {
+            epoch: record.epoch,
+            files,
+        }))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Put {
+    job: String,
+    epoch: u64,
+    files: BTreeMap<String, Option<Content>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Get {
+    job: String,
+    epoch: u64,
+}
+
+/// A linked worker's call on its link, as worker `from`.
+pub fn serve(
+    coordinator: &super::serve::Coordinator,
+    from: &str,
+    method: &str,
+    params: &Value,
+) -> Result<Option<Value>> {
+    let (store, leases) = (&coordinator.plugin_state, &coordinator.leases);
+    Ok(Some(match method {
+        "plugin_state_put" => {
+            let put = Put::deserialize(params)?;
+            store.put(leases, from, &put.job, put.epoch, put.files)?;
+            json!({})
+        }
+        "plugin_state_get" => {
+            let get = Get::deserialize(params)?;
+            let record = store.get(leases, from, &get.job, get.epoch, |id| {
+                coordinator.registry.name(id)
+            })?;
+            json!({ "record": record })
+        }
+        _ => return Ok(None),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::leases::Fleet, *};
+
+    const A: &str = "00112233aabbccdd";
+    const B: &str = "ffeeddccbbaa9988";
+    const JOB: &str = "chat:telegram:42";
+    const FILE: &str = "messaging-telegram-7-42.json";
+
+    fn files(name: &str, raw: &[u8]) -> BTreeMap<String, Option<Content>> {
+        BTreeMap::from([(name.to_owned(), Some(Content::pack(raw).unwrap()))])
+    }
+
+    fn grant(leases: &Leases, worker: &str, now: i64) -> u64 {
+        let fleet = Fleet {
+            linked: [A.to_owned(), B.to_owned()].into(),
+            ..Fleet::default()
+        };
+        let lease = leases.acquire(worker, JOB, &fleet, now).unwrap();
+        assert_eq!(lease.holder, worker);
+        lease.epoch
+    }
+
+    #[test]
+    fn only_the_holder_writes_and_only_the_jobs_own_files_within_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let leases = Leases::open(dir.path().join("leases.json"), 0).unwrap();
+        let store = PluginState::open(dir.path().join("plugin-state"), &[]).unwrap();
+        let named = |_: &str| Some("one".to_owned());
+        let epoch = grant(&leases, A, 100_000);
+        store
+            .put(&leases, A, JOB, epoch, files(FILE, b"{}"))
+            .unwrap();
+        for (worker, epoch) in [(B, epoch), (A, epoch + 1)] {
+            let error = store.put(&leases, worker, JOB, epoch, files(FILE, b"[]"));
+            assert!(format!("{:#}", error.unwrap_err()).starts_with("lease_stale"));
+            assert!(store.get(&leases, worker, JOB, epoch, named).is_err());
+        }
+        for name in [
+            "state.json",
+            "../messaging-telegram-7-42.json",
+            "messaging-telegram-7-43.json",
+            "messaging-discord-7-42.json",
+            "messaging-telegram-7-42.media",
+            ".messaging-telegram-7-42.json",
+        ] {
+            assert!(
+                store
+                    .put(&leases, A, JOB, epoch, files(name, b"{}"))
+                    .is_err()
+            );
+        }
+        let cursors = format!("{FILE}.cursors");
+        assert!(may_hold(JOB, &cursors) && folder("forges").is_none());
+        let big = vec![0; MAX_FILE as usize + 1];
+        assert!(
+            store
+                .put(&leases, A, JOB, epoch, files(FILE, &big))
+                .is_err()
+        );
+        let full = vec![0; MAX_FILE as usize];
+        let two = [FILE, &cursors].map(|name| files(name, &full));
+        for one in two {
+            store.put(&leases, A, JOB, epoch, one).unwrap();
+        }
+        let third = files("messaging-telegram-8-42.json", b"{}");
+        assert!(store.put(&leases, A, JOB, epoch, third).is_err());
+        let gone = BTreeMap::from([(cursors, None)]);
+        store.put(&leases, A, JOB, epoch, gone).unwrap();
+        let kept = store.get(&leases, A, JOB, epoch, named).unwrap().unwrap();
+        assert_eq!(kept.epoch, epoch);
+        assert_eq!(kept.files.keys().collect::<Vec<_>>(), [FILE]);
+    }
+
+    #[test]
+    fn a_job_held_before_waits_for_its_holder_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        let leases = Leases::open(dir.path().join("leases.json"), 0).unwrap();
+        let first = grant(&leases, A, 100_000);
+        let folder = dir.path().join("plugin-state");
+        PluginState::open(folder.clone(), &leases.all()).unwrap();
+        // A lets it lapse and B takes it; a restart awaits A still.
+        leases.release(A, JOB, first).unwrap();
+        let second = grant(&leases, B, 300_000);
+        let store = PluginState::open(folder, &leases.all()).unwrap();
+        let named = |_: &str| Some("one".to_owned());
+        let error = store.get(&leases, B, JOB, second, named).unwrap_err();
+        assert!(format!("{error:#}").starts_with(STATE_AWAITED), "{error:#}");
+        // Removed, A is waited for no more.
+        assert!(
+            store
+                .get(&leases, B, JOB, second, |_| None)
+                .unwrap()
+                .is_none()
+        );
+        // A hands in though it holds nothing; once.
+        store.put(&leases, A, JOB, 0, files(FILE, b"{}")).unwrap();
+        let kept = store.get(&leases, B, JOB, second, named).unwrap().unwrap();
+        assert_eq!(kept.epoch, 0);
+        assert!(store.put(&leases, A, JOB, 0, files(FILE, b"{}")).is_err());
+    }
+}
