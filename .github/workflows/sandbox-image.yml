@@ -22,6 +22,7 @@ on:
       - plugins/harness-codex/**
       - plugins/harness-agy/**
       - plugins/tools/**
+      - plugins/local-secrets/**
       - plugins/provision-podman/**
       - plugins/provision-docker/**
       - third_party/crossterm/**
