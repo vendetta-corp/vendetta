@@ -244,7 +244,6 @@ pub(crate) const SHIPPED: [(&str, Manifest); 39] = [
         "shared-logins",
         Manifest {
             runs: Runs::Once,
-            proxies: true,
             drain_on_stop: true,
             ..HOST_ONLY
         },
