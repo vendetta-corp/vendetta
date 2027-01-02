@@ -1467,6 +1467,7 @@ fn forget_coordinator(directory: &Path) {
         let _ = std::fs::remove_file(directory.join(file));
     }
     crate::plugins::install::auto::forget();
+    super::credentials::forget_known();
 }
 
 /// `vendetta coordinator leave`.

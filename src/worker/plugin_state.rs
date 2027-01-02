@@ -4,6 +4,7 @@
 //! (`coordinator::plugin_state`) and put in place on the next holder before
 //! the plugin starts there. A worker with no coordinator does none of this.
 
+use super::credentials::Under;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -358,7 +359,18 @@ fn sync(job: &str, me: &str, epoch: u64, sent: &Mutex<Sent>) -> Result<()> {
     if secret(job).is_some() && record.is_none() && sent.files.is_empty() {
         return Ok(());
     }
+    mark(job, me, epoch)
+}
+
+/// The local files of `job` are those of the grant at `epoch`.
+fn mark(job: &str, me: &str, epoch: u64) -> Result<()> {
     let mut markers = markers();
+    if markers
+        .get(job)
+        .is_some_and(|mine| mine.worker == me && mine.epoch == epoch)
+    {
+        return Ok(());
+    }
     let worker = me.to_owned();
     markers.insert(job.to_owned(), Marker { worker, epoch });
     vendetta_protocol_rt::write_private(&marker_file(), &serde_json::to_vec(&markers)?)
@@ -433,13 +445,20 @@ fn send(
     let outgoing = outgoing(job, me, &stamps);
     for (name, raw) in &outgoing {
         let hash: [u8; 32] = Sha256::digest(raw).into();
-        if hashes.insert(name.clone(), hash) != Some(hash) {
+        let secret = secret(job) == Some(name.as_str());
+        let changed = hashes.insert(name.clone(), hash) != Some(hash);
+        // A credential the owner forgot goes in again with the last put, or a
+        // move would bring back an older file of the next computer.
+        if changed || whole && secret && !super::credentials::recorded(&credential(job))? {
             big |= raw.len() > BIG;
-            let content = if secret(job) == Some(name.as_str()) {
+            let content = if secret {
                 // The credential first, then the record that names it.
                 let name = credential(job);
-                let epoch = (epoch > 0).then_some(epoch);
-                let version = super::credentials::sync(&name, raw, epoch)?.version;
+                let under = match epoch {
+                    0 => Under::Nothing,
+                    epoch => Under::Epoch(epoch),
+                };
+                let version = super::credentials::sync(&name, raw, under)?.version;
                 Content::Credential { name, version }
             } else {
                 Content::pack(raw)?
@@ -463,6 +482,10 @@ fn send(
         let removed = secret(job).is_some_and(|name| files.get(name) == Some(&None));
         let params = json!({"job": job, "epoch": epoch, "files": files});
         call("plugin_state_put", params, time)?;
+        // From here on the record is not newer than what is here.
+        if epoch > 0 && secret(job).is_some() {
+            mark(job, me, epoch)?;
+        }
         if removed {
             super::credentials::discard(&credential(job))?;
         }

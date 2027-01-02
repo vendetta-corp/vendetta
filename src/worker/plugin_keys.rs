@@ -273,7 +273,9 @@ fn why(plugin: &str, path: &[String], source: &Source, fresh: bool) -> Option<(S
 /// not sealed to this worker.
 pub(crate) fn unheld(job: &str) -> bool {
     let name = credential(job);
-    super::credentials::known(&name) && vendetta_people::credentials::mine(&name).is_none()
+    vendetta_base::enrollment::worker_id().is_some()
+        && super::credentials::known(&name)
+        && vendetta_people::credentials::mine(&name).is_none()
 }
 
 /// Looks at every run-once plugin's keys now; `fresh` asks the password managers again.

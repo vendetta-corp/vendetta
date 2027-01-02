@@ -23,8 +23,10 @@ fn credential_sync(control: &mut Control, name: &str, arguments: Value) -> Resul
             .decode(sync.value.as_bytes())
             .map_err(|_| anyhow::anyhow!("The value is not base64"))?,
     );
+    use crate::worker::credentials::Under;
+    let under = sync.epoch.map_or(Under::Held, Under::Epoch);
     Ok(serde_json::to_value(crate::worker::credentials::sync(
-        &sync.name, &value, sync.epoch,
+        &sync.name, &value, under,
     )?)?)
 }
 

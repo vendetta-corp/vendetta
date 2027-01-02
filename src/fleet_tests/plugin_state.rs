@@ -170,11 +170,28 @@ fn a_plugins_login_travels_sealed_and_a_disconnect_arrives() {
 
     // A computer joined later has no key, and says so.
     let c = Worker::start("c", "icons = \"text\"\n");
-    c.join(&coordinator, "c");
+    let c_id = c.join(&coordinator, "c");
+    let lacks = || c.0.run(|| unheld("github"));
     wait(
         || "C did not learn of the login it lacks".into(),
-        || c.0.run(|| unheld("github")).then_some(()),
+        || lacks().then_some(()),
     );
+    // Also with a copy from before it was removed: finding the record sealed
+    // to others drops it.
+    c.0.run(|| {
+        let me = vendetta_people::identity::seal_public().unwrap();
+        let me = vendetta_secrets::sealed::public_key(&me).unwrap();
+        let old = vendetta_secrets::sealed::Sealed::new("plugin.github", 1, b"old", &[(c_id, me)]);
+        vendetta_people::credentials::records()
+            .put(&old.unwrap())
+            .unwrap();
+        assert!(!unheld("github"));
+        assert!(crate::worker::credentials::arrive("plugin.github").is_err());
+        assert!(unheld("github"));
+    });
+    // Alone again, it waits for nobody.
+    c.0.leave_coordinator().unwrap();
+    assert!(!lacks());
 
     // Disconnected on B, it is gone from A too.
     let credential = coordinator
@@ -379,7 +396,7 @@ fn a_last_put_made_with_the_link_away_goes_out_before_the_job_is_given_up() {
         || "The plugin did not stop".into(),
         || (!alive(pid)).then_some(()),
     );
-    // Past the time an unused job is kept: the put is still owed.
+    // sleep-ok: past the time an unused job is kept, the put still owed.
     thread::sleep(Duration::from_secs(4));
     coordinator.restore();
     wait(
@@ -427,5 +444,75 @@ fn the_awaited_worker_hands_its_files_in_with_the_plugin_off() {
     wait(
         || format!("B's plugin saw {:?}", b.saw()),
         || (b.saw() == "[7]").then_some(()),
+    );
+}
+
+#[test]
+fn a_fresh_holders_disconnect_and_a_forgotten_credential_bring_back_no_older_login() {
+    use crate::worker::credentials::{Under, sync};
+    timers(&[
+        ("LEASE_TTL", "1000"),
+        ("COORDINATOR_POLL", "100"),
+        ("PLUGIN_STATE", "50"),
+    ]);
+    let login = r#"{"access_token":"fixture-fresh"}"#;
+    let coordinator = Coordinator::start("");
+    let pids = vendetta_layers_testing::tempdir().unwrap();
+    let a = Worker::start("a", "icons = \"text\"\n");
+    a.join(&coordinator, "a");
+    let file = a.state().join("github/account.json");
+    let pid = pids.path().join("a.pid");
+    let script = format!("echo $$ >> {}; exec cat >/dev/null", pid.display());
+    let plain = std::fs::read_to_string(a.0.config()).unwrap();
+    let on = format!(
+        "{plain}\n[plugins.github]\ncommand = [\"/bin/sh\", \"-c\", {}]\n",
+        toml::Value::String(script)
+    );
+    std::fs::write(a.0.config(), &on).unwrap();
+    wait(|| "The plugin did not start".into(), || running(&pid));
+    let credential = coordinator
+        .world
+        .run(vendetta_coordinator::coordinator::state_directory)
+        .join("credentials/plugin.github.json");
+    let marked = || {
+        std::fs::read_to_string(a.state().join("plugin-state.json"))
+            .is_ok_and(|markers| markers.contains("github"))
+    };
+    let connect = || {
+        vendetta_protocol_rt::private_state_directory(file.parent().unwrap()).unwrap();
+        vendetta_protocol_rt::write_private(&file, login.as_bytes()).unwrap();
+    };
+    let kept = |there: bool, what: &str| {
+        wait(
+            || what.into(),
+            || (credential.exists() == there).then_some(()),
+        );
+    };
+
+    connect();
+    wait(
+        || "The connect was not marked".into(),
+        || (credential.exists() && marked()).then_some(()),
+    );
+    // With no epoch, its holder too is refused once a record exists.
+    let error = a.0.run(|| sync("plugin.github", b"older", Under::Nothing));
+    let error = format!("{:#}", error.unwrap_err());
+    assert!(error.contains("lease_stale"), "{error}");
+
+    std::fs::remove_file(&file).unwrap();
+    kept(false, "The disconnect did not reach the coordinator");
+    // sleep-ok: past several of the holder's asks, none may bring it back.
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(!file.exists() && !credential.exists());
+
+    connect();
+    kept(true, "The second connect did not go in");
+    a.owner("credential_forget", json!({"name": "plugin.github"}));
+    assert!(!credential.exists());
+    let off = on.replace("[plugins.github]\n", "[plugins.github]\nenabled = false\n");
+    std::fs::write(a.0.config(), off).unwrap();
+    kept(
+        true,
+        "The last put did not bring the forgotten credential back",
     );
 }

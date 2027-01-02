@@ -26,6 +26,12 @@ pub fn lease_of(name: &str) -> String {
         .map_or_else(|| format!("refresh:{name}"), ToOwned::to_owned)
 }
 
+/// Whether `next` is `current`'s value for every worker that holds it, and
+/// perhaps more: what the owner's approval pushes.
+fn approval(current: &Sealed, next: &Sealed) -> bool {
+    current.data == next.data && current.keys.keys().all(|id| next.keys.contains_key(id))
+}
+
 /// The most credentials one coordinator keeps.
 const MAX_CREDENTIALS: usize = 128;
 pub struct Credentials {
@@ -202,11 +208,10 @@ pub fn serve(
             }
             let job = lease_of(&name);
             let plugins = name.starts_with("plugin.");
-            // The same value under one more key: the owner's approval.
             let approves = plugins
                 && credentials
                     .get(&name)?
-                    .is_some_and(|current| current.data == put.credential.data);
+                    .is_some_and(|current| approval(&current, &put.credential));
             let version = credentials.put(from, put.credential, &enrolled, || {
                 match &put.lease {
                     Some(fence) => {
@@ -372,5 +377,20 @@ mod tests {
             assert!(!text.contains("fixture-value"));
         }
         assert!(store.get("../x").is_err());
+    }
+
+    #[test]
+    fn only_every_holder_kept_and_the_same_value_is_an_approval() {
+        let current = record("plugin.github", 1, &["a", "bb"]);
+        let mut more = current.clone();
+        more.keys.insert("ccc".into(), more.keys["a"].clone());
+        assert!(approval(&current, &more));
+        let mut fewer = more.clone();
+        fewer.keys.remove("bb");
+        assert!(!approval(&current, &fewer));
+        assert!(!approval(
+            &current,
+            &record("plugin.github", 2, &["a", "bb"])
+        ));
     }
 }

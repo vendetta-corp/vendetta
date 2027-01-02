@@ -36,6 +36,32 @@ pub fn known(name: &str) -> bool {
     KNOWN.lock().unwrap().contains(name)
 }
 
+/// Which lease epoch a push carries.
+#[derive(Clone, Copy)]
+pub enum Under {
+    /// The one this worker holds the lease at, if it holds it.
+    Held,
+    Epoch(u64),
+    /// None, whatever is held: the coordinator takes it only while no record
+    /// says otherwise.
+    Nothing,
+}
+
+/// Forgets what [`known`] knows: this worker is of that coordinator no more.
+pub fn forget_known() {
+    KNOWN.lock().unwrap().clear();
+}
+
+/// Drops a copy of `sealed`'s credential kept here when the record is not
+/// sealed to `me`: whether there was one.
+fn unsealed(sealed: &Sealed, me: &str) -> Result<bool> {
+    let kept = !sealed.keys.contains_key(me) && records().get(&sealed.name)?.is_some();
+    if kept {
+        records().remove(&sealed.name)?;
+    }
+    Ok(kept)
+}
+
 /// The coordinator's value of `name`, kept and opened here; `None` when it has
 /// none.
 pub fn arrive(name: &str) -> Result<Option<Vec<u8>>> {
@@ -46,7 +72,11 @@ pub fn arrive(name: &str) -> Result<Option<Vec<u8>>> {
         sealed.name == name,
         "The coordinator answered another credential"
     );
-    let value = sealed.open(&me()?, &vendetta_people::identity::seal_secret()?)?;
+    let me = me()?;
+    if unsealed(&sealed, &me)? {
+        changed();
+    }
+    let value = sealed.open(&me, &vendetta_people::identity::seal_secret()?)?;
     keep(&sealed)?;
     changed();
     Ok(Some(value))
@@ -135,7 +165,7 @@ fn fetch(name: &str) -> Result<bool> {
     let me = me()?;
     if !sealed.keys.contains_key(&me) {
         // Not sealed to this worker (yet, or any more): nothing new to keep.
-        return Ok(false);
+        return unsealed(&sealed, &me);
     }
     if mine(name).is_some_and(|kept| kept.version >= sealed.version) {
         return Ok(false);
@@ -170,6 +200,11 @@ pub fn sealing_key(worker: &str) -> Result<Option<[u8; 32]>> {
     Ok(found.map(|(_, _, public)| public))
 }
 
+/// Whether the coordinator has a record of `name` now.
+pub fn recorded(name: &str) -> Result<bool> {
+    Ok(current(name)?.is_some())
+}
+
 /// The coordinator's record of `name`, if any.
 fn current(name: &str) -> Result<Option<Sealed>> {
     match ask("credential_get", json!({"name": name})) {
@@ -179,15 +214,17 @@ fn current(name: &str) -> Result<Option<Sealed>> {
     }
 }
 
-/// Pushes `sealed`, with this worker's epoch of `refresh:NAME` when it holds it.
-fn push(sealed: &Sealed, epoch: Option<u64>) -> Result<wire::CredentialPushed> {
+/// Pushes `sealed`, `under` an epoch of its [`lease_of`].
+fn push(sealed: &Sealed, under: Under) -> Result<wire::CredentialPushed> {
     let job = lease_of(&sealed.name);
-    let epoch = epoch.or_else(|| {
-        crate::worker::leases::held()
+    let epoch = match under {
+        Under::Held => crate::worker::leases::held()
             .into_iter()
             .find(|lease| lease.job == job)
-            .map(|lease| lease.epoch)
-    });
+            .map(|lease| lease.epoch),
+        Under::Epoch(epoch) => Some(epoch),
+        Under::Nothing => None,
+    };
     let mut params = json!({"credential": sealed});
     if let Some(epoch) = epoch {
         params["lease"] = json!({"job": job, "epoch": epoch});
@@ -201,7 +238,7 @@ fn push(sealed: &Sealed, epoch: Option<u64>) -> Result<wire::CredentialPushed> {
 /// `credential_sync`: a value synced, new or changed. A new credential is
 /// sealed to every enrolled worker; a changed one, under a fresh key, to the
 /// workers that hold it now, so a removed worker gets no later version.
-pub fn sync(name: &str, value: &[u8], epoch: Option<u64>) -> Result<wire::CredentialPushed> {
+pub fn sync(name: &str, value: &[u8], under: Under) -> Result<wire::CredentialPushed> {
     ensure!(valid_name(name), "Not a credential name: {name:?}");
     let normalized;
     let value = if name == CLAUDE {
@@ -228,7 +265,7 @@ pub fn sync(name: &str, value: &[u8], epoch: Option<u64>) -> Result<wire::Creden
         "This worker is not enrolled at its coordinator"
     );
     let version = current.as_ref().map_or(1, |current| current.version + 1);
-    push(&Sealed::new(name, version, value, &chosen)?, epoch)
+    push(&Sealed::new(name, version, value, &chosen)?, under)
 }
 
 /// `credential_approve`: the owner gives worker `worker` (its name or id)
@@ -248,7 +285,7 @@ pub fn approve(name: &str, worker: &str) -> Result<wire::CredentialPushed> {
         &vendetta_people::identity::seal_secret()?,
         (&id, &public),
     )?;
-    push(&next, None)
+    push(&next, Under::Held)
 }
 
 /// `credential_list`: each synced credential, who holds it, and who waits
@@ -345,7 +382,7 @@ pub fn claude_push(params: &ui::ClaudePush) -> Result<ui::Pushed> {
     let value = serde_json::to_vec(
         &json!({"claudeAiOauth": {"accessToken": params.access, "expiresAt": params.expires_ms}}),
     )?;
-    let answer = sync(CLAUDE, &value, Some(epoch))?;
+    let answer = sync(CLAUDE, &value, Under::Epoch(epoch))?;
     Ok(ui::Pushed {
         version: Some(answer.version),
     })
