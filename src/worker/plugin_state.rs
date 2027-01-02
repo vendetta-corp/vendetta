@@ -18,10 +18,12 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use vendetta_coordinator::coordinator::plugin_state::{
-    Content, FOLDERS, Kept, MAX_FILE, MAX_JOB, folder, job_of, may_hold,
+use vendetta_coordinator::coordinator::plugin_state::{Content, Kept, MAX_FILE, MAX_JOB};
+use vendetta_plugins::{Keeps, kept, plain_name, shipped_keeping, shipped_manifest};
+use vendetta_protocol::{
+    moving,
+    rpc::coordinator::{LEASE_STALE, job_plugin, plugin_job},
 };
-use vendetta_protocol::{moving, rpc::coordinator::LEASE_STALE};
 
 /// The most the last put after a plugin exited takes.
 const LAST: Duration = Duration::from_secs(10);
@@ -83,6 +85,86 @@ vendetta_instance::instance_local! {
     static STATE: Mutex<Option<State>> = Mutex::new(None);
 }
 
+/// A plugin Vendetta does not ship that takes files along: its job and their names.
+pub type Declared = (String, Vec<String>);
+
+vendetta_instance::instance_local! {
+    static DECLARED: Mutex<BTreeMap<String, Declared>> = Mutex::new(BTreeMap::new());
+}
+
+/// What the config says of each plugin Vendetta does not ship; none for one that takes
+/// nothing along. One no longer configured is remembered, for its last put.
+pub fn declared(plugins: BTreeMap<String, Option<Declared>>) {
+    let mut declared = DECLARED.lock().unwrap();
+    for (name, takes) in plugins {
+        match takes {
+            Some(takes) => declared.insert(name, takes),
+            None => declared.remove(&name),
+        };
+    }
+}
+
+/// What goes along for one job.
+struct Goes {
+    /// Under Vendetta's state folder.
+    folder: PathBuf,
+    names: Names,
+}
+
+enum Names {
+    Shipped(Keeps, Option<String>),
+    Declared(Vec<String>),
+}
+
+impl Goes {
+    fn holds(&self, name: &str) -> bool {
+        match &self.names {
+            Names::Shipped(keeps, owner) => keeps.holds(owner.as_deref(), name),
+            Names::Declared(files) => plain_name(name) && files.iter().any(|file| file == name),
+        }
+    }
+
+    /// A chat router's files: a state file may have its cursors beside it.
+    fn chat(&self) -> bool {
+        matches!(&self.names, Names::Shipped(keeps, _) if keeps.by_owner())
+    }
+
+    /// A file of `raw` as it leaves `me`: a declared one that is no JSON goes as it is.
+    fn leaving(&self, me: &str, raw: &[u8]) -> Result<Vec<u8>> {
+        match &self.names {
+            Names::Declared(_) if !json_file(raw) => Ok(raw.to_vec()),
+            _ => moving::leaving(me, raw),
+        }
+    }
+
+    fn arriving(&self, me: &str, raw: Vec<u8>) -> Result<Vec<u8>> {
+        match &self.names {
+            Names::Declared(_) if !json_file(&raw) => Ok(raw),
+            _ => moving::arriving(me, &raw),
+        }
+    }
+}
+
+fn json_file(raw: &[u8]) -> bool {
+    serde_json::from_slice::<serde::de::IgnoredAny>(raw).is_ok()
+}
+
+fn goes(job: &str) -> Option<Goes> {
+    let name = job_plugin(job)?;
+    if shipped_manifest(name).is_some() {
+        let (keeps, owner) = kept(job)?;
+        return Some(Goes {
+            folder: keeps.folder.into(),
+            names: Names::Shipped(keeps, owner.map(str::to_owned)),
+        });
+    }
+    let (_, files) = DECLARED.lock().unwrap().get(name).cloned()?;
+    Some(Goes {
+        folder: vendetta_plugins::state_folder(name),
+        names: Names::Declared(files),
+    })
+}
+
 fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
     let mut state = STATE.lock().unwrap();
     f(state.get_or_insert_with(State::default))
@@ -96,7 +178,7 @@ fn held(job: &str) -> Option<(String, u64)> {
 /// Whether a plugin that keeps state may start under `job`'s grant: only once its files are
 /// those of that grant. Asking has them looked after.
 pub fn ready(job: &str) -> bool {
-    if folder(job).is_none() || vendetta_base::enrollment::worker_id().is_none() {
+    if goes(job).is_none() || vendetta_base::enrollment::worker_id().is_none() {
         return true;
     }
     let held = held(job);
@@ -127,7 +209,7 @@ pub fn owed(job: &str) -> bool {
 /// A process of `job` starts: true when the grants count an earlier one still, which is this one
 /// now.
 pub fn started(job: &str) -> bool {
-    if folder(job).is_none() {
+    if goes(job).is_none() {
         return false;
     }
     with(|state| {
@@ -140,7 +222,7 @@ pub fn started(job: &str) -> bool {
 /// A process of `job` has exited. Its files are put a last time, which takes up to [`LAST`],
 /// and until they went out the grants are not told, so the job is not given up.
 pub fn ended(job: &str) {
-    if folder(job).is_none() {
+    if goes(job).is_none() {
         return super::leases::plugin_running(job, false);
     }
     let last = with(|state| {
@@ -190,14 +272,7 @@ fn offer(link: u64) {
     let Some(me) = vendetta_base::enrollment::worker_id() else {
         return;
     };
-    let mut jobs = BTreeSet::new();
-    for name in FOLDERS {
-        let directory = vendetta_protocol_rt::state_directory().join(name);
-        let entries = std::fs::read_dir(directory).into_iter().flatten();
-        for entry in entries.flatten() {
-            jobs.extend((entry.file_name().to_str()).and_then(|file| job_of(name, file)));
-        }
-    }
+    let mut jobs = jobs_here();
     let markers = markers();
     jobs.retain(|job| markers.get(job).is_none_or(|mine| mine.worker != me));
     while !jobs.is_empty() && LINK.load(Ordering::Acquire) == link {
@@ -219,6 +294,42 @@ fn offer(link: u64) {
             std::thread::sleep(spaced());
         }
     }
+}
+
+/// The jobs whose files are here.
+fn jobs_here() -> BTreeSet<String> {
+    let root = vendetta_protocol_rt::state_directory();
+    let mut jobs = BTreeSet::new();
+    for (name, keeps) in shipped_keeping() {
+        let entries = std::fs::read_dir(root.join(keeps.folder))
+            .into_iter()
+            .flatten();
+        for file in entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+        {
+            let job = if keeps.by_owner() {
+                let account = file.strip_suffix(".json");
+                let Some((_, owner)) = account.and_then(|account| account.rsplit_once('-')) else {
+                    continue;
+                };
+                plugin_job(name, Some(owner))
+            } else {
+                name.to_owned()
+            };
+            if goes(&job).is_some_and(|goes| goes.holds(&file)) {
+                jobs.insert(job);
+            }
+        }
+    }
+    let declared = DECLARED.lock().unwrap().clone();
+    for (name, (job, files)) in declared {
+        let folder = root.join(vendetta_plugins::state_folder(&name));
+        if files.iter().any(|file| folder.join(file).is_file()) {
+            jobs.insert(job);
+        }
+    }
+    jobs
 }
 
 fn run() {
@@ -429,6 +540,9 @@ fn send(
 fn outgoing(job: &str, me: &str, stamps: &Stamps) -> BTreeMap<String, Vec<u8>> {
     let mut files = BTreeMap::new();
     let mut states: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let Some(goes) = goes(job) else {
+        return files;
+    };
     let directory = directory(job);
     let mut total = 0;
     // A state file sorts before its cursors file.
@@ -436,12 +550,12 @@ fn outgoing(job: &str, me: &str, stamps: &Stamps) -> BTreeMap<String, Vec<u8>> {
         let Ok(raw) = std::fs::read(directory.join(name)) else {
             continue;
         };
-        let left = match name.strip_suffix(CURSORS) {
+        let left = match name.strip_suffix(CURSORS).filter(|_| goes.chat()) {
             Some(state) => match states.get(state) {
                 Some(state) => moving::leaving_cursors(me, state, &raw),
                 None => Ok(None),
             },
-            None => moving::leaving(me, &raw).map(Some),
+            None => goes.leaving(me, &raw).map(Some),
         };
         match left {
             Ok(Some(left)) if !fits(&left, total) => {
@@ -468,26 +582,28 @@ fn fits(raw: &[u8], total: u64) -> bool {
 /// Replaces `job`'s local files with `record`'s.
 fn replace(job: &str, me: &str, record: &Kept) -> Result<()> {
     let mut arrived = Vec::new();
+    let goes = goes(job).context("It keeps nothing here")?;
     for (name, content) in &record.files {
-        if may_hold(job, name) {
-            arrived.push((name, moving::arriving(me, &content.unpack()?)?));
+        if goes.holds(name) {
+            arrived.push((name, goes.arriving(me, content.unpack()?)?));
         }
     }
     let directory = directory(job);
     vendetta_protocol_rt::private_state_directory(&directory)?;
     let local = stamps(job)?;
     // No old cursors beside a new state file.
-    for name in local.keys().filter(|name| name.ends_with(CURSORS)) {
+    let cursors = |name: &&String| goes.chat() && name.ends_with(CURSORS);
+    for name in local.keys().filter(cursors) {
         std::fs::remove_file(directory.join(name))?;
     }
     for (name, raw) in &arrived {
         vendetta_protocol_rt::write_private(&directory.join(name), raw)?;
     }
-    for name in local.keys().filter(|name| !name.ends_with(CURSORS)) {
+    for name in local.keys().filter(|name| !cursors(name)) {
         // One that cannot be read, or is too large, was never sent: it stays.
         let read = std::fs::read(directory.join(name));
         if !record.files.contains_key(name)
-            && read.is_ok_and(|raw| moving::leaving(me, &raw).is_ok_and(|left| fits(&left, 0)))
+            && read.is_ok_and(|raw| goes.leaving(me, &raw).is_ok_and(|left| fits(&left, 0)))
         {
             std::fs::remove_file(directory.join(name))?;
         }
@@ -496,12 +612,16 @@ fn replace(job: &str, me: &str, record: &Kept) -> Result<()> {
 }
 
 fn directory(job: &str) -> PathBuf {
-    vendetta_protocol_rt::state_directory().join(folder(job).unwrap_or_default())
+    let folder = goes(job).map(|goes| goes.folder).unwrap_or_default();
+    vendetta_protocol_rt::state_directory().join(folder)
 }
 
 /// `job`'s files here, each with what tells that it changed.
 fn stamps(job: &str) -> Result<Stamps> {
     let mut stamps = Stamps::new();
+    let Some(goes) = goes(job) else {
+        return Ok(stamps);
+    };
     let entries = match std::fs::read_dir(directory(job)) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(stamps),
@@ -512,7 +632,7 @@ fn stamps(job: &str) -> Result<Stamps> {
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        if !may_hold(job, &name) {
+        if !goes.holds(&name) {
             continue;
         }
         // Gone since it was listed: the next look says so.

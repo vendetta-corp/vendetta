@@ -1,5 +1,6 @@
 //! Plugin capability manifests (`Manifest`) and the registry of shipped plugins (`SHIPPED`).
 
+use vendetta_protocol::rpc::coordinator::job_plugin;
 /// The plugins that ship with Vendetta, found beside the core executable
 /// without a configured command.
 pub const APP: &str = "app";
@@ -47,6 +48,75 @@ impl Runs {
             Self::Local => "local",
         }
     }
+}
+
+/// The files a shipped plugin keeps that go along when its job moves to another computer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Keeps {
+    /// Their folder under Vendetta's state folder.
+    pub folder: &'static str,
+    /// Their names; none for a plugin that keeps nothing. In a chat plugin's, `*` is an
+    /// account and `OWNER` the job's owner.
+    pub files: &'static [&'static str],
+}
+
+impl Keeps {
+    /// Whether these are named by the chat's owner.
+    pub fn by_owner(&self) -> bool {
+        self.files.iter().any(|file| file.contains('*'))
+    }
+
+    /// Whether `name` is one of them, in `owner`'s chat or with none a plugin's own.
+    pub fn holds(&self, owner: Option<&str>, name: &str) -> bool {
+        plain_name(name)
+            && self
+                .files
+                .iter()
+                .any(|file| match (file.split_once('*'), owner) {
+                    (Some((before, after)), Some(owner)) => name
+                        .strip_prefix(before)
+                        .and_then(|rest| rest.strip_suffix(&after.replace("OWNER", owner)))
+                        .is_some_and(|account| !account.is_empty()),
+                    (None, None) => name == *file,
+                    _ => false,
+                })
+    }
+}
+
+/// Whether `name` is a file's name alone: no path, not hidden, no control character.
+pub fn plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && !name.starts_with('.')
+        && !name.chars().any(|c| c == '/' || c.is_control())
+}
+
+/// The folder, under Vendetta's state folder, of the files a plugin Vendetta does not ship
+/// takes along.
+pub fn state_folder(name: &str) -> std::path::PathBuf {
+    ["plugins", name].iter().collect()
+}
+
+/// The most files a plugin Vendetta does not ship takes along.
+pub const MAX_STATE_FILES: usize = 16;
+
+/// What a shipped plugin keeps under `job`, with the chat's owner where its files are named
+/// by one.
+pub fn kept(job: &str) -> Option<(Keeps, Option<&str>)> {
+    let keeps = shipped_manifest(job_plugin(job)?)?.state;
+    let owner = match job.split(':').collect::<Vec<_>>()[..] {
+        ["chat", _, owner] if !owner.is_empty() => Some(owner),
+        _ => None,
+    };
+    (!keeps.files.is_empty() && keeps.by_owner() == owner.is_some()).then_some((keeps, owner))
+}
+
+/// The shipped plugins that keep files, each with which.
+pub fn shipped_keeping() -> impl Iterator<Item = (&'static str, Keeps)> {
+    SHIPPED
+        .iter()
+        .filter(|(_, manifest)| !manifest.state.files.is_empty())
+        .map(|(name, manifest)| (*name, manifest.state))
 }
 
 /// What the core must know of a plugin before it runs it: Vendetta's for the
@@ -113,6 +183,9 @@ pub struct Manifest {
     /// On stop or restart, it may acknowledge handover and drain in-flight
     /// connections after its supervisor moves on.
     pub drain_on_stop: bool,
+    /// What it keeps that goes along with its job: a shipped plugin's alone, any
+    /// other's is in its table (`state`).
+    pub state: Keeps,
 }
 
 const NONE: Manifest = Manifest {
@@ -137,6 +210,10 @@ const NONE: Manifest = Manifest {
     commands: &[],
     on_demand: false,
     drain_on_stop: false,
+    state: Keeps {
+        folder: "",
+        files: &[],
+    },
 };
 const ONCE: Manifest = Manifest {
     runs: Runs::Once,
@@ -199,10 +276,26 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
                 "Inspect or retire Telegram's uncertain operations (recovery)",
                 &[],
             )],
+            state: Keeps {
+                folder: "notifications",
+                files: &[
+                    "messaging-telegram-*-OWNER.json",
+                    "messaging-telegram-*-OWNER.json.cursors",
+                ],
+            },
             ..NONE
         },
     ),
-    ("telegram-group", HOST_ONCE),
+    (
+        "telegram-group",
+        Manifest {
+            state: Keeps {
+                folder: "telegram-group",
+                files: &["state.json"],
+            },
+            ..HOST_ONCE
+        },
+    ),
     (
         "discord",
         Manifest {
@@ -213,6 +306,13 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
                 "Inspect or retire Discord's uncertain operations (recovery)",
                 &[],
             )],
+            state: Keeps {
+                folder: "notifications",
+                files: &[
+                    "messaging-discord-*-OWNER.json",
+                    "messaging-discord-*-OWNER.json.cursors",
+                ],
+            },
             ..NONE
         },
     ),
@@ -361,6 +461,10 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
         Manifest {
             runs: Runs::Once,
             label: Some("Personal Hub"),
+            state: Keeps {
+                folder: "personal-hub",
+                files: &["state.json"],
+            },
             ..HOST_ONLY
         },
     ),

@@ -30,7 +30,8 @@ pub use demand::{
     as_shipped, demand, hold, is_enabled, on_demand, release, ring, secrets_plugin, secrets_plugins,
 };
 pub use manifest::{
-    APP, Manifest, Runs, SPEECH, shipped_alert_plugins, shipped_manifest, shipped_with_settings,
+    APP, Keeps, MAX_STATE_FILES, Manifest, Runs, SPEECH, kept, plain_name, shipped_alert_plugins,
+    shipped_keeping, shipped_manifest, shipped_with_settings, state_folder,
 };
 pub use supervision::{
     Elsewhere, Grants, HarnessHooks, Supervised, Supervision, supervised_in_file,

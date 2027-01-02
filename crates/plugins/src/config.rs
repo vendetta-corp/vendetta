@@ -1,6 +1,8 @@
 //! `[plugins.<name>]` table parsing, validation, discovery, and command/role resolution.
 
-use crate::manifest::{Manifest, Runs, SHIPPED, shipped_manifest};
+use crate::manifest::{
+    Keeps, MAX_STATE_FILES, Manifest, Runs, SHIPPED, plain_name, shipped_manifest,
+};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
@@ -70,6 +72,10 @@ pub struct Plugin {
     /// Manifest: it serves a harness.
     #[serde(default)]
     harness: bool,
+    /// Manifest: with `runs = "once"`, the files it keeps in `VENDETTA_PLUGIN_STATE`
+    /// that go along when it moves to another computer.
+    #[serde(default)]
+    state: Vec<String>,
     /// Manifest: the `vendetta` commands it registers.
     #[serde(default)]
     commands: Vec<crate::commands::Declared>,
@@ -120,7 +126,13 @@ impl Plugin {
             commands: &[],
             on_demand: false,
             drain_on_stop: false,
+            state: Keeps::default(),
         })
+    }
+
+    /// The files its table says go along with its job.
+    pub fn state(&self) -> &[String] {
+        &self.state
     }
 
     /// The job plugin `name` runs under when it runs once for the whole fleet: its own, or its
@@ -464,6 +476,7 @@ pub(crate) fn implicit() -> Plugin {
         draws_pictures: false,
         serves_apps: false,
         live_keys: false,
+        state: Vec::new(),
         harness: false,
         commands: Vec::new(),
         settings: toml::Table::new(),
@@ -611,6 +624,21 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
             ensure!(
                 valid_job(&job),
                 "plugins.{name}.owner_id: 1 to 128 characters, no colon"
+            );
+        }
+        if !plugin.state.is_empty() {
+            ensure!(
+                !shipped,
+                "plugins.{name}.state: Vendetta declares what its own plugins keep"
+            );
+            ensure!(
+                plugin.runs == Runs::Once,
+                "plugins.{name}.state: only a plugin with runs = \"once\" takes files along"
+            );
+            ensure!(
+                plugin.state.len() <= MAX_STATE_FILES
+                    && plugin.state.iter().all(|file| plain_name(file)),
+                "plugins.{name}.state: at most {MAX_STATE_FILES} file names, without paths or a leading dot"
             );
         }
         if plugin.manifest(name).commands_only {

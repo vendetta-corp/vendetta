@@ -26,6 +26,8 @@ use vendetta_protocol_rt::{
 };
 
 const CONFIG_ENV: &str = "VENDETTA_CONFIG";
+/// The folder a plugin whose table names `state` keeps those files in.
+const STATE_ENV: &str = "VENDETTA_PLUGIN_STATE";
 const FIRST_RESTART: Duration = Duration::from_secs(1);
 const LAST_RESTART: Duration = Duration::from_secs(60);
 /// How long one of Vendetta's own harness plugins may run without declaring its harness
@@ -268,6 +270,8 @@ impl Supervisor {
             control: self.control.clone(),
             config: self.config.clone(),
             env: self.env.clone(),
+            state: (!plugin.state().is_empty())
+                .then(|| vendetta_protocol_rt::state_directory().join(crate::state_folder(name))),
         })
     }
 
@@ -473,6 +477,8 @@ struct Launch {
     control: PathBuf,
     config: Option<PathBuf>,
     env: Vec<(String, String)>,
+    /// The folder of the files its table says go along.
+    state: Option<PathBuf>,
 }
 
 /// What one plugin's supervising thread holds.
@@ -785,6 +791,12 @@ fn build_plugin_command(
         command.env(CONFIG_ENV, config);
     }
     command.envs(launch.env.iter().map(|(key, value)| (key, value)));
+    if let Some(folder) = &launch.state {
+        if let Err(error) = vendetta_protocol_rt::private_state_directory(folder) {
+            eprintln!("Plugin {}: {error:#}", launch.name);
+        }
+        command.env(STATE_ENV, folder);
+    }
     let programs = Programs::of((*launch.table).as_ref());
     command.env(PROGRAMS_ENV, programs.text());
     let mut command = if scoped {

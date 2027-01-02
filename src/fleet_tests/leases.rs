@@ -212,7 +212,7 @@ fn with_no_rules_every_plugin_that_runs_once_is_granted() {
         let effective = toml::from_str(&format!("[plugins.{name}]")).unwrap();
         for (parts, node) in crate::worker::config_check::lacks(name, &effective) {
             let value: toml::Value = if node.is_table() {
-                toml::Table::from_iter([("env".to_owned(), "PAGER_KEY".into())]).into()
+                toml::Table::from_iter([("command".to_owned(), vec!["/bin/sh"].into())]).into()
             } else {
                 "1".into()
             };

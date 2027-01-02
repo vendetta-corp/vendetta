@@ -96,7 +96,10 @@ impl State {
             let says = "its program is not installed".into();
             return Some(Lacks::MissingProgram(says));
         }
-        self.found.get(job).cloned()
+        self.found.get(job).cloned().or_else(|| {
+            let missing = super::plugin_keys::missing(job_plugin(job)?)?;
+            Some(Lacks::MissingKey(missing.brief()))
+        })
     }
 
     /// `job`'s grant, while it may start or go on here.
