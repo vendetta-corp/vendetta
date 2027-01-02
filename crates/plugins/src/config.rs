@@ -150,7 +150,21 @@ impl Plugin {
         if self.manifest(name).runs != Runs::Once {
             return None;
         }
-        Some(plugin_job(name, self.owner().as_deref()))
+        let half = (name == crate::SPEECH)
+            .then(|| self.speech_half())
+            .flatten();
+        Some(plugin_job(name, self.owner().as_deref().or(half)))
+    }
+
+    /// The half a speech table sets when it sets only one: one computer may transcribe while
+    /// another reads aloud, so each half has a job of its own.
+    fn speech_half(&self) -> Option<&'static str> {
+        let sets = |half: &str| self.settings.contains_key(half);
+        match (sets("transcription"), sets("narration")) {
+            (true, false) => Some("transcription"),
+            (false, true) => Some("narration"),
+            _ => None,
+        }
     }
 
     /// The argv for this plugin: configured, else `vendetta-<name>` beside the

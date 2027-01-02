@@ -718,6 +718,26 @@ fn under(config: &Plugins, directory: &Path, grants: &Arc<Decided>) -> Superviso
 }
 
 #[test]
+fn each_half_of_speech_set_up_alone_has_a_job_of_its_own() {
+    let job = |text: &str| {
+        let plugins = parse_plugins(text).unwrap();
+        plugins["speech"].job("speech").unwrap()
+    };
+    let transcription = "[plugins.speech.transcription]\nprovider = \"chatgpt\"\n";
+    let narration = "[plugins.speech.narration]\nprovider = \"elevenlabs\"\n";
+    assert_eq!(job(transcription), "chat:speech:transcription");
+    assert_eq!(job(narration), "chat:speech:narration");
+    assert_eq!(job(&format!("{transcription}{narration}")), "speech");
+    assert_eq!(job("[plugins.speech]\n"), "speech");
+    for job in [job(transcription), job(narration)] {
+        assert_eq!(
+            vendetta_protocol::rpc::coordinator::job_plugin(&job),
+            Some("speech")
+        );
+    }
+}
+
+#[test]
 fn a_plugin_that_runs_once_runs_only_while_it_is_granted() {
     let directory = tempfile::tempdir().unwrap();
     let pid = directory.path().join("pid");
