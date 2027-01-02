@@ -991,6 +991,10 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                     id,
                 } => {
                     let path = super::proxies::holder::socket(&target, &socket);
+                    eprintln!(
+                        "DBG holder asked {target} {socket}: {path:?} exists={}",
+                        path.as_ref().is_some_and(|path| path.exists())
+                    );
                     link.join_pipe_resumable(s, id, &target, &socket, path);
                 }
                 // One the last link carried: the coordinator resumes only

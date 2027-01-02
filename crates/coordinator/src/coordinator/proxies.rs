@@ -306,6 +306,7 @@ pub(super) fn connect(
     target: &str,
     socket: &str,
 ) {
+    eprintln!("DBG connect from {id} s={s} {target} {socket}");
     let git = is_git(socket);
     let proxies = offered(coordinator, id);
     let offers = if git {
@@ -333,6 +334,10 @@ pub(super) fn connect(
                 .map_err(|(_, error)| error)?;
             Ok(near)
         });
+    eprintln!(
+        "DBG opened to the holder for {id} s={s}: {}",
+        opened.is_ok()
+    );
     match opened {
         Ok(near) => link.join_pipe_stream(s, pipe_id, target, socket, near),
         Err(error) => link.refuse_pipe(s, &format!("{error:#}")),
