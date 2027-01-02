@@ -26,3 +26,17 @@ The owner's rules: change only when asked.
   while sealed to the worker's current id: a copy from an earlier enrollment is ignored.
 - Sandboxes reach a synced credential only through the `synced` provider, under policy, grants,
   and approvals.
+
+## A run-once plugin's keys
+
+The owner's rules: change only when asked.
+
+- A key that must be readable on another computer is a synced credential, named
+  `{ secret = "synced://synced/NAME" }`: there is no second way to seal one.
+- `src/worker/plugin_keys.rs` says which key a worker can't read, by name alone: it reads no
+  value, raises no confirm card, and unlocks or wakes no password manager. What nothing says
+  yet (a provider starting, asleep, locked, or not answering) is not missing.
+- Only a key at the top of a plugin's table keeps it from running; one of a hook or a host is
+  said and no more.
+- What leaves the worker is the setting and the reason, never the reference; an environment
+  variable's name is printed nowhere.
