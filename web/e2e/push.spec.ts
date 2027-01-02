@@ -296,6 +296,8 @@ function refusingPushService() {
   const subscribe = PushManager.prototype.subscribe;
   PushManager.prototype.subscribe = function (options?: PushSubscriptionOptionsInit) {
     if (localStorage.getItem("pushAccepts")) return subscribe.call(this, options);
+    // Not answered yet, as for the first moments of a load.
+    if (localStorage.getItem("pushSlow")) return new Promise<PushSubscription>(() => {});
     return Promise.reject(new DOMException("Registration failed - push service error", "AbortError"));
   };
 }
@@ -410,6 +412,17 @@ test("where pushes are refused, open tabs show each notice once, and pushes take
   await expect.poll(() => open_(worker)).not.toContain("Next set.");
   await reader.close();
   await second.close();
+
+  // A load starts from the last answer: what comes before this one's is shown.
+  await page.evaluate(() => localStorage.setItem("pushSlow", "true"));
+  await page.goto("/#/settings");
+  await page.reload();
+  await online(page);
+  await expect(page.getByText(ONLY_OPEN)).toBeVisible();
+  await behind(page);
+  await say("t4", "Before the answer.");
+  await expect.poll(() => open_(worker)).toContain("Before the answer.");
+  await page.evaluate(() => localStorage.removeItem("pushSlow"));
 
   // The owner allows the push service: the next connection subscribes, and the line goes.
   await page.evaluate(() => localStorage.setItem("pushAccepts", "true"));

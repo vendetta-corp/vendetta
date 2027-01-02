@@ -151,6 +151,15 @@ describe("a message's notice", () => {
     expect(await worker("a").notices(["push", said("2")], ["page", said("1")], ["page", said("3")])).toEqual(["Said 3"]);
   });
 
+  it("shows, and a push's too, where the store of what was shown fails", async () => {
+    const working = caches.open.bind(caches);
+    const full = () => Promise.reject(new Error("QuotaExceededError"));
+    for (const broken of ["open", "match", "put", "keys"]) {
+      caches.open = broken === "open" ? full : async (name) => ({ ...(await working(name)), [broken]: full });
+      expect(await worker("a").notices(["push", said(`${broken}-1`)], ["page", said(`${broken}-2`)]), broken).toEqual([`Said ${broken}-1`, `Said ${broken}-2`]);
+    }
+  });
+
   it("remembers the latest messages only", async () => {
     const a = worker("a");
     for (let id = 0; id < 202; id++) await a.notices(["page", said(String(id))]);

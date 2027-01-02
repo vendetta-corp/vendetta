@@ -343,8 +343,11 @@ export class AppStore {
   pushEnabled: boolean = pushesOn();
   /** Why no notification can show here, as Settings says it. */
   pushProblem?: string;
-  /** Notifications are on and no push brings them, so the page shows them while it is open, and why. */
-  pushInPage?: PushInPage;
+  /**
+   * Notifications are on and no push brings them, so the page shows them while it is open, and why.
+   * Kept, so a load starts from the last answer: what was missed comes before this one's.
+   */
+  pushInPage?: PushInPage = pushesOn() ? (readLocal<PushInPage | null>("pushInPage", null) ?? undefined) : undefined;
   /** Agents' alerts sound as they arrive, even with notifications off; this browser's choice. */
   alertSounds: boolean = readLocal("alertSounds", true);
   readonly alerts = new AlertPlayer();
@@ -518,6 +521,10 @@ export class AppStore {
         this.pushEnabled = pushesOn();
         if (!this.pushEnabled) this.pushInPage = undefined;
         else void this.syncPush();
+        this.changed();
+      }
+      if (key === "vendetta.pushInPage" && this.pushEnabled) {
+        this.pushInPage = readLocal<PushInPage | null>("pushInPage", null) ?? undefined;
         this.changed();
       }
     });

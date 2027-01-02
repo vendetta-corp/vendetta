@@ -154,6 +154,26 @@ function targetOf(notice) {
 const SHOWN = "shown";
 const REMEMBERED = 200;
 
+/** Whether the message's notice was shown. A store that fails knows of none: a second copy beats none. */
+async function wasShown(key) {
+  try {
+    return !!(await (await caches.open(SHOWN)).match(key));
+  } catch {
+    return false;
+  }
+}
+
+async function remember(key) {
+  try {
+    const shown = await caches.open(SHOWN);
+    await shown.put(key, new Response(""));
+    const kept = await shown.keys();
+    await Promise.all(kept.slice(0, -REMEMBERED).map((old) => shown.delete(old)));
+  } catch {
+    // It shows again if brought again.
+  }
+}
+
 /** Shows a notice, unless a tab in front shows it itself or its message was shown. */
 async function present(notice) {
   const target = targetOf(notice);
@@ -161,9 +181,8 @@ async function present(notice) {
   const message = typeof notice.message === "string" ? notice.message : null;
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   badge(notice.badge);
-  const shown = await caches.open(SHOWN);
   const key = message && new URL(`${SHOWN}/${encodeURIComponent(`${fleetKey ?? topic ?? "root"} ${message}`)}`, ROOT).href;
-  if (key && (await shown.match(key))) return;
+  if (key && (await wasShown(key))) return;
   if ((await showing(windows.filter(inFront), target)).length) return;
   await self.registration.showNotification(notice.title || "Vendetta", {
     body: notice.body || "New message",
@@ -175,10 +194,7 @@ async function present(notice) {
     requireInteraction: notice.alert === "alarm",
     data: { topic, fleetKey, message, ...(server ? { server } : {}) },
   });
-  if (!key) return;
-  await shown.put(key, new Response(""));
-  const kept = await shown.keys();
-  await Promise.all(kept.slice(0, -REMEMBERED).map((old) => shown.delete(old)));
+  if (key) await remember(key);
 }
 
 /** One notice at a time, so a second copy of a message finds the first one shown. */

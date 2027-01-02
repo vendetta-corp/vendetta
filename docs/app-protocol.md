@@ -2551,5 +2551,5 @@ any other silently.
 A web page that gets no pushes (the push service refuses, the browser or the server has none)
 shows what it hears of on its connection itself, through the same service worker, which shows
 each message once whoever brings it. It does not know of `preview`, of a reply flagged to ring,
-or of another device's foreground.
+or of another device's foreground, and shows no group chat's "wrote to you" and no group alert.
 

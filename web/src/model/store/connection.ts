@@ -172,7 +172,10 @@ export class ConnectionSlice {
     // As it is now: another tab may have turned them on, or given them to another server, since this one opened.
     const pushed = pushesOn();
     const unsubscribed = pushed ? webPush.unsubscribe().catch(() => {}) : undefined;
-    if (pushed) writeLocal("webPush", false);
+    if (pushed) {
+      writeLocal("webPush", false);
+      writeLocal("pushInPage", null);
+    }
     this.pushEnabled = false;
     this.session?.stop();
     this.session = undefined;

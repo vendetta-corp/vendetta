@@ -346,6 +346,7 @@ export class PresenceSlice {
     this.pushEnabled = false;
     this.pushProblem = undefined;
     this.pushInPage = undefined;
+    writeLocal("pushInPage", null);
     writeLocal("webPush", false);
     writeLocal("pushTold", null);
     if (!from) this.sendFrame({ type: "web_push_unsubscribe" });
@@ -385,6 +386,7 @@ export class PresenceSlice {
   /** Whether pushes come to this browser, or the page shows what they would, and why. */
   takePush(this: AppStore, inPage: PushInPage | undefined) {
     this.pushInPage = inPage;
+    writeLocal("pushInPage", inPage ?? null);
     this.pushProblem = undefined;
     this.changed();
   }
