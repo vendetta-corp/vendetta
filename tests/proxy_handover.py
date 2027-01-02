@@ -1231,14 +1231,14 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
     coord_proc = start_coordinator()
     # The computer that lends the fleet its login.
     holding = contextlib.ExitStack()
-    holder_env = {**environment('holder'), 'HOME': coord_env['HOME']}
+    holder_env = {**environment('steady-holder'), 'HOME': coord_env['HOME']}
     holder_env['XDG_RUNTIME_DIR'] = str(short_runtime('vhd-'))
     holding.callback(subprocess.run, ['rm', '-rf', holder_env['XDG_RUNTIME_DIR']])
     lender, _ = holding.enter_context(
-        owned_worker.holder(BINARY, temp / 'holder', coord_env, url, lends, holder_env))
+        owned_worker.holder(BINARY, temp / 'steady-holder', coord_env, url, lends, holder_env))
     waiting.wait(lambda: lender.call('coordinator_status').get('proxies', {}).get('claude'),
                  lambda: 'the holder was not granted the shared logins'
-                 + owned_worker.logs(coord_log, temp / 'holder/worker.log'), 30)
+                 + owned_worker.logs(coord_log, temp / 'steady-holder/worker.log'), 30)
 
     env = environment('sw')
     runtime = short_runtime('vsl-')
