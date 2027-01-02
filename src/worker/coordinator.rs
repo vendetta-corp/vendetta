@@ -454,6 +454,17 @@ pub fn suspend_for_handover() -> Vec<vendetta_link::pipes::SuspendedPipe> {
         .collect()
 }
 
+/// One call to the coordinator on a channel of its own.
+pub fn call(
+    method: &str,
+    params: serde_json::Value,
+    timeout: Duration,
+) -> Result<serde_json::Value> {
+    let link = CURRENT_LINK.lock().unwrap().clone();
+    let link = link.context("coordinator_unreachable: no link to the coordinator")?;
+    link.lease()?.call(method, params, timeout)
+}
+
 /// `coordinator_status`.
 pub fn status() -> CoordinatorStatusReply {
     let mut status = STATUS.lock().unwrap().clone().unwrap_or_default();
@@ -632,6 +643,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             },
         );
         super::leases::unlinked();
+        super::plugin_state::unlinked();
         if let Some(protocol) = again {
             hello_protocol = protocol;
             fast_retry = true;
@@ -787,6 +799,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
     // Deletions made while unlinked, or that it did not answer.
     crate::worker::fleet::retell_deleted();
     vendetta_agents::agents::message_log::linked();
+    super::plugin_state::linked();
     vendetta_agents::agents::homes::linked(negotiated >= HOMES_PROTOCOL);
     vendetta_projects::projects::registry::want_sync();
     *WANT_APP.lock().unwrap() = None;

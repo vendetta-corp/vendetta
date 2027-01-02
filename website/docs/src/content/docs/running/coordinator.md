@@ -571,14 +571,27 @@ Which computer gets it:
 
 The job moves back to a computer earlier in the list once that one has been ready for 3 minutes
 without a break. A rule that no longer allows the holder stops the plugin there. The old computer
-always stops the plugin before the new one starts it. A plugin's own state stays on the old computer.
+always stops the plugin before the new one starts it.
 
 - A computer that stops answering keeps its jobs for a minute; then another takes them.
 - While the coordinator is down, these plugins stop within a minute and start again once it is back.
 - A restarted coordinator waits a minute before it gives a job to a new computer.
 - While `coordinator.toml` turns `ntfy` or `webhooks` on, the coordinator runs it and no worker does.
 
-The coordinator keeps the grants in `leases.json` in its state.
+What a plugin needs to go on where it stood moves with its job:
+
+| Plugin | Goes along |
+|---|---|
+| Telegram, Discord | Its chats, topics, and where each poll and reply stood |
+| Telegram group | Where its poll stood and the turns under way |
+| Personal Hub | Its reminders and what became of them |
+
+Downloaded media, forge caches, and other plugins' files stay where they are. The copy
+is kept while the plugin runs, so after a sudden loss of power the last second or so may
+be missing.
+
+The coordinator keeps the grants in `leases.json` and the plugins' files in
+`plugin-state/` in its state.
 
 ## Shared settings
 
