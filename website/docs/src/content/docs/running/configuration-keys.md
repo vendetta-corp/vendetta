@@ -579,6 +579,7 @@ Every key the coordinator's `~/.config/vendetta/coordinator.toml` takes.
 
 | Key | Type | Default | What it sets |
 | --- | --- | --- | --- |
+| `[app]` | table |  | The coordinator's app, which serves the iPhone and web apps: the keys of a worker's `[plugins.app]`. |
 | `[coordinator]` | table |  | The coordinator itself: where it listens and how workers reach it. |
 | `[coordinator] listen` | string | `"127.0.0.1:8760"` | Where workers dial, a loopback address: TLS comes from `tailscale serve` or a reverse proxy. |
 | `[coordinator] master_worker` | string |  | The worker that runs the Master, by name; the first enrolled when unset. |
@@ -596,7 +597,7 @@ Every key the coordinator's `~/.config/vendetta/coordinator.toml` takes.
 | `[[placement]] on.tag` | string |  | One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`). |
 | `[[placement]] on.worker` | string |  | A worker's name: its host and its sandboxes. |
 | `[[placement]] reason` | string |  | What a refused start says. |
-| `[plugins.NAME]` | table |  | The plugins the coordinator's process serves itself: `app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. |
+| `[plugins.NAME]` | table |  | The plugins the coordinator's process serves itself: `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. |
 | `[[shared]]` | list of table |  | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. |
 | `[[shared]] on` | table |  | The workers it applies to, every key given matching; absent, every worker. |
 | `[[shared]] on.os` | `"linux"`, `"macos"`, `null` |  | `linux` or `macos`. |

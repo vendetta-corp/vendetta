@@ -379,12 +379,13 @@ def look():
     elif agents:
         print(f"first take agents out of [coordinator] in {short(CONFIG)}: the version before refuses it, and lets agents start on this computer unless a [[placement]] rule denies it")
     free = free and agents is False
-    features = features_table()
-    if features is None:
-        print(f"NOT KNOWN whether {short(CONFIG)} has [features], which the version before refuses: this Python reads no TOML")
-    elif features:
-        print(f"first take [features] out of {short(CONFIG)}, which the version before refuses whole")
-    free = free and features is False
+    for name, fix in (("features", "take [features] out of"), ("app", "rename [app] to [plugins.app] in")):
+        table = top_table(name)
+        if table is None:
+            print(f"NOT KNOWN whether {short(CONFIG)} has [{name}], which the version before refuses: this Python reads no TOML")
+        elif table:
+            print(f"first {fix} {short(CONFIG)}, which the version before refuses whole")
+        free = free and table is False
     for path in chats_files():
         try:
             value, _ = read(path)
@@ -537,15 +538,15 @@ def agents_setting():
     return isinstance(coordinator, dict) and "agents" in coordinator
 
 
-def features_table():
-    """Whether coordinator.toml has [features], which the version before refuses; None when this Python reads no TOML."""
+def top_table(name):
+    """Whether coordinator.toml has [NAME], which the version before refuses; None when this Python reads no TOML."""
     if not CONFIG.exists():
         return False
     try:
         import tomllib  # not in macOS's Python
     except ImportError:
         return None
-    return "features" in tomllib.loads(CONFIG.read_text())
+    return name in tomllib.loads(CONFIG.read_text())
 
 
 def launch_settings():

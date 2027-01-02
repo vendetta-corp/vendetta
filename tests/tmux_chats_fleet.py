@@ -157,7 +157,7 @@ def main():
         public = f'wss://coordinator.example.invalid:{app_port}/v1'
         (temp / 'coordinator/config/vendetta/coordinator.toml').write_text(
             f'[coordinator]\nlisten = "127.0.0.1:{port}"\n'
-            f'[plugins.app]\nlisten = "127.0.0.1:{app_port}"\npublic_url = "{public}"\n')
+            f'[app]\nlisten = "127.0.0.1:{app_port}"\npublic_url = "{public}"\n')
         coordinator_log = open(temp / 'coordinator.log', 'ab')
         coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=owned_worker.guarded(coordinator_env),
                                        stdout=coordinator_log, stderr=coordinator_log)

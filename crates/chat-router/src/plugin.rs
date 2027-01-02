@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn a_coordinators_plugin_has_its_table_at_the_top() {
-        let raw = "[demo]\nsize = 1\nenabled = true\n[plugins.demo]\nsize = 2\n";
+        let raw = "[demo]\nsize = 1\n[plugins.demo]\nsize = 2\n";
         let size = |coordinator| {
             let loaded = read::<toml::Table>(raw, "demo", coordinator).unwrap();
             loaded.settings.unwrap()

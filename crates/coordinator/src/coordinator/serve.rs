@@ -504,7 +504,8 @@ pub fn serve() -> Result<()> {
         super::plugins::Group::Standalone,
     );
     // Nor does the app, which waits only for devices a linked worker may bring.
-    {
+    // Without one, the devices and key a worker tells are kept for when it is on.
+    if coordinator.runs_app {
         let (coordinator, config, socket_path) =
             (coordinator.clone(), config.clone(), socket_path.clone());
         vendetta_instance::Builder::new()

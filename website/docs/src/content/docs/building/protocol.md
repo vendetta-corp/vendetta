@@ -2817,7 +2817,7 @@ config; the endpoint's plugin asks for it with `app_address`.
 
 | Method | Callers | Result |
 |---|---|---|
-| `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME"\|"web"\|"coordinator"\|"coordinator-app"\|"public:PLUGIN:NAME", instance?, port, path?, public?}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), every instance not being removed, `vendetta-web`'s 8742 while the plugin's table has a `web` key, and, while `coordinator.toml` exists and the plugin's table has a `coordinator` key (its Service name; `""` by port only), that file's `listen` port and its enabled `[plugins.app]`'s `listen` port (served as NAME`-app`); then each public path a plugin holds that the plugin's table's `public` lists, with `path` and `public: true`. |
+| `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME"\|"web"\|"coordinator"\|"coordinator-app"\|"public:PLUGIN:NAME", instance?, port, path?, public?}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), every instance not being removed, `vendetta-web`'s 8742 while the plugin's table has a `web` key, and, while `coordinator.toml` exists and the plugin's table has a `coordinator` key (its Service name; `""` by port only), that file's `listen` port and its enabled `[app]`'s `listen` port (served as NAME`-app`); then each public path a plugin holds that the plugin's table's `public` lists, with `path` and `public: true`. |
 | `expose_public {name, port, path}` | supervised plugins | `{}`. Asks for loopback `port` on the internet at `path` (`/NAME` or under it, at most 128 bytes; `name` a lowercase label of at most 32), held while this connection lives; the same name again replaces it. At most 2 names per plugin; a name another plugin holds is refused. Publishes `expose` when it changes. |
 | `public_address {name}` | supervised plugins | `{url, state}` for the caller's own `name`: `url` `wss://HOST:8443/PATH` once the plugin that exposes serves it, else null; `state` as its target's, `off` before a report. |
 | `expose_sync {}` | any | Publishes `expose`, so the plugin passes now; `people add` and `remove` call it, then poll `tailnet`. `{}`. |
@@ -3012,7 +3012,7 @@ reaches the others once the coordinator has the change. A worker opens them too 
 `fleet_call` (below), `fleet_pick_place {harness, project_id?, refused?}` (the computer whose turn
 it is for a launch on `auto`, `{worker, place, checks}`: `refused` names those that refused this launch,
 and one that `checks` takes `create_agent`'s `picked`; `harness_not_ready:` with each one's reason when none is left),
-`list_workers {}` (the coordinator's `list_workers`, asked at link and on each `workers` event the coordinator sends every linked worker on channel 0 as its registry changes), `worker_set_icon {id, icon?}` (for the owner, whom the asking worker checked), `plugin_installs {}`, `plugin_install_confirm {id}`, and `plugin_install_retry {id}` (the owner's, whom the asking worker checked at their terminal), `coordinator_app {}` (`{app_url?, web_address?}`, the coordinator's own app, its `[plugins.app] public_url` as `wss://…/v1`, and `web_address`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_chats_deleted {deleted}`
+`list_workers {}` (the coordinator's `list_workers`, asked at link and on each `workers` event the coordinator sends every linked worker on channel 0 as its registry changes), `worker_set_icon {id, icon?}` (for the owner, whom the asking worker checked), `plugin_installs {}`, `plugin_install_confirm {id}`, and `plugin_install_retry {id}` (the owner's, whom the asking worker checked at their terminal), `coordinator_app {}` (`{app_url?, web_address?}`, the coordinator's own app, its `[app] public_url` as `wss://…/v1`, and `web_address`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_chats_deleted {deleted}`
 (conversations of its own it deleted, `[{conversation, processes}]`, which the coordinator keeps
 until the worker its app is relayed to deleted its plugins' chats of them with
 `delete_bound_chats {deleted, app}`, each `conversation` wrapped, a call only the coordinator's
@@ -3225,8 +3225,9 @@ coordinator (below).
 
 ### The coordinator's plugins
 
-`coordinator.toml`'s `[plugins.app]`, `[plugins.ntfy]` and `[plugins.webhooks]` run on the
-coordinator, with their state in its `plugins/vendetta/`, once a first worker links.
+`coordinator.toml`'s `[app]`, `[plugins.ntfy]` and `[plugins.webhooks]` run on the
+coordinator, with their state in its `plugins/vendetta/`: the app from the start, the others once a
+first worker links.
 
 The coordinator answers ntfy and webhooks itself, those calls alone that they make.
 `notifications` joins every worker's, numbered as `alerts` are, the Master's worker's by its own
@@ -3261,7 +3262,7 @@ app back; a request that comes as they end is not run and fails `coordinator_unr
 `report_health` and `hold_alerts` are taken, and the connection ends once a worker links.
 
 A relay hello may carry `references`, as the app's does and one told the Master's worker as it links: every `{ secret = REF }` in
-`coordinator.toml`'s plugin tables, as `ConfigReference`s whose `plugin` is
+`coordinator.toml`'s `[app]` and plugin tables, as `ConfigReference`s whose `plugin` is
 `coordinator-NAME`. The worker takes them in place of any it had and treats them as its
 own config's: each is read only once the owner confirms it (`secret_policy_confirm`, or
 the card of an agent's `secret_confirm`), and only by `coordinator-NAME`. A worker's

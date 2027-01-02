@@ -69,7 +69,7 @@ Rules:
 - Starting the fleet's Master is the rest's worker's `master_start` to allow.
 - Every key and prompt the app has names its worker (`computers`), the rest's worker's too:
   compare them whole.
-- Secrets: the rest's hello carries the `{ secret }` references of the coordinator's own eight
+- Secrets: the rest's hello carries the `{ secret }` references of the coordinator's app and its
   plugins, names only, never values; tables handed on to its computer's worker are read by that
   worker alone. The rest's worker reads them as its own, for `coordinator-NAME` alone. The
   coordinator never reads a vault.
@@ -101,8 +101,10 @@ Rules:
 ## Devices
 
 - Adopt: a linked worker tells its paired devices and web push key at link and on change; the
-  coordinator adopts every linked worker's. Its app waits up to 10 s at first start for the Master's
-  worker's, and takes that worker's web push key while no browser subscribed to its own.
+  coordinator adopts every linked worker's. The app starts with the coordinator, with no worker
+  linked; only while it has no device and an owner worker is enrolled does it wait up to 10 s for the
+  Master's worker's. That worker's web push key is taken while the app is not started and no browser
+  subscribed to its own.
 - Web push keys: a subscription names the key it was made with; an app pushes only to its own key's
   subscriptions. A linked worker's otherwise quiet app still pushes to its own key's subscriptions
   when the coordinator's app holds another key.
