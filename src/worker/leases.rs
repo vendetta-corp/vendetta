@@ -182,7 +182,7 @@ pub fn calls() -> (Vec<Frame>, bool) {
         let unwanted: Vec<String> = state
             .held
             .keys()
-            .filter(|job| !state.wanted.contains_key(*job))
+            .filter(|job| !state.wanted.contains_key(*job) && !state.running.contains_key(*job))
             .cloned()
             .collect();
         for job in unwanted {

@@ -19,8 +19,8 @@ pub(crate) fn supervision() -> vendetta_plugins::Supervision {
         spawned: Box::new(vendetta_agents::agents::harness_plugins::spawned),
         exited: Box::new(vendetta_agents::agents::harness_plugins::exited),
     })
-    .with_leases(std::sync::Arc::new(crate::worker::leases::gate))
-    .with_lease_lifecycle(std::sync::Arc::new(crate::worker::leases::plugin_running))
+    .with_leases(std::sync::Arc::new(crate::worker::plugin_state::gate))
+    .with_lease_lifecycle(std::sync::Arc::new(crate::worker::plugin_state::running))
     .with_lease_unwanted(std::sync::Arc::new(crate::worker::leases::unwant))
     .with_elsewhere(
         vendetta_base::proxies::PLUGINS,
