@@ -51,16 +51,12 @@ pub struct Holds<'a> {
     pub heard: Duration,
 }
 
-pub const COORDINATOR_RUNS: &str = "the coordinator runs it";
-
 pub struct Question<'a> {
     pub job: &'a str,
     pub rules: &'a [Rule],
     pub fleet: &'a [Computer],
     pub asked: &'a HashMap<String, Asked>,
     pub holds: Option<Holds<'a>>,
-    /// Set: no worker may run it, and why.
-    pub none_may: Option<&'a str>,
     /// When this coordinator started.
     pub started: Duration,
     pub now: Duration,
@@ -85,9 +81,6 @@ pub struct Decision {
 impl Question<'_> {
     /// Where the rules put `computer`, or why it may never have the job as they stand.
     fn place(&self, computer: &Computer) -> Result<usize, String> {
-        if let Some(why) = self.none_may {
-            return Err(why.to_owned());
-        }
         if computer.made {
             return Err("it is a host another computer made".into());
         }
@@ -245,7 +238,6 @@ mod tests {
         asked: HashMap<String, Asked>,
         rules: Vec<Rule>,
         holds: Option<(&'static str, u64)>,
-        none_may: Option<&'static str>,
         started: u64,
     }
 
@@ -275,7 +267,6 @@ mod tests {
                 asked: HashMap::new(),
                 rules: Vec::new(),
                 holds: None,
-                none_may: None,
                 started: 0,
             };
             for id in ["a", "b", "c"] {
@@ -331,7 +322,6 @@ mod tests {
                     id,
                     heard: secs(NOW - ago),
                 }),
-                none_may: self.none_may,
                 started: secs(self.started),
                 now: secs(NOW),
                 ttl: secs(TTL),
@@ -476,17 +466,11 @@ mod tests {
     }
 
     #[test]
-    fn a_holder_the_rules_or_the_coordinator_bar_hands_over_though_nobody_else_can() {
+    fn a_holder_the_rules_bar_hands_over_though_nobody_else_can() {
         let case = Case::new().on(&["elsewhere"]).held("b", 5);
         let decided = case.decide("b");
         assert!(decided.hand_over);
         assert_eq!(decided.next, None);
-        let mut case = Case::new().held("b", 5);
-        case.none_may = Some(COORDINATOR_RUNS);
-        assert!(case.decide("b").hand_over);
-        assert_eq!(case.why("a").as_deref(), Some("the coordinator runs it"));
-        case.holds = None;
-        assert_eq!(case.holder("a"), None);
         // A host another computer made never has one.
         let mut case = Case::new();
         for computer in &mut case.fleet {
@@ -522,7 +506,6 @@ mod tests {
             fleet: &case.fleet,
             asked: &case.asked,
             holds: None,
-            none_may: None,
             started: secs(0),
             now: secs(NOW),
             ttl: secs(TTL),

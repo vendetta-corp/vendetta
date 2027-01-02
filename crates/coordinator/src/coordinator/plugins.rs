@@ -1,5 +1,5 @@
 //! The coordinator's plugins (docs/dev/coordinator-apps.md, "Calls"):
-//! `[app]` and `[plugins.ntfy]` of `coordinator.toml`, supervised as a
+//! `[app]` and the `[plugins.NAME]` of `coordinator.toml`, supervised as a
 //! worker supervises its own, with their state under the coordinator's
 //! (`plugins/vendetta`), apart from any worker's on the same box.
 //!
@@ -539,34 +539,6 @@ impl Channel {
             asked: 0,
             broken: false,
         })
-    }
-
-    /// One with the rights of `plugin` there.
-    pub(super) fn open(link: &Arc<super::link::Link>, worker: &str, plugin: &str) -> Result<Self> {
-        let mut channel = Self::new(link, worker)?;
-        let (began, whole) = (Instant::now(), relay_hello_time());
-        for plugin in [format!("relay:{plugin}"), plugin.to_owned()] {
-            let hello = json!({"plugin": plugin, "protocol": vendetta_protocol::PROTOCOL});
-            let answer = channel.ask("hello", hello, whole);
-            if answer.is_err() && began.elapsed() >= whole {
-                link.unanswered();
-            }
-            answer?;
-        }
-        Ok(channel)
-    }
-
-    /// Its answer to `method`, every key named as the relayed plugin has it.
-    pub(super) fn call(&mut self, method: &str, params: Value, within: Duration) -> Result<Value> {
-        let mut answer = self.ask(method, params, within)?;
-        super::route::WRAPPING.wrap_prompts(&self.worker, method, &mut answer);
-        vendetta_protocol::computers::name(&self.worker, &mut answer);
-        Ok(answer)
-    }
-
-    /// Whether it can be asked nothing more.
-    pub(super) fn broken(&self) -> bool {
-        self.broken
     }
 
     fn ask(&mut self, method: &str, params: Value, within: Duration) -> Result<Value> {

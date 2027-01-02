@@ -578,10 +578,17 @@ fn the_owners_program_picks_the_computer() {
     let folder = vendetta_layers_testing::tempdir().unwrap();
     let program = folder.path().join("fewest-agents.py");
     std::fs::write(&program, code).unwrap();
-    let coordinator = Coordinator::start(&format!(
-        "[plugins.places]\ncommand = [\"python3\", {program:?}]\n"
-    ));
-    let [a, b] = ["a", "b"].map(|name| Worker::with_tmux(name, None, |_| String::new()));
+    let coordinator = Coordinator::start("");
+    let places =
+        format!("[plugins.places]\ncommand = [\"python3\", {program:?}]\nruns = \"once\"\n");
+    let [a, b] = ["a", "b"].map(|name| {
+        let config = if name == "a" {
+            places.clone()
+        } else {
+            String::new()
+        };
+        Worker::with_tmux(name, None, |_| config)
+    });
     for (worker, name) in [(&a, "a"), (&b, "b")] {
         worker.join(&coordinator, name);
         judged(worker);

@@ -335,30 +335,3 @@ fn an_app_hears_why_an_alert_can_not_be_found_yet() {
     }
     assert!(lab.asked.lock().unwrap().is_empty());
 }
-
-#[test]
-fn a_delivery_is_reported_once_the_computers_list_came() {
-    quick("15000");
-    let scratch = vendetta_layers_testing::tempdir().unwrap();
-    let (coordinator, socket) = bridged(scratch.path(), "ntfy");
-    let stand_in = StandIn::join(&coordinator, "lab");
-    let lab = Lab::holding(&["notifications"]);
-    let _linked = stand_in.link_just_now(&coordinator, lab.answer());
-    let ntfy = wait(
-        || "the coordinator serves its ntfy".into(),
-        || vendetta_protocol_rt::Client::connect(&socket, "ntfy").ok(),
-    );
-    ntfy.call("deliver_notifications", json!({})).unwrap();
-    let report = json!({"id": alert_id(&stand_in.id, ALERT), "delivered": true});
-    let began = Instant::now();
-    ntfy.call("notification_delivered", report).unwrap();
-    ntfy.call("notifications", json!({})).unwrap();
-    assert!(began.elapsed() < WAIT / 4, "{:?}", began.elapsed());
-    assert!(lab.asked("notification_delivered").is_none());
-    lab.tell("notifications");
-    let told = wait(
-        || "lab hears that its alert was delivered".into(),
-        || lab.asked("notification_delivered"),
-    );
-    assert_eq!(told, json!({"id": ALERT, "delivered": true}));
-}

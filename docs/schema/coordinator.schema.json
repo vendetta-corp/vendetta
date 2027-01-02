@@ -258,7 +258,7 @@
       "additionalProperties": {
         "type": "object"
       },
-      "description": "The plugins the coordinator's process serves itself: `ntfy`,\n`tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`.\n\nGuide: [Plugins](plugins.md)",
+      "description": "The plugins the coordinator's process serves itself: `tools`\nand `local-secrets`. Any other plugin's settings are `[[shared]]`.\n\nGuide: [Plugins](plugins.md)",
       "type": "object"
     },
     "shared": {

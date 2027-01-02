@@ -35,7 +35,6 @@ pub mod rollout;
 pub mod route;
 pub mod schedules;
 pub mod serve;
-mod served;
 mod session;
 pub mod settings;
 pub mod setup;
@@ -263,15 +262,6 @@ mod tests {
         assert_eq!(config.coordinator.listen.port(), 9000);
         assert_eq!(config.coordinator.master_worker.as_deref(), Some("arch"));
         assert_eq!(Config::parse("").unwrap(), Config::default());
-        Config::parse(
-            "[plugins.webhooks.hooks.pr]\nschedule = \"s\"\nsecret = { env = \"PR_SECRET\" }\n",
-        )
-        .unwrap();
-        // A password manager's reference: read through the relay worker (#346).
-        Config::parse(
-            "[plugins.webhooks.hooks.pr]\nschedule = \"s\"\nsecret = { secret = \"pass://V/I\" }\n",
-        )
-        .unwrap();
         // The owner's own program picks for Auto: Vendetta ships none.
         for good in ["command = [\"/x\"]", "enabled = false"] {
             let config = Config::parse(&format!("[plugins.places]\n{good}\n")).unwrap();
@@ -283,6 +273,8 @@ mod tests {
             "[coordinator]\nupdates = \"never\"\n",
             "[coordinator]\nother = 1\n",
             "[plugins.places]\n",
+            "[plugins.webhooks]\n",
+            "[plugins.ntfy]\n",
             "[plugins.app]\npublic_url = \"wss://fleet.example/v1\"\n",
             "app = true\n",
             "[app]\nenabled = \"yes\"\n",

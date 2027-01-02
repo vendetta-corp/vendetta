@@ -162,9 +162,9 @@ start only there. Chats of other workers' agents kept there are hidden, not dele
 coordinator, a chat whose worker can't be reached stays listed, marked
 unreachable, and read-only: you can open and read it, pin, mute, and mark it read. When that worker's
 Vendetta is older than the coordinator's, the chat says that it needs the update.
-While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
-it is not, they push again. `[plugins.ntfy]` on the coordinator delivers every
-worker's alerts the same way, and what came due while the coordinator restarted once it is back.
+While a worker is linked, its own app stays quiet, but for those browsers; once
+it is not, it pushes again. Each computer's [ntfy](/using/notifications/#ntfy) sends that
+computer's alerts, linked or not.
 
 ## Worker icons
 
@@ -582,7 +582,6 @@ always stops the plugin before the new one starts it.
 - While the coordinator is down, they keep running where they are as long as that computer has
   internet ([When the coordinator is down](#when-the-coordinator-is-down)).
 - A restarted coordinator waits a minute before it gives a job to a new computer.
-- While `coordinator.toml` turns `webhooks` on, the coordinator runs it and no worker does.
 
 What a plugin needs to go on where it stood moves with its job:
 
@@ -833,8 +832,7 @@ hosts, put TLS in front of it, with the Tailscale plugin's `coordinator` target
 ([above](#set-up-a-coordinator)), `tailscale serve --https=443 http://127.0.0.1:8760`, or your own reverse proxy.
 Workers then join with the `https://` URL.
 
-`coordinator.toml` takes these, and refuses any other top-level section
-([Webhooks](/using/webhooks/#on-a-coordinator) on a coordinator). The coordinator runs the
+`coordinator.toml` takes these, and refuses any other top-level section. The coordinator runs the
 plugins of its own named here: add `[plugins.NAME]` and it starts, without a restart. It refuses
 any other plugin's table (the app is `[app]`): a computer's plugin is set in that computer's `config.toml` or in
 [`[[shared]]`](#shared-settings).
@@ -846,7 +844,7 @@ any other plugin's table (the app is `[app]`): a computer's plugin is set in tha
 | `[coordinator]` | The coordinator itself: where it listens and how workers reach it. | [The coordinator's config](/running/coordinator/#the-coordinators-config) |
 | `[features]` | Parts that can be turned off. | [Group chats](/using/groups/#turn-groups-off) |
 | `[[placement]]` | The placement rules every joined worker takes instead of its own. | [Placement rules](/running/coordinator/#placement-rules) |
-| `[plugins.NAME]` | The plugins the coordinator's process serves itself: `ntfy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. | [Plugins](/running/plugins/) |
+| `[plugins.NAME]` | The plugins the coordinator's process serves itself: `tools` and `local-secrets`. Any other plugin's settings are `[[shared]]`. | [Plugins](/running/plugins/) |
 | `[[shared]]` | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. | [Shared settings](/running/coordinator/#shared-settings) |
 <!-- /generated -->
 

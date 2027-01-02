@@ -18,7 +18,6 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_people::secrets::providers;
-use vendetta_protocol::rpc::coordinator::PLACES;
 use vendetta_protocol::secrets::{
     self as wire, ConfigReference, DESCRIBE, DescribeArgs, Described, ErrorCode, PluginReference,
     REVEAL, RevealArgs, Revealed, SecretRef, SecretValue,
@@ -35,9 +34,9 @@ pub fn is_provider(plugin: &str) -> bool {
     PROVIDERS.contains(&plugin)
 }
 
-/// Whether `plugin` serves the coordinator itself ([`service`]).
+/// Whether `plugin` serves the coordinator itself ([`service`]): a provider.
 pub fn serves(plugin: &str) -> bool {
-    is_provider(plugin) || plugin == PLACES
+    is_provider(plugin)
 }
 
 /// What each coordinator plugin declared it reads, and which references the
@@ -503,12 +502,8 @@ pub fn config(coordinator: &Coordinator, plugin: &str, params: &Value) -> Option
 
 // A provider plugin's connection: the part of the control protocol it uses.
 
-/// The one service `plugin` serves the coordinator: a provider its own scheme's,
-/// the plugin that picks for Auto `places`.
+/// The one service provider `plugin` serves the coordinator: its own scheme's.
 pub fn service(plugin: &str) -> String {
-    if plugin == PLACES {
-        return PLACES.to_owned();
-    }
     vendetta_protocol::secrets::service_for(plugin.strip_suffix("-secrets").unwrap_or(plugin))
 }
 

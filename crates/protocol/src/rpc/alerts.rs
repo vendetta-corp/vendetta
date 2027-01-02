@@ -128,6 +128,10 @@ pub struct SetAlert {
     /// What tapping the notice opens in the apps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<Target>,
+    /// A made host's notification, taken from the coordinator alone: told as
+    /// one of this worker's, to `ntfy` and the like, and no alert is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passed: Option<Box<super::plugins::Notification>>,
 }
 
 request!(SetAlert = "alert" => AlertSet);

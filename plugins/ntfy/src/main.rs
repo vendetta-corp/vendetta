@@ -2,8 +2,7 @@
 //! due is posted to one ntfy topic, as private as `[notifications]` makes it.
 //! Each delivery is reported back to the worker, so `vendetta notify test`
 //! fails when ntfy does. Alerts are never replayed: one that expires, or that
-//! came while this plugin was down, is not sent. The coordinator's sends what
-//! came meanwhile: the workers know what was sent, and list the rest as due.
+//! came while this plugin was down, is not sent.
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::json;
@@ -421,9 +420,8 @@ fn run() -> Result<()> {
         client.subscribe(&[Topic::Notifications, Topic::Resync])
     })?;
     let mut client = control.client().clone();
-    let own = vendetta_protocol_rt::on_coordinator();
-    // A new connection, and one before it; what was due before a worker's first is never sent.
-    let (mut fresh, mut started) = (true, own);
+    // A new connection, and one before it; what was due before the first is never sent.
+    let (mut fresh, mut started) = (true, false);
     let mut sent = Sent::default();
     let (jobs, queue) = mpsc::sync_channel(QUEUE);
     let ntfy = Ntfy::new(settings);
@@ -433,10 +431,6 @@ fn run() -> Result<()> {
     let heartbeat = Heartbeat::new("ntfy", Duration::from_secs(120));
     let mut warned = false;
     let mut dirty = true;
-    // A worker linked to a coordinator sends nothing: the coordinator's ntfy
-    // delivers for every worker. Unlinked, it delivers its own again.
-    let poll = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
-    let (mut quiet, mut checked) = (false, None::<std::time::Instant>);
     while control.running(&heartbeat)? {
         if client.closed() {
             // Lost: the next one takes over, and what came due meanwhile is sent.
@@ -450,12 +444,6 @@ fn run() -> Result<()> {
         match turn(&client, &mut dirty) {
             Err(_) if client.closed() => continue,
             turned => turned?,
-        }
-        if !own && checked.is_none_or(|at| at.elapsed() >= poll) {
-            checked = Some(std::time::Instant::now());
-            quiet = client
-                .call("coordinator_status", json!({}))
-                .is_ok_and(|status| status["state"] == "linked");
         }
         if !dirty {
             continue;
@@ -479,7 +467,7 @@ fn run() -> Result<()> {
         // Oldest first, each once.
         for notice in notices.into_iter().rev() {
             let Some(push) = notice.push else { continue };
-            if !sent.add(&push) || quiet || first {
+            if !sent.add(&push) || first {
                 continue;
             }
             let due = Due {

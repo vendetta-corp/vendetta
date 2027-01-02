@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use vendetta_protocol::rpc::coordinator::{plugin_job, valid_job};
+use vendetta_protocol::rpc::coordinator::{PLACES, plugin_job, valid_job};
 
 /// A `[plugins.NAME]` table: what the worker reads of it, and the manifest of a
 /// plugin Vendetta does not ship. The plugin's own keys are its settings.
@@ -582,6 +582,13 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
                     && !command[0].is_empty()
                     && command.iter().all(|arg| !arg.contains('\0')),
                 "plugins.{name}.command must be a nonempty argv without NUL bytes"
+            );
+        }
+        // The owner's own program: Vendetta ships none, and one computer serves it.
+        if name == PLACES && plugin.enabled {
+            ensure!(
+                plugin.command.is_some() && plugin.runs == Runs::Once,
+                "plugins.{PLACES} needs command and runs = \"once\": a program of your own, which one computer serves"
             );
         }
         let shipped = shipped_manifest(name).is_some();

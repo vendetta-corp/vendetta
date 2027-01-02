@@ -474,20 +474,18 @@ pub(super) fn alert(
     target: Value,
     then: impl FnOnce() + Send + 'static,
 ) {
+    let params = json!({"text": text, "computer": "Coordinator", "target": target});
+    call_alert(link, params, then);
+}
+
+/// [`alert`] with all its parameters given.
+pub(super) fn call_alert(link: Arc<Link>, params: Value, then: impl FnOnce() + Send + 'static) {
     let spawned = vendetta_instance::Builder::new()
         .name("coordinator alert".into())
         .spawn(move || {
-            let alerted = link.lease().and_then(|mut lease| {
-                lease.call(
-                    "alert",
-                    json!({
-                        "text": text,
-                        "computer": "Coordinator",
-                        "target": target,
-                    }),
-                    Duration::from_secs(20),
-                )
-            });
+            let alerted = link
+                .lease()
+                .and_then(|mut lease| lease.call("alert", params, Duration::from_secs(20)));
             match alerted {
                 Ok(_) => then(),
                 Err(error) => eprintln!("Coordinator: an alert was not set: {error:#}"),

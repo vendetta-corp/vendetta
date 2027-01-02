@@ -160,10 +160,8 @@ def main():
         picker = temp / 'fewest-agents.py'
         section = (Path(__file__).parents[1] / 'docs/plugins.md').read_text().split('### Pick the computer yourself')[1]
         picker.write_text(re.search(r'```python\n(.*?)```', section, re.S).group(1))
-        stop()
-        with settings.open('a') as file:
-            file.write(f'[plugins.places]\ncommand = ["{sys.executable}", "{picker}"]\n')
-        start()
+        with a['config'].open('a') as file:
+            file.write(f'[plugins.places]\ncommand = ["{sys.executable}", "{picker}"]\nruns = "once"\n')
 
         def serves():
             return any('/fewest-agents.py' in line for line in subprocess.run(
@@ -171,7 +169,6 @@ def main():
 
         def listed(count):
             return len(a['control'].call('list_agents')['agents']) == count
-        waiting.wait(answers, 'The coordinator did not start again', 30)
         waiting.wait(serves, 'The plugin did not start', 30)
         places = []
         for count in (4, 5, 6):

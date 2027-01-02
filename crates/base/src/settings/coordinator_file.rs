@@ -9,7 +9,6 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
 };
-use vendetta_protocol::rpc::coordinator::PLACES;
 
 /// `$XDG_CONFIG_HOME/vendetta/coordinator.toml`.
 pub fn config_path() -> PathBuf {
@@ -66,8 +65,8 @@ pub struct Config {
     /// Guide: [The coordinator's apps](coordinator.md#pair-the-apps-with-it)
     #[schemars(schema_with = "app_table")]
     pub app: Option<toml::Table>,
-    /// The plugins the coordinator's process serves itself: `ntfy`,
-    /// `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`.
+    /// The plugins the coordinator's process serves itself: `tools`
+    /// and `local-secrets`. Any other plugin's settings are `[[shared]]`.
     ///
     /// Guide: [Plugins](plugins.md)
     #[schemars(schema_with = "plugin_tables")]
@@ -188,14 +187,6 @@ impl Config {
         let parsed: vendetta_plugins::Plugins =
             toml::Value::Table(all).try_into().context("[plugins]")?;
         vendetta_plugins::validate(&parsed, false)?;
-        // The owner's own program: Vendetta ships none to run without a command.
-        if let Some(toml::Value::Table(places)) = plugins.get(PLACES) {
-            let off = places.get("enabled").and_then(toml::Value::as_bool) == Some(false);
-            ensure!(
-                off || places.contains_key("command"),
-                "plugins.{PLACES}.command is required: it is a program of your own"
-            );
-        }
         ensure!(
             coordinator.listen.ip().is_loopback(),
             "[coordinator] listen must be a loopback address; TLS comes from `tailscale serve` or a reverse proxy"
