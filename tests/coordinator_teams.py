@@ -42,7 +42,9 @@ def main():
                    'CLAUDE_CONFIG_DIR': str(temp / name / 'claude'),
                    'PI_CODING_AGENT_DIR': str(temp / name / 'omp'),
                    'VENDETTA_TEST_COORDINATOR_POLL_MS': '200', 'VENDETTA_TEST_RELAY_WINDOW_MS': '1500',
-                   'VENDETTA_TEST_ALERT_HOLD_MS': '250', 'VENDETTA_TEST_AGENT_SCAN_MS': '250'}
+                   'VENDETTA_TEST_ALERT_HOLD_MS': '250', 'VENDETTA_TEST_AGENT_SCAN_MS': '250',
+                   # A coordinator grants nothing for one of these after it starts.
+                   'VENDETTA_TEST_LEASE_TTL_MS': '6000'}
             (temp / name / 'c/vendetta').mkdir(parents=True)
             return env
 
