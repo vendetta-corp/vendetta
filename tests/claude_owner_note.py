@@ -67,7 +67,8 @@ def main():
         # The worker serves the built-in skills to every session through Claude's settings.
         workers.enter_context(owned_worker.worker(BINARY, root / 'worker-tmux.sock', worker_config, env, log))
         settings = config / 'settings.json'
-        registered = lambda: settings.is_file() and 'vendetta-tools/shared' in settings.read_text()
+        skill = root / 'state/vendetta/tools/host/vendetta-tools/shared/skills/vendetta/SKILL.md'
+        registered = lambda: skill.is_file() and settings.is_file() and 'vendetta-tools/shared' in settings.read_text()
         wait(registered, lambda: f'The shared skills were not registered:\n{log.read_text()[-3000:]}', timeout=60)
 
         def tmux(*args):

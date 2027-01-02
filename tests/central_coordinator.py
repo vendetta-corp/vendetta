@@ -43,7 +43,7 @@ def main():
         base = {key: value for key, value in os.environ.items()
                 if (not key.startswith(('TMUX', 'VENDETTA', 'PROTON_PASS')) or key == 'VENDETTA_TEST_HARNESS_HOME') and not key.lower().endswith('_proxy')}
         coordinator_env = {**base, 'XDG_STATE_HOME': str(root / 'c/state'), 'XDG_CONFIG_HOME': str(root / 'c/config'),
-                           'XDG_RUNTIME_DIR': str(root / 'c/run')}
+                           'XDG_RUNTIME_DIR': str(root / 'c/run'), 'VENDETTA_TEST_LEASE_TTL_MS': '10000'}
         (root / 'c/run').mkdir(parents=True, mode=0o700)
         (root / 'c/config/vendetta').mkdir(parents=True)
         port = waiting.free_port()
@@ -58,6 +58,7 @@ def main():
         env = world.env
         env['VENDETTA_TEST_SHARE_REREAD_MS'] = '200'
         env['VENDETTA_TEST_TOOLS_REPORT_MS'] = '200'
+        env['VENDETTA_TEST_LEASE_TTL_MS'] = '10000'
         world.start()
         shared = world.state / 'tools/host/vendetta-tools/shared'
 
@@ -97,6 +98,9 @@ def main():
         for command in (['init', '-q', '-b', 'main'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@t',
                                                                        'commit', '-q', '-m', 'one']):
             subprocess.run(['git', '-C', str(repo), *command], check=True, capture_output=True)
+        # A coordinator grants nothing for one TTL after it starts.
+        wait_for(lambda: 'unavailable' not in json.loads(vendetta('mcp', 'list', '--json').stdout),
+                 'a computer has the library', 60)
         vendetta('skill', 'install', f'{repo}//skills', '--skill', 'greeter', '--yes')
         libraries = [world.state / 'tools/library.json']
         assert 'greeter' in libraries[0].read_text(), libraries
