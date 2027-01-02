@@ -906,6 +906,7 @@ impl StandIn {
         let heard = Arc::new((Mutex::new(Vec::<Own>::new()), Condvar::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let (wake, woken) = Wake::new();
+        let serves: Arc<Mutex<Option<Serves>>> = Arc::default();
         let looked = Arc::new(AtomicUsize::new(0));
         let looks = Arc::<Looks>::default();
         let listed = Arc::new(AtomicUsize::new(0));
@@ -940,6 +941,7 @@ impl StandIn {
         {
             let (link, heard, stop) = (link.clone(), heard.clone(), stop.clone());
             let (wake, looks) = (wake.clone(), looks.clone());
+            let (pipes, serves) = (link.clone(), serves.clone());
             vendetta_instance::Builder::new()
                 .name("stand-in link".into())
                 .spawn(move || {
@@ -956,6 +958,21 @@ impl StandIn {
                             }
                             if let Own::ListAgain { list } = &own {
                                 looks.again(list);
+                            }
+                            // Joined on the link's thread, as a worker does: what
+                            // the peer sends next is for a pipe that is there.
+                            if let (
+                                Own::Connect {
+                                    s,
+                                    target,
+                                    socket,
+                                    id,
+                                },
+                                Some(serves),
+                            ) = (&own, &*serves.lock().unwrap())
+                            {
+                                let path = serves(target, socket);
+                                pipes.join_pipe_resumable(*s, id.clone(), target, socket, path);
                             }
                             heard.0.lock().unwrap().push(own);
                             heard.1.notify_all();
@@ -978,6 +995,7 @@ impl StandIn {
             wake,
             looked,
             looks,
+            serves,
             instance: self.instance.clone(),
         };
         if tells == Tells::Lists {
@@ -1024,7 +1042,7 @@ pub(crate) fn holder(
         }),
     ));
     linked.serve_pipes(serves);
-    let [claude, git] = ["claude-proxy", "git-proxy"].map(|job| {
+    let [claude, git] = ["shared-logins", "git-proxy"].map(|job| {
         wait(
             || format!("{name} was not granted {job}"),
             || {
@@ -1045,43 +1063,14 @@ pub(crate) fn holder(
 
 impl Linked {
     /// Joins each pipe the coordinator opens from now on, as `serves` says.
-    fn serve_pipes(self: &Arc<Self>, serves: Serves) {
-        let (heard, link, instance) =
-            (self.heard.clone(), self.link.clone(), self.instance.clone());
-        let stop = self.stop.clone();
-        thread::spawn(move || {
-            let _entered = instance.enter();
-            let mut seen = 0;
-            while !stop.load(Ordering::Acquire) {
-                let opened: Vec<_> = {
-                    let lines = heard.0.lock().unwrap();
-                    let opened = lines[seen..]
-                        .iter()
-                        .filter_map(|line| match line {
-                            Own::Connect {
-                                s,
-                                target,
-                                socket,
-                                id,
-                            } => Some((*s, target.clone(), socket.clone(), id.clone())),
-                            _ => None,
-                        })
-                        .collect();
-                    seen = lines.len();
-                    opened
-                };
-                for (s, target, socket, id) in opened {
-                    let path = serves(&target, &socket);
-                    link.join_pipe_resumable(s, id, &target, &socket, path);
-                }
-                thread::sleep(Duration::from_millis(5));
-            }
-        });
+    fn serve_pipes(&self, serves: Serves) {
+        *self.serves.lock().unwrap() = Some(serves);
     }
 }
 
 /// A stand-in's live link.
 pub(crate) struct Linked {
+    serves: Arc<Mutex<Option<Serves>>>,
     pub link: Arc<Link>,
     /// The fleet's events it was told.
     pub events: Arc<Mutex<Vec<vendetta_protocol::Event>>>,

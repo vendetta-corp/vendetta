@@ -516,10 +516,12 @@ impl Session {
         // This worker's own Claude proxy ended: its report goes; the coordinator's stays.
         if self.registrations.proxy_reported {
             vendetta_people::claude_proxy::forget(connection);
-            crate::worker::proxies::holder::ended(vendetta_base::proxies::CLAUDE_PLUGIN);
+        }
+        // A plugin serving the fleet took its sockets with it.
+        if let Some(plugin) = self.peer.plugin() {
+            crate::worker::proxies::holder::ended(&plugin);
         }
         if self.registrations.git_reported {
-            crate::worker::proxies::holder::ended(vendetta_base::proxies::GIT_PLUGIN);
             if !vendetta_base::proxies::joined() {
                 vendetta_people::git_proxy::forget();
             }

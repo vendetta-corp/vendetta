@@ -19,8 +19,10 @@ pub const AGY_SOCKET: &str = "agy.sock";
 pub const GITCONFIG: &str = "gitconfig";
 pub const CLAUDE_PLUGIN: &str = "claude-proxy";
 pub const GIT_PLUGIN: &str = "git-proxy";
-/// The plugins a coordinator may run for this worker.
-pub const PLUGINS: &[&str] = &[CLAUDE_PLUGIN, GIT_PLUGIN];
+/// Lends one computer's Claude, Codex and agy logins to the fleet.
+pub const LOGINS_PLUGIN: &str = "shared-logins";
+/// The plugins that may stand by on a worker that joined a coordinator.
+pub const PLUGINS: &[&str] = &[CLAUDE_PLUGIN, GIT_PLUGIN, LOGINS_PLUGIN];
 /// Where a sandbox reaches the folder's sockets, `claude.sock` and the
 /// tools gateway's: its link serves them there (`people::sandboxes::sockets`).
 pub const LINK: &str = "/run/vendetta-link/claude";
@@ -75,7 +77,7 @@ pub fn git() -> bool {
 /// Whether the coordinator runs plugin `name` for this worker.
 pub fn offered(name: &str) -> bool {
     match name {
-        CLAUDE_PLUGIN => claude(),
+        LOGINS_PLUGIN => claude(),
         GIT_PLUGIN => git(),
         _ => false,
     }

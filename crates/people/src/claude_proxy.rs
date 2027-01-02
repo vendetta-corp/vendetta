@@ -707,17 +707,6 @@ pub(crate) fn state_limits(name: &str, info: &mut Value) {
     }
 }
 
-/// Whether this computer's own Claude login can serve others, as its own
-/// proxy last said of it.
-pub fn own_login_usable() -> bool {
-    kept(&REPORT).is_some_and(|report| {
-        let source = report.source;
-        let lapsed =
-            (source.expires_ms).is_some_and(|at| at <= vendetta_protocol::now_ms_i64() as u64);
-        source.present && !(lapsed && source.refresh.as_deref() == Some("failed"))
-    })
-}
-
 /// Whether this worker's own login can take the coordinator's requests now.
 pub fn reserve_ready() -> bool {
     matches!(

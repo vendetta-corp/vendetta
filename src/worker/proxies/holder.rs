@@ -1,10 +1,8 @@
-//! This computer serving a proxy for the fleet: while it holds the plugin's
-//! grant, its own proxy plugin serves every worker's targets, which the
-//! coordinator gives it (`fleet_proxy`), each in a folder under this
+//! This computer serving a proxy for the fleet: while it holds the grant of
+//! `shared-logins` or `git-proxy`, that plugin serves every worker's targets,
+//! which the coordinator gives it (`fleet_proxy`), each in a folder under this
 //! computer's state (`p/KEY`), and its reports and what those folders hold go
-//! back to the coordinator (docs/dev/coordinator-proxies.md). It asks for the
-//! Claude proxy's grant with `[plugins.claude-proxy] fleet = true` and a
-//! login that can be used; the git proxy's is its plugin's lease.
+//! back to the coordinator (docs/dev/coordinator-proxies.md).
 
 use serde_json::{Value, json};
 use std::{
@@ -17,7 +15,7 @@ use vendetta_base::link::{
     Link,
     wire::{Line, Own},
 };
-use vendetta_base::proxies::{CLAUDE_PLUGIN, GIT_PLUGIN};
+use vendetta_base::proxies::GIT_PLUGIN;
 use vendetta_coordinator::coordinator::proxies::{
     HELD, Told, fleet_folder, is_git, plugin_of, valid_socket,
 };
@@ -25,11 +23,8 @@ use vendetta_coordinator::coordinator::proxies::{
 /// How long the coordinator has for the fleet's targets, as it had its own
 /// plugin's.
 const ASK: Duration = Duration::from_secs(15);
-/// How often the folders are looked at, and whether to ask for the role.
+/// How often the folders are looked at.
 const LOOK: Duration = Duration::from_millis(500);
-/// A login that was usable this recently still is: the role is not dropped
-/// while its proxy restarts.
-const LOGIN_AWAY: Duration = Duration::from_secs(60);
 
 /// The fleet's targets of one plugin, as the coordinator last gave them.
 #[derive(Clone)]
@@ -126,19 +121,7 @@ pub fn targets(plugin: &'static str) -> Vec<Value> {
         .collect()
 }
 
-/// `report`, split: this computer's own targets, and the fleet's.
-pub fn split(report: Value) -> (Value, Value) {
-    let (mut own, mut theirs) = (report.clone(), report);
-    if let Some(targets) = own["targets"].as_array_mut() {
-        targets.retain(|target| !fleets(target));
-    }
-    if let Some(targets) = theirs["targets"].as_array_mut() {
-        targets.retain(fleets);
-    }
-    (own, theirs)
-}
-
-/// The fleet's part of `plugin`'s report, to the coordinator, which tells
+/// `plugin`'s report, to the coordinator, which tells
 /// each worker its own. Nothing unless this computer holds the grant.
 pub fn report(plugin: &'static str, report: Value) -> anyhow::Result<()> {
     let Some(epoch) = crate::worker::leases::epoch(plugin) else {
@@ -172,55 +155,20 @@ pub fn socket(target: &str, socket: &str) -> Option<PathBuf> {
     Some(fleet_folder(&vendetta_protocol_rt::state_directory(), target).join(socket))
 }
 
-/// Whether this computer is set to serve the fleet's Claude login.
-fn fleet_wanted() -> bool {
-    if vendetta_base::settings::person::is_person() {
-        return false;
-    }
-    vendetta_base::config::load_current()
-        .ok()
-        .and_then(|config| {
-            let table = config.plugins.get(CLAUDE_PLUGIN)?;
-            let settings = table.settings::<toml::Table>().ok()?;
-            Some(table.enabled && settings.get("fleet")?.as_bool()?)
-        })
-        .unwrap_or(false)
-}
-
-/// One link's part: asks for the Claude proxy's role, and tells the
-/// coordinator what the folders hold.
+/// One link's part: tells the coordinator what the folders hold.
 #[derive(Default)]
 pub struct Holding {
     looked: Option<Instant>,
-    wanted: bool,
-    usable_until: Option<Instant>,
     told: BTreeMap<&'static str, (u64, Told)>,
 }
 
 impl Holding {
     /// On each pass of the link's loop.
     pub fn tick(&mut self, link: &Arc<Link>) -> anyhow::Result<()> {
-        let look = self.looked.is_none_or(|at| at.elapsed() >= LOOK);
-        if look {
-            self.looked = Some(Instant::now());
-            self.wanted = fleet_wanted();
-            if !self.wanted {
-                self.usable_until = None;
-            } else if vendetta_people::claude_proxy::own_login_usable() {
-                let away = vendetta_protocol::timer("FLEET_LOGIN", LOGIN_AWAY);
-                self.usable_until = Some(Instant::now() + away);
-            }
-        }
-        // Asked for each pass: one not asked for in a while is let go.
-        if self
-            .usable_until
-            .is_some_and(|until| Instant::now() < until)
-        {
-            crate::worker::leases::gate(CLAUDE_PLUGIN);
-        }
-        if !look {
+        if self.looked.is_some_and(|at| at.elapsed() < LOOK) {
             return Ok(());
         }
+        self.looked = Some(Instant::now());
         let state = vendetta_protocol_rt::state_directory();
         for plugin in HELD {
             let fleet = FLEET.lock().unwrap().get(plugin).cloned();

@@ -158,6 +158,8 @@ impl InProcess for Service {
 
 /// A coordinator, worker `a` with a checkout of the project, and the service.
 struct Fleet {
+    /// The computer that serves the fleet's git, linked for as long.
+    _git_host: Holder,
     service: Arc<Service>,
     a: Worker,
     coordinator: Coordinator,
@@ -187,7 +189,7 @@ fn fleet(extra: &[(&str, &str)]) -> Fleet {
     });
     vendetta_provision::install(KIND, service.clone());
     let coordinator = Coordinator::start("");
-    let _holder = holder(
+    let git_host = holder(
         &coordinator,
         "git-host",
         &["git.example.dev"],
@@ -204,6 +206,7 @@ fn fleet(extra: &[(&str, &str)]) -> Fleet {
         json!({"provider": "fixture", "cwd": checkout}),
     );
     let fleet = Fleet {
+        _git_host: git_host,
         service,
         a,
         coordinator,

@@ -592,6 +592,7 @@ fn supervise(run: &Run) {
                     IDLE_CHECK
                 };
                 let ended = wait(
+                    &launch.name,
                     child,
                     stdin,
                     ack,
@@ -727,7 +728,8 @@ fn supervise(run: &Run) {
         && !run.stop[0].load(Ordering::Acquire)
         && run.launch.lock().unwrap().manifest.drain_on_stop
     {
-        let _ = std::fs::remove_file(vendetta_handover::claude_proxy_socket());
+        let name = run.launch.lock().unwrap().name.clone();
+        let _ = std::fs::remove_file(vendetta_handover::login_proxy_socket(&name));
     }
 }
 
@@ -859,6 +861,7 @@ fn spawn(
 /// terminate, and kill it only after the grace period unless it acknowledges
 /// handover/drain. Returns how the plugin ended by itself, or none where it was stopped.
 fn wait(
+    name: &str,
     mut child: Child,
     mut stdin: ChildStdin,
     ack: HandoverAck,
@@ -891,7 +894,7 @@ fn wait(
     if standby() {
         let _ = stdin.write_all(b"standby\n");
         if ack.is_some() {
-            let _ = std::fs::remove_file(vendetta_handover::claude_proxy_socket());
+            let _ = std::fs::remove_file(vendetta_handover::login_proxy_socket(name));
         }
     }
     drop(stdin);

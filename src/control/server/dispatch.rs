@@ -963,32 +963,33 @@ pub(super) fn try_handle(
         "proxy_targets" => (|| -> Result<Value> {
             proxy_role(peer, as_proxy, "proxy_targets")?;
             let _: vendetta_protocol::rpc::ui::ProxyTargets = serde_json::from_value(params)?;
-            let mut targets = serde_json::to_value(vendetta_people::claude_proxy::targets_value(
-                if as_proxy.is_some() {
+            // The fleet's logins are lent to the fleet's targets alone.
+            if peer
+                .plugin()
+                .is_some_and(|name| name == vendetta_base::proxies::LOGINS_PLUGIN)
+            {
+                let targets =
+                    crate::worker::proxies::holder::targets(vendetta_base::proxies::LOGINS_PLUGIN);
+                return Ok(serde_json::json!({ "targets": targets }));
+            }
+            Ok(serde_json::to_value(
+                vendetta_people::claude_proxy::targets_value(if as_proxy.is_some() {
                     vendetta_base::logins::Login::Coordinator
                 } else {
                     vendetta_base::logins::Login::Own
-                },
-            ))?;
-            // This computer's own proxy serves the fleet's too, while it holds that role.
-            if as_proxy.is_none()
-                && let Some(served) = targets["targets"].as_array_mut()
-            {
-                served.extend(crate::worker::proxies::holder::targets(
-                    vendetta_base::proxies::CLAUDE_PLUGIN,
-                ));
-            }
-            Ok(targets)
+                }),
+            )?)
         })(),
         "proxy_report" => (|| -> Result<Value> {
             proxy_role(peer, as_proxy, "proxy_report")?;
-            let (params, fleets) = own_and_fleets(as_proxy, params);
-            if let Some(fleets) = fleets {
-                crate::worker::proxies::holder::report(
-                    vendetta_base::proxies::CLAUDE_PLUGIN,
-                    fleets,
-                )
-                .unwrap_or_else(|error| eprintln!("Coordinator proxies: report: {error:#}"));
+            if peer
+                .plugin()
+                .is_some_and(|name| name == vendetta_base::proxies::LOGINS_PLUGIN)
+            {
+                let plugin = vendetta_base::proxies::LOGINS_PLUGIN;
+                crate::worker::proxies::holder::report(plugin, params)
+                    .unwrap_or_else(|error| eprintln!("Coordinator proxies: report: {error:#}"));
+                return Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?);
             }
             let args: vendetta_protocol::rpc::ui::ProxyReport =
                 serde_json::from_value(params).context("proxy_report takes {source, targets}")?;
@@ -1078,10 +1079,11 @@ pub(super) fn try_handle(
         })(),
         "git_report" => (|| -> Result<Value> {
             git_proxy_role(peer, as_proxy, "git_report")?;
-            let (params, fleets) = own_and_fleets(as_proxy, params);
-            if let Some(fleets) = fleets {
-                crate::worker::proxies::holder::report(vendetta_base::proxies::GIT_PLUGIN, fleets)
+            if as_proxy.is_none() && vendetta_base::proxies::joined() {
+                let plugin = vendetta_base::proxies::GIT_PLUGIN;
+                crate::worker::proxies::holder::report(plugin, params)
                     .unwrap_or_else(|error| eprintln!("Coordinator proxies: report: {error:#}"));
+                return Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?);
             }
             let args: vendetta_protocol::rpc::ui::GitReport =
                 serde_json::from_value(params).context("git_report takes {source, targets}")?;
@@ -1516,15 +1518,4 @@ fn want_page(hub: &Arc<Mutex<Hub>>, plugin: &str, page: &str, waiting: impl Fn()
     while waiting() && start.elapsed() < vendetta_plugins::ui::WANTED_TIME {
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
-}
-
-/// A proxy plugin's report, split into this computer's own targets and, for
-/// the coordinator, those of the fleet it serves. One the coordinator passes
-/// on is whole.
-fn own_and_fleets(as_proxy: Option<&str>, report: Value) -> (Value, Option<Value>) {
-    if as_proxy.is_some() {
-        return (report, None);
-    }
-    let (own, fleets) = crate::worker::proxies::holder::split(report);
-    (own, Some(fleets))
 }

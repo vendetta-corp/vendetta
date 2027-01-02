@@ -653,7 +653,7 @@ pub enum Expiry {
 }
 
 /// A job one worker runs for the whole fleet: `chat:PLATFORM:ACCOUNT`,
-/// `personal-hub`, `forges`, `telegram-group`, `claude-proxy`, `git-proxy`, or
+/// `personal-hub`, `forges`, `telegram-group`, `shared-logins`, `git-proxy`, or
 /// `refresh:CREDENTIAL`. `None` for any other.
 pub fn lease_expiry(job: &str) -> Option<Expiry> {
     let part = |value: &str| {
@@ -666,7 +666,7 @@ pub fn lease_expiry(job: &str) -> Option<Expiry> {
         ["personal-hub"] => Some(Expiry::Strict),
         ["forges"] => Some(Expiry::Held),
         ["telegram-group"] => Some(Expiry::Held),
-        ["claude-proxy" | "git-proxy"] => Some(Expiry::Held),
+        ["shared-logins" | "git-proxy"] => Some(Expiry::Held),
         ["chat", platform, account] if part(platform) && part(account) => Some(Expiry::Held),
         ["refresh", credential] if part(credential) => Some(Expiry::Strict),
         _ => None,
@@ -1076,6 +1076,7 @@ mod tests {
                 claude: true,
                 git: vec!["git.example.dev".into()],
                 tools: true,
+                away: Vec::new(),
             }),
             app_url: Some("wss://coordinator-app/v1".into()),
             web_address: Some("https://web.example".into()),

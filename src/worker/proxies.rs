@@ -43,8 +43,8 @@ use std::{
 use vendetta_base::link::wire::{File, Folder};
 use vendetta_base::proxies::HOST;
 use vendetta_base::proxies::{
-    AGY_SOCKET, CLAUDE_PLUGIN, CLAUDE_SOCKET, CODEX_SOCKET, GIT_PLUGIN, GITCONFIG, claude, dir,
-    git, joined, offered, told,
+    AGY_SOCKET, CLAUDE_PLUGIN, CLAUDE_SOCKET, CODEX_SOCKET, GIT_PLUGIN, GITCONFIG, LOGINS_PLUGIN,
+    claude, dir, git, joined, told,
 };
 use vendetta_base::proxies::{FILE, coordinator_dir};
 use vendetta_coordinator::coordinator::proxies::{is_git, plugin_of, valid_file, valid_socket};
@@ -62,22 +62,21 @@ const MAX_SOCKETS: usize = 1024;
 /// `proxy_folders` line carries.
 const MAX_FILE_BYTES: usize = 48 * 1024 * 1024;
 
-/// Whether plugin `name` waits in standby here: another computer serves it.
-/// Claude's runs on every one, for the targets on its own login, as the
-/// reserve, and for the fleet's while it holds the grant. Git's waits by its
-/// lease; with no hosts of its own it has none, and is another's.
+/// Whether plugin `name` waits in standby here: it has nothing to serve on
+/// this computer. Claude's runs where a target takes its own login or it is the
+/// reserve. The fleet's logins are lent only with a coordinator, and a joined
+/// computer with no git hosts serves nobody's git.
 pub fn elsewhere(name: &str) -> bool {
-    if name == CLAUDE_PLUGIN {
-        joined() && !vendetta_people::claude_proxy::wanted()
-    } else {
-        offered(name) && holder::git_hosts().is_empty()
+    match name {
+        CLAUDE_PLUGIN => joined() && !vendetta_people::claude_proxy::wanted(),
+        LOGINS_PLUGIN => !joined(),
+        _ => joined() && holder::git_hosts().is_empty(),
     }
 }
 
-/// Whether a proxy's report counts: what another computer's proxy serves for
-/// this worker, as the coordinator says, else this worker's own plugin's. A
-/// joined worker's git proxy serves only the fleet's targets; the Claude
-/// proxy's both count, each for its own targets.
+/// Whether this worker keeps a proxy plugin's report: what another computer
+/// serves for it, as the coordinator says, else its own plugin's. A joined
+/// worker's git proxy serves only the fleet's targets.
 pub fn counts(as_proxy: Option<&str>, plugin: &str) -> bool {
     as_proxy.is_some() || plugin == CLAUDE_PLUGIN || !joined()
 }
@@ -92,7 +91,7 @@ pub fn proxy_call(coordinator: bool, params: Value) -> Result<(String, Value, &'
         .to_owned();
     let (plugin, runs) = match method.as_str() {
         "git_targets" | "git_report" => (GIT_PLUGIN, git()),
-        "proxy_targets" | "proxy_report" => (CLAUDE_PLUGIN, claude()),
+        "proxy_targets" | "proxy_report" => (LOGINS_PLUGIN, claude()),
         "people" => (CLAUDE_PLUGIN, told().is_some()),
         _ => bail!("proxy_call: {method} is no proxy's"),
     };
@@ -1192,7 +1191,7 @@ pub fn wake_awaiting() {
 const NOT_JOINED: &str = "Vendetta: this Claude login comes from the coordinator, and this worker is not joined to one. Join a coordinator, or take this worker's own login: vendetta share TARGET --claude-login own.";
 const UNREACHABLE: &str = "Vendetta: the coordinator is unreachable, and this Claude login comes from it. Agents on this worker's own login keep working; this one works again once the coordinator is back.";
 const STARTING: &str = "Vendetta: this Claude login comes from the coordinator, which has not started serving it for this worker yet. Try again in a moment.";
-const NOT_OFFERED: &str = "Vendetta: this Claude login comes from the coordinator, and no computer serves one. Set [plugins.claude-proxy] fleet = true on a computer that is signed in, or take this worker's own login: vendetta share TARGET --claude-login own.";
+const NOT_OFFERED: &str = "Vendetta: this Claude login comes from the coordinator, and no computer serves one. Add [plugins.shared-logins] on a computer that is signed in, or take this worker's own login: vendetta share TARGET --claude-login own.";
 
 /// `why` for the login `socket` gives.
 fn login_why(socket: &str, why: &str) -> String {

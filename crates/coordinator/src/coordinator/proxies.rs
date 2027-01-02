@@ -1,5 +1,5 @@
 //! The proxies a computer serves for the fleet (docs/dev/coordinator-proxies.md):
-//! `claude-proxy` and `git-proxy`, each on the one worker that holds its grant
+//! `shared-logins` and `git-proxy`, each on the one worker that holds its grant
 //! ([`holder`]), which has the logins. The coordinator reads none of what they
 //! serve.
 //!
@@ -44,7 +44,7 @@ use vendetta_protocol::{
     rpc::coordinator::{Lease, Proxies},
 };
 
-pub const CLAUDE: &str = "claude-proxy";
+pub const CLAUDE: &str = "shared-logins";
 pub const GIT: &str = "git-proxy";
 pub const TOOLS: &str = "tools";
 /// The plugins one worker serves for the fleet, each named by its grant's job.
