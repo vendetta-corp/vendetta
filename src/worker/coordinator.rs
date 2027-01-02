@@ -10,7 +10,7 @@ use vendetta_base::enrollment::{Enrollment, MASTER_FILE, directory, enrollment, 
 use vendetta_base::link::wire::{Line, Own, passed_on};
 use vendetta_base::settings::coordinator::endpoint;
 use vendetta_coordinator::coordinator::client::{
-    answer, config_file, dial, exchange_within, one_exchange, settings, target, tcp, tick,
+    self, answer, config_file, dial, exchange_within, one_exchange, settings, tcp, tick,
 };
 use vendetta_coordinator::coordinator::{now_ms, serve};
 
@@ -28,7 +28,8 @@ use vendetta_protocol::{
     rpc::coordinator::{
         COORDINATOR_UNREACHABLE, CoordinatorStatusReply, HARNESSES_PROTOCOL, HOLDERS_PROTOCOL,
         HOMES_PROTOCOL, Join, Joined, LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, LinkState,
-        ListWorkersReply, MASTER_START_PROTOCOL, MasterStart, WorkerSetIcon, WorkerState,
+        ListWorkersReply, MASTER_START_PROTOCOL, MasterStart, PluginRun, PluginRunsReply,
+        WorkerSetIcon, WorkerState, job_plugin,
     },
 };
 use vendetta_protocol_rt::write_private;
@@ -364,6 +365,38 @@ pub fn installs_call(method: &str, params: serde_json::Value) -> Result<serde_js
     vendetta_base::link::coordinator_call(method, params)
 }
 
+/// Where each plugin that runs once runs: as the coordinator says, or, while it can't be
+/// reached, what this computer holds. Nothing with no coordinator.
+pub fn plugin_runs() -> PluginRunsReply {
+    if enrollment().is_none() {
+        return PluginRunsReply::default();
+    }
+    let asked =
+        vendetta_base::link::ask_coordinator("plugin_runs", serde_json::json!({}), RUNS_ASK);
+    if let Some(reply) = asked
+        .ok()
+        .and_then(|reply| serde_json::from_value(reply).ok())
+    {
+        return reply;
+    }
+    let me = vendetta_projects::projects::registry::me();
+    let held = super::leases::held().into_iter().filter_map(|lease| {
+        Some(PluginRun {
+            plugin: job_plugin(&lease.job)?.to_owned(),
+            job: lease.job,
+            runs_on: Some(me.clone()),
+            ..PluginRun::default()
+        })
+    });
+    PluginRunsReply {
+        away: true,
+        jobs: held.collect(),
+    }
+}
+
+/// How long `plugin_runs` waits for the coordinator before it says what is known here.
+const RUNS_ASK: Duration = Duration::from_secs(5);
+
 struct SuspendedPipeEntry {
     pipe: vendetta_link::pipes::SuspendedPipe,
     expires: Instant,
@@ -568,12 +601,32 @@ pub fn start(config: Option<PathBuf>, publish: Publish, hooks: crate::worker::fl
         return;
     };
     // Before any plugin starts: a joined worker runs leased plugins only under their lease.
-    super::leases::enrolled(target(&path).as_ref().map(|(_, e)| e.worker_id.as_str()));
+    let id = match wanted(&path, enrollment(), None) {
+        Ok(wanted) => wanted.map(|(_, enrolled)| enrolled.worker_id),
+        Err(id) => Some(id),
+    };
+    super::leases::enrolled(id.as_deref());
     let thread = vendetta_instance::Builder::new()
         .name("coordinator".into())
         .spawn(move || supervise(&path, &publish, hooks))
         .expect("coordinator thread");
     *LINK_THREAD.lock().unwrap() = Some(thread);
+}
+
+/// The coordinator to link to, `None` when joined to none. While the config does not read,
+/// `last` stands; with none yet, an enrolled worker is joined but links nowhere: `Err` of its id.
+fn wanted(
+    path: &Path,
+    enrolled: Option<Enrollment>,
+    last: Option<&(String, Enrollment)>,
+) -> std::result::Result<Option<(String, Enrollment)>, String> {
+    let Some(enrolled) = enrolled else {
+        return Ok(None);
+    };
+    match client::read(path) {
+        Ok(settings) => Ok(settings.map(|settings| (settings.url, enrolled))),
+        Err(_) => last.cloned().map(Some).ok_or(enrolled.worker_id),
+    }
 }
 
 fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks) {
@@ -597,8 +650,9 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
         crate::tools::pipe::sync();
         vendetta_agents::agents::group_keeper::follow_keeper();
         let has_pipes = prune_suspended();
-        let Some((url, enrolled)) = target(path) else {
-            super::leases::enrolled(None);
+        let wanted_now = wanted(path, enrollment(), last.as_ref());
+        let Ok(Some((url, enrolled))) = wanted_now else {
+            super::leases::enrolled(wanted_now.err().as_deref());
             set(publish, LinkState::Off, None, None);
             clear_suspended();
             last = None;
@@ -700,7 +754,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             continue;
         }
         backoff.failed();
-        if target(path).is_some() {
+        if !matches!(wanted(path, enrollment(), last.as_ref()), Ok(None)) {
             set(
                 publish,
                 LinkState::Unreachable,
@@ -795,6 +849,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
             (master, newest.min(hello_protocol))
         }
         Own::Refused { error } => {
+            super::leases::refused();
             *again = older_protocol(hello_protocol, &error);
             bail!("The coordinator refused this worker: {error}");
         }
@@ -812,6 +867,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
     let (link, lines) =
         vendetta_base::link::Link::new(vendetta_link::Side::Dialer, accept, on_event);
     link.agreed(negotiated);
+    super::leases::linked(negotiated);
     let telling = super::fleet_agents::Telling::start(&link, hooks, negotiated)?;
     *CURRENT_LINK.lock().unwrap() = Some(link.clone());
     // What happened while unlinked is the fleet's to reread, not to pass on.
@@ -869,12 +925,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
         &lines,
         |own| {
             match own {
-                Own::Leases { grants } => {
-                    if super::leases::told(&grants) {
-                        publish(&Event::Coordinator);
-                        publish(&Event::ProxyTargets);
-                    }
-                }
+                Own::Leases { grants } => super::leases::told(&grants),
                 Own::Credentials { versions } => super::credentials::told(versions),
                 Own::Update { revision } => detached(
                     path,
@@ -965,7 +1016,10 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                     rx_written,
                     wrote_eof,
                 } => link.finish_resume_open(s, rx_written, wrote_eof),
-                Own::Refused { error } => bail!("The coordinator ended the link: {error}"),
+                Own::Refused { error } => {
+                    super::leases::refused();
+                    bail!("The coordinator ended the link: {error}")
+                }
                 other => bail!("Unexpected line from the coordinator: {other:?}"),
             }
             Ok(())
@@ -978,13 +1032,15 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
             if link.answered() {
                 super::proxies::wake_awaiting();
             }
-            // Lease calls, each on a channel of its own; the answer is the
+            // The grants' calls, each on a channel of its own; the answer is the
             // leases module's to take.
-            let (calls, changed) = super::leases::calls();
+            let (call, changed) = super::leases::calls();
             if changed {
                 publish(&Event::Coordinator);
+                // A proxy's grant gained or gone: its plugin asks for the fleet's targets.
+                publish(&Event::ProxyTargets);
             }
-            for call in calls {
+            if let Some(call) = call {
                 lease_call(&link, call);
             }
             projects_sync(&link);
@@ -1012,11 +1068,6 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                 .is_some();
             if notes_due {
                 (hooks.deliver)(&Event::Notes);
-            }
-            // A proxy's grant gained: its plugin asks for the fleet's targets.
-            if LEASE_ANSWERED.swap(false, std::sync::atomic::Ordering::AcqRel) {
-                publish(&Event::Coordinator);
-                publish(&Event::ProxyTargets);
             }
             if negotiated >= HOLDERS_PROTOCOL {
                 holding.tick(&link)?;
@@ -1091,7 +1142,8 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                 super::proxies::sync();
                 crate::tools::pipe::sync();
                 tidy_runs();
-                if target(path).is_none_or(|(now, again)| now != url || again != *enrolled) {
+                let current = (url.to_owned(), enrolled.clone());
+                if wanted(path, enrollment(), Some(&current)) != Ok(Some(current.clone())) {
                     return Ok(false);
                 }
             }
@@ -1103,7 +1155,10 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
     vendetta_agents::agents::shared::unlinked();
     crate::worker::fleet::changed(hooks);
     if HANDOVER_STOP.load(Ordering::Acquire)
-        || target(path).is_some_and(|(now, again)| now == url && again == *enrolled)
+        || matches!(
+            wanted(path, enrollment(), Some(&(url.to_owned(), enrolled.clone()))),
+            Ok(Some((now, again))) if now == url && again == *enrolled
+        )
     {
         store_suspended(suspended);
     }
@@ -1161,7 +1216,7 @@ fn app_url(path: &Path) -> Option<String> {
     let table = vendetta_base::settings::shared::Layers::read(path)
         .ok()?
         .effective();
-    vendetta_coordinator::coordinator::app_url(table.get("plugins")?.as_table()?)
+    vendetta_coordinator::coordinator::app_url(table.get("plugins")?.get("app")?.as_table())
 }
 
 /// Files this worker's projects with the coordinator's when a sync was
@@ -1265,11 +1320,6 @@ fn sync_claims() {
         });
 }
 
-vendetta_instance::instance_local! {
-    /// A lease call's answer changed what this worker holds since the last pass.
-    static LEASE_ANSWERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-}
-
 /// One lease call on a channel of its own, its answer the leases module's;
 /// on a thread, since the answer comes through the pass that asked.
 fn lease_call(link: &Arc<vendetta_base::link::Link>, call: vendetta_protocol::Frame) {
@@ -1282,14 +1332,12 @@ fn lease_call(link: &Arc<vendetta_base::link::Link>, call: vendetta_protocol::Fr
         .spawn(move || {
             let (result, error) = match link
                 .lease()
-                .and_then(|mut lease| lease.call(&method, params, Duration::from_secs(15)))
+                .and_then(|mut lease| lease.call(&method, params, super::leases::call_within()))
             {
                 Ok(result) => (Some(result), None),
                 Err(error) => (None, Some(format!("{error:#}"))),
             };
-            if super::leases::answered(id, result, error) {
-                LEASE_ANSWERED.store(true, std::sync::atomic::Ordering::Release);
-            }
+            super::leases::answered(id, result, error);
         });
 }
 
@@ -1820,6 +1868,42 @@ mod tests {
             directory.join("enrollment.json").exists(),
             "leave removes it itself, last"
         );
+    }
+
+    #[test]
+    fn a_config_that_does_not_read_leaves_the_worker_joined() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let enrolled = Enrollment {
+            worker_id: "w".into(),
+            token: "t".into(),
+        };
+        let last = ("http://127.0.0.1:1".to_owned(), enrolled.clone());
+        for unread in ["", "[coordinator", "[coordinator]\nurl = 1\n"] {
+            std::fs::write(&path, unread).unwrap();
+            let wanted = |last| wanted(&path, Some(enrolled.clone()), last);
+            assert_eq!(wanted(Some(&last)), Ok(Some(last.clone())), "{unread:?}");
+            assert_eq!(wanted(None), Err("w".into()), "{unread:?}");
+        }
+        std::fs::write(&path, "[worker]\n").unwrap();
+        assert_eq!(wanted(&path, Some(enrolled), Some(&last)), Ok(None));
+        std::fs::write(&path, "[coordinator").unwrap();
+        assert_eq!(wanted(&path, None, Some(&last)), Ok(None));
+    }
+
+    #[test]
+    fn a_missing_config_leaves_an_enrolled_worker_joined() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let enrolled = Enrollment {
+            worker_id: "00112233aabbccdd".into(),
+            token: "none".into(),
+        };
+        let last = ("http://127.0.0.1:1".to_owned(), enrolled.clone());
+        let missing = |last| wanted(&path, Some(enrolled.clone()), last);
+        assert_eq!(missing(None), Err(enrolled.worker_id.clone()));
+        assert_eq!(missing(Some(&last)), Ok(Some(last.clone())));
+        assert_eq!(wanted(&path, None, None), Ok(None));
     }
 
     #[test]

@@ -152,7 +152,7 @@ impl vendetta_scheduler::Agents for Worker {
 
     /// Through the link: the worker's own, or the worker's `schedule_sync`
     /// for a scheduler or CLI beside it. A plugin's schedule names the job
-    /// of its plugin's lease, which the coordinator runs it under.
+    /// of its plugin's job, which the coordinator runs it under.
     fn commit(&self, changes: &[Change]) -> Result<Committed> {
         let config = vendetta_base::config::load_current().ok();
         let changes = changes
@@ -168,7 +168,7 @@ impl vendetta_scheduler::Agents for Worker {
                             .as_ref()?
                             .plugins
                             .get(plugin)
-                            .and_then(|settings| settings.lease_job(plugin))
+                            .and_then(|settings| settings.job(plugin))
                     })
                 {
                     value["job"] = json!(job);

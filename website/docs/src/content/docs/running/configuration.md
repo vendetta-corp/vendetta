@@ -43,7 +43,7 @@ Vendetta reads two config files:
 - **`~/.config/vendetta/config.toml`**: every worker's own. Agents, harnesses, plugins,
   sandboxes, and everything else this host runs.
 - **`~/.config/vendetta/coordinator.toml`**: the [coordinator](/running/coordinator/)'s, read
-  by `vendetta coordinator run`, with the `[plugins.*]` it runs itself. For a worker's plugin,
+  by `vendetta coordinator run`, with its `[app]` and the `[plugins.*]` it runs itself. For a worker's plugin,
   `config.toml` wins over the coordinator's [shared settings](/running/coordinator/#shared-settings).
 
 Each file takes only its own keys, and a table of the same name means different things
@@ -224,9 +224,9 @@ What `args` and `env` do to approvals: [Launch arguments](/using/agents/#launch-
 
 ### Placement
 
-`[[placement]]` rules say which harness, with which logins, may start on which place. Without
-rules every start is allowed. Rules are read in order, and the last one matching a start
-decides.
+`[[placement]]` rules say which harness, with which logins, may start on which place, and which
+computers run a plugin. Without rules every start is allowed. Rules are read in order, and the last
+one matching decides.
 
 ```toml
 [[placement]]
@@ -246,10 +246,27 @@ on = { tag = "shared" }
 
 | Key | Does |
 |---|---|
-| `deny`, `allow` | The harnesses it applies to; exactly one of them |
-| `on` | The places, every key given matching: `worker` (a worker's name: its host and its sandboxes), `os` (`linux` or `macos`; a sandbox is `linux`), `tag` (one of `[worker] tags` or a sandbox's tags), `kind` (`host` or `sandbox`) |
+| `deny`, `allow` | The harnesses it applies to |
+| `plugins` | The plugins it places: a name, a list, or `"*"` for all that run once. Each rule has exactly one of `deny`, `allow`, and `plugins` |
+| `on` | A table, or a list of them of which one matches; absent, every place. A table matches when every key given does: `worker` (a worker's name: its host and its sandboxes), `os` (`linux` or `macos`; a sandbox is `linux`), `tag` (one of `[worker] tags` or a sandbox's tags), `kind` (`host` or `sandbox`) |
 | `login` | `{PROVIDER = SOURCE}`: matches a start taking that source for each provider listed, whether it starts on that login or its harness routes it there. A harness that uses none of them never matches |
 | `reason` | What a refusal says; else one naming the rule's config |
+
+For plugins, the last rule naming one decides which computers run it; `login` doesn't go with it:
+
+```toml
+[[placement]]
+plugins = "*"                   # the plugins that run once
+on = [{ worker = "studio" }, { os = "linux" }]   # preferred first
+
+[[placement]]
+plugins = ["usage", "telegram"]
+on = { tag = "server" }
+```
+
+A plugin that [runs once](/running/plugins/#plugins-that-run-once) still runs on one computer, the first in
+the list that can. Any other runs on every computer the rule matches, and `"*"` leaves it out. A
+computer without a coordinator ignores these rules.
 
 A denied harness can't be picked on that place in the apps or the chooser, and a create
 naming it is refused `harness_denied`. A denied login is grayed out on the Login row. A
@@ -264,7 +281,7 @@ Master's harness to run the Master. Running agents keep running when a rule chan
 
 A worker joined to a [coordinator](/running/coordinator/#placement-rules) applies the coordinator's
 rules and ignores its own; `vendetta config check` and the log warn when it has some.
-`vendetta config check` reports a rule with both or neither of `deny`/`allow`, or an unknown
+`vendetta config check` reports a rule without exactly one of `deny`, `allow`, and `plugins`, or an unknown
 harness, provider, source, `on` key, or OS.
 
 ## The coordinator: coordinator.toml
@@ -275,6 +292,7 @@ says how to run and reach it. It takes these keys, and refuses any other section
 <!-- generated: config-keys coordinator.toml -->
 | Key | Type | Default | What it sets |
 | --- | --- | --- | --- |
+| `[app]` | table |  | The coordinator's app, which serves the iPhone and web apps: the keys of a worker's `[plugins.app]`. |
 | `[coordinator]` | table |  | The coordinator itself: where it listens and how workers reach it. |
 | `[coordinator] listen` | string | `"127.0.0.1:8760"` | Where workers dial, a loopback address: TLS comes from `tailscale serve` or a reverse proxy. |
 | `[coordinator] master_worker` | string |  | The worker that runs the Master, by name; the first enrolled when unset. |
@@ -286,13 +304,10 @@ says how to run and reach it. It takes these keys, and refuses any other section
 | `[[placement]] allow` | string or list of string |  | The harnesses it allows, as an exception to an earlier `deny`. |
 | `[[placement]] deny` | string or list of string |  | The harnesses it denies: an id, a list of ids, or `"*"` for all. |
 | `[[placement]] login.NAME` | `"own"`, `"coordinator"` |  | The logins it applies to: `{PROVIDER = SOURCE}`, each provider's start taking that source; a harness using none of them never matches. |
-| `[[placement]] on` | table |  | The places it applies to, every key given matching; absent: every place. |
-| `[[placement]] on.kind` | `"host"`, `"sandbox"`, `null` |  | A host or a sandbox. |
-| `[[placement]] on.os` | `"linux"`, `"macos"`, `null` |  | The place's own OS (a sandbox is `linux`). |
-| `[[placement]] on.tag` | string |  | One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`). |
-| `[[placement]] on.worker` | string |  | A worker's name: its host and its sandboxes. |
-| `[[placement]] reason` | string |  | What a refused start says. |
-| `[plugins.NAME]` | table |  | The plugins the coordinator's process serves itself: `app`, `ntfy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. |
+| `[[placement]] on` | table or list of table |  | The places it applies to, every key given matching, or a list of such tables, one of which matches; absent: every place. For `plugins`, earlier in the list is preferred. |
+| `[[placement]] plugins` | string or list of string |  | The plugins it places: a name, a list of names, or `"*"` for all that run once. They run only on the computers `on` names; one that runs once goes to the first of them that can run it. |
+| `[[placement]] reason` | string |  | What a refused start says, and why a plugin does not run where the rule keeps it from. |
+| `[plugins.NAME]` | table |  | The plugins the coordinator's process serves itself: `tools` and `local-secrets`. Any other plugin's settings are `[[shared]]`. |
 | `[[shared]]` | list of table |  | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. |
 | `[[shared]] on` | table |  | The workers it applies to, every key given matching; absent, every worker. |
 | `[[shared]] on.os` | `"linux"`, `"macos"`, `null` |  | `linux` or `macos`. |
@@ -307,6 +322,6 @@ says how to run and reach it. It takes these keys, and refuses any other section
 listen = "127.0.0.1:8760"
 public_url = "https://coordinator.example.ts.net"
 
-[plugins.app]
+[app]
 listen = "127.0.0.1:8743"
 ```

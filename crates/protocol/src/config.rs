@@ -83,13 +83,7 @@ pub const COORDINATOR_FILE: &str = "coordinator.toml";
 
 /// The plugins a coordinator's own process serves, the only `[plugins.NAME]`
 /// tables of `coordinator.toml`.
-pub const COORDINATOR_PLUGINS: &[&str] = &[
-    "app",
-    "ntfy",
-    "local-secrets",
-    "webhooks",
-    crate::rpc::coordinator::PLACES,
-];
+pub const COORDINATOR_PLUGINS: &[&str] = &["tools", "local-secrets"];
 
 /// Whether `name` is one of the plugins the coordinator's own process serves.
 pub fn is_coordinator_plugin(name: &str) -> bool {
@@ -103,11 +97,6 @@ pub const ENFORCED: &[&str] = &["placement"];
 /// The shared layer beside the config file at `config`.
 pub fn shared_path(config: &std::path::Path) -> PathBuf {
     config.with_file_name(SHARED_FILE)
-}
-
-/// `coordinator.toml` beside the config file at `config`.
-pub fn coordinator_path(config: &std::path::Path) -> PathBuf {
-    config.with_file_name(COORDINATOR_FILE)
 }
 
 /// `over` laid over `base`: tables merged key by key, any other value

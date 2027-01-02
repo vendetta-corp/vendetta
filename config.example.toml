@@ -793,13 +793,13 @@ ephemeral_after = "30m" # 1m to 6d
 
 # The coordinator this worker joined (docs/coordinator.md): `vendetta coordinator join`
 # writes it, and `leave` removes it. Without it, this worker works alone. With it,
-# Telegram, Discord, forges, and the Personal Hub run only on the worker holding their
-# lease; your own plugin opts in with `lease = "chat"` (and its `owner_id`),
-# "personal-hub", or "forges" (docs/plugins.md, Leases). Where a computer lends the fleet its
-# logins ([plugins.shared-logins]) or serves its git, this worker's agents, sandboxes, and
-# people's sandboxes use them; [plugins.git-proxy] here waits unused until it leaves or
-# serves the others itself; [plugins.claude-proxy] runs, with or without a table, for targets
-# that take this worker's own login ([claude] login, People) and as the reserve;
+# a plugin that runs once (Telegram, Discord, forges, the Personal Hub, your own with
+# `runs = "once"`) runs only on the computer the coordinator grants it (docs/plugins.md,
+# Plugins that run once). Where a computer lends the fleet its logins
+# ([plugins.shared-logins]) or serves its git, this worker's agents, sandboxes, and people's
+# sandboxes use them; [plugins.git-proxy] here waits unused until it leaves or serves the
+# others itself; [plugins.claude-proxy] runs, with or without a table, for targets that take
+# this worker's own login ([claude] login, People) and as the reserve;
 # [plugins.tools] keeps running, and reaches the library on whichever computer holds it
 # (docs/coordinator.md, Claude and git for every computer).
 # [coordinator]

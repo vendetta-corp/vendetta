@@ -45,8 +45,12 @@ pub struct Manifest {
     pub live_keys: bool,
     #[serde(default)]
     pub harness: bool,
+    /// Where it runs in a fleet: `once`, `every`, or `local`.
     #[serde(default)]
-    pub lease: Option<String>,
+    pub runs: vendetta_plugins::Runs,
+    /// With `runs = "once"`: the files that go along when it moves.
+    #[serde(default)]
+    pub state: Vec<String>,
     /// Services it serves (`set_services`).
     #[serde(default)]
     pub services: Vec<String>,
@@ -171,13 +175,6 @@ impl Manifest {
                 ROLES.map(|(name, _)| name).join(", ")
             );
         }
-        if let Some(lease) = &self.lease {
-            ensure!(
-                vendetta_plugins::LEASES.contains(&lease.as_str()),
-                "lease: one of {}",
-                vendetta_plugins::LEASES.join(", ")
-            );
-        }
         for slot in &self.slots {
             ensure!(
                 SLOTS.contains(&slot.as_str()),
@@ -192,6 +189,19 @@ impl Manifest {
             );
         }
         word_list("secrets", &self.secrets)?;
+        ensure!(
+            self.state.is_empty() || self.runs == vendetta_plugins::Runs::Once,
+            "state: only with runs = \"once\""
+        );
+        ensure!(
+            self.state.len() <= vendetta_plugins::MAX_STATE_FILES
+                && self
+                    .state
+                    .iter()
+                    .all(|file| vendetta_plugins::plain_name(file)),
+            "state: at most {} file names, without paths or a leading dot",
+            vendetta_plugins::MAX_STATE_FILES
+        );
         ensure!(self.shared.len() <= 64, "shared: at most 64");
         for key in &self.shared {
             if let Some(why) = vendetta_protocol::shared_keys::undeclarable(key) {
@@ -299,8 +309,14 @@ impl Manifest {
         if self.host_only {
             asks.push("Works on this host's terminals or desktop".into());
         }
-        if let Some(lease) = &self.lease {
-            asks.push(format!("Runs once for all your workers (lease {lease})"));
+        if self.runs == vendetta_plugins::Runs::Once {
+            asks.push("Runs on one computer for all of them".into());
+        }
+        if !self.state.is_empty() {
+            asks.push(format!(
+                "Takes along when it moves: {}",
+                self.state.join(", ")
+            ));
         }
         if !self.services.is_empty() {
             asks.push(format!("Serves: {}", self.services.join(", ")));
@@ -334,6 +350,9 @@ impl Manifest {
             })
             .collect();
         table.insert("command".into(), command.into());
+        if self.runs != vendetta_plugins::Runs::Local {
+            table.insert("runs".into(), toml::Value::try_from(self.runs)?);
+        }
         for (key, on) in [
             ("host_only", self.host_only),
             ("delivers_alerts", self.delivers_alerts),
@@ -347,8 +366,8 @@ impl Manifest {
         for role in &self.roles {
             table.insert(role.clone(), true.into());
         }
-        if let Some(lease) = &self.lease {
-            table.insert("lease".into(), lease.clone().into());
+        if !self.state.is_empty() {
+            table.insert("state".into(), self.state.clone().into());
         }
         if !self.commands.is_empty() {
             let commands = toml::Value::try_from(&self.commands)?;
@@ -438,6 +457,20 @@ path = "target/release/notes"
     }
 
     #[test]
+    fn a_manifest_shows_what_moves_with_it() {
+        let text = format!("runs = \"once\"\nstate = [\"seen.json\"]\n{FULL}");
+        let manifest = Manifest::parse(&text).unwrap();
+        assert!(
+            manifest
+                .asks()
+                .iter()
+                .any(|ask| ask == "Takes along when it moves: seen.json")
+        );
+        let table = manifest.table(std::path::Path::new("/data")).unwrap();
+        assert_eq!(table["state"][0], "seen.json".into());
+    }
+
+    #[test]
     fn a_manifest_is_refused_for_what_it_must_not_do() {
         let refused = [
             ("name = \"Notes\"", "name"),
@@ -446,6 +479,8 @@ path = "target/release/notes"
             ("command = [\"./../evil\"]", "leaves"),
             ("[config]\ncommand = [\"x\"]", "core's"),
             ("slots = [\"anywhere\"]", "slots"),
+            ("state = [\"a.json\"]", "runs"),
+            ("runs = \"once\"\nstate = [\"../a\"]", "file names"),
             ("unknown = 1", "unknown"),
             // The never-list: whatever it declares, these stay each worker's.
             ("shared = [\"command\"]", "core's"),

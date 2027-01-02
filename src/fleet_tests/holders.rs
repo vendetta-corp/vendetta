@@ -69,6 +69,34 @@ fn says(from: &mut UnixStream, to: &mut UnixStream, text: &[u8]) {
 }
 
 #[test]
+fn a_git_proxy_with_no_hosts_is_never_granted() {
+    timers(&[("COORDINATOR_POLL", "200"), ("LEASE_TTL", "1000")]);
+    let coordinator = Coordinator::start("");
+    // The logins' grant tells that grants are given by now.
+    let worker = Worker::start(
+        "w",
+        "[plugins.git-proxy]\ncommand = [\"/bin/cat\"]\n\
+         [plugins.shared-logins]\ncommand = [\"/bin/cat\"]\n",
+    );
+    worker.join(&coordinator, "w");
+    let git = wait(
+        || format!("said {}", worker.owner("plugin_runs", json!({}))),
+        || {
+            let runs = worker.owner("plugin_runs", json!({}));
+            let job = |plugin: &str| {
+                let jobs = runs["jobs"].as_array()?;
+                jobs.iter().find(|job| job["plugin"] == plugin).cloned()
+            };
+            job("shared-logins")?.get("runs_on")?;
+            job(GIT)
+        },
+    );
+    assert_eq!(git.get("runs_on"), None, "{git}");
+    assert_eq!(git["cannot"][0]["why"], "it needs hosts", "{git}");
+    assert_eq!(git_epoch(&worker), None);
+}
+
+#[test]
 fn a_connection_is_served_by_the_holders_proxy_and_outlasts_the_links() {
     timers(&[("COORDINATOR_POLL", "200"), ("LEASE_TTL", "1000")]);
     let coordinator = Coordinator::start("");
@@ -191,4 +219,37 @@ fn a_worker_too_old_to_know_of_a_holder_away_is_not_told() {
         "{old:?}"
     );
     assert_eq!(old.git, ["git.example.dev"]);
+}
+
+/// A real worker answers the coordinator's question about its targets for the
+/// computer that lends the logins.
+#[test]
+fn the_logins_holder_is_told_of_a_workers_targets() {
+    timers(&[("COORDINATOR_POLL", "200"), ("LEASE_TTL", "1000")]);
+    let coordinator = Coordinator::start("");
+    let holder = Worker::start(
+        "holder",
+        "[plugins.shared-logins]\ncommand = [\"/bin/sh\", \"-c\", \"exec cat >/dev/null\"]\n",
+    );
+    holder.join(&coordinator, "holder");
+    let epoch = || {
+        holder
+            .0
+            .run(|| crate::worker::leases::epoch("shared-logins"))
+    };
+    wait(|| "no logins grant".into(), epoch);
+    let worker = Worker::start("w", "[claude]\nlogin = \"coordinator\"\n");
+    let target = format!("worker:{}", worker.join(&coordinator, "w"));
+    wait(
+        || format!("{target} is no target of the holder's"),
+        || {
+            let targets = holder
+                .0
+                .run(|| crate::worker::proxies::holder::targets("shared-logins"));
+            targets
+                .iter()
+                .any(|one| one["id"] == target.as_str())
+                .then_some(())
+        },
+    );
 }

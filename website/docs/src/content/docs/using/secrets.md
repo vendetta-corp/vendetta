@@ -1,7 +1,7 @@
 ---
 title: "Secrets"
 description: "Agents and Vendetta's own plugins can use passwords and tokens from your password manager."
-lastUpdated: 2026-12-31
+lastUpdated: 2027-01-02
 lead: false
 ---
 
@@ -169,7 +169,7 @@ boundary.
 
 Telegram and Discord show cards unless their table says `secret_approvals = false`. Off applies
 at once; removing the line, or `true`, shows cards again once you confirm it with `vendetta secret confirm`.
-The same goes for the coordinator's app (`[plugins.app]` in `coordinator.toml`) once the coordinator
+The same goes for the coordinator's app (`[app]` in `coordinator.toml`) once the coordinator
 restarts: confirm it on the Master's computer (another linked one while that is away), where it is
 listed as `coordinator-app`.
 They never show an ask or a confirmation (below): those are in the apps and the chooser.

@@ -457,12 +457,6 @@ fn said(error: &anyhow::Error, code: &str) -> bool {
     format!("{error:#}").starts_with(code)
 }
 
-/// Whether `error` says that the coordinator gave the run to no worker. A
-/// worker's own has its link's word for it, and is not asked again.
-fn waits(error: &anyhow::Error) -> bool {
-    vendetta_protocol_rt::on_coordinator() && said(error, COORDINATOR_UNREACHABLE)
-}
-
 /// Hands each queued run to the worker's scheduler on a connection of its own,
 /// one at a time. An answer that never came is reported, never retried.
 fn runs(queue: Receiver<Job>) -> Result<()> {
@@ -487,7 +481,12 @@ fn runs(queue: Receiver<Job>) -> Result<()> {
         let answer = loop {
             let closed = control.client().closed();
             let answer = control.client().request_timeout(&trigger, RUN_LIMIT);
-            let waits = closed || answer.as_ref().is_err_and(waits);
+            // Given to none by the coordinator; a worker's own has its link's word
+            // for it, and is not asked again.
+            let waits = closed
+                || answer.as_ref().is_err_and(|error| {
+                    vendetta_protocol_rt::on_coordinator() && said(error, COORDINATOR_UNREACHABLE)
+                });
             if !waits || Instant::now() >= given_up {
                 break answer;
             }
@@ -525,15 +524,22 @@ fn run() -> Result<()> {
     let config = plugin_table::<Settings>(cli.config.as_deref(), "webhooks")?;
     let settings = config.settings.unwrap_or_default();
     validate(&settings)?;
-    let mut control = Kept::start(control_socket()?, "webhooks", |client| {
+    let listener = TcpListener::bind(settings.listen)
+        .with_context(|| format!("Listen on {}", settings.listen))?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    let mut control = Kept::start(control_socket()?, "webhooks", move |client| {
+        // Held while this connection lives; the exposing plugin serves it where its
+        // `public` names `webhooks`.
+        let path = json!({"name": "hooks", "port": port, "path": "/hooks"});
+        if let Err(error) = client.call("expose_public", path) {
+            eprintln!("vendetta-webhooks: no public address: {error:#}");
+        }
         client.call("report_health", json!({"state": "running"}))?;
         Ok(())
     })?;
     let now = Instant::now();
     let hooks = hooks(&settings, now);
-    let listener = TcpListener::bind(settings.listen)
-        .with_context(|| format!("Listen on {}", settings.listen))?;
-    listener.set_nonblocking(true)?;
     let (jobs, queue) = mpsc::sync_channel(QUEUE);
     let shared = Arc::new(Shared {
         hooks,

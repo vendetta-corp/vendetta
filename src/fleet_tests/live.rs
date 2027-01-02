@@ -13,7 +13,7 @@ fn another_workers_reply_is_read_as_it_is_written_and_an_older_worker_has_none()
     );
     std::fs::write(&bridge, BRIDGE).unwrap();
     let coordinator = Coordinator::start(&format!(
-        "master_worker = \"a\"\n[plugins.app]\ncommand = [\"python3\", {:?}, {:?}]\n",
+        "master_worker = \"a\"\n[app]\ncommand = [\"python3\", {:?}, {:?}]\n",
         bridge.to_str().unwrap(),
         socket.to_str().unwrap()
     ));

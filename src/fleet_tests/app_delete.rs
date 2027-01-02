@@ -139,7 +139,7 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
     );
     std::fs::write(&bridge, BRIDGE).unwrap();
     let coordinator = Coordinator::start(&format!(
-        "[plugins.app]\ncommand = [\"python3\", {:?}, {:?}]\n",
+        "[app]\ncommand = [\"python3\", {:?}, {:?}]\n",
         bridge.to_str().unwrap(),
         socket.to_str().unwrap()
     ));
@@ -332,7 +332,7 @@ fn chats_of_agents_deleted_while_the_coordinators_app_is_away_go_once_it_is_back
     );
     std::fs::write(&bridge, BRIDGE).unwrap();
     let coordinator = Coordinator::start(&format!(
-        "[plugins.app]\ncommand = [\"python3\", {:?}, {:?}]\n",
+        "[app]\ncommand = [\"python3\", {:?}, {:?}]\n",
         bridge.to_str().unwrap(),
         socket.to_str().unwrap()
     ));
@@ -429,7 +429,7 @@ fn chats_go_through_the_worker_the_app_is_on_though_the_masters_links_later() {
     );
     std::fs::write(&bridge, BRIDGE).unwrap();
     let coordinator = Coordinator::start(&format!(
-        "master_worker = \"a\"\n[plugins.app]\ncommand = [\"python3\", {:?}, {:?}]\n",
+        "master_worker = \"a\"\n[app]\ncommand = [\"python3\", {:?}, {:?}]\n",
         bridge.to_str().unwrap(),
         socket.to_str().unwrap()
     ));
@@ -513,7 +513,7 @@ fn a_conversation_resumed_on_its_worker_before_the_app_is_back_keeps_its_chat() 
     );
     std::fs::write(&bridge, BRIDGE).unwrap();
     let coordinator = Coordinator::start(&format!(
-        "[plugins.app]\ncommand = [\"python3\", {:?}, {:?}]\n",
+        "[app]\ncommand = [\"python3\", {:?}, {:?}]\n",
         bridge.to_str().unwrap(),
         socket.to_str().unwrap()
     ));
@@ -596,7 +596,7 @@ fn a_delete_from_another_worker_of_a_conversation_with_chats_alone_reaches_the_a
             socket.to_str().unwrap()
         )
     };
-    let coordinator = Coordinator::start(&plugin("app", &socket));
+    let coordinator = Coordinator::start(&plugin("app", &socket).replace("[plugins.app]", "[app]"));
     let (a, b) = (
         Worker::start("a", ""),
         Worker::start("b", &plugin("chats", &theirs)),
@@ -973,7 +973,7 @@ fn resumed_while_deleted(chat_moves: bool) {
     );
     std::fs::write(&bridge, BRIDGE).unwrap();
     let coordinator = Coordinator::start(&format!(
-        "[plugins.app]\ncommand = [\"python3\", {:?}, {:?}]\n",
+        "[app]\ncommand = [\"python3\", {:?}, {:?}]\n",
         bridge.to_str().unwrap(),
         socket.to_str().unwrap()
     ));

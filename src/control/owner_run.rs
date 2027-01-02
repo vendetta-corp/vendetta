@@ -511,6 +511,7 @@ mod tests {
             "plugin_install_confirm",
             "plugin_install_retry",
             "plugin_installs",
+            "plugin_runs",
             "preview_schedule",
             "previous_agent",
             "process_gone",

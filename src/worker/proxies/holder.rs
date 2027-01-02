@@ -16,10 +16,10 @@ use vendetta_base::link::{
     wire::{Line, Own},
 };
 use vendetta_base::proxies::GIT_PLUGIN;
-use vendetta_coordinator::coordinator::leases::LIBRARY;
 use vendetta_coordinator::coordinator::proxies::{
     HELD, Told, fleet_folder, is_git, plugin_of, valid_socket,
 };
+use vendetta_coordinator::coordinator::who_runs::LIBRARY;
 
 /// How long the coordinator has for the fleet's targets, as it had its own
 /// plugin's.

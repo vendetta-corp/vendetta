@@ -17,9 +17,8 @@ pub const OPENRPC: &str = "1.3.2";
 
 /// Methods of the coordinator's link, not the control socket, though typed in [`rpc`].
 pub const LINK_ONLY: &[&str] = &[
-    "lease_acquire",
     "lease_release",
-    "lease_renew",
+    "leases_sync",
     "projects_bindings",
     "projects_set",
     "projects_sync",
@@ -155,6 +154,7 @@ pub fn typed_methods() -> Vec<Typed> {
         typed::<rpc::coordinator::ListReleases>(),
         typed::<rpc::agents::ListTmuxSessions>(),
         typed::<rpc::coordinator::ListWorkers>(),
+        typed::<rpc::coordinator::PluginRuns>(),
         typed::<rpc::desktop::MasterLocation>(),
         typed::<rpc::teams::MuteAgents>(),
         typed::<rpc::teams::GetAgentOrder>(),

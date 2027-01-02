@@ -37,9 +37,8 @@ tailscale funnel --bg --https=8443 http://127.0.0.1:8787
 # https://HOST.TAILNET.ts.net:8443/hooks/NAME, from anywhere; only /hooks/NAME answers
 ```
 
-With a [coordinator](coordinator.md), serve the hook there instead, so it works whichever
-worker runs the project ([Webhooks](webhooks.md#on-a-coordinator)); its secret then comes
-from `env` or a `command`.
+With a [coordinator](coordinator.md), the hook's computer need not run the project: the
+schedule runs where the project is ([Webhooks](webhooks.md#with-a-coordinator)).
 
 ### Create the reviewer App
 

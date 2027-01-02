@@ -1056,15 +1056,32 @@ pub(crate) fn holder(
         }),
     ));
     linked.serve_pipes(serves);
-    let [claude, git] = ["shared-logins", "git-proxy"].map(|job| {
-        wait(
-            || format!("{name} was not granted {job}"),
-            || {
-                let grant = linked.call("lease_acquire", json!({"job": job})).ok()?;
-                (grant["holder"] == standin.id.as_str()).then(|| grant["epoch"].as_u64().unwrap())
-            },
-        )
-    });
+    let jobs = ["shared-logins", "git-proxy"];
+    let wants = json!({"held": [], "wants": jobs.map(|job| json!({"job": job}))});
+    let [claude, git] = wait(
+        || format!("{name} was not granted the proxies"),
+        || {
+            let said = linked.call("leases_sync", wants.clone()).ok()?;
+            let epoch = |job: &str| {
+                let granted = said["jobs"].as_array()?.iter().find(|one| {
+                    one["lease"]["job"] == job && one["lease"]["holder"] == standin.id.as_str()
+                })?;
+                granted["lease"]["epoch"].as_u64()
+            };
+            Some([epoch(jobs[0])?, epoch(jobs[1])?])
+        },
+    );
+    // Renewed as a worker does, until its link ends.
+    let renews = linked.clone();
+    let held = json!({"wants": [], "held": [{"job": jobs[0], "epoch": claude}, {"job": jobs[1], "epoch": git}]});
+    vendetta_instance::Builder::new()
+        .name("stand-in grants".into())
+        .spawn(move || {
+            while renews.call("leases_sync", held.clone()).is_ok() {
+                std::thread::sleep(vendetta_coordinator::coordinator::leases::sync_every()); // sleep-ok: renews as a worker does
+            }
+        })
+        .unwrap();
     let params = json!({"method": "git_targets", "epoch": git, "hosts": hosts});
     linked.call("fleet_proxy", params).unwrap();
     Holder {

@@ -99,24 +99,26 @@ added. The running worker links within a few seconds; no restart is needed.
 
 ## Pair the apps with it
 
-Turn on the coordinator's own app in `coordinator.toml`, as on a worker:
+Turn on the coordinator's own app with `[app]` in `coordinator.toml`, which takes the keys of a worker's
+`[plugins.app]`:
 
 ```toml
 # ~/.config/vendetta/coordinator.toml
-[plugins.app]
+[app]
 listen = "127.0.0.1:8743"
 public_url = "wss://coordinator.example.ts.net:8743/v1"
 ```
 
-Copy the push settings of the worker's app too (`[plugins.app.apns]`, `[plugins.app.web_push]`):
+Copy the push settings of the worker's app too (`[app.apns]`, `[app.web_push]`):
 while a worker is linked, the coordinator's app pushes for it.
 
-It starts once a first worker links. Devices already paired with a worker carry over:
+It starts with the coordinator, also with no worker linked: it then shows the chats the coordinator keeps. Devices
+already paired with a worker carry over:
 the coordinator takes each linked worker's, with their push tokens, and pushes to them;
 they need no new pairing and keep connecting to their worker. A [host](hosts.md) one of your
-workers made is left out: pair a device with the coordinator to get pushes for its agents. On a first start the
-coordinator's app also takes the Master's worker's web push key, so browsers subscribed
-there still get pushes from it. A browser subscribed on another worker, with that
+workers made is left out: pair a device with the coordinator to get pushes for its agents. On its first start, with workers already enrolled, the
+coordinator's app waits a moment for the Master's worker and takes its web push key, so browsers subscribed
+there still get pushes from it; so does one turned on after the workers joined. A browser subscribed on another worker, with that
 worker's own key, gets its pushes from that worker, which alone can sign them. Pair a
 new device with the coordinator:
 
@@ -153,9 +155,9 @@ start only there. Chats of other workers' agents kept there are hidden, not dele
 coordinator, a chat whose worker can't be reached stays listed, marked
 unreachable, and read-only: you can open and read it, pin, mute, and mark it read. When that worker's
 Vendetta is older than the coordinator's, the chat says that it needs the update.
-While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
-it is not, they push again. `[plugins.ntfy]` on the coordinator delivers every
-worker's alerts the same way, and what came due while the coordinator restarted once it is back.
+While a worker is linked, its own app stays quiet, but for those browsers; once
+it is not, it pushes again. Each computer's [ntfy](notifications.md#ntfy) sends that
+computer's alerts, linked or not.
 
 ## Worker icons
 
@@ -549,17 +551,30 @@ own Master again.
 
 ## Jobs that run once
 
-Telegram, Telegram group, Discord, forges, and the Personal Hub run on one worker at a time, the one
-holding the job's lease ([Plugins](plugins.md#leases)). The Master's worker (`master_worker`, else the first enrolled) gets each
-job first; on the others the plugin reads `standby`.
-Every computer that may run one needs its [keys](#a-plugins-key-on-every-computer). `vendetta coordinator workers --json` and
-`coordinator_status` show who holds what. A worker a [host](hosts.md) runs never holds one.
+A plugin that [runs once](plugins.md#plugins-that-run-once), such as Telegram, Discord, forges, or
+the Personal Hub, runs on one computer at a time: the one the coordinator granted its job.
+Every computer that may run one needs its [keys](#a-plugins-key-on-every-computer).
+`vendetta coordinator workers --json` and `coordinator_status` show who holds what; on the others
+the plugin reads `standby`.
 
-- A worker that stops answering keeps its jobs for a minute; then another worker that
-  runs the plugin takes them.
-- While the coordinator is down, Telegram, Telegram group, Discord, and forges keep running where they
-  were; the Personal Hub stops within a minute and resumes once the coordinator is back.
-- A restarted coordinator gives its holders a minute to renew before it moves any job.
+Which computer gets it:
+
+- Only one that is linked, has the plugin turned on, and can run it: its program is there, the
+  settings it needs are set, it can read its keys, and it did not fail to start three times in a row. A worker a
+  [host](hosts.md) runs never gets one.
+- Only one the [placement rules](configuration.md#placement) allow. With a `plugins` rule, the
+  order of its `on` list is the preference.
+- Without a rule, or between equals: the computer that has it keeps it; else the Master's, else the
+  first enrolled.
+
+The job moves back to a computer earlier in the list once that one has been ready for 3 minutes
+without a break. A rule that no longer allows the holder stops the plugin there. The old computer
+always stops the plugin before the new one starts it.
+
+- A computer that stops answering keeps its jobs for a minute; then another takes them.
+- While the coordinator is down, they keep running where they are as long as that computer has
+  internet ([When the coordinator is down](#when-the-coordinator-is-down)).
+- A restarted coordinator waits a minute before it gives a job to a new computer.
 
 What a plugin needs to go on where it stood moves with its job:
 
@@ -717,14 +732,32 @@ Everything else keeps working on each worker:
   what ran once it is back.
 - A worker that starts while the coordinator can't be reached holds messages that waited there, and
   scheduled runs that go on with a chat, for a minute: the chat may live on another worker by now.
-- Telegram, Discord, and forges keep running where they were; the Personal Hub stops
-  within a minute ([Jobs that run once](#jobs-that-run-once)).
+- Plugins that run once for everyone keep running or stop by whether their computer has
+  internet, as below.
 - Teams, mutes, schedules, and projects still show from each worker's copy. Changing
   them, a project's name, or its trust needs the coordinator; teams, mutes, and projects
   refuse with `coordinator_unreachable` until it is back.
 - [Group chats](groups.md#when-a-computer-is-away) are kept on the coordinator: what you write in one waits
   in the app until it is back.
 - No worker starts a Master that is not already its own ([The Master](#the-master)).
+
+A computer that runs plugins which run once for everyone, and can't reach the coordinator,
+looks for the internet at once and then every 10 seconds:
+
+- With internet, it goes on running them.
+- Without internet, it stops them before a minute is over.
+- A computer that starts while it can't reach the coordinator starts none of them.
+- A coordinator that answers and refuses the computer (you removed it, or their versions don't
+  fit) is not out of reach: the internet counts for nothing, and they stop within the minute.
+
+If the computer has internet and only its way to the coordinator is broken, another may take
+over its plugins. Two then run the same one for a short time, until the link is back. The one
+that takes over goes on from [what the coordinator last got](#jobs-that-run-once): nothing saved
+meanwhile reaches it.
+
+To look for the internet it opens a connection to port 443 of the public resolvers 1.1.1.1
+(Cloudflare), 8.8.8.8 (Google) and 9.9.9.9 (Quad9), at their IPv4 and IPv6 addresses, and
+closes it. It sends nothing over it.
 
 ## Update every host
 
@@ -792,19 +825,19 @@ hosts, put TLS in front of it, with the Tailscale plugin's `coordinator` target
 ([above](#set-up-a-coordinator)), `tailscale serve --https=443 http://127.0.0.1:8760`, or your own reverse proxy.
 Workers then join with the `https://` URL.
 
-`coordinator.toml` takes these, and refuses any other top-level section
-([Webhooks](webhooks.md#on-a-coordinator) on a coordinator). The coordinator runs the
+`coordinator.toml` takes these, and refuses any other top-level section. The coordinator runs the
 plugins of its own named here: add `[plugins.NAME]` and it starts, without a restart. It refuses
-any other plugin's table: a computer's plugin is set in that computer's `config.toml` or in
+any other plugin's table (the app is `[app]`): a computer's plugin is set in that computer's `config.toml` or in
 [`[[shared]]`](#shared-settings).
 
 <!-- generated: config-tables coordinator.toml -->
 | Key or table | What it sets | Guide |
 | --- | --- | --- |
+| `[app]` | The coordinator's app, which serves the iPhone and web apps: the keys of a worker's `[plugins.app]`. | [The coordinator's apps](coordinator.md#pair-the-apps-with-it) |
 | `[coordinator]` | The coordinator itself: where it listens and how workers reach it. | [The coordinator's config](coordinator.md#the-coordinators-config) |
 | `[features]` | Parts that can be turned off. | [Group chats](groups.md#turn-groups-off) |
 | `[[placement]]` | The placement rules every joined worker takes instead of its own. | [Placement rules](coordinator.md#placement-rules) |
-| `[plugins.NAME]` | The plugins the coordinator's process serves itself: `app`, `ntfy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. | [Plugins](plugins.md) |
+| `[plugins.NAME]` | The plugins the coordinator's process serves itself: `tools` and `local-secrets`. Any other plugin's settings are `[[shared]]`. | [Plugins](plugins.md) |
 | `[[shared]]` | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. | [Shared settings](coordinator.md#shared-settings) |
 <!-- /generated -->
 

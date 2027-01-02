@@ -12,16 +12,14 @@ use std::path::PathBuf;
 use vendetta_base::config::Config;
 
 /// The worker's supervision: a harness plugin's start and end reach the
-/// harness registry, a leased plugin runs under its coordinator lease, and
+/// harness registry, a plugin that runs once runs under its coordinator's grant, and
 /// a proxy the coordinator runs for this worker waits in standby.
 pub(crate) fn supervision() -> vendetta_plugins::Supervision {
     vendetta_plugins::Supervision::new(vendetta_plugins::HarnessHooks {
         spawned: Box::new(vendetta_agents::agents::harness_plugins::spawned),
         exited: Box::new(vendetta_agents::agents::harness_plugins::exited),
     })
-    .with_leases(std::sync::Arc::new(crate::worker::plugin_state::gate))
-    .with_lease_lifecycle(std::sync::Arc::new(crate::worker::plugin_state::running))
-    .with_lease_unwanted(std::sync::Arc::new(crate::worker::leases::unwant))
+    .with_grants(std::sync::Arc::new(crate::worker::leases::Grants))
     .with_elsewhere(
         vendetta_base::proxies::PLUGINS,
         std::sync::Arc::new(crate::worker::proxies::elsewhere),
@@ -62,6 +60,65 @@ pub(crate) fn install_harness(config: Option<PathBuf>, id: &str, uninstall: bool
         .arg(if uninstall { "uninstall" } else { "install" })
         .exec();
     Err(error).with_context(|| format!("Run {program}"))
+}
+
+/// Tells the grants what the config says of this computer: what it lacks for each plugin
+/// that runs once, and which of the others the rules keep off it. `raw` is the
+/// effective config.
+pub(crate) fn judge(config: &Config, raw: &toml::Table) {
+    use vendetta_protocol::rpc::coordinator::Lacks;
+    let mut found = std::collections::BTreeMap::new();
+    let mut barred = std::collections::BTreeSet::new();
+    let mut absent = std::collections::BTreeMap::new();
+    let place = vendetta_projects::rules::place("");
+    let mut plugins = config.plugins.clone();
+    vendetta_plugins::with_defaults(&mut plugins);
+    for (name, plugin) in plugins.iter().filter(|(_, plugin)| plugin.enabled) {
+        if plugin.manifest(name).runs != vendetta_plugins::Runs::Once
+            && let Some(place) = &place
+            && vendetta_base::placement::plugin_on(&config.placement, name, false, place).is_err()
+        {
+            barred.insert(name.clone());
+        }
+        let Some(job) = plugin.job(name) else {
+            continue;
+        };
+        if let Ok(argv) = plugin.argv(name)
+            && let Some(program) = argv.first().filter(|program| !installed(program))
+        {
+            absent.insert(job.clone(), program.clone());
+        }
+        if name == vendetta_base::proxies::GIT_PLUGIN
+            && crate::worker::proxies::holder::git_hosts().is_empty()
+        {
+            found.insert(job, Lacks::NotSetUp("it needs hosts".into()));
+        } else if let Some((parts, _)) = crate::worker::config_check::lacks(name, raw).first() {
+            let key = parts.join(".");
+            found.insert(job, Lacks::NotSetUp(format!("it needs {key}")));
+        }
+    }
+    crate::worker::plugin_state::declared(
+        (config.plugins.iter())
+            .filter(|(name, _)| vendetta_plugins::shipped_manifest(name).is_none())
+            .map(|(name, plugin)| {
+                let takes = plugin.job(name).filter(|_| !plugin.state().is_empty());
+                (
+                    name.clone(),
+                    takes.map(|job| (job, plugin.state().to_vec())),
+                )
+            })
+            .collect(),
+    );
+    crate::worker::leases::judged(found, absent, barred);
+}
+
+/// Whether `program`, a path or a name on `PATH`, is here.
+pub(crate) fn installed(program: &str) -> bool {
+    if program.contains('/') {
+        std::path::Path::new(program).exists()
+    } else {
+        vendetta_protocol_rt::programs::on_path(program).is_ok()
+    }
 }
 
 /// Keeps the declarations of the enabled harness plugins and forgets the

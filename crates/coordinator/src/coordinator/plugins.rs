@@ -1,5 +1,5 @@
 //! The coordinator's plugins (docs/dev/coordinator-apps.md, "Calls"):
-//! `[plugins.app|ntfy]` of `coordinator.toml`, supervised as a
+//! `[app]` and the `[plugins.NAME]` of `coordinator.toml`, supervised as a
 //! worker supervises its own, with their state under the coordinator's
 //! (`plugins/vendetta`), apart from any worker's on the same box.
 //!
@@ -64,12 +64,10 @@ pub fn env() -> Vec<(String, String)> {
     ]
 }
 
-/// The `[plugins]` tables of `coordinator.toml` that the coordinator's own
-/// process serves (the eight in `COORDINATOR_PLUGINS`), checked as a worker's
-/// are. Every other table in `coordinator.toml` runs on the worker of the
-/// coordinator's computer.
+/// What the coordinator runs: `[app]` and its `[plugins]` tables, checked as a
+/// worker's are.
 pub fn plugins(config: &super::Config) -> Result<vendetta_plugins::Plugins> {
-    let mut plugins: vendetta_plugins::Plugins = toml::Value::Table(config.plugins.clone())
+    let mut plugins: vendetta_plugins::Plugins = toml::Value::Table(config.tables())
         .try_into()
         .context("[plugins]")?;
     vendetta_plugins::validate(&plugins, false)?;
@@ -82,18 +80,26 @@ pub fn plugins(config: &super::Config) -> Result<vendetta_plugins::Plugins> {
     Ok(plugins)
 }
 
-/// Whether plugin `name` starts with the coordinator: its password managers,
-/// which it answers itself. Every other plugin starts at the first worker link.
-fn standalone(name: &str) -> bool {
-    super::plugin_secrets::is_provider(name)
+/// The group plugin `name` starts with.
+fn group_of(name: &str) -> Group {
+    if name == vendetta_plugins::APP {
+        Group::App
+    } else if super::plugin_secrets::is_provider(name) || name == "tools" {
+        Group::Standalone
+    } else {
+        Group::Linked
+    }
 }
 
 /// Which of the coordinator's plugins start together.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Group {
-    /// Those that start with the coordinator: its password managers.
+    /// Those that start with the coordinator: its password managers, which it
+    /// answers itself, and `tools`.
     Standalone,
-    /// The others: once a worker links.
+    /// The app, which needs no worker: at the start, after [`wait_adopted`].
+    App,
+    /// The others, the proxies included: once a worker links.
     Linked,
 }
 
@@ -107,16 +113,13 @@ pub fn start(
     let mut plugins = plugins(config)?;
     let off: vendetta_plugins::Plugin = toml::from_str("enabled = false")?;
     for name in plugins.keys().cloned().collect::<Vec<_>>() {
-        if standalone(&name) != (group == Group::Standalone) {
+        if group_of(&name) != group {
             plugins.insert(name, off.clone());
         }
     }
-    let raw: toml::Table = [(
-        "plugins".to_owned(),
-        toml::Value::Table(config.plugins.clone()),
-    )]
-    .into_iter()
-    .collect();
+    let raw: toml::Table = [("plugins".to_owned(), toml::Value::Table(config.tables()))]
+        .into_iter()
+        .collect();
     // Their state directory, which a plugin writes into without making it.
     std::fs::create_dir_all(state_home().join("vendetta"))?;
     vendetta_plugins::Supervisor::start_with(
@@ -214,7 +217,7 @@ fn app(words: &[&str]) -> Result<()> {
     let config = super::Config::load(&super::config_path())?;
     let plugins = plugins(&config)?;
     let mut argv = vendetta_plugins::pairing(&plugins, Some(&super::config_path()), false)
-        .context("Turn the app on in coordinator.toml: [plugins.app]")?;
+        .context("Turn the app on in coordinator.toml: [app]")?;
     // The pairing argv ends with its own command: the plugin's argv and config before it.
     argv.pop();
     let (program, arguments) = argv.split_first().context("An empty plugin command")?;
@@ -344,6 +347,9 @@ pub(super) fn answered(
             .and_then(|set| coordinator.registry.set_icon(&set.id, set.icon))
             .map(|()| json!({})),
         ),
+        "plugin_runs" => {
+            Some(serde_json::to_value(super::leases::runs(coordinator)).map_err(Into::into))
+        }
         "list_workers" => Some(
             serde_json::to_value(ListWorkersReply {
                 workers: coordinator.registry.list(),
@@ -533,34 +539,6 @@ impl Channel {
             asked: 0,
             broken: false,
         })
-    }
-
-    /// One with the rights of `plugin` there.
-    pub(super) fn open(link: &Arc<super::link::Link>, worker: &str, plugin: &str) -> Result<Self> {
-        let mut channel = Self::new(link, worker)?;
-        let (began, whole) = (Instant::now(), relay_hello_time());
-        for plugin in [format!("relay:{plugin}"), plugin.to_owned()] {
-            let hello = json!({"plugin": plugin, "protocol": vendetta_protocol::PROTOCOL});
-            let answer = channel.ask("hello", hello, whole);
-            if answer.is_err() && began.elapsed() >= whole {
-                link.unanswered();
-            }
-            answer?;
-        }
-        Ok(channel)
-    }
-
-    /// Its answer to `method`, every key named as the relayed plugin has it.
-    pub(super) fn call(&mut self, method: &str, params: Value, within: Duration) -> Result<Value> {
-        let mut answer = self.ask(method, params, within)?;
-        super::route::WRAPPING.wrap_prompts(&self.worker, method, &mut answer);
-        vendetta_protocol::computers::name(&self.worker, &mut answer);
-        Ok(answer)
-    }
-
-    /// Whether it can be asked nothing more.
-    pub(super) fn broken(&self) -> bool {
-        self.broken
     }
 
     fn ask(&mut self, method: &str, params: Value, within: Duration) -> Result<Value> {
@@ -1306,8 +1284,8 @@ fn paired() -> Option<Value> {
 }
 
 vendetta_instance::instance_local! {
-    /// Set once the coordinator's plugins started: its app's web push key is
-    /// its own from then on.
+    /// Set once the coordinator's app started: its web push key is its own from
+    /// then on.
     static STARTED: AtomicBool = AtomicBool::new(false);
 }
 vendetta_instance::instance_local! {
@@ -1315,8 +1293,20 @@ vendetta_instance::instance_local! {
     static ADOPTED: AtomicBool = AtomicBool::new(false);
 }
 
-/// Waits, before the plugins start, for the Master's worker's devices,
-/// so the app starts with them and with the key their subscriptions are
+/// Whether the app's start waits for the Master's worker's devices: it has
+/// none of its own and a computer of the owner's is enrolled that may bring them.
+pub(crate) fn devices_may_come(coordinator: &Coordinator) -> bool {
+    let has =
+        paired().is_some_and(|devices| devices.as_array().is_some_and(|list| !list.is_empty()));
+    let registry = &coordinator.registry;
+    !has && registry
+        .records()
+        .iter()
+        .any(|record| registry.is_owner_worker(&record.id))
+}
+
+/// Waits, before the app starts, for the Master's worker's devices,
+/// so it starts with them and with the key their subscriptions are
 /// bound to; never longer than `within`.
 pub(crate) fn wait_adopted(within: Duration) {
     let deadline = std::time::Instant::now() + within;

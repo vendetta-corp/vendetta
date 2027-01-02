@@ -1,5 +1,6 @@
 //! Plugin capability manifests (`Manifest`) and the registry of shipped plugins (`SHIPPED`).
 
+use vendetta_protocol::rpc::coordinator::job_plugin;
 /// The plugins that ship with Vendetta, found beside the core executable
 /// without a configured command.
 pub const APP: &str = "app";
@@ -21,7 +22,8 @@ pub const SPEECH: &str = "speech";
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Runs {
-    /// One computer runs it for the whole fleet; calls and pages go there.
+    /// One computer runs it for the whole fleet, the one its coordinator granted the
+    /// plugin's job ([`crate::Plugin::job`]); calls and pages go there.
     Once,
     /// Every computer runs it, and the apps show them as one.
     Every,
@@ -39,13 +41,88 @@ impl Runs {
         }
     }
 
+    /// The mode in words for the owner; none for a plugin that runs where it is used.
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Once => "once",
-            Self::Every => "every computer",
-            Self::Local => "local",
+            Self::Once => "on one computer",
+            Self::Every => "on every computer",
+            Self::Local => "",
         }
     }
+}
+
+/// The files a shipped plugin keeps that go along when its job moves to another computer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Keeps {
+    /// Their folder under Vendetta's state folder.
+    pub folder: &'static str,
+    /// Their names; none for a plugin that keeps nothing. In a chat plugin's, `*` is an
+    /// account and `OWNER` the job's owner.
+    pub files: &'static [&'static str],
+}
+
+impl Keeps {
+    /// Whether these are named by the chat's owner.
+    pub fn by_owner(&self) -> bool {
+        self.files.iter().any(|file| file.contains('*'))
+    }
+
+    /// Whether `name` is one of them, in `owner`'s chat or with none a plugin's own.
+    pub fn holds(&self, owner: Option<&str>, name: &str) -> bool {
+        plain_name(name)
+            && self
+                .files
+                .iter()
+                .any(|file| match (file.split_once('*'), owner) {
+                    (Some((before, after)), Some(owner)) => name
+                        .strip_prefix(before)
+                        .and_then(|rest| rest.strip_suffix(&after.replace("OWNER", owner)))
+                        .is_some_and(|account| !account.is_empty()),
+                    (None, None) => name == *file,
+                    _ => false,
+                })
+    }
+}
+
+/// Whether `name` is a file's name alone: no path, not hidden, no control character.
+pub fn plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && !name.starts_with('.')
+        && !name.chars().any(|c| c == '/' || c.is_control())
+}
+
+/// The folder, under Vendetta's state folder, of the files a plugin Vendetta does not ship
+/// takes along: one for each `owner_id`.
+pub fn state_folder(name: &str, owner: Option<&str>) -> std::path::PathBuf {
+    ["plugins", name].into_iter().chain(owner).collect()
+}
+
+/// The most files a plugin Vendetta does not ship takes along.
+pub const MAX_STATE_FILES: usize = 16;
+
+/// The chat owner `job` names, if it names one.
+pub fn job_owner(job: &str) -> Option<&str> {
+    match job.split(':').collect::<Vec<_>>()[..] {
+        ["chat", _, owner] if !owner.is_empty() => Some(owner),
+        _ => None,
+    }
+}
+
+/// What a shipped plugin keeps under `job`, with the chat's owner where its files are named
+/// by one.
+pub fn kept(job: &str) -> Option<(Keeps, Option<&str>)> {
+    let keeps = shipped_manifest(job_plugin(job)?)?.state;
+    let owner = job_owner(job);
+    (!keeps.files.is_empty() && keeps.by_owner() == owner.is_some()).then_some((keeps, owner))
+}
+
+/// The shipped plugins that keep files, each with which.
+pub fn shipped_keeping() -> impl Iterator<Item = (&'static str, Keeps)> {
+    SHIPPED
+        .iter()
+        .filter(|(_, manifest)| !manifest.state.files.is_empty())
+        .map(|(name, manifest)| (*name, manifest.state))
 }
 
 /// What the core must know of a plugin before it runs it: Vendetta's for the
@@ -98,6 +175,9 @@ pub struct Manifest {
     pub harness: bool,
     /// It runs with no `[plugins.NAME]` table, until `enabled = false` turns it off.
     pub default_on: bool,
+    /// It keeps the fleet's library: its job goes only to a computer whose
+    /// library is the current one, and stays with its holder while that is away.
+    pub library: bool,
     /// With `default_on`: not on a worker that joined a coordinator, which keeps its
     /// own table's word (the coordinator runs it once for all).
     pub standalone: bool,
@@ -106,21 +186,16 @@ pub struct Manifest {
     /// The `vendetta` commands a plugin Vendetta ships registers; any other's
     /// come from its table.
     pub commands: &'static [crate::commands::Shipped],
-    /// The job it runs once for all of a coordinator's workers ([`LEASES`]):
-    /// it runs only while its worker holds that job's lease.
-    pub lease: Option<&'static str>,
     /// It runs only while something asks for it ([`demand`]), and stops
     /// once nothing has for a while: Vendetta's own, for plugins it ships.
     pub on_demand: bool,
     /// On stop or restart, it may acknowledge handover and drain in-flight
     /// connections after its supervisor moves on.
     pub drain_on_stop: bool,
+    /// What it keeps that goes along with its job: a shipped plugin's alone, any
+    /// other's is in its table (`state`).
+    pub state: Keeps,
 }
-
-/// The kinds of `lease` a plugin may run under. `chat` is the job
-/// `chat:PLUGIN:OWNER_ID`, named by the chat's owner in its table (never its
-/// token); the others are the job of their name.
-pub const LEASES: [&str; 4] = ["chat", "personal-hub", "forges", "telegram-group"];
 
 const NONE: Manifest = Manifest {
     runs: Runs::Local,
@@ -139,12 +214,16 @@ const NONE: Manifest = Manifest {
     host_commands: false,
     harness: false,
     default_on: false,
+    library: false,
     standalone: false,
     joined_only: false,
     commands: &[],
-    lease: None,
     on_demand: false,
     drain_on_stop: false,
+    state: Keeps {
+        folder: "",
+        files: &[],
+    },
 };
 const ONCE: Manifest = Manifest {
     runs: Runs::Once,
@@ -207,16 +286,24 @@ pub(crate) const SHIPPED: [(&str, Manifest); 40] = [
                 "Inspect or retire Telegram's uncertain operations (recovery)",
                 &[],
             )],
-            lease: Some("chat"),
+            state: Keeps {
+                folder: "notifications",
+                files: &[
+                    "messaging-telegram-*-OWNER.json",
+                    "messaging-telegram-*-OWNER.json.cursors",
+                ],
+            },
             ..NONE
         },
     ),
     (
         "telegram-group",
         Manifest {
-            runs: Runs::Once,
-            lease: Some("telegram-group"),
-            ..HOST_ONLY
+            state: Keeps {
+                folder: "telegram-group",
+                files: &["state.json"],
+            },
+            ..HOST_ONCE
         },
     ),
     (
@@ -229,7 +316,13 @@ pub(crate) const SHIPPED: [(&str, Manifest); 40] = [
                 "Inspect or retire Discord's uncertain operations (recovery)",
                 &[],
             )],
-            lease: Some("chat"),
+            state: Keeps {
+                folder: "notifications",
+                files: &[
+                    "messaging-discord-*-OWNER.json",
+                    "messaging-discord-*-OWNER.json.cursors",
+                ],
+            },
             ..NONE
         },
     ),
@@ -260,9 +353,7 @@ pub(crate) const SHIPPED: [(&str, Manifest); 40] = [
         "shared-logins",
         Manifest {
             runs: Runs::Once,
-            proxies: true,
             drain_on_stop: true,
-            lease: Some("shared-logins"),
             ..HOST_ONLY
         },
     ),
@@ -280,7 +371,7 @@ pub(crate) const SHIPPED: [(&str, Manifest); 40] = [
             // The skills, MCP servers and their gateway, on one computer.
             runs: Runs::Once,
             default_on: true,
-            lease: Some("library"),
+            library: true,
             ..HOST_ONLY
         },
     ),
@@ -290,7 +381,6 @@ pub(crate) const SHIPPED: [(&str, Manifest); 40] = [
             proxies_git: true,
             // With hosts set, one computer serves the fleet's git.
             runs: Runs::Once,
-            lease: Some("git-proxy"),
             commands: &[(
                 "git-proxy",
                 "The git proxy: the admin's git login for sandboxes and instances (status)",
@@ -306,7 +396,8 @@ pub(crate) const SHIPPED: [(&str, Manifest); 40] = [
             ..HOST_ONLY
         },
     ),
-    ("github", ONCE),
+    // It serves github.com git to its own computer's sandboxes, so it runs on each.
+    ("github", EVERY),
     // The `pass` secrets provider (docs/dev/plans/secrets.md).
     (
         "proton-pass",
@@ -338,14 +429,7 @@ pub(crate) const SHIPPED: [(&str, Manifest); 40] = [
     ("resources", HOST_EVERY),
     // Usage: provider quotas, shared-login splits, and top-consumer agents.
     ("usage", EVERY),
-    (
-        "forges",
-        Manifest {
-            runs: Runs::Once,
-            lease: Some("forges"),
-            ..NONE
-        },
-    ),
+    ("forges", ONCE),
     (
         "diff",
         Manifest {
@@ -374,8 +458,9 @@ pub(crate) const SHIPPED: [(&str, Manifest); 40] = [
     ),
     (
         "ntfy",
+        // Each computer sends its own alerts.
         Manifest {
-            runs: Runs::Once,
+            runs: Runs::Every,
             delivers_alerts: true,
             ..NONE
         },
@@ -405,7 +490,10 @@ pub(crate) const SHIPPED: [(&str, Manifest); 40] = [
         Manifest {
             runs: Runs::Once,
             label: Some("Personal Hub"),
-            lease: Some("personal-hub"),
+            state: Keeps {
+                folder: "personal-hub",
+                files: &["state.json"],
+            },
             ..HOST_ONLY
         },
     ),

@@ -681,3 +681,51 @@ fn a_contained_workers_own_changes_over_the_bound_are_made_later_and_none_is_los
         .collect();
     assert!((keys.iter()).all(|key| muted.as_array().unwrap().contains(key)));
 }
+
+/// A host another computer made runs no `ntfy`: its alerts come in the app.
+#[test]
+fn a_made_host_runs_no_ntfy() {
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let coordinator = Coordinator::start("");
+    let maker = Worker::start("a", "");
+    let id = maker.join(&coordinator, "a");
+    let host = Worker::start("lab", "");
+    let code = maker
+        .0
+        .run(|| {
+            let asked = json!({"name": "lab", "provisioned_by": id});
+            vendetta_base::link::coordinator_call("coordinator_invite_for", asked)
+        })
+        .unwrap();
+    let code = code["code"].as_str().unwrap();
+    host.0
+        .enroll(&coordinator.url, code, Some("lab"), &[])
+        .unwrap();
+    host.0.linked_to(&coordinator.world, "lab");
+    wait(
+        || "lab hears that it was made".into(),
+        || (host.0.run(vendetta_projects::projects::registry::contained)).then_some(()),
+    );
+    // Each plugin leaves a mark as it starts.
+    let started = |worker: &Worker, name: &str| {
+        let [ntfy, other] = ["ntfy", "other"].map(|plugin| {
+            let mark = scratch.path().join(format!("{name}-{plugin}"));
+            let command = format!("touch {mark:?} && exec sleep 600");
+            let table = format!("[plugins.{plugin}]\ncommand = [\"sh\", \"-c\", '{command}']\n");
+            (table, mark)
+        });
+        let url = "url = \"https://ntfy.invalid/topic\"\n";
+        worker
+            .0
+            .configure(&format!("{}{url}{}", ntfy.0, other.0))
+            .unwrap();
+        wait(
+            || format!("{name}'s other plugin starts"),
+            || other.1.exists().then_some(()),
+        );
+        ntfy.1
+    };
+    let mark = started(&maker, "a");
+    wait(|| "a's ntfy starts".into(), || mark.exists().then_some(()));
+    assert!(!started(&host, "lab").exists());
+}

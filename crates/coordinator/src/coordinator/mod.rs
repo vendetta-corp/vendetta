@@ -35,7 +35,6 @@ pub mod rollout;
 pub mod route;
 pub mod schedules;
 pub mod serve;
-mod served;
 mod session;
 pub mod settings;
 pub mod setup;
@@ -43,6 +42,7 @@ pub mod shared;
 pub mod status;
 pub mod tools;
 pub mod waiting_deletions;
+pub mod who_runs;
 
 use anyhow::{Context, Result};
 use std::{net::SocketAddr, path::PathBuf};
@@ -179,22 +179,20 @@ use vendetta_base::settings::coordinator_file::{Config, Settings, config_path};
 
 pub use vendetta_protocol::rpc::coordinator::{MasterWorker, Proxies};
 
-/// The app endpoint these `[plugins]` tables run, as devices reach it:
-/// `[plugins.app] public_url` as `wss://HOST[:PORT]/v1`; none while it is off
-/// or has none.
-pub fn app_url(plugins: &toml::Table) -> Option<String> {
-    let app = plugins.get(vendetta_plugins::APP)?;
+/// The app endpoint `[app]` runs, as devices reach it: `public_url` as
+/// `wss://HOST[:PORT]/v1`; none while it is off or has none.
+pub fn app_url(app: Option<&toml::Table>) -> Option<String> {
+    let app = app?;
     if app.get("enabled").and_then(toml::Value::as_bool) == Some(false) {
         return None;
     }
     app_endpoint(app.get("public_url")?.as_str()?)
 }
 
-/// The web app's address these `[plugins]` tables name, where links to that endpoint open.
-pub fn web_address(plugins: &toml::Table) -> Option<String> {
-    app_url(plugins)?;
-    let app = plugins.get(vendetta_plugins::APP)?;
-    Some(app.get("web_address")?.as_str()?.to_owned())
+/// The web app's address `[app]` names, where links to that endpoint open.
+pub fn web_address(app: Option<&toml::Table>) -> Option<String> {
+    app_url(app)?;
+    Some(app?.get("web_address")?.as_str()?.to_owned())
 }
 
 /// `https://host:port/` as `wss://host:port/v1`; `http` as `ws`.
@@ -230,64 +228,51 @@ mod tests {
 
     #[test]
     fn its_app_url_is_the_app_tables_public_url_while_on() {
-        let plugins = |raw: &str| Config::parse(raw).unwrap().plugins;
+        let app = |raw: &str| Config::parse(raw).unwrap().app;
         assert_eq!(
-            app_url(&plugins(
-                "[plugins.app]\npublic_url = 'https://fleet.example:8743/'\n"
-            ))
-            .as_deref(),
+            app_url(app("[app]\npublic_url = 'https://fleet.example:8743/'\n").as_ref()).as_deref(),
             Some("wss://fleet.example:8743/v1")
         );
         assert_eq!(
-            app_url(&plugins(
-                "[plugins.app]\nenabled = false\npublic_url = 'wss://fleet.example/v1'\n"
-            )),
+            app_url(
+                app("[app]\nenabled = false\npublic_url = 'wss://fleet.example/v1'\n").as_ref()
+            ),
             None
         );
-        assert_eq!(app_url(&plugins("")), None);
-        let web = |raw: &str| web_address(&plugins(raw));
+        assert_eq!(app_url(app("").as_ref()), None);
+        let web = |raw: &str| web_address(app(raw).as_ref());
         let address = "web_address = 'https://web.example'\n";
         assert_eq!(
             web(&format!(
-                "[plugins.app]\npublic_url = 'wss://fleet.example/v1'\n{address}"
+                "[app]\npublic_url = 'wss://fleet.example/v1'\n{address}"
             ))
             .as_deref(),
             Some("https://web.example")
         );
         // Without the endpoint there is no server for its links to name.
-        assert_eq!(web(&format!("[plugins.app]\n{address}")), None);
+        assert_eq!(web(&format!("[app]\n{address}")), None);
     }
 
     #[test]
     fn a_coordinators_config_takes_its_own_sections_only() {
         let config = Config::parse(
-            "[coordinator]\nlisten = \"127.0.0.1:9000\"\nmaster_worker = \"arch\"\n[plugins.app]\nenabled = true\n",
+            "[coordinator]\nlisten = \"127.0.0.1:9000\"\nmaster_worker = \"arch\"\n[app]\npublic_url = \"wss://fleet.example/v1\"\n",
         )
         .unwrap();
         assert_eq!(config.coordinator.listen.port(), 9000);
         assert_eq!(config.coordinator.master_worker.as_deref(), Some("arch"));
         assert_eq!(Config::parse("").unwrap(), Config::default());
-        Config::parse(
-            "[plugins.webhooks.hooks.pr]\nschedule = \"s\"\nsecret = { env = \"PR_SECRET\" }\n",
-        )
-        .unwrap();
-        // A password manager's reference: read through the relay worker (#346).
-        Config::parse(
-            "[plugins.webhooks.hooks.pr]\nschedule = \"s\"\nsecret = { secret = \"pass://V/I\" }\n",
-        )
-        .unwrap();
-        // The owner's own program picks for Auto: Vendetta ships none.
-        for good in ["command = [\"/x\"]", "enabled = false"] {
-            let config = Config::parse(&format!("[plugins.places]\n{good}\n")).unwrap();
-            assert!(plugins::plugins(&config).is_ok(), "{good}");
-        }
         for bad in [
             "[master]\nenabled = true\n",
             "[coordinator]\nlisten = \"0.0.0.0:8760\"\n",
             "[coordinator]\nupdates = \"never\"\n",
             "[coordinator]\nother = 1\n",
-            "[plugins.places]\n",
-            "[plugins.places]\nenabled = true\n",
+            "[plugins.places]\ncommand = ['/x']\nruns = 'once'\n",
+            "[plugins.webhooks]\n",
+            "[plugins.ntfy]\n",
+            "[plugins.app]\npublic_url = \"wss://fleet.example/v1\"\n",
+            "app = true\n",
+            "[app]\nenabled = \"yes\"\n",
             "[plugins.telegram]\nenabled = true\n",
             "[coordinator]\nagents = true\n",
             "[coordinator]\npublic_url = \"ftp://x\"\n",

@@ -5,7 +5,7 @@
 //! pass: what the two say to each other is theirs. `provide` is any process of
 //! a worker's account, so it serves the manifest and files only; `library` is
 //! opened by a worker's own control method after the owner decided there.
-use super::{leases::LIBRARY, link::Link, serve::Coordinator};
+use super::{link::Link, serve::Coordinator, who_runs::LIBRARY};
 use anyhow::{Context, Result};
 use serde_json::json;
 use std::{io::Write, os::unix::net::UnixStream, sync::Arc};

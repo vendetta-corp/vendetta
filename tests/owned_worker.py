@@ -27,6 +27,9 @@ from fixtures import git_env
 # An agent Vendetta launched with a profile runs tests with its own launch
 # marker; fixture agents inheriting it would need a snapshot the test lacks.
 os.environ.pop('VENDETTA_SESSION_PROFILE', None)
+# No worker a test starts looks for the internet while its coordinator is out of reach
+# (src/worker/internet.rs): it finds none, unless the test names an address of its own.
+os.environ.setdefault('VENDETTA_TEST_INTERNET_ADDRESSES', '')
 
 
 def own_terminal():
@@ -129,6 +132,12 @@ TMUX_KEYS = ('[plugins.terminal-tmux.keys]\nchooser = "alt+s"\nhistory = "alt+d"
 
 # For a worker joined to a coordinator that gives it a Claude login: its reserve would read this account's own.
 NO_RESERVE = '\n[plugins.claude-proxy]\nenabled = false\n'
+
+
+def logs(*paths):
+    """The ends of `paths`, for a failure to say what those processes did."""
+    return ''.join(f'\n--- {path}\n' + (Path(path).read_text(errors='replace')[-4000:] if Path(path).exists()
+                                          else 'no such file') for path in paths)
 
 
 def tmux_table(socket):

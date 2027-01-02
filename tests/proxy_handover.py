@@ -332,6 +332,8 @@ def test_relay_pipe_handover(temp: Path, upstream: Server, no_refresh: Path):
         'VENDETTA_TEST_CLAUDE_SOURCES_MS': '200',
         'VENDETTA_TEST_HANDOVER_MS': '8000',
         'VENDETTA_TEST_PIPE_TTL_MS': '20000',
+        # Nothing is granted until a TTL after the coordinator starts.
+        'VENDETTA_TEST_LEASE_TTL_MS': '10000',
     }
 
     def environment(name: str):
@@ -390,7 +392,8 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
     lender, _ = holding.enter_context(
         owned_worker.holder(BINARY, temp / 'holder', coord_env, url, lends, holder_env))
     waiting.wait(lambda: lender.call('coordinator_status').get('proxies', {}).get('claude'),
-                 'the holder was not granted the shared logins', 30)
+                 lambda: 'the holder was not granted the shared logins'
+                 + owned_worker.logs(coord_log, temp / 'holder/worker.log'), 30)
 
     env = environment('worker')
     runtime = short_runtime('vrh-')
@@ -475,12 +478,15 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
             assert 'protocol' not in welcome6['welcome'], f'v6 Welcome leaked protocol: {welcome6}'
 
             v6_reply = bytearray()
+            heard = []
             next_s = 1
             pipe_s = None
             sent_req = False
+            # As a real worker: it connects once told which sockets to serve.
+            told = False
             deadline = time.monotonic() + 20
             while time.monotonic() < deadline:
-                if pipe_s is None:
+                if told and pipe_s is None:
                     pipe_s = next_s
                     next_s += 2
                     ws_send(w6_conn, json.dumps({
@@ -494,11 +500,14 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
                         'pipe': {'data': {'s': pipe_s, 'data': base64.b64encode(req).decode()}}
                     }), masked=True)
                     sent_req = True
-                msg = ws_recv(w6_conn, w6_buf, timeout=5)
+                msg = ws_recv(w6_conn, w6_buf, timeout=15)
+                heard.append(f'{time.monotonic() - deadline + 20:.1f} {json.dumps(msg)[:200]}')
                 if 'resume_pipe' in msg or 'resumed_pipe' in msg:
                     raise AssertionError(f'unexpected v7 line to v6 worker: {msg}')
                 if 'ping' in msg:
                     ws_send(w6_conn, json.dumps({'pong': None}), masked=True)
+                elif 'proxy_folders' in msg:
+                    told = True
                 elif 'open' in msg:
                     pass
                 elif 'frame' in msg:
@@ -522,8 +531,9 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
                         v6_reply.extend(base64.b64decode(p['data']['data']))
                         if b'{"input_tokens":7}' in v6_reply:
                             break
-                    elif 'shut' in p and p['shut'].get('s') == pipe_s:
-                        # Proxy target not registered yet on first tick; retry with a new s.
+                    elif any(end in p and p[end].get('s') == pipe_s for end in ('shut', 'eof')):
+                        # The holder has no socket for this worker yet: ask again.
+                        time.sleep(0.2)
                         pipe_s = None
                         sent_req = False
             assert b'HTTP/1.1 200 OK' in v6_reply and b'{"input_tokens":7}' in v6_reply, v6_reply
@@ -533,6 +543,8 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
     except Exception:
         print('--- coord.log ---\n' + (coord_log.read_text(errors='replace')[-4000:] if coord_log.exists() else ''), file=sys.stderr)
         print('--- worker.log ---\n' + (worker_log.read_text(errors='replace')[-4000:] if worker_log.exists() else ''), file=sys.stderr)
+        print(owned_worker.logs(temp / 'holder/worker.log'), file=sys.stderr)
+        print('--- the protocol 6 stand-in heard\n' + '\n'.join(locals().get('heard', [])[-40:]), file=sys.stderr)
         raise
     finally:
         if worker_stack is not None:
@@ -1164,6 +1176,8 @@ def test_steady_load_across_restarts(temp: Path, upstream: Server, no_refresh: P
         'VENDETTA_TEST_CLAUDE_SOURCES_MS': '200',
         'VENDETTA_TEST_HANDOVER_MS': '8000',
         'VENDETTA_TEST_PIPE_TTL_MS': '20000',
+        # Nothing is granted until a TTL after the coordinator starts.
+        'VENDETTA_TEST_LEASE_TTL_MS': '10000',
         'VENDETTA_TEST_PROXY_TOLD_MS': '15000',
     }
 
@@ -1223,7 +1237,8 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
     lender, _ = holding.enter_context(
         owned_worker.holder(BINARY, temp / 'holder', coord_env, url, lends, holder_env))
     waiting.wait(lambda: lender.call('coordinator_status').get('proxies', {}).get('claude'),
-                 'the holder was not granted the shared logins', 30)
+                 lambda: 'the holder was not granted the shared logins'
+                 + owned_worker.logs(coord_log, temp / 'holder/worker.log'), 30)
 
     env = environment('sw')
     runtime = short_runtime('vsl-')

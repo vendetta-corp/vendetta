@@ -37,13 +37,6 @@ pub(crate) struct Missing {
 
 impl Missing {
     /// For what leaves this computer: the setting and the reason, without the reference.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the worker says it where it asks for a plugin's job"
-        )
-    )]
     pub(crate) fn brief(&self) -> String {
         let why = match self.why {
             Why::NotSynced => "not synced to this computer",
@@ -331,17 +324,10 @@ pub(crate) fn changed() {
 }
 
 /// The first key of configured run-once plugin `plugin` this worker can't read, as last
-/// found: a worker that lacks one says so instead of asking for the plugin's job. Only a
+/// found: a worker that lacks one says so when it asks for the plugin's job. Only a
 /// key at the top of its table counts: a plugin goes on without one hook's or host's. It never
 /// waits, reads a value, raises a card or unlocks a password manager. `None` also until the
 /// first look is done, and where nothing says yet.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the worker asks it before it asks for a plugin's job"
-    )
-)]
 pub(crate) fn missing(plugin: &str) -> Option<Missing> {
     start();
     with(|kept| kept.missing.get(plugin).filter(|found| found.top).cloned())

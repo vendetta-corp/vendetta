@@ -1,4 +1,4 @@
-//! The coordinator's control socket's clients, the owner's and its
+//! The coordinator's control socket's clients, the owner's and its proxy
 //! plugins': each parked between its requests ([`vendetta_base::park`]),
 //! answered on the call pool one request at a time, in order; its events
 //! go out on the one events writer ([`vendetta_base::conduit`]), which no
@@ -8,6 +8,7 @@ use super::serve::Coordinator;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     io::BufReader,
     os::unix::net::UnixStream,
     sync::{
@@ -26,7 +27,8 @@ use vendetta_protocol::{
     Event, Frame, Subscribe, Topic, Welcome,
     rpc::coordinator::{
         CoordinatorInvite, CoordinatorRemove, ListReleases, ListReleasesReply, ListWorkers,
-        ListWorkersReply, RolloutStart, RolloutStatus, RolloutStatusReply, WorkerSetIcon,
+        ListWorkersReply, PluginRuns, RolloutStart, RolloutStatus, RolloutStatusReply,
+        WorkerSetIcon,
     },
 };
 
@@ -76,14 +78,14 @@ pub(super) struct Clients {
 }
 
 impl Clients {
-    /// Parks `stream`, a client whose peer is `pid`: the `provider`, the plugin
-    /// `served`, else the owner's or an agent's.
+    /// Parks `stream`, a client whose peer is `pid`: one of the proxy
+    /// plugins `proxy` names, the `provider`, else the owner's or an agent's.
     pub(super) fn add(
         &self,
         stream: UnixStream,
         pid: u32,
+        proxy: Option<String>,
         provider: Option<String>,
-        served: Option<String>,
         coordinator: &Arc<Coordinator>,
     ) -> Result<()> {
         let stalled = vendetta_protocol::deadline("CONTROL_STALLED", STALLED);
@@ -98,12 +100,12 @@ impl Clients {
             conduit,
             coordinator: coordinator.clone(),
             subscribers: self.subscribers.clone(),
-            kind: match (provider, served) {
-                (_, Some(plugin)) => Kind::Served {
+            kind: match (proxy, provider) {
+                (Some(plugin), _) => Kind::Proxy {
                     plugin,
-                    delivers: false,
+                    watch: None,
                 },
-                (Some(plugin), _) => Kind::Provider {
+                (None, Some(plugin)) => Kind::Provider {
                     plugin,
                     connection: NEXT_PROVIDER.fetch_add(1, Ordering::AcqRel),
                 },
@@ -145,12 +147,19 @@ enum Kind {
         gate: Gate,
         pid: u32,
     },
-    /// Its ntfy or webhooks (`served.rs`).
-    Served {
+    /// The coordinator's Claude or git proxy, answered here.
+    Proxy {
         plugin: String,
-        /// Its ntfy delivers over this one, not another that reads its token.
-        delivers: bool,
+        /// Once it subscribed: a change in the enrolled workers or in a
+        /// worker's targets is told as `proxy_targets`, so a new target is
+        /// served within a moment.
+        watch: Option<Watch>,
     },
+}
+
+struct Watch {
+    told: (BTreeSet<String>, u64),
+    next: Instant,
 }
 
 impl park::Connection for Client {
@@ -160,6 +169,18 @@ impl park::Connection for Client {
     }
 
     fn serve(&mut self) -> bool {
+        if let Kind::Proxy {
+            watch: Some(watch), ..
+        } = &mut self.kind
+            && Instant::now() >= watch.next
+        {
+            watch.next = Instant::now() + super::proxies::WATCH;
+            let now = super::proxies::watched(&self.coordinator);
+            if now != watch.told {
+                watch.told = now;
+                self.conduit.queue(&Event::ProxyTargets);
+            }
+        }
         loop {
             // Due, or answered all it sent: parked again.
             if self.reader.buffer().is_empty() && !park::readable_now(self.fd()) {
@@ -202,16 +223,15 @@ impl park::Connection for Client {
                         super::plugin_secrets::provider_answer(*connection, plugin, &method, params)
                     }
                 }
-                Kind::Served { .. } if method == "subscribe" => {
-                    self.subscribers.add(&self.conduit, params)
-                }
-                Kind::Served { plugin, delivers } => {
-                    let answer = super::served::answer(&self.coordinator, plugin, &method, params);
-                    if method == "deliver_notifications" && answer.is_ok() && !*delivers {
-                        *delivers = true;
-                        self.coordinator.delivering.begin(&self.coordinator);
+                Kind::Proxy { plugin, watch } => {
+                    let result = super::proxies::answer(&self.coordinator, plugin, &method, params);
+                    if method == "subscribe" && watch.is_none() {
+                        *watch = Some(Watch {
+                            told: super::proxies::watched(&self.coordinator),
+                            next: Instant::now() + super::proxies::WATCH,
+                        });
                     }
-                    answer
+                    result
                 }
             };
             if respond(&self.conduit, &mut self.buf, id, result).is_err() {
@@ -222,12 +242,18 @@ impl park::Connection for Client {
 
     fn idle(&mut self) {}
 
+    fn due(&self) -> Option<Instant> {
+        match &self.kind {
+            Kind::Proxy {
+                watch: Some(watch), ..
+            } => Some(watch.next),
+            _ => None,
+        }
+    }
+
     fn end(self) {
         if let Kind::Provider { connection, .. } = &self.kind {
             vendetta_plugins::services::forget(*connection);
-        }
-        if matches!(&self.kind, Kind::Served { delivers: true, .. }) {
-            self.coordinator.delivering.end();
         }
         self.conduit.close();
         // Its peer sees the end, though the events writer holds a clone.
@@ -274,6 +300,11 @@ fn control(
                 worker.sandboxes = sandboxes.get(&worker.id).cloned().unwrap_or_default();
             }
             Ok(serde_json::to_value(ListWorkersReply { workers })?)
+        }
+        "plugin_runs" => {
+            owner(&coordinator.supervision, gate, pid, method)?;
+            let _: PluginRuns = serde_json::from_value(params)?;
+            Ok(serde_json::to_value(super::leases::runs(coordinator))?)
         }
         "coordinator_invite" => {
             owner(&coordinator.supervision, gate, pid, method)?;

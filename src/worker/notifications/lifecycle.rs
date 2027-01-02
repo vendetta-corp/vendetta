@@ -193,6 +193,7 @@ pub(super) fn rescan(
     supervisor: &mut Supervisor,
 ) -> vendetta_plugins::Changes {
     crate::plugins::configure_harnesses(&current.config);
+    crate::plugins::judge(&current.config, &current.raw);
     let (changes, errors) = supervisor.apply(&current.config.plugins, &current.raw, false);
     if !changes.started.is_empty() {
         eprintln!("Plugins installed: started {}", changes.started.join(", "));
@@ -252,11 +253,16 @@ pub(super) fn reload(
         vendetta_agents::agents::terminal::configure(&new.config.launch);
     }
     // A harness's `command` turns its plugin on, whatever `PATH` holds.
-    let plugins = plan.shared || plan.sections.contains("plugins");
+    // Placement rules alone bar and free plugins.
+    let plugins = plan.shared
+        || ["plugins", "placement"]
+            .iter()
+            .any(|section| plan.sections.contains(*section));
     if plugins || plan.harnesses {
         match supervisor {
             Some(supervisor) => {
                 crate::plugins::configure_harnesses(&new.config);
+                crate::plugins::judge(&new.config, &new.raw);
                 (outcome.plugins, outcome.errors) =
                     supervisor.apply(&new.config.plugins, &new.raw, plan.shared);
                 // One that has not declared itself tries again now, not after its backoff.

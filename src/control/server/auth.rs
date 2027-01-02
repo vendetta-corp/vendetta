@@ -335,9 +335,11 @@ pub(super) fn expose_role(peer: &Peer, method: &str) -> Result<()> {
 }
 
 /// Only the plugin that proxies (its manifest's `proxies`) reads its targets
-/// and reports.
+/// and reports, and `shared-logins`, which lends to the fleet's targets beside
+/// it: itself, or the coordinator asking on its holder's behalf.
 pub(super) fn proxy_role(peer: &Peer, as_proxy: Option<&str>, method: &str) -> Result<()> {
-    if as_proxy == Some(vendetta_base::proxies::CLAUDE_PLUGIN) {
+    let logins = vendetta_base::proxies::LOGINS_PLUGIN;
+    if as_proxy == Some(logins) || peer.plugin().is_some_and(|name| name == logins) {
         return Ok(());
     }
     peer.role(method, "proxies", |manifest| manifest.proxies)

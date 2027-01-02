@@ -27,7 +27,7 @@ fn a_worker_whose_link_drops_flaps_or_hangs_ends_no_plugin_of_the_coordinators()
     );
     std::fs::write(&bridge, BRIDGE).unwrap();
     let coordinator = Coordinator::start(&format!(
-        "master_worker = \"a\"\n[plugins.app]\ncommand = [\"python3\", {:?}, {:?}]\n",
+        "master_worker = \"a\"\n[app]\ncommand = [\"python3\", {:?}, {:?}]\n",
         bridge.to_str().unwrap(),
         socket.to_str().unwrap()
     ));

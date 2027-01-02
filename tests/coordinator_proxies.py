@@ -263,7 +263,9 @@ def main():
         environ = {key: value for key, value in os.environ.items()
                    if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'GIT_'))}
         told_ms = 2000
-        timers = {'VENDETTA_TEST_COORDINATOR_POLL_MS': '200', 'VENDETTA_TEST_CLAUDE_SOURCES_MS': '300',
+        # Nothing is granted until a TTL after the coordinator starts.
+        timers = {'VENDETTA_TEST_LEASE_TTL_MS': '10000',
+                  'VENDETTA_TEST_COORDINATOR_POLL_MS': '200', 'VENDETTA_TEST_CLAUDE_SOURCES_MS': '300',
                   'VENDETTA_TEST_PROXY_TOLD_MS': str(told_ms), 'VENDETTA_TEST_MODELS_FRESH_MS': '1000',
                   'VENDETTA_TEST_MODELS_KEPT_MS': '100', 'VENDETTA_TEST_MODELS_RETRY_MS': '100'}
 
@@ -345,7 +347,8 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         def lent():
             proxies = lender.call('coordinator_status').get('proxies') or {}
             return proxies.get('claude') and proxies.get('git')
-        waiting.wait(lent, 'the holder was not granted the fleet\'s logins and git', 30)
+        waiting.wait(lent, lambda: 'the holder was not granted the fleet\'s logins and git'
+                     + owned_worker.logs(temp / 'coordinator.log', temp / 'holder/worker.log'), 30)
 
         env = environment('worker')
         runtime = short_runtime('vcp-')

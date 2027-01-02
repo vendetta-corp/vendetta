@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import socket as sockets
 import subprocess
 import sys
 import tempfile
@@ -24,10 +25,69 @@ import time
 
 import owned_worker
 from coordinator import BINARY, LINK_PROTOCOL, Coordinator, cli
-from coordinator_leases import RawLink
 from fixtures import waiting  # noqa: E402
 
 WAIT = 60
+
+
+class RawLink:
+    """A link to the coordinator's /v1/worker as a worker speaks it, kept
+    open: a plain masked WebSocket client."""
+
+    def __init__(self, port, hello):
+        self.conn = sockets.create_connection(('127.0.0.1', port), timeout=WAIT)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.conn.sendall((f'GET /v1/worker HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n'
+                           f'Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n').encode())
+        head = b''
+        while b'\r\n\r\n' not in head:
+            chunk = self.conn.recv(4096)
+            assert chunk, head
+            head += chunk
+        assert head.startswith(b'HTTP/1.1 101'), head
+        self.rest = head.split(b'\r\n\r\n', 1)[1]
+        self.send(hello)
+        self.answer = self.line()
+
+    def send(self, line):
+        payload = json.dumps(line).encode()
+        mask = os.urandom(4)
+        header = bytes([0x81, 0x80 | 126]) + len(payload).to_bytes(2, 'big') if len(payload) > 125 \
+            else bytes([0x81, 0x80 | len(payload)])
+        self.conn.sendall(header + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+    def read(self, count):
+        while len(self.rest) < count:
+            chunk = self.conn.recv(4096)
+            assert chunk, 'The coordinator closed the link'
+            self.rest += chunk
+        taken, self.rest = self.rest[:count], self.rest[count:]
+        return taken
+
+    def line(self):
+        while True:
+            first, second = self.read(2)
+            length = second & 0x7f
+            if length == 126:
+                length = int.from_bytes(self.read(2), 'big')
+            elif length == 127:
+                length = int.from_bytes(self.read(8), 'big')
+            body = self.read(length)
+            if first & 0x0f == 0x1:
+                return json.loads(body)
+            assert first & 0x0f != 0x8, 'Closed'
+
+    def call(self, request_id, method, params):
+        """A call on the worker's channel 1: the response frame."""
+        self.send({'frame': {'c': 1, 'frame': {'type': 'request', 'id': request_id,
+                                               'method': method, 'params': params}}})
+        while True:
+            line = self.line()
+            if 'frame' in line and line['frame']['c'] == 1:
+                return line['frame']['frame']
+
+    def close(self):
+        self.conn.close()
 
 
 def main():

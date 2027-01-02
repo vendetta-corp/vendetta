@@ -257,6 +257,7 @@ pub(crate) fn run(
     let mut supervisor = match control.as_ref() {
         Some(server) => Some({
             crate::plugins::configure_harnesses(&config);
+            crate::plugins::judge(&config, &current.raw);
             Supervisor::start(
                 &config.plugins,
                 &current.raw,

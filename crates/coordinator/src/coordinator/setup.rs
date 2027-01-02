@@ -53,7 +53,7 @@ fn print_next(setup: &Setup) {
     );
     println!(
         "\nNext:\n\
-         \x20 Reach it from your other hosts over TLS: in config.toml here, set\n\
+         \x20 Reach it from your other hosts over TLS: run a worker here and set in its config.toml\n\
          \x20 [plugins.tailscale] coordinator = \"vendetta-coordinator\", or use your own proxy.\n\
          \x20 vendetta coordinator invite             here, once for each worker\n\
          \x20 vendetta coordinator join {url} CODE    on that worker\n\

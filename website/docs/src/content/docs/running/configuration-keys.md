@@ -90,12 +90,9 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says how a
 | `[[placement]] allow` | string or list of string |  |  | The harnesses it allows, as an exception to an earlier `deny`. |
 | `[[placement]] deny` | string or list of string |  |  | The harnesses it denies: an id, a list of ids, or `"*"` for all. |
 | `[[placement]] login.NAME` | `"own"`, `"coordinator"` |  |  | The logins it applies to: `{PROVIDER = SOURCE}`, each provider's start taking that source; a harness using none of them never matches. |
-| `[[placement]] on` | table |  |  | The places it applies to, every key given matching; absent: every place. |
-| `[[placement]] on.kind` | `"host"`, `"sandbox"`, `null` |  |  | A host or a sandbox. |
-| `[[placement]] on.os` | `"linux"`, `"macos"`, `null` |  |  | The place's own OS (a sandbox is `linux`). |
-| `[[placement]] on.tag` | string |  |  | One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`). |
-| `[[placement]] on.worker` | string |  |  | A worker's name: its host and its sandboxes. |
-| `[[placement]] reason` | string |  |  | What a refused start says. |
+| `[[placement]] on` | table or list of table |  |  | The places it applies to, every key given matching, or a list of such tables, one of which matches; absent: every place. For `plugins`, earlier in the list is preferred. |
+| `[[placement]] plugins` | string or list of string |  |  | The plugins it places: a name, a list of names, or `"*"` for all that run once. They run only on the computers `on` names; one that runs once goes to the first of them that can run it. |
+| `[[placement]] reason` | string |  |  | What a refused start says, and why a plugin does not run where the rule keeps it from. |
 | `[plugins]` | table |  | some | Turn a plugin on and set it: `enabled`, `command`, and the plugin's own keys. |
 | `[plugins.NAME]` | table |  | some | A `[plugins.NAME]` table: what the worker reads of it, and the manifest of a plugin Vendetta does not ship. The plugin's own keys are its settings. |
 | `[plugins.NAME] command` | list of string |  | confirm | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
@@ -106,14 +103,14 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says how a
 | `[plugins.NAME] exposes` | boolean | `false` | confirm | Manifest: it exposes the worker's services on a network (a role). |
 | `[plugins.NAME] harness` | boolean | `false` | confirm | Manifest: it serves a harness. |
 | `[plugins.NAME] host_only` | boolean | `false` | confirm | Manifest, for a plugin Vendetta does not ship: it works on this host's terminals or desktop, or serves you alone; a person's Vendetta refuses it. |
-| `[plugins.NAME] lease` | string |  | confirm | Manifest: its kind of lease, one of `chat`, `personal-hub`, `forges`, `telegram-group`; it runs only on the worker that holds it. |
 | `[plugins.NAME] live_keys` | boolean | `false` | confirm | Manifest: it reads its `keys` table again itself when it changes, so a change to them alone does not restart it. |
 | `[plugins.NAME] proxies` | boolean | `false` | confirm | Manifest: it proxies Claude for sandboxes and instances (a role). |
 | `[plugins.NAME] proxies_git` | boolean | `false` | confirm | Manifest: it proxies git for sandboxes and instances (a role). |
-| `[plugins.NAME] runs` | `"once"`, `"every"`, `"local"` | `"local"` | confirm | Manifest, for a plugin Vendetta does not ship: where it runs in a fleet (`once`, `every`, or `local`). |
+| `[plugins.NAME] runs` | `"once"`, `"every"`, `"local"` | `"local"` | confirm | Manifest, for a plugin Vendetta does not ship: where it runs in a fleet (`once`, on the one computer the coordinator granted it; `every`; or `local`). |
 | `[plugins.NAME] serves_apps` | boolean | `false` | confirm | Manifest: it serves the apps (a role). |
 | `[plugins.NAME] shares_tools` | boolean | `false` | confirm | Manifest: it shares skills and MCP tools (a role). |
 | `[plugins.NAME] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
+| `[plugins.NAME] state` | list of string | `[]` | confirm | Manifest: with `runs = "once"`, the files it keeps in `VENDETTA_PLUGIN_STATE` that go along when it moves to another computer. |
 | `[[plugins.NAME.commands]]` | list of table |  | confirm | Manifest: the `vendetta` commands it registers. |
 | `[[plugins.NAME.commands]] args` | list of string | `[]` | confirm | Fixed arguments after the plugin's own argv. |
 | `[[plugins.NAME.commands]] description` | string |  | confirm | Its one-line description in `vendetta --help`. |
@@ -597,6 +594,7 @@ Every key the coordinator's `~/.config/vendetta/coordinator.toml` takes.
 
 | Key | Type | Default | What it sets |
 | --- | --- | --- | --- |
+| `[app]` | table |  | The coordinator's app, which serves the iPhone and web apps: the keys of a worker's `[plugins.app]`. |
 | `[coordinator]` | table |  | The coordinator itself: where it listens and how workers reach it. |
 | `[coordinator] listen` | string | `"127.0.0.1:8760"` | Where workers dial, a loopback address: TLS comes from `tailscale serve` or a reverse proxy. |
 | `[coordinator] master_worker` | string |  | The worker that runs the Master, by name; the first enrolled when unset. |
@@ -608,13 +606,10 @@ Every key the coordinator's `~/.config/vendetta/coordinator.toml` takes.
 | `[[placement]] allow` | string or list of string |  | The harnesses it allows, as an exception to an earlier `deny`. |
 | `[[placement]] deny` | string or list of string |  | The harnesses it denies: an id, a list of ids, or `"*"` for all. |
 | `[[placement]] login.NAME` | `"own"`, `"coordinator"` |  | The logins it applies to: `{PROVIDER = SOURCE}`, each provider's start taking that source; a harness using none of them never matches. |
-| `[[placement]] on` | table |  | The places it applies to, every key given matching; absent: every place. |
-| `[[placement]] on.kind` | `"host"`, `"sandbox"`, `null` |  | A host or a sandbox. |
-| `[[placement]] on.os` | `"linux"`, `"macos"`, `null` |  | The place's own OS (a sandbox is `linux`). |
-| `[[placement]] on.tag` | string |  | One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`). |
-| `[[placement]] on.worker` | string |  | A worker's name: its host and its sandboxes. |
-| `[[placement]] reason` | string |  | What a refused start says. |
-| `[plugins.NAME]` | table |  | The plugins the coordinator's process serves itself: `app`, `ntfy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. |
+| `[[placement]] on` | table or list of table |  | The places it applies to, every key given matching, or a list of such tables, one of which matches; absent: every place. For `plugins`, earlier in the list is preferred. |
+| `[[placement]] plugins` | string or list of string |  | The plugins it places: a name, a list of names, or `"*"` for all that run once. They run only on the computers `on` names; one that runs once goes to the first of them that can run it. |
+| `[[placement]] reason` | string |  | What a refused start says, and why a plugin does not run where the rule keeps it from. |
+| `[plugins.NAME]` | table |  | The plugins the coordinator's process serves itself: `tools` and `local-secrets`. Any other plugin's settings are `[[shared]]`. |
 | `[[shared]]` | list of table |  | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. |
 | `[[shared]] on` | table |  | The workers it applies to, every key given matching; absent, every worker. |
 | `[[shared]] on.os` | `"linux"`, `"macos"`, `null` |  | `linux` or `macos`. |

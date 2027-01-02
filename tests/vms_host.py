@@ -142,20 +142,31 @@ def main():
                 (scratch / name / 'config/vendetta').mkdir(parents=True)
                 return env
 
-            # The coordinator, with its Claude proxy on a synthetic login and a loopback model.
+            # The coordinator, a synthetic login and a loopback model.
             model, proxy_table = proxy_fixture(scratch)
             stack.callback(model.terminate)
             coordinator_env = environment('coordinator')
             port = waiting.free_port()
             url = f'http://127.0.0.1:{port}'
             (scratch / 'coordinator/config/vendetta/coordinator.toml').write_text(
-                f'[coordinator]\nlisten = "127.0.0.1:{port}"\n' + proxy_table)
+                f'[coordinator]\nlisten = "127.0.0.1:{port}"\n')
             log = open(scratch / 'coordinator.log', 'ab')
             coordinator = subprocess.Popen([str(binary), 'coordinator', 'run'], env=owned_worker.guarded(coordinator_env),
                                            stdout=log, stderr=log)
             stack.callback(lambda: (coordinator.terminate(), coordinator.wait(timeout=30)))
             coordinated = base.Coordinator(coordinator_env, 'vms-host')
             assert coordinated.call('list_workers') == {'workers': []}
+
+            # The computer that lends the fleet the synthetic login.
+            lender_env = {**environment('holder'), 'HOME': str(short / 'holder-home')}
+            (short / 'holder-home').mkdir()
+            lends = proxy_table.replace('[plugins.claude-proxy]', '[plugins.shared-logins]')
+            lender, _ = stack.enter_context(owned_worker.holder(
+                binary, short / 'holder-root', coordinator_env, url, lends, lender_env))
+            # Nothing is granted until a TTL after the coordinator starts.
+            waiting.wait(lambda: lender.call('coordinator_status').get('proxies', {}).get('claude'),
+                         lambda: 'the holder was not granted the shared logins'
+                         + owned_worker.logs(scratch / 'coordinator.log', short / 'holder-root/worker.log'), 150)
 
             # The parent worker.
             env = environment('parent')

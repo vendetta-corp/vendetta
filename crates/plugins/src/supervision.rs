@@ -9,6 +9,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 const HEALTH_STATES: [&str; 3] = ["starting", "running", "unavailable"];
@@ -24,9 +25,7 @@ pub struct Supervision {
     trusted: Arc<Mutex<HashMap<(u32, String), Supervised>>>,
     health: Arc<Mutex<HashMap<String, String>>>,
     harness: Option<Arc<HarnessHooks>>,
-    leases: Option<Arc<LeaseGate>>,
-    lease_lifecycle: Option<Arc<LeaseLifecycle>>,
-    lease_unwanted: Option<Arc<LeaseUnwanted>>,
+    grants: Option<Arc<dyn Grants>>,
     elsewhere: Option<(&'static [&'static str], Arc<Elsewhere>)>,
     /// Told each time a plugin's reported health changes.
     changed: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -101,15 +100,27 @@ pub fn supervised_in_file(path: &Path, pid: u32) -> Option<(String, bool)> {
         .map(|entry| (entry.name.clone(), entry.approves_secrets))
 }
 
-/// Whether this worker holds a job's lease now, asked by the plugin that
-/// runs the job each time its supervisor looks (docs/plugins.md, "Leases").
-pub type LeaseGate = dyn Fn(&str) -> bool + Send + Sync;
-
-/// Hook told when a leased plugin process starts (`true`) or exits (`false`).
-pub type LeaseLifecycle = dyn Fn(&str, bool) + Send + Sync;
-
-/// Hook told when a leased plugin stops wanting its lease after repeated crashes.
-pub type LeaseUnwanted = dyn Fn(&str) + Send + Sync;
+/// The coordinator's grants of the jobs that run once ([`crate::Plugin::job`]), as the
+/// supervising threads read them (docs/plugins.md, "Plugins that run once"). Without any, as
+/// without a coordinator, every plugin that is on runs.
+pub trait Grants: Send + Sync {
+    /// How long `job` may still run here without another word; none: not at all now.
+    /// [`Duration::MAX`] with no coordinator.
+    fn left(&self, job: &str) -> Option<Duration>;
+    /// Whether the placement rules let plugin `plugin`, which needs no grant, run here.
+    fn placed(&self, plugin: &str) -> bool;
+    /// A process of `job` is about to start: false, and it must not, when it may not run
+    /// here or one of it has not ended yet. Said again only after [`Grants::ended`].
+    fn starts(&self, job: &str) -> bool;
+    /// The process of `job` has exited, or did not start.
+    fn ended(&self, job: &str);
+    /// How long a process of `job` that was told to end may take: it is dead by then,
+    /// before another computer may start one.
+    fn to_end(&self, job: &str) -> Duration;
+    /// `job` does not start here, and is not asked for again until `span` from now.
+    /// False with no coordinator: it is tried again as any plugin is.
+    fn failed(&self, job: &str, span: Duration) -> bool;
+}
 
 /// Whether another process runs a plugin for this worker now, such as its
 /// coordinator's proxies (docs/dev/coordinator-proxies.md): it waits in
@@ -131,45 +142,22 @@ impl Supervision {
         }
     }
 
-    /// The worker's, with a coordinator's leases: a plugin with a `lease`
-    /// runs only while `gate` says this worker holds its job.
-    pub fn with_leases(mut self, gate: Arc<LeaseGate>) -> Self {
-        self.leases = Some(gate);
+    /// With `grants`: a plugin with a job runs only while they say so.
+    pub fn with_grants(mut self, grants: Arc<dyn Grants>) -> Self {
+        self.grants = Some(grants);
         self
     }
 
-    /// Told when a leased plugin process actually starts (`true`) and after it
-    /// has exited (`false`), so a lease handover releases only once stopped.
-    pub fn with_lease_lifecycle(mut self, hook: Arc<LeaseLifecycle>) -> Self {
-        self.lease_lifecycle = Some(hook);
-        self
+    /// Whether the placement rules let plugin `name` run here.
+    pub(crate) fn placed(&self, name: &str) -> bool {
+        self.grants
+            .as_ref()
+            .is_none_or(|grants| grants.placed(name))
     }
 
-    /// Told when a leased plugin backs off after repeated failures so this
-    /// worker releases and stops asking for `job`'s lease immediately.
-    pub fn with_lease_unwanted(mut self, hook: Arc<LeaseUnwanted>) -> Self {
-        self.lease_unwanted = Some(hook);
-        self
-    }
-
-    /// Whether `job` may run here: always, without a gate.
-    pub fn leased(&self, job: &str) -> bool {
-        self.leases.as_ref().is_none_or(|gate| gate(job))
-    }
-
-    /// Records that a plugin process running under `job`'s lease started or exited.
-    pub fn lease_running(&self, job: &str, running: bool) {
-        if let Some(hook) = &self.lease_lifecycle {
-            hook(job, running);
-        }
-    }
-
-    /// Tells the lease manager that this worker no longer wants `job` (e.g.
-    /// after repeated crash failures), releasing it at once.
-    pub fn lease_unwanted(&self, job: &str) {
-        if let Some(hook) = &self.lease_unwanted {
-            hook(job);
-        }
+    /// The grants a plugin with `job` runs under, if any.
+    pub(crate) fn grants<'a>(&'a self, job: Option<&'a str>) -> Option<(&'a dyn Grants, &'a str)> {
+        Some((self.grants.as_deref()?, job?))
     }
 
     /// The worker's, with plugins `names` run elsewhere while `gate` says so.

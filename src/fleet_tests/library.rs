@@ -80,12 +80,13 @@ fn with_its_computer_away_no_other_takes_the_library_over() {
     let coordinator = Coordinator::start("");
     let away = StandIn::join(&coordinator, "away");
     let link = away.link(&coordinator, refuse_all());
-    let claim = json!({"job": JOB, "library": {"id": "one", "revision": 3}});
+    let claim = json!({"held": [], "wants":
+        [{"job": JOB, "library": {"id": "one", "revision": 3}}]});
     wait(
         || "no library grant".into(),
         || {
-            let grant = link.call("lease_acquire", claim.clone()).ok()?;
-            (grant["holder"] == away.id.as_str()).then_some(())
+            let synced = link.call("leases_sync", claim.clone()).ok()?;
+            (synced["jobs"][0]["lease"]["holder"] == away.id.as_str()).then_some(())
         },
     );
     drop(link);
