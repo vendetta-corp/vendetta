@@ -287,7 +287,12 @@ impl vendetta_plugins::Grants for Grants {
     }
 
     fn placed(&self, plugin: &str) -> bool {
-        with(|state| state.me.is_none() || !state.barred.contains(plugin))
+        // A host another computer made sends no alerts of its own: they come in the app.
+        let alerts = || {
+            vendetta_plugins::shipped_manifest(plugin).is_some_and(|it| it.delivers_alerts)
+                && vendetta_projects::projects::registry::contained()
+        };
+        with(|state| state.me.is_none() || !state.barred.contains(plugin)) && !alerts()
     }
 
     fn starts(&self, job: &str) -> bool {

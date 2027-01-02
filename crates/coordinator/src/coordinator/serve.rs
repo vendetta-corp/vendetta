@@ -175,8 +175,6 @@ pub struct Coordinator {
     pub(super) subscribers: Arc<Subscribers>,
     /// The coordinator stops, and its plugins ended: every link ends.
     pub(super) links_end: std::sync::atomic::AtomicBool,
-    /// Where its ntfy delivers the workers' alerts (`served.rs`).
-    pub delivering: super::served::Delivering,
     /// Whether it runs the tools plugin, which offers the fleet its gateway.
     pub tools: bool,
     /// What the computers that serve the proxies keep in their folders.
@@ -367,12 +365,7 @@ pub fn serve() -> Result<()> {
         credentials: super::credentials::Credentials::open(state.join("credentials"))?,
         rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
         projects: super::projects::Projects::open(state.join("projects.json"))?,
-        auto: super::auto::Auto::open(
-            state.join("auto.json"),
-            super::plugins::plugins(&config)?
-                .get(vendetta_protocol::rpc::coordinator::PLACES)
-                .is_some_and(|places| places.enabled),
-        )?,
+        auto: super::auto::Auto::open(state.join("auto.json"))?,
         joined: Arc::new(super::joined::Joined::open(
             state.join("plugin-offers.json"),
         )?),
@@ -381,7 +374,6 @@ pub fn serve() -> Result<()> {
             state.join("page-letters.json"),
         )),
         subscribers: subscribers.clone(),
-        delivering: Default::default(),
         master: super::master::Master::new(
             super::config_path(),
             config.coordinator.master_worker.clone(),
@@ -786,9 +778,9 @@ fn accept_control(listener: UnixListener, coordinator: Arc<Coordinator>, clients
         };
         let plugin = coordinator.supervision.plugin(pid);
         // The coordinator's own app, on a thread of each connection's own.
-        if let Some(plugin) = plugin.as_ref().filter(|plugin| {
-            !super::served::serves(plugin) && vendetta_base::link::wire::relayed(plugin).is_some()
-        }) {
+        if let Some(plugin) =
+            (plugin.as_ref()).filter(|plugin| vendetta_base::link::wire::relayed(plugin).is_some())
+        {
             let (coordinator, plugin, open) =
                 (coordinator.clone(), plugin.clone(), clients.open.clone());
             let outgoing = clients.outgoing.clone();
@@ -815,9 +807,8 @@ fn accept_control(listener: UnixListener, coordinator: Arc<Coordinator>, clients
         let provider = plugin
             .clone()
             .filter(|plugin| super::plugin_secrets::serves(plugin));
-        let served = (plugin.clone()).filter(|plugin| super::served::serves(plugin));
         let proxy = plugin.filter(|plugin| super::proxies::is_proxy(plugin));
-        if let Err(error) = clients.add(stream, pid, proxy, provider, served, &coordinator) {
+        if let Err(error) = clients.add(stream, pid, proxy, provider, &coordinator) {
             eprintln!("Coordinator: a client: {error:#}");
         }
     }

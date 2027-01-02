@@ -6,11 +6,11 @@
 //! nothing. Every write a grant guards carries its epoch, checked by
 //! [`Leases::fence`]: a stale one is refused `lease_stale`.
 
-use super::who_runs::{self, Asked, Computer, Decision, Holds, Question};
+use super::who_runs::{Asked, Computer, Decision, Holds, Question};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     sync::{
         Mutex,
@@ -58,8 +58,6 @@ pub struct Facts<'a> {
     /// Every enrolled worker.
     pub fleet: Vec<Computer>,
     pub rules: &'a [Rule],
-    /// The plugins the coordinator's own process runs, which no worker is granted.
-    pub own: &'a HashSet<String>,
 }
 
 #[derive(Default)]
@@ -208,7 +206,6 @@ impl Leases {
             let grant = state.grants.get(&job).cloned();
             let heard = self.heard(&state, &job);
             let nobody = HashMap::new();
-            let own = job_plugin(&job).is_some_and(|plugin| facts.own.contains(plugin));
             let decided = Question {
                 job: &job,
                 rules: facts.rules,
@@ -218,7 +215,6 @@ impl Leases {
                     id: &grant.holder,
                     heard,
                 }),
-                none_may: own.then_some(who_runs::COORDINATOR_RUNS),
                 started: self.started,
                 now,
                 ttl: self.ttl,
@@ -270,8 +266,7 @@ impl Leases {
         Ok(LeasesSynced { jobs })
     }
 
-    /// The decision for every plugin's job it knows: granted, asked for, or the
-    /// coordinator's own.
+    /// The decision for every plugin's job it knows: granted or asked for.
     fn decisions(&self, facts: &Facts, now: Duration) -> Vec<(String, Decision)> {
         let state = self.state.lock().unwrap();
         let jobs: BTreeSet<&String> = state.grants.keys().chain(state.asked.keys()).collect();
@@ -279,7 +274,6 @@ impl Leases {
         jobs.into_iter()
             .filter(|job| job_plugin(job).is_some())
             .map(|job| {
-                let own = job_plugin(job).is_some_and(|plugin| facts.own.contains(plugin));
                 let decided = Question {
                     job,
                     rules: facts.rules,
@@ -289,7 +283,6 @@ impl Leases {
                         id: &grant.holder,
                         heard: self.heard(&state, job),
                     }),
-                    none_may: own.then_some(who_runs::COORDINATOR_RUNS),
                     started: self.started,
                     now,
                     ttl: self.ttl,
@@ -313,14 +306,6 @@ impl Leases {
             .into_iter()
             .map(|(job, decided)| {
                 let plugin = job_plugin(&job).unwrap_or_default().to_owned();
-                if facts.own.contains(&plugin) {
-                    return PluginRun {
-                        plugin,
-                        job,
-                        runs_on: Some("the coordinator".into()),
-                        ..PluginRun::default()
-                    };
-                }
                 let mut cannot: Vec<CannotRun> = decided
                     .others
                     .iter()
@@ -405,13 +390,11 @@ pub(super) fn runs(coordinator: &super::serve::Coordinator) -> PluginRunsReply {
 fn with_facts<T>(coordinator: &super::serve::Coordinator, f: impl FnOnce(&Facts) -> T) -> T {
     let master = coordinator.master.resolve(&coordinator.registry);
     let rules = coordinator.settings.held().placement;
-    let own = coordinator.settings.runs_itself();
     f(&Facts {
         fleet: coordinator
             .registry
             .computers(master.as_ref().map(|master| master.id.as_str())),
         rules: &rules,
-        own: &own,
     })
 }
 
@@ -474,7 +457,7 @@ mod tests {
     const A: &str = "00112233aabbccdd";
     const B: &str = "ffeeddccbbaa9988";
 
-    fn facts<'a>(own: &'a HashSet<String>) -> Facts<'a> {
+    fn facts() -> Facts<'static> {
         let computer = |(index, id): (usize, &str)| Computer {
             id: id.into(),
             place: Place {
@@ -488,12 +471,11 @@ mod tests {
             old: false,
             master: index == 0,
             enrolled_ms: index as i64,
-            link: who_runs::Linked::Since(Duration::ZERO),
+            link: super::super::who_runs::Linked::Since(Duration::ZERO),
         };
         Facts {
             fleet: [A, B].into_iter().enumerate().map(computer).collect(),
             rules: &[],
-            own,
         }
     }
 
@@ -509,8 +491,7 @@ mod tests {
                 wants: vec![WantedJob { job, lacks: None }],
             },
         };
-        let own = HashSet::new();
-        let answer = leases.sync(worker, said, &facts(&own), now, 0).unwrap();
+        let answer = leases.sync(worker, said, &facts(), now, 0).unwrap();
         let lease = &answer.jobs[0].lease;
         (lease.holder.clone(), lease.epoch)
     }
@@ -543,21 +524,5 @@ mod tests {
         again.release(B, "forges", 3).unwrap();
         assert_eq!(sync(&again, A, None, ttl * 10), (String::new(), 3));
         assert_eq!(sync(&again, A, None, ttl * 11), (A.into(), 4));
-    }
-
-    #[test]
-    fn the_coordinators_own_plugin_goes_to_no_worker() {
-        let dir = tempfile::tempdir().unwrap();
-        let leases = Leases::open(dir.path().join("leases.json"), Duration::ZERO).unwrap();
-        let own = HashSet::from(["ntfy".to_owned()]);
-        let said = LeasesSync {
-            held: Vec::new(),
-            wants: vec![WantedJob {
-                job: "ntfy".into(),
-                lacks: None,
-            }],
-        };
-        let answer = leases.sync(A, said, &facts(&own), ttl(), 0).unwrap();
-        assert_eq!(answer.jobs[0].lease.holder, "");
     }
 }

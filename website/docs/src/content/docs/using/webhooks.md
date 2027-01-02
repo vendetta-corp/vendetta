@@ -120,42 +120,20 @@ curl -X POST http://127.0.0.1:8787/hooks/deploy \
 | `429` | Over the hook's `per_minute`, over 60 failed proofs a minute, or 16 runs already waiting; `Retry-After` says when |
 | `503` | The hook's secret cannot be read (tried again at most once a minute), or 16 requests are already open |
 
-## On a coordinator
+## With a coordinator
 
-With a [coordinator](/running/coordinator/), its `coordinator.toml` takes `[plugins.webhooks]`
-too, so one address serves hooks for every worker. The coordinator runs the plugin, which
-proves each request and keeps its rate as above, then runs the hook's schedule on the
-worker that runs that schedule: the one it is placed on, the one with the project's file
-for a workflow's, or the Master's. That worker's history has the run. Like the coordinator's app, it starts once a
-first worker links.
+Set `[plugins.webhooks]` on one joined computer, or list several in
+[`[[shared]]`](/running/coordinator/#shared-settings): one of them serves the hooks at a time. A hook
+runs its schedule on the computer that runs that schedule, and that computer's history has
+the run.
 
-```toml
-# ~/.config/vendetta/coordinator.toml
-[plugins.webhooks]
-listen = "127.0.0.1:8788"
-
-[plugins.webhooks.hooks.github-pr]
-schedule = "workflow:vendetta/pull-request@shop"
-secret = { command = ["cat", "/home/me/.config/vendetta/hooks/github-pr"] }
-auth = "github"
-body = true
-```
-
-A coordinator's hook reads its secret from an environment variable of the coordinator, a
-command on its host, or a password manager reference (`{ secret = … }`), which the
-Master's worker reads once you confirm it there
-([Coordinator](/running/coordinator/#the-coordinators-config)).
-A worker's own hooks keep working, and a schedule another worker runs goes there too.
-
-To publish the coordinator's hooks on the internet, name `webhooks` in the
-[Tailscale plugin's](/running/plugins/#public-paths) `public` on a worker on the coordinator's computer, with its
-`coordinator` set: it publishes `/hooks` with Funnel at
-`https://NODE.TAILNET.ts.net:8443/hooks/NAME`.
+To publish the hooks on the internet, name `webhooks` in the
+[Tailscale plugin's](/running/plugins/#public-paths) `public` on the computer that runs them: it
+publishes `/hooks` with Funnel at `https://NODE.TAILNET.ts.net:8443/hooks/NAME`. The host name
+in that address is the computer's that runs it, and changes when another takes over.
 
 ```toml
-# ~/.config/vendetta/config.toml, of a worker on the coordinator's computer
 [plugins.tailscale]
-coordinator = "vendetta-coordinator"
 public = ["webhooks"]
 ```
 

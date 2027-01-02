@@ -476,6 +476,19 @@ fn state_is_plain_names_of_a_plugin_that_runs_once() {
 }
 
 #[test]
+fn the_owners_places_program_is_one_computers_to_run() {
+    load("[plugins.places]\ncommand = ['pick']\nruns = 'once'\n").unwrap();
+    load("[plugins.places]\nenabled = false\n").unwrap();
+    for table in [
+        "[plugins.places]\ncommand = ['pick']\n",
+        "[plugins.places]\nruns = 'once'\n",
+    ] {
+        let refused = format!("{:#}", load(table).err().expect(table));
+        assert!(refused.contains("runs = \"once\""), "{refused}");
+    }
+}
+
+#[test]
 fn a_plugin_that_runs_once_has_a_job_of_its_own_or_its_accounts() {
     let config = load(
         "[plugins.telegram]\nowner_id = 42\n[plugins.discord]\nowner_id = '7'\n\

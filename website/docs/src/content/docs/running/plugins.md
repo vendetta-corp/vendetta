@@ -303,8 +303,6 @@ ElevenLabs calls it. The plugin publishes it with Funnel on port 8443
 (`tailscale funnel --bg --https=8443 --set-path /voice http://127.0.0.1:8749/voice`)
 while the asking plugin runs, and removes it when it stops. Funnel publishes the whole
 port, so it never publishes a path while port 8443 serves anything it didn't add.
-With `coordinator` set and `webhooks` in `public`, it publishes the coordinator's own
-[webhooks](/using/webhooks/#on-a-coordinator) at `/hooks` the same way.
 Funnel needs the `funnel` node attribute; until the tailnet policy has it, the target
 says so, with the snippet to add:
 
@@ -544,13 +542,14 @@ a deletion. No table grants it.
 ### Pick the computer yourself
 
 [Auto](/running/coordinator/#auto) takes your computers in turn. A program of your own can pick
-instead, as the plugin `places` in `coordinator.toml` on the coordinator's host. Restart the
-coordinator after you add it. A script that wraps the program must `exec` it, so that the
-coordinator's stop reaches the program.
+instead, as the plugin `places` in the `config.toml` of one of your computers, which the
+coordinator asks; one [runs it](#plugins-that-run-once) at a time. A script that wraps the program
+must `exec` it, so that the worker's stop reaches the program.
 
 ```toml
 [plugins.places]
 command = ["python3", "/home/you/bin/fewest-agents.py"]
+runs = "once"
 ```
 
 It serves the method `pick_place` of the service `places`, and is asked at each launch that more than one
@@ -578,13 +577,13 @@ This one picks the computer with the fewest agents:
 import json, os, socket, sys, threading
 
 
-# End of file on stdin means the coordinator is gone.
-def exit_with_coordinator():
+# End of file on stdin means the worker is gone.
+def exit_with_worker():
     sys.stdin.read()
     os._exit(0)
 
 
-threading.Thread(target=exit_with_coordinator, daemon=True).start()
+threading.Thread(target=exit_with_worker, daemon=True).start()
 control = socket.socket(socket.AF_UNIX)
 control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
 stream = control.makefile(encoding="utf-8")
@@ -594,7 +593,7 @@ calls = []  # Announced and not answered yet.
 def read_frame():
     line = stream.readline()
     if not line:
-        sys.exit("The coordinator closed the connection")
+        sys.exit("The worker closed the connection")
     frame = json.loads(line)
     if frame["type"] == "event" and frame["event"]["kind"] == "service_call":
         calls.append(frame["event"]["call"])

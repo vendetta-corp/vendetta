@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
-"""Webhooks on the coordinator, on owned processes only: one owned coordinator running the
-webhooks plugin, and two owned workers, A (enrolled first, so the Master's, and the one the
-coordinator's plugin asks) and B, each with its own tmux server and scheduler. A run
-starts nothing: the schedule is placed on B in a project no worker has, so it fails
-`project_unknown` there, as the schedules test's do.
+"""Webhooks of a joined computer, on owned processes only: one owned coordinator and two
+owned workers, A and B, each with its own tmux server and scheduler. A run starts nothing:
+the schedule is placed on B in a project no worker has, so it fails `project_unknown`
+there, as the schedules test's do.
 
-The coordinator's hook checks its bearer token (a wrong one is 401 and runs nothing), then
-runs the schedule on B, the worker that holds it, never on A; the run's history entry is B's,
-under the hook's occurrence. A's own webhooks plugin, with a hook for the same schedule, keeps
-working: its run goes to B too."""
+A's webhooks plugin checks its hook's bearer token (a wrong one is 401 and runs nothing),
+then runs the schedule on B, the worker that holds it, never on A."""
 import contextlib
 import http.client
 import json
@@ -22,8 +19,7 @@ from coordinator import BINARY, Coordinator, cli
 from fixtures import waiting  # noqa: E402
 
 WAIT = 60
-TOKEN = 'coordinator-hook-token-Rk3vQ8'
-WORKER_TOKEN = 'worker-hook-token-Lm7pX2'
+TOKEN = 'worker-hook-token-Lm7pX2'
 
 
 def post(port, path, token, body=b'{"ref": "main"}'):
@@ -54,14 +50,11 @@ def main():
             (temp / name / 'config/vendetta').mkdir(parents=True)
             return env
 
-        coordinator_env = {**environment('coordinator'), 'HOOK_TOKEN': TOKEN}
-        port, hooks_port = waiting.free_port(), waiting.free_port()
+        coordinator_env = environment('coordinator')
+        port = waiting.free_port()
         coordinator_toml = temp / 'coordinator/config/vendetta/coordinator.toml'
         coordinator_toml.write_text(
-            f'[coordinator]\nlisten = "127.0.0.1:{port}"\n'
-            f'[plugins.webhooks]\nlisten = "127.0.0.1:{hooks_port}"\n'
-            '[plugins.webhooks.hooks.deploy]\nschedule = "on-b"\n'
-            'secret = { env = "HOOK_TOKEN" }\nbody = true\n')
+            f'[coordinator]\nlisten = "127.0.0.1:{port}"\n')
         log = open(temp / 'coordinator.log', 'ab')
         process = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=owned_worker.guarded(coordinator_env),
                                    stdout=log, stderr=log)
@@ -78,7 +71,7 @@ def main():
         worker_hooks = waiting.free_port()
         workers = {}
         for name in ('a', 'b'):
-            env = {**environment(name), 'WORKER_HOOK_TOKEN': WORKER_TOKEN}
+            env = {**environment(name), 'WORKER_HOOK_TOKEN': TOKEN}
             socket = str(temp / name / 'tmux.sock')
             config = temp / name / 'worker.toml'
             text = owned_worker.tmux_table(socket)
@@ -116,12 +109,11 @@ def main():
             return '\n'.join(f'--- {name}\n' + (temp / f'{name}.log').read_text(errors='replace')[-3000:]
                              for name in ('coordinator', 'a', 'b'))
 
-        def runs(worker, id='on-b'):
+        def runs(worker, id='mine-b'):
             return owned_worker.kept_runs(worker['env'], id)
 
-        # On-demand schedules placed on B, made on A: both cache them, targeted at B. A failed
-        # run stops its schedule, so each hook has its own.
-        for id in ('on-b', 'mine-b'):
+        # An on-demand schedule placed on B, made on A: both cache it, targeted at B.
+        for id in ('mine-b',):
             created = a['control'].call('create_schedule', dict(
                 id=id, on_demand=True, provider='omp', prompt=f'PROMPT {id}', new=True,
                 project_id='git:example.org/nowhere', place='b'))
@@ -133,34 +125,18 @@ def main():
                 return all(r and (r.get('target') or {}).get('worker') == b['id'] for r in records)
             waiting.wait(targeted, lambda: f'{id} is not targeted at B on both: {logs()}', WAIT)
 
-        def ran_on_b(run, id='on-b'):
-            entry = waiting.wait(
-                lambda: next((e for e in runs(b, id) if run in e['occurrence'] and e['finished_ms']), None),
-                lambda: f'Run {run} did not finish on B: {runs(b, id)} {logs()}', WAIT)
-            assert entry['occurrence'].startswith('webhook:'), entry
-            assert 'project_unknown' in (entry.get('error') or ''), entry
-            return entry
-
-        # The coordinator's hook: a wrong token runs nothing; the right one runs it on B.
-        waiting.wait(lambda: post(hooks_port, '/hooks/deploy', 'wrong-token-0000000')[0] == 401,
-                     lambda: f'The coordinator\'s webhooks never answered: {logs()}', WAIT)
-        status, raw = post(hooks_port, '/hooks/deploy', TOKEN)
-        assert status == 202, (status, raw, logs())
-        reply = json.loads(raw)
-        assert reply['hook'] == 'deploy' and reply['run'], reply
-        ran_on_b(reply['run'])
-        assert runs(a) == [], runs(a)
-        assert len(runs(b)) == 1, runs(b)
-        print('PASS the coordinator checks a hook\'s token, then runs its schedule on the worker that holds it')
-
-        # A's own webhooks keep working, and its run goes to B as well.
         waiting.wait(lambda: post(worker_hooks, '/hooks/mine', 'wrong-token-0000000')[0] == 401,
                      lambda: f'A\'s webhooks never answered: {logs()}', WAIT)
-        status, raw = post(worker_hooks, '/hooks/mine', WORKER_TOKEN)
+        status, raw = post(worker_hooks, '/hooks/mine', TOKEN)
         assert status == 202, (status, raw, logs())
-        ran_on_b(json.loads(raw)['run'], 'mine-b')
-        assert runs(a, 'mine-b') == [], runs(a, 'mine-b')
-        print('PASS a worker\'s own hook still runs, on the worker that holds the schedule')
+        run = json.loads(raw)['run']
+        entry = waiting.wait(
+            lambda: next((e for e in runs(b) if run in e['occurrence'] and e['finished_ms']), None),
+            lambda: f'Run {run} did not finish on B: {runs(b)} {logs()}', WAIT)
+        assert entry['occurrence'].startswith('webhook:'), entry
+        assert 'project_unknown' in (entry.get('error') or ''), entry
+        assert len(runs(b)) == 1 and runs(a) == [], (runs(a), runs(b))
+        print('PASS a joined computer\'s hook runs its schedule on the worker that holds it')
 
 
 if __name__ == '__main__':

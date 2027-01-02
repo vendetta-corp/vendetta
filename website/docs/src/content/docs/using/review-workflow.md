@@ -1,7 +1,7 @@
 ---
 title: "Reviewed pull requests"
 description: "The vendetta workflow is how Vendetta itself is built, and it works for any project on GitHub."
-lastUpdated: 2026-12-09
+lastUpdated: 2027-01-02
 lead: false
 ---
 
@@ -44,9 +44,8 @@ tailscale funnel --bg --https=8443 http://127.0.0.1:8787
 # https://HOST.TAILNET.ts.net:8443/hooks/NAME, from anywhere; only /hooks/NAME answers
 ```
 
-With a [coordinator](/running/coordinator/), serve the hook there instead, so it works whichever
-worker runs the project ([Webhooks](/using/webhooks/#on-a-coordinator)); its secret then comes
-from `env` or a `command`.
+With a [coordinator](/running/coordinator/), the hook's computer need not run the project: the
+schedule runs where the project is ([Webhooks](/using/webhooks/#with-a-coordinator)).
 
 ### Create the reviewer App
 

@@ -280,7 +280,7 @@ mod tests {
         },
         *,
     };
-    use std::{collections::HashSet, time::Duration};
+    use std::time::Duration;
     use vendetta_base::{
         placement::Place,
         settings::placement::{Kind, Os},
@@ -321,11 +321,9 @@ mod tests {
             enrolled_ms: 0,
             link: Linked::Since(Duration::ZERO),
         };
-        let own = HashSet::new();
         let facts = Facts {
             fleet: vec![computer(A), computer(B)],
             rules: &[],
-            own: &own,
         };
         let said = LeasesSync {
             held: Vec::new(),

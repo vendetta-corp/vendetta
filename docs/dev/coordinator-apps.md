@@ -1,4 +1,4 @@
-# Coordinator: apps, calls, ntfy, webhooks, and pushes
+# Coordinator: apps, calls, and pushes
 
 Read `coordinator.md` first. Contracts: docs/protocol.md
 ("Coordinator"), docs/app-protocol.md ("Workers"); the apps' side: `apps.md`.
@@ -8,10 +8,12 @@ Read `coordinator.md` first. Contracts: docs/protocol.md
 - When the coordinator is down, the owner can choose a worker in an app, which takes the same
   token (the `workers` list); no app moves by itself. An empty `workers`, as after a restart, never clears the list an app knows.
 - A coordinator that stops ends its plugins before its links, and one that started says nothing of reach while a worker is `awaited`: apps never show a computer away because the coordinator restarts.
-- The coordinator's app, ntfy, and webhooks are the shipped plugins, never reimplemented: the
-  coordinator answers their calls. A webhook's `trigger_schedule` runs each schedule on its target; a hook's secret is `env` or `command`, since `secret_config` reads the config of the worker that answers the rest.
-- One push per alert: while a worker is linked, the coordinator's plugins push for the whole
-  fleet and the worker's own app and ntfy push nothing (no Live Activity either).
+- The coordinator's app is the shipped plugin, never reimplemented: the coordinator answers
+  its calls.
+- One push per alert: while a worker is linked, the coordinator's app pushes for the whole
+  fleet and the worker's own app pushes nothing (no Live Activity either). Each computer's
+  `ntfy` sends its own alerts. A made host runs no `ntfy` (`leases::Grants::placed`): its
+  alerts come in the app alone, each lasting a minute, six in one (`joined::Pushed`).
 - Apps get no address where nothing serves (`client::app_answers`); one it can't judge stays.
 - The coordinator runs no tailscale plugin; the worker on the same host serves its ports while
   `[plugins.tailscale] coordinator` is set.
@@ -23,18 +25,6 @@ Read `coordinator.md` first. Contracts: docs/protocol.md
 
 `web/policy.txt`: `page_policy` puts the coordinator's workers' origins where it says `{workers}`,
 and nothing else, so a page from the coordinator reaches them while it is down.
-
-## ntfy and webhooks
-
-Answered by the coordinator (`coordinator::served`), the calls they make alone.
-
-- What a worker does for them is asked on a channel with the plugin's rights
-  (`plugins::Channel`), never the owner's, and carries no secret references.
-- A worker keeps its alerts for the coordinator's ntfy while that is away, and remembers which were
-  sent (`Hub::sent`): an alert is lost only when its worker restarts or it expires.
-- A made host's alerts last a minute, and six are sent in one (`joined::Pushed`).
-- A run given to a worker is never given again; `coordinator_unreachable` is said only of one that
-  was given to none, and the hook waits then.
 
 ## Calls
 
