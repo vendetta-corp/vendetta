@@ -937,6 +937,15 @@
               "null"
             ],
             "x-shared": "yes"
+          },
+          "state": {
+            "default": [],
+            "description": "Manifest: with `runs = \"once\"`, the files it keeps in `VENDETTA_PLUGIN_STATE`\nthat go along when it moves to another computer.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-shared": "confirm"
           }
         },
         "type": "object",

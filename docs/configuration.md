@@ -36,7 +36,7 @@ Vendetta reads two config files:
 - **`~/.config/vendetta/config.toml`**: every worker's own. Agents, harnesses, plugins,
   sandboxes, and everything else this host runs.
 - **`~/.config/vendetta/coordinator.toml`**: the [coordinator](coordinator.md)'s, read
-  by `vendetta coordinator run`, with the `[plugins.*]` it runs itself. For a worker's plugin,
+  by `vendetta coordinator run`, with its `[app]` and the `[plugins.*]` it runs itself. For a worker's plugin,
   `config.toml` wins over the coordinator's [shared settings](coordinator.md#shared-settings).
 
 Each file takes only its own keys, and a table of the same name means different things
@@ -285,6 +285,7 @@ says how to run and reach it. It takes these keys, and refuses any other section
 <!-- generated: config-keys coordinator.toml -->
 | Key | Type | Default | What it sets |
 | --- | --- | --- | --- |
+| `[app]` | table |  | The coordinator's app, which serves the iPhone and web apps: the keys of a worker's `[plugins.app]`. |
 | `[coordinator]` | table |  | The coordinator itself: where it listens and how workers reach it. |
 | `[coordinator] listen` | string | `"127.0.0.1:8760"` | Where workers dial, a loopback address: TLS comes from `tailscale serve` or a reverse proxy. |
 | `[coordinator] master_worker` | string |  | The worker that runs the Master, by name; the first enrolled when unset. |
@@ -299,7 +300,7 @@ says how to run and reach it. It takes these keys, and refuses any other section
 | `[[placement]] on` | table or list of table |  | The places it applies to, every key given matching, or a list of such tables, one of which matches; absent: every place. For `plugins`, earlier in the list is preferred. |
 | `[[placement]] plugins` | string or list of string |  | The plugins it places: a name, a list of names, or `"*"` for all that run once. They run only on the computers `on` names; one that runs once goes to the first of them that can run it. |
 | `[[placement]] reason` | string |  | What a refused start says, and why a plugin does not run where the rule keeps it from. |
-| `[plugins.NAME]` | table |  | The plugins the coordinator's process serves itself: `app`, `ntfy`, `tools`, `local-secrets`, `webhooks`, `places`. Any other plugin's settings are `[[shared]]`. |
+| `[plugins.NAME]` | table |  | The plugins the coordinator's process serves itself: `tools` and `local-secrets`. Any other plugin's settings are `[[shared]]`. |
 | `[[shared]]` | list of table |  | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. |
 | `[[shared]] on` | table |  | The workers it applies to, every key given matching; absent, every worker. |
 | `[[shared]] on.os` | `"linux"`, `"macos"`, `null` |  | `linux` or `macos`. |
@@ -314,6 +315,6 @@ says how to run and reach it. It takes these keys, and refuses any other section
 listen = "127.0.0.1:8760"
 public_url = "https://coordinator.example.ts.net"
 
-[plugins.app]
+[app]
 listen = "127.0.0.1:8743"
 ```

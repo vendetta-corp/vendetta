@@ -97,6 +97,18 @@ pub(crate) fn judge(config: &Config, raw: &toml::Table) {
             found.insert(job, Lacks::NotSetUp(format!("it needs {key}")));
         }
     }
+    crate::worker::plugin_state::declared(
+        (config.plugins.iter())
+            .filter(|(name, _)| vendetta_plugins::shipped_manifest(name).is_none())
+            .map(|(name, plugin)| {
+                let takes = plugin.job(name).filter(|_| !plugin.state().is_empty());
+                (
+                    name.clone(),
+                    takes.map(|job| (job, plugin.state().to_vec())),
+                )
+            })
+            .collect(),
+    );
     crate::worker::leases::judged(found, absent, barred);
 }
 

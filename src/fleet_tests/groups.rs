@@ -4,7 +4,7 @@
 
 use super::{
     contained::{key, made},
-    served::bridge,
+    served::{bridge, of_coordinator},
     *,
 };
 use crate::world::{people, sandbox::Host};
@@ -48,7 +48,7 @@ impl Keeper {
     fn start(plugins: &str) -> Self {
         let scratch = vendetta_layers_testing::tempdir().unwrap();
         let (app, socket) = bridge(scratch.path(), "app", None);
-        let toml = format!("{app}{plugins}");
+        let toml = format!("{}{plugins}", of_coordinator(&app));
         Self {
             coordinator: Coordinator::start(&toml),
             toml,
@@ -508,11 +508,9 @@ fn a_restart_of_the_coordinator_after_a_reply_that_asks_on_does_each_thing_once(
 }
 
 #[test]
-fn agents_other_plugins_and_made_hosts_ask_for_no_group_and_hear_of_none() {
+fn agents_and_made_hosts_ask_for_no_group_and_hear_of_none() {
     timers(QUICK);
-    let scratch = vendetta_layers_testing::tempdir().unwrap();
-    let (webhooks, other) = bridge(scratch.path(), "webhooks", None);
-    let keeper = Keeper::start(&webhooks);
+    let keeper = Keeper::start("");
     let owners = StandIn::join(&keeper.coordinator, "owners");
     let link = owners.link(&keeper.coordinator, refuse_all());
     let lab = made(&keeper.coordinator, &owners, &link, "lab");
@@ -526,22 +524,16 @@ fn agents_other_plugins_and_made_hosts_ask_for_no_group_and_hear_of_none() {
     keeper.send("first", "@api How far is it?");
     a.works(1, "How far is it?");
 
-    let webhooks = wait(
-        || "the other plugin connects".into(),
-        || Client::connect(&other, "webhooks").ok(),
-    );
-    let hears = |client: &Client| {
-        let asked = json!({"topics": [Topic::Agents, Topic::Groups]});
-        client.call("subscribe", asked)
-    };
-    refused("another plugin", hears(&webhooks), "owner_only");
-    hears(&Client::connect(&keeper.socket, "app").unwrap()).unwrap();
+    let app = Client::connect(&keeper.socket, "app").unwrap();
+    app.call(
+        "subscribe",
+        json!({"topics": [Topic::Agents, Topic::Groups]}),
+    )
+    .unwrap();
     let read = json!({"worker": COORDINATOR});
     for method in OWNERS.iter().copied() {
         let params = json!({"group": GROUP});
         refused("an agent", a.as_agent(method, params.clone()), "owner_only");
-        let plugin = webhooks.call(method, params.clone());
-        refused("another plugin", plugin, "is not served");
         refused(
             "a made host",
             of_lab.call(method, params),
@@ -551,8 +543,6 @@ fn agents_other_plugins_and_made_hosts_ask_for_no_group_and_hear_of_none() {
     for method in ["chat_log", "chat_log_chats"] {
         let asked = json!({"method": method, "params": read});
         refused("an agent", a.as_agent(method, read.clone()), "owner_only");
-        let plugin = webhooks.call(method, read.clone());
-        refused("another plugin", plugin, "is not served");
         refused(
             "a made host",
             of_lab.call(GROUP_LOG, asked),
@@ -564,8 +554,6 @@ fn agents_other_plugins_and_made_hosts_ask_for_no_group_and_hear_of_none() {
     let asks = json!({"person": bob, "method": "person_groups", "params": {}});
     let has = json!({"people": [bob], "as_of_ms": 1});
     for (method, params) in [(GROUP_FOR_PERSON, asks), (GROUP_PEOPLE, has)] {
-        let plugin = webhooks.call(method, params.clone());
-        refused("another plugin", plugin, "is not served");
         let answer = of_lab.call(method, params);
         refused("a made host", answer, "provisioned_host");
     }

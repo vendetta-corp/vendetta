@@ -95,7 +95,7 @@ fn table(script: String) -> String {
     );
     for (parts, node) in crate::worker::config_check::lacks(JOB, &effective) {
         let value = if node.is_table() {
-            "{ env = \"GROUP_KEY\" }"
+            "{ command = [\"/bin/sh\"] }"
         } else {
             "\"1\""
         };
@@ -178,6 +178,123 @@ impl Plugged {
     fn saw(&self) -> String {
         std::fs::read_to_string(&self.seen).unwrap_or_default()
     }
+}
+
+#[test]
+fn a_computer_that_cant_read_a_plugins_key_leaves_it_to_one_that_can() {
+    timers(&[("LEASE_TTL", "1000"), ("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start("");
+    let pids = vendetta_layers_testing::tempdir().unwrap();
+    let worker = |name: &str, key: &str| {
+        let worker = Worker::start(name, "icons = \"text\"\n");
+        worker.join(&coordinator, name);
+        let pid = pids.path().join(name);
+        let script = format!("echo $$ >> {}; exec cat >/dev/null", pid.display());
+        let plain = std::fs::read_to_string(worker.0.config()).unwrap();
+        let config = format!(
+            "{plain}\n[plugins.pager]\ncommand = [\"/bin/sh\", \"-c\", {}]\nruns = \"once\"\n\
+             token = {{ command = [\"{key}\"] }}\n",
+            toml::Value::String(script)
+        );
+        std::fs::write(worker.0.config(), config).unwrap();
+        (worker, pid)
+    };
+    // The first enrolled would have the job, if it could read the key.
+    let (_a, a_pid) = worker("a", "/nonexistent/key");
+    let (_b, b_pid) = worker("b", "/bin/sh");
+    wait(
+        || "The job did not go to the computer with the key".into(),
+        || running(&b_pid).filter(|_| running(&a_pid).is_none()),
+    );
+}
+
+#[test]
+fn a_plugin_vendetta_does_not_ship_takes_the_files_it_declares() {
+    timers(&[
+        ("LEASE_TTL", "1000"),
+        ("COORDINATOR_POLL", "100"),
+        ("PLUGIN_STATE", "50"),
+    ]);
+    let coordinator = Coordinator::start("");
+    let pids = vendetta_layers_testing::tempdir().unwrap();
+    // Each says where it was told to keep its files.
+    let worker = |name: &str, state: &str| {
+        let worker = Worker::start(name, "icons = \"text\"\n");
+        worker.join(&coordinator, name);
+        let at = pids.path().join(name);
+        let script = format!(
+            "echo \"$VENDETTA_PLUGIN_STATE\" > {0}.folder; echo $$ >> {0}.pid; exec cat >/dev/null",
+            at.display()
+        );
+        let table = format!(
+            "\n[plugins.pager]\ncommand = [\"/bin/sh\", \"-c\", {}]\nruns = \"once\"\n\
+             state = [{state}]\n",
+            toml::Value::String(script)
+        );
+        let plain = std::fs::read_to_string(worker.0.config()).unwrap();
+        (worker, format!("{plain}{table}"), at)
+    };
+    let folder = |worker: &Worker| worker.state().join("plugins/pager");
+    let started = |at: &std::path::Path| {
+        wait(
+            || format!("The plugin did not start: {}", at.display()),
+            || running(&at.with_extension("pid")),
+        );
+        std::fs::read_to_string(at.with_extension("folder")).unwrap()
+    };
+
+    // B runs an older version, which keeps one file fewer.
+    let (a, a_on, a_at) = worker("a", r#""seen.json", "note.txt", "more.json""#);
+    std::fs::write(a.0.config(), &a_on).unwrap();
+    assert_eq!(std::path::Path::new(started(&a_at).trim()), folder(&a));
+    let (b, b_on, b_at) = worker("b", r#""seen.json", "note.txt""#);
+    std::fs::write(b.0.config(), &b_on).unwrap();
+    for (name, raw) in [
+        ("seen.json", r#"{"last":7}"#),
+        ("note.txt", "not JSON\n"),
+        ("more.json", "[3]"),
+        ("other.json", "{}"),
+    ] {
+        std::fs::write(folder(&a).join(name), raw).unwrap();
+    }
+    let off = a_on.replace("[plugins.pager]\n", "[plugins.pager]\nenabled = false\n");
+    std::fs::write(a.0.config(), off).unwrap();
+
+    assert_eq!(std::path::Path::new(started(&b_at).trim()), folder(&b));
+    let read = |name: &str| std::fs::read_to_string(folder(&b).join(name)).ok();
+    assert_eq!(read("seen.json").as_deref(), Some(r#"{"last":7}"#));
+    assert_eq!(read("note.txt").as_deref(), Some("not JSON\n"));
+    assert_eq!((read("more.json"), read("other.json")), (None, None));
+
+    std::fs::write(folder(&b).join("seen.json"), r#"{"last":8}"#).unwrap();
+    std::fs::remove_file(a_at.with_extension("pid")).unwrap();
+    let off = b_on.replace("[plugins.pager]\n", "[plugins.pager]\nenabled = false\n");
+    std::fs::write(b.0.config(), off).unwrap();
+    std::fs::write(a.0.config(), &a_on).unwrap();
+    started(&a_at);
+    let read = |name: &str| std::fs::read_to_string(folder(&a).join(name)).ok();
+    assert_eq!(read("seen.json").as_deref(), Some(r#"{"last":8}"#));
+    // What B does not keep is neither removed from the record nor here.
+    assert_eq!(read("more.json").as_deref(), Some("[3]"));
+}
+
+#[test]
+
+fn an_enrolled_worker_with_no_coordinator_table_starts_a_plugin_that_keeps_state() {
+    timers(&[("PLUGIN_STATE", "50"), ("COORDINATOR_POLL", "100")]);
+    let at = vendetta_layers_testing::tempdir().unwrap();
+    let a = Plugged::new("a", at.path(), "[1]");
+    // Joined once, its table since taken out.
+    a.worker.0.run(|| {
+        let directory = vendetta_base::enrollment::directory();
+        vendetta_protocol_rt::private_state_directory(&directory).unwrap();
+        let enrolled = br#"{"worker_id":"00112233aabbccdd","token":"none"}"#;
+        vendetta_protocol_rt::write_private(&directory.join("enrollment.json"), enrolled).unwrap();
+    });
+    a.turn_on();
+    a.worker.call("config_reload", json!({}));
+    a.started();
+    assert_eq!(a.saw(), "[1]");
 }
 
 #[test]

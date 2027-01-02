@@ -275,6 +275,5 @@ pub fn passed_on(event: &vendetta_protocol::Event) -> bool {
 
 /// The plugins a coordinator relays to a worker.
 pub fn relayed(plugin: &str) -> Option<vendetta_plugins::Manifest> {
-    vendetta_plugins::shipped_manifest(plugin)
-        .filter(|manifest| manifest.serves_apps || manifest.delivers_alerts || plugin == "webhooks")
+    vendetta_plugins::shipped_manifest(plugin).filter(|manifest| manifest.serves_apps)
 }

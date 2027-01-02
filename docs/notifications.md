@@ -176,3 +176,6 @@ app_links = false     # tapping opens the chat in the Vendetta app
   turn that ends while the worker restarts, within five minutes, is told once it is back.
 - With the [app plugin](apps.md) on, an alert waits until the agent's chat shows what it
   announces, up to 12 s, so the push never beats the message.
+- Each computer's `ntfy` sends that computer's alerts only: with a
+  [coordinator](coordinator.md), set it for all in [`[[shared]]`](coordinator.md#shared-settings).
+  A host Vendetta made runs no `ntfy`: its alerts come in the app.

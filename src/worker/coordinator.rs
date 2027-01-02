@@ -1216,7 +1216,7 @@ fn app_url(path: &Path) -> Option<String> {
     let table = vendetta_base::settings::shared::Layers::read(path)
         .ok()?
         .effective();
-    vendetta_coordinator::coordinator::app_url(table.get("plugins")?.as_table()?)
+    vendetta_coordinator::coordinator::app_url(table.get("plugins")?.get("app")?.as_table())
 }
 
 /// Files this worker's projects with the coordinator's when a sync was
@@ -1889,6 +1889,21 @@ mod tests {
         assert_eq!(wanted(&path, Some(enrolled), Some(&last)), Ok(None));
         std::fs::write(&path, "[coordinator").unwrap();
         assert_eq!(wanted(&path, None, Some(&last)), Ok(None));
+    }
+
+    #[test]
+    fn a_missing_config_leaves_an_enrolled_worker_joined() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let enrolled = Enrollment {
+            worker_id: "00112233aabbccdd".into(),
+            token: "none".into(),
+        };
+        let last = ("http://127.0.0.1:1".to_owned(), enrolled.clone());
+        let missing = |last| wanted(&path, Some(enrolled.clone()), last);
+        assert_eq!(missing(None), Err(enrolled.worker_id.clone()));
+        assert_eq!(missing(Some(&last)), Ok(Some(last.clone())));
+        assert_eq!(wanted(&path, None, None), Ok(None));
     }
 
     #[test]
