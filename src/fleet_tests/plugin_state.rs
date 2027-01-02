@@ -163,9 +163,10 @@ impl Plugged {
 
 #[test]
 fn a_last_put_made_with_the_link_away_goes_out_before_the_job_is_given_up() {
-    // A grant that outlasts the cut.
+    // A grant that outlasts the cut and the backoff of linking again, on a loaded computer
+    // too; under the 20 s a wait for the first grant takes.
     timers(&[
-        ("LEASE_TTL", "8000"),
+        ("LEASE_TTL", "15000"),
         ("COORDINATOR_POLL", "100"),
         ("PLUGIN_STATE", "50"),
     ]);
@@ -219,23 +220,19 @@ fn the_awaited_worker_hands_its_files_in_with_the_plugin_off() {
     let at = vendetta_layers_testing::tempdir().unwrap();
     // A's files, its plugin off; the grant as a coordinator of before left it.
     let a = Plugged::new("a", at.path(), "[7]");
-    a.worker.join(&coordinator, "a");
-    {
-        let old = StandIn::of(&a.worker, "a-before");
-        let linked = old.link(&coordinator, refuse_all());
-        wait(
-            || "No grant for A".into(),
-            || {
-                let grant = linked.call("lease_acquire", json!({"job": JOB})).ok()?;
-                (grant["holder"] == old.id.as_str()).then_some(())
-            },
-        );
-    }
+    let id = a.worker.join(&coordinator, "a");
     let state = coordinator
         .world
         .run(vendetta_coordinator::coordinator::state_directory);
     coordinator.restart("", &[], || {
         std::fs::remove_dir_all(state.join("plugin-state")).unwrap();
+        let grant = json!({"job": JOB, "holder": id, "epoch": 1, "expires_ms": 0});
+        let leases = json!({"grants": [grant], "epochs": {JOB: 1}});
+        vendetta_protocol_rt::write_private(
+            &state.join("leases.json"),
+            leases.to_string().as_bytes(),
+        )
+        .unwrap();
     });
     let b = Plugged::new("b", at.path(), "[0]");
     b.turn_on();
