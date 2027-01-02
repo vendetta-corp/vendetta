@@ -47,6 +47,7 @@ mod one_call;
 mod own_alone;
 mod partial_history;
 mod person_notes;
+mod plugin_state;
 mod plugins_anywhere;
 mod project_files;
 mod proxies;

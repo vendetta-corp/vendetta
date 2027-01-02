@@ -51,6 +51,14 @@ Read `coordinator.md` first. One worker's side: `projects.md`, `teams.md`, `agen
   keeps its own; a confirmed one stays for later workers until a newer confirmed one replaces it
   and none waits on it. The worker's side is `src/plugins/install/auto.rs`.
 
+- A run-once plugin's state (`coordinator::plugin_state`, `worker::plugin_state`): plugins save their
+  files as ever, and the worker mirrors them. Which files a job has is `plugin_state::folder` and
+  `may_hold` alone. No file holds prompts, answers, or messages. The plugin starts only once the
+  files are its grant's (the marker in the worker's `plugin-state.json`), and nothing local is
+  replaced on an empty or failed answer. The last put comes before `plugin_running(job, false)`, which
+  waits until it went through or was refused stale, so no grant is given up ahead of it. A new id kind that names no key (a prompt's or a secret
+  request's) goes in `protocol::moving`.
+
 ## Where things live
 
 - `coordinator::shared`: teams, mutes, the manual order and pins; `agents::shared`: a joined worker's copy.

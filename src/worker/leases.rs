@@ -182,7 +182,7 @@ pub fn calls() -> (Vec<Frame>, bool) {
         let unwanted: Vec<String> = state
             .held
             .keys()
-            .filter(|job| !state.wanted.contains_key(*job))
+            .filter(|job| !state.wanted.contains_key(*job) && !state.running.contains_key(*job))
             .cloned()
             .collect();
         for job in unwanted {
@@ -206,7 +206,12 @@ pub fn calls() -> (Vec<Frame>, bool) {
             let params = json!({"job": job, "epoch": epoch});
             calls.push(state.call(job, Op::Release, "lease_release", params, now));
         }
-        let wanted: Vec<String> = state.wanted.keys().cloned().collect();
+        // A held job whose plugin, or its last put, is not done is renewed too.
+        let running = state
+            .running
+            .keys()
+            .filter(|job| state.held.contains_key(*job) && !state.wanted.contains_key(*job));
+        let wanted: Vec<String> = state.wanted.keys().chain(running).cloned().collect();
         for job in wanted {
             if busy(state, &job) || state.handover.contains_key(&job) {
                 continue;

@@ -551,7 +551,7 @@ own Master again.
 ## Jobs that run once
 
 Telegram, Telegram group, Discord, forges, and the Personal Hub run on one worker at a time, the one
-holding the job's lease ([Plugins](/running/plugins/#leases)). A chat plugin's own state stays on the old computer when moved. The Master's worker (`master_worker`, else the first enrolled) gets each
+holding the job's lease ([Plugins](/running/plugins/#leases)). The Master's worker (`master_worker`, else the first enrolled) gets each
 job first; on the others the plugin reads `standby`.
 Every computer that may run one needs its [keys](#a-plugins-key-on-every-computer). `vendetta coordinator workers --json` and
 `coordinator_status` show who holds what. A worker a [host](/running/hosts/) runs never holds one.
@@ -562,7 +562,20 @@ Every computer that may run one needs its [keys](#a-plugins-key-on-every-compute
   were; the Personal Hub stops within a minute and resumes once the coordinator is back.
 - A restarted coordinator gives its holders a minute to renew before it moves any job.
 
-The coordinator keeps the grants in `leases.json` in its state.
+What a plugin needs to go on where it stood moves with its job:
+
+| Plugin | Goes along |
+|---|---|
+| Telegram, Discord | Its chats, topics, and where each poll and reply stood |
+| Telegram group | Where its poll stood and the turns under way |
+| Personal Hub | Its reminders and what became of them |
+
+Downloaded media, forge caches, and other plugins' files stay where they are. The copy
+is kept while the plugin runs, so after a sudden loss of power the last second or so may
+be missing.
+
+The coordinator keeps the grants in `leases.json` and the plugins' files in
+`plugin-state/` in its state.
 
 ## Shared settings
 

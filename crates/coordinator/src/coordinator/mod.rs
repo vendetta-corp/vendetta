@@ -25,6 +25,7 @@ use vendetta_base::link;
 pub mod homes;
 pub mod master;
 pub mod plugin_secrets;
+pub mod plugin_state;
 pub mod plugins;
 pub mod policy;
 pub mod projects;

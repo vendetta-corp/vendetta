@@ -3429,6 +3429,19 @@ coordinator; with one linked, as the coordinator answers for the job its worker 
 while it is down, while the grant has not run out. The Personal Hub acknowledges a
 reminder only after it.
 
+The state files a run-once plugin goes on with elsewhere are kept under the same fence:
+
+| Method | Result |
+|---|---|
+| `plugin_state_put {job, epoch, files: {name: {gz} \| null}}` | `{}`; `null` removes a file, files not named stay. |
+| `plugin_state_get {job, epoch}` | `{record: {epoch, files: {name: {gz}}} \| null}`. |
+
+`gz` is a file's gzip in base64; a file holds at most 8 MiB unpacked and a job 16 MiB.
+Only `chat:telegram:*`, `chat:discord:*`, `telegram-group`, and `personal-hub` keep
+files, and only under their own names. Keys in them name their computers. A job held
+when its coordinator began keeping state answers `state_awaited` to other workers
+until its holder then has put it, which that worker may do without the lease.
+
 ### Schedules
 
 With a coordinator, the schedules are the coordinator's (`schedules.json` in its

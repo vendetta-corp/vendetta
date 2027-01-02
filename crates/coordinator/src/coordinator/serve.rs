@@ -130,6 +130,8 @@ pub struct Coordinator {
     pub invites: Invites,
     pub leases: Leases,
     pub credentials: super::credentials::Credentials,
+    /// The state files run-once plugins go on with elsewhere (`plugin_state.rs`).
+    pub plugin_state: super::plugin_state::PluginState,
     pub rollouts: super::rollout::Rollouts,
     pub router: super::route::Router,
     pub master: super::master::Master,
@@ -344,11 +346,16 @@ pub fn serve() -> Result<()> {
         },
     )?);
     let coordinator_plugins = config.plugins.clone();
+    let leases = Leases::open(state.join("leases.json"), super::now_ms())?;
     let coordinator = Arc::new(Coordinator {
         router: super::route::Router::new(registry.clone()),
         registry,
         invites: Invites::default(),
-        leases: Leases::open(state.join("leases.json"), super::now_ms())?,
+        plugin_state: super::plugin_state::PluginState::open(
+            state.join("plugin-state"),
+            &leases.all(),
+        )?,
+        leases,
         credentials: super::credentials::Credentials::open(state.join("credentials"))?,
         rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
         projects: super::projects::Projects::open(state.join("projects.json"))?,
@@ -1358,6 +1365,9 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, mut params: Value)
         _ => {}
     }
     if let Some(answer) = super::credentials::serve(coordinator, id, method, params.clone())? {
+        return Ok(answer);
+    }
+    if let Some(answer) = super::plugin_state::serve(coordinator, id, method, &params)? {
         return Ok(answer);
     }
     let before = coordinator.leases.version();
